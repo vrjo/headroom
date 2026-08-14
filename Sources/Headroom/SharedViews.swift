@@ -1,0 +1,283 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Verlaufskurve in der Zeile
+
+/// Zeigt die letzten `MonitorModel.sparklineMinutes` Messpunkte — also rund 40
+/// Minuten. Das große Diagramm beim Aufklappen zeigt dagegen den vollen Verlauf bis
+/// 24 Stunden zurück. Deshalb haben die beiden Kurven unterschiedliche Formen: sie
+/// blicken verschieden weit zurück und werden jeweils auf ihr eigenes Hoch und Tief
+/// gestreckt.
+struct Sparkline: View {
+    let values: [Double]
+    let color: Color
+
+    var body: some View {
+        Canvas(opaque: false) { context, size in
+            guard values.count >= 2 else { return }
+            let step = size.width / CGFloat(values.count - 1)
+            // Oben und unten je zwei Punkte Luft, sonst klebt die Kurve am Rand.
+            let usable = size.height - 4
+
+            var path = Path()
+            for (index, value) in values.enumerated() {
+                let point = CGPoint(x: CGFloat(index) * step, y: 2 + usable * (1 - value))
+                if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
+            context.stroke(path, with: .color(color.opacity(0.8)), lineWidth: 1.2)
+        }
+    }
+}
+
+// MARK: - Ausführlicher Verlauf einer Gruppe
+
+/// Echte Speichergrößen statt Prozent, beschriftete Skala und Zeitspanne. Gespeist
+/// aus der Aufzeichnung des Leak-Radars, also ein Messpunkt je Minute über bis zu
+/// 24 Stunden.
+struct DetailChart: View {
+    let points: [HistoryPoint]
+    let color: Color
+
+    // Einmal beim Erzeugen bestimmt. Als berechnete Eigenschaften liefen sie sonst
+    // bei jedem Bildaufbau — und bei jeder Mausbewegung — komplett über die Reihe.
+    private let lowest: UInt64
+    private let highest: UInt64
+
+    @State private var hoverIndex: Int?
+
+    private let axisWidth: CGFloat = 52
+
+    init(points: [HistoryPoint], color: Color) {
+        self.points = points
+        self.color = color
+        let values = points.map(\.bytes)
+        lowest = values.min() ?? 0
+        highest = values.max() ?? 0
+    }
+
+    var body: some View {
+        if points.count < 3 {
+            HStack(spacing: 6) {
+                Image(systemName: "clock").font(.system(size: 10))
+                Text("Recording history — one sample per minute.")
+                    .font(.system(size: 11))
+            }
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                header
+                chart
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("History")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(timespan)
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+            Spacer()
+            if let hoverIndex, points.indices.contains(hoverIndex) {
+                Text("\(ByteFormat.string(points[hoverIndex].bytes)) · \(ago(points[hoverIndex].time))")
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(color)
+            } else {
+                Text("Low \(ByteFormat.string(lowest))  ·  High \(ByteFormat.string(highest))")
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private var chart: some View {
+        GeometryReader { geometry in
+            let plotWidth = geometry.size.width - axisWidth
+            let step = plotWidth / CGFloat(max(points.count - 1, 1))
+            // Etwas Luft nach oben und unten, sonst klebt die Kurve an den Rändern.
+            let span = max(Double(highest) - Double(lowest), 1)
+            let padding = span * 0.15
+            let bottom = Double(lowest) - padding
+            let top = Double(highest) + padding
+
+            Canvas(opaque: false) { context, size in
+                func y(_ bytes: UInt64) -> CGFloat {
+                    size.height * (1 - CGFloat((Double(bytes) - bottom) / (top - bottom)))
+                }
+
+                for value in [lowest, (lowest + highest) / 2, highest] {
+                    var grid = Path()
+                    grid.move(to: CGPoint(x: axisWidth, y: y(value)))
+                    grid.addLine(to: CGPoint(x: size.width, y: y(value)))
+                    context.stroke(grid, with: .color(.secondary.opacity(0.15)), lineWidth: 0.5)
+                    context.draw(
+                        Text(ByteFormat.compact(value)).font(.system(size: 9)).foregroundStyle(.tertiary),
+                        at: CGPoint(x: axisWidth - 6, y: y(value)),
+                        anchor: .trailing
+                    )
+                }
+
+                var line = Path()
+                for (index, point) in points.enumerated() {
+                    let position = CGPoint(x: axisWidth + CGFloat(index) * step, y: y(point.bytes))
+                    if index == 0 { line.move(to: position) } else { line.addLine(to: position) }
+                }
+
+                var area = line
+                area.addLine(to: CGPoint(x: size.width, y: size.height))
+                area.addLine(to: CGPoint(x: axisWidth, y: size.height))
+                area.closeSubpath()
+
+                context.fill(area, with: .linearGradient(
+                    Gradient(colors: [color.opacity(0.35), color.opacity(0.02)]),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: 0, y: size.height)
+                ))
+                context.stroke(line, with: .color(color), lineWidth: 1.6)
+
+                if let hoverIndex, points.indices.contains(hoverIndex) {
+                    let marker = CGPoint(
+                        x: axisWidth + CGFloat(hoverIndex) * step,
+                        y: y(points[hoverIndex].bytes)
+                    )
+                    var guideline = Path()
+                    guideline.move(to: CGPoint(x: marker.x, y: 0))
+                    guideline.addLine(to: CGPoint(x: marker.x, y: size.height))
+                    context.stroke(guideline, with: .color(.secondary.opacity(0.5)), lineWidth: 0.5)
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: marker.x - 3.5, y: marker.y - 3.5, width: 7, height: 7)),
+                        with: .color(color)
+                    )
+                }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    guard location.x >= axisWidth else { hoverIndex = nil; return }
+                    let index = Int(((location.x - axisWidth) / step).rounded())
+                    hoverIndex = points.indices.contains(index) ? index : nil
+                case .ended:
+                    hoverIndex = nil
+                }
+            }
+        }
+    }
+
+    private var timespan: String {
+        guard let first = points.first else { return "" }
+        return "last \(duration(since: first.time))"
+    }
+
+    private func ago(_ date: Date) -> String {
+        Date().timeIntervalSince(date) < 90 ? "now" : "\(duration(since: date)) ago"
+    }
+
+    private func duration(since date: Date) -> String {
+        let minutes = Int(Date().timeIntervalSince(date) / 60)
+        if minutes < 60 { return "\(max(minutes, 1)) min" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
+    }
+}
+
+// MARK: - Griff zum Verlängern
+
+/// Ein Menüleisten-Fenster lässt sich von macOS aus nicht am Rand anfassen. Also ein
+/// eigener Griff am unteren Ende: er verstellt die Höhe der Programmliste, und da das
+/// Fenster sich nach seinem Inhalt richtet, wächst es dadurch mit.
+struct ResizeGrabber: View {
+    @ObservedObject var model: MonitorModel
+    var tint: Color = .secondary
+
+    @State private var startHeight: Double?
+    /// Einmal beim Anfassen bestimmt. Würde sie währenddessen neu berechnet, spränge
+    /// die Grenze mit jedem Scan, sobald ein Programm auftaucht oder verschwindet.
+    @State private var ceiling = MonitorModel.maximumListHeight
+    @State private var hovering = false
+
+    var body: some View {
+        Capsule()
+            .fill(tint.opacity(hovering || startHeight != nil ? 0.55 : 0.25))
+            .frame(width: 46, height: 4)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                // `.global` ist der Kern der Sache: der Griff sitzt unter der Liste
+                // und wandert mit, sobald sie wächst. Im eigenen Koordinatenraum
+                // gemessen verändert die Bewegung also ihren eigenen Bezugspunkt —
+                // eine Rückkopplung, die als Zittern sichtbar wird. Der Bildschirm
+                // steht still.
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if startHeight == nil {
+                            startHeight = model.listHeight
+                            ceiling = min(MonitorModel.maximumListHeight, model.naturalListHeight)
+                            FloatingWindow.shared.beginContentResize()
+                        }
+                        let target = (startHeight ?? model.listHeight) + value.translation.height
+                        model.listHeight = min(max(target, MonitorModel.minimumListHeight), ceiling)
+                    }
+                    .onEnded { _ in
+                        startHeight = nil
+                        FloatingWindow.shared.endContentResize()
+                        // Erst am Ende sichern statt bei jedem Bild der Bewegung.
+                        model.persistListHeight()
+                    }
+            )
+            .help("Drag to resize the list")
+    }
+}
+
+// MARK: - Beenden-Knopf
+
+struct TerminateButton: View {
+    let visible: Bool
+    let enabled: Bool
+    let locked: Bool
+    let action: (Bool) -> Void
+
+    var body: some View {
+        Group {
+            if locked {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.quaternary)
+            } else {
+                Button {
+                    // Mit gedrückter Wahltaste hart abschießen statt freundlich beenden.
+                    action(NSEvent.modifierFlags.contains(.option))
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(enabled ? Color(red: 1, green: 0.45, blue: 0.48) : Color.white.opacity(0.25))
+                        .frame(width: 19, height: 19)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(enabled ? 0.10 : 0.05))
+                        )
+                        // Die Trefferfläche ist größer als das Feld, sonst muss man
+                        // pixelgenau zielen.
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(visible ? 1 : 0.2)
+                .help(enabled
+                      ? "Quit — hold Option to force quit"
+                      : "Protected. Remove protection from the context menu.")
+            }
+        }
+        .frame(width: 26)
+    }
+}

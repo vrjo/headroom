@@ -1,0 +1,150 @@
+import SwiftUI
+
+/// Deliberately its own page rather than part of the main surface: this is read once,
+/// and after that it is only in the way.
+struct ExplanationView: View {
+    let back: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: back) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                        Text("Back").font(.system(size: 12))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+            }
+            .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Topic(
+                        title: "Why 30 % pressure with 11 of 16 GB used?",
+                        text: """
+                        These are two different quantities, and they almost always sit \
+                        far apart.
+
+                        **Used** is everything currently in use — about 73 % at 11.7 of \
+                        16 GB.
+
+                        **Pressure** is only the part the system can no longer take \
+                        back: wired memory that cannot be paged out, plus compressed \
+                        memory. Everything else — cached files, anything still \
+                        compressible — is occupied but available again the instant a \
+                        program needs it.
+
+                        That is why the indicator stays green with nearly three quarters \
+                        of memory in use. It is not a fault but the normal state: macOS \
+                        deliberately keeps memory full, because unused memory is wasted \
+                        memory. Activity Monitor behaves exactly the same way.
+                        """
+                    )
+
+                    Topic(
+                        title: "What is 100 % measured against?",
+                        text: """
+                        Your physical memory, 16.00 GB. Both curves share that scale: \
+                        100 % would be the entire installed memory.
+
+                        The pressure curve practically never reaches it — that would \
+                        require all memory to be wired or compressed at once. Values \
+                        around 30 % are unremarkable; from roughly 70 % it gets tight.
+                        """
+                    )
+
+                    Topic(
+                        title: "What do the colours mean?",
+                        text: """
+                        The colour is not computed here. It comes straight from the \
+                        kernel — the very value macOS itself uses to decide whether it \
+                        must reclaim memory.
+
+                        **Green** — normal, nothing to do.
+                        **Amber** — the system is already reclaiming.
+                        **Red** — memory is tight and programs are being held back.
+                        """
+                    )
+
+                    Topic(
+                        title: "Why do a program's two curves look different?",
+                        text: """
+                        They look back different distances. The small trend line in a row \
+                        covers the last \(MonitorModel.sparklineMinutes) minutes; the \
+                        large chart shown when a row is expanded covers the entire \
+                        recorded history — up to 24 hours.
+
+                        On top of that, each is stretched to its own low and high. A \
+                        spike that looks tiny across three hours fills the whole height \
+                        of a 40-minute line.
+                        """
+                    )
+
+                    Topic(
+                        title: "Why is less freed than the figure promises?",
+                        text: """
+                        Programs made of several processes share memory between them. \
+                        Adding the processes up counts that shared part more than once, \
+                        so a group total is an upper bound. The tooltip on a row \
+                        therefore also names its largest single process. Activity \
+                        Monitor makes the same simplification in its tree view.
+                        """
+                    )
+
+                    Topic(
+                        title: "What is swap activity?",
+                        text: """
+                        The amount of swap in use says little on its own — it may be left \
+                        over from yesterday. What matters is movement: when pages are \
+                        continuously written out and read back, the machine is waiting on \
+                        the disk, and that is exactly what feels sluggish. Hence the rate \
+                        in MB/s next to the swap figure.
+                        """
+                    )
+
+                    Topic(
+                        title: "Going back in time",
+                        text: """
+                        Point at the chart and the list below shows the state at that \
+                        moment, reordered by what each program used then — including \
+                        programs that have since quit, marked accordingly. Click to hold \
+                        the moment so you can move the pointer down to the list; click \
+                        again to return to live.
+                        """
+                    )
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .padding(16)
+        .frame(width: 480, height: 520)
+    }
+}
+
+private struct Topic: View {
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+            Text(attributed)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2)
+        }
+    }
+
+    /// Allows **bold** inside the running text.
+    private var attributed: AttributedString {
+        (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+    }
+}

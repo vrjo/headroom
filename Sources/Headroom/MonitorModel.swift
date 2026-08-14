@@ -1,0 +1,544 @@
+import Foundation
+import SwiftUI
+import AppKit
+import ServiceManagement
+
+/// Die drei Seiten des Fensters.
+enum Page { case main, settings, explanation }
+
+/// Wie weit Diagramm und Aufzeichnung zurückreichen. Vier Stunden sind die
+/// Obergrenze — was älter ist, wird gelöscht, nicht nur ausgeblendet.
+enum HistorySpan: Int, CaseIterable, Identifiable {
+    case min15 = 15
+    case min30 = 30
+    case min60 = 60
+    case min120 = 120
+    case min240 = 240
+
+    var id: Int { rawValue }
+    var seconds: TimeInterval { TimeInterval(rawValue) * 60 }
+    var label: String {
+        switch self {
+        case .min15, .min30: return "\(rawValue) minutes"
+        case .min60: return "1 hour"
+        case .min120: return "2 hours"
+        case .min240: return "4 hours"
+        }
+    }
+
+    /// Kurzform für die Segmentwahl in den Einstellungen.
+    var short: String { rawValue < 60 ? "\(rawValue)m" : "\(rawValue / 60)h" }
+}
+
+/// Zustand der aufklappbaren Abschnitte beim Öffnen.
+enum SectionStart: String, CaseIterable, Identifiable {
+    case remember
+    case collapsed
+    case expanded
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .remember: return "Last used state"
+        case .collapsed: return "Always collapsed"
+        case .expanded: return "Always expanded"
+        }
+    }
+
+    var short: String {
+        switch self {
+        case .remember: return "Last used"
+        case .collapsed: return "Collapsed"
+        case .expanded: return "Expanded"
+        }
+    }
+}
+
+/// Trägt allein die Ampelfarbe. Bewusst ein eigenes Objekt: die Menüleiste beobachtet
+/// nur dieses, nicht das gesamte Modell. Sonst würde SwiftUI das Menüleisten-Symbol
+/// bei jeder Messung neu zeichnen — alle zwei Sekunden, rund um die Uhr, obwohl sich
+/// die Farbe fast nie ändert.
+final class PressureIndicator: ObservableObject {
+    @Published fileprivate(set) var level: PressureLevel = .normal
+}
+
+@MainActor
+final class MonitorModel: ObservableObject {
+    static let shared = MonitorModel()
+
+    // MARK: Messwerte
+
+    let indicator = PressureIndicator()
+
+    @Published private(set) var sample: MemorySample
+    @Published private(set) var history: [MemorySample] = []
+    @Published private(set) var groups: [AppGroup] = []
+    @Published private(set) var verdicts: [String: LeakVerdict] = [:]
+    /// Verlaufskurve je Gruppe, fertig auf 0…1 normiert. Einmal pro Messung berechnet
+    /// statt bei jedem Bildaufbau.
+    @Published private(set) var sparklines: [String: [Double]] = [:]
+    /// Vollständiger Verlauf, aber nur für aufgeklappte Gruppen — für alle 24 auf
+    /// Vorrat zu halten wäre Verschwendung.
+    @Published private(set) var detailSeries: [String: [HistoryPoint]] = [:]
+    /// Welche Seite das Fenster zeigt. Im Modell, damit das schwebende Panel und das
+    /// Menüleisten-Fenster denselben Zustand teilen.
+    @Published var page: Page = .main
+
+    @Published var expanded: Set<String> = []
+
+    // MARK: Zeitreise
+
+    /// Gesetzt, solange ein vergangener Zeitpunkt betrachtet wird. Die Liste zeigt dann
+    /// den damaligen Stand statt des aktuellen.
+    @Published private(set) var timeline: TimelineState?
+    /// Festgehalten per Klick — sonst würde der Stand verschwinden, sobald die Maus das
+    /// Diagramm verlässt, und man käme gar nicht bis zur Liste.
+    @Published private(set) var pinned = false
+    private var inspectedIndex: Int?
+
+    // MARK: Einstellungen
+
+    @Published var notifyOnPressure: Bool {
+        didSet { defaults.set(notifyOnPressure, forKey: "notifyOnPressure") }
+    }
+    /// Aus: nur Programme. An: zusätzlich System- und Hintergrunddienste.
+    @Published var showEverything: Bool {
+        didSet {
+            defaults.set(showEverything, forKey: "showEverything")
+            refreshProcesses()
+        }
+    }
+    @Published var mergeByTeamID: Bool {
+        didSet {
+            defaults.set(mergeByTeamID, forKey: "mergeByTeamID")
+            refreshProcesses()
+        }
+    }
+    @Published var protectedGroups: Set<String> {
+        didSet { defaults.set(Array(protectedGroups), forKey: "protectedGroups") }
+    }
+    @Published var launchAtLogin: Bool {
+        didSet { applyLaunchAtLogin() }
+    }
+    @Published var historySpan: HistorySpan {
+        didSet {
+            defaults.set(historySpan.rawValue, forKey: "historySpan")
+            applyHistorySpan()
+        }
+    }
+    @Published var sectionStart: SectionStart {
+        didSet { defaults.set(sectionStart.rawValue, forKey: "sectionStart") }
+    }
+
+    // Beide Abschnitte starten zugeklappt — das Fenster zeigt dann nur Ampel und
+    // Diagramm. Wer aufklappt und offen lässt, findet es beim nächsten Mal offen vor.
+    /// Die Zahlen-Tafel ist standardmäßig aus — die meisten Blicke gelten dem
+    /// Diagramm und der Liste.
+    @Published var showDetails: Bool {
+        didSet { defaults.set(showDetails, forKey: "showDetails") }
+    }
+    @Published var programsExpanded: Bool {
+        didSet { defaults.set(programsExpanded, forKey: "programsExpanded") }
+    }
+    /// Höhe der Programmliste, per Griff am unteren Rand zu ziehen. Bewusst ohne
+    /// `didSet`: während des Ziehens ändert sie sich mit jedem Bild, und sie dabei
+    /// jedes Mal zu sichern wäre reine Schreiblast ohne Nutzen.
+    @Published var listHeight: Double
+
+    func persistListHeight() {
+        defaults.set(listHeight, forKey: "listHeight")
+    }
+
+    static let minimumListHeight: Double = 140
+    static let maximumListHeight: Double = 720
+
+    // MARK: Innereien
+
+    private let sampler = MemorySampler()
+    private let scanner = ProcessScanner()
+    private let radar = LeakRadar()
+    private let recorder = TimelineRecorder()
+    private let notifier = Notifier()
+    private let defaults = UserDefaults.standard
+
+    private var pressureTimer: Timer?
+    private var processTimer: Timer?
+    private var isPopoverOpen = false
+    private var lastPersist = Date.distantPast
+
+    /// Das Diagramm deckt eine halbe Stunde ab: 450 Messpunkte im Abstand von
+    /// vier Sekunden. Der längere Takt halbiert zugleich die Timer-Aufwachvorgänge —
+    /// die Ampelfarbe alle vier statt alle zwei Sekunden zu prüfen, merkt niemand.
+    static let historyLength = 450
+    /// Der Messtakt für die Ampelfarbe. Unabhängig vom Diagramm-Fenster, damit die
+    /// Farbe auch bei vier Stunden Rückblick zügig reagiert.
+    private let pressureInterval: TimeInterval = 4
+    /// Abstand der Diagrammpunkte: das Fenster auf 450 Punkte verteilt, aber nie
+    /// dichter als gemessen wird. So bleiben Zeichenaufwand und Speicher gleich,
+    /// egal ob 15 Minuten oder 4 Stunden eingestellt sind.
+    private var historyPointInterval: TimeInterval {
+        max(pressureInterval, historySpan.seconds / Double(Self.historyLength))
+    }
+    private let foregroundScanInterval: TimeInterval = 3
+    /// Bei geschlossenem Fenster seltener, aber nicht zu selten: die Zeitreise kann nur
+    /// zeigen, was auch aufgezeichnet wurde. Ein Scan kostet 4 ms, alle 30 Sekunden ist
+    /// das nicht messbar.
+    private let backgroundScanInterval: TimeInterval = 30
+    /// So viele Punkte hat die Verlaufskurve in der Liste. Ein Punkt je Minute —
+    /// die kleine Kurve zeigt also die letzten 40 Minuten, das große Diagramm beim
+    /// Aufklappen dagegen den vollen Verlauf bis 24 Stunden. Deshalb sehen die
+    /// beiden Kurven unterschiedlich aus.
+    static let sparklineMinutes = 40
+
+    /// Die Einstellungen hängen an der Bundle-ID. Nach der Umbenennung wäre die alte
+    /// Ablage verwaist — Schutzliste, Abschnittszustände und Listenhöhe wären
+    /// scheinbar weg. Deshalb einmalig die bekannten Schlüssel übernehmen; fremde
+    /// Schlüssel bleiben unangetastet.
+    private static func adoptLegacySettings() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "adoptedLegacySettings") else { return }
+        defer { defaults.set(true, forKey: "adoptedLegacySettings") }
+
+        guard let legacy = UserDefaults(suiteName: "de.rammonitor.app") else { return }
+        for key in ["notifyOnPressure", "showEverything", "mergeByTeamID", "protectedGroups",
+                    "sectionStart", "showDetails", "programsExpanded", "listHeight"] {
+            guard defaults.object(forKey: key) == nil,
+                  let value = legacy.object(forKey: key) else { continue }
+            defaults.set(value, forKey: key)
+        }
+    }
+
+    private init() {
+        Self.adoptLegacySettings()
+
+        notifyOnPressure = defaults.bool(forKey: "notifyOnPressure")
+        showEverything = defaults.bool(forKey: "showEverything")
+        mergeByTeamID = defaults.bool(forKey: "mergeByTeamID")
+        protectedGroups = Set(defaults.stringArray(forKey: "protectedGroups") ?? [])
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+        sectionStart = SectionStart(rawValue: defaults.string(forKey: "sectionStart") ?? "") ?? .remember
+        historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
+        // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
+        // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
+        showDetails = defaults.bool(forKey: "showDetails")
+        programsExpanded = defaults.object(forKey: "programsExpanded") as? Bool ?? true
+        listHeight = defaults.object(forKey: "listHeight") as? Double ?? 280
+
+        sample = sampler.sample()
+        history = Self.loadHistory()
+        recorder.load()
+        notifier.activate()
+        applyHistorySpan()
+        start()
+    }
+
+    // MARK: Takt
+
+    private func start() {
+        pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickPressure() }
+        }
+        // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
+        // keinen Verlauf und könnte gar nichts erkennen.
+        scheduleProcessTimer(interval: backgroundScanInterval)
+        tickPressure()
+        refreshProcesses()
+    }
+
+    private func scheduleProcessTimer(interval: TimeInterval) {
+        processTimer?.invalidate()
+        processTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshProcesses() }
+        }
+    }
+
+    private func tickPressure() {
+        let fresh = sampler.sample()
+        sample = fresh
+
+        // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters.
+        if history.last.map({ fresh.time.timeIntervalSince($0.time) >= historyPointInterval }) ?? true {
+            history.append(fresh)
+            trimHistory()
+        }
+        // Nur bei echtem Wechsel zuweisen, sonst zeichnet die Menüleiste umsonst.
+        if indicator.level != fresh.level {
+            indicator.level = fresh.level
+        }
+        notifier.evaluate(
+            level: fresh.level,
+            topGroup: groups.first { $0.killable },
+            enabled: notifyOnPressure
+        )
+    }
+
+    func refreshProcesses() {
+        let scanned = scanner.scan(showEverything: showEverything, mergeByTeamID: mergeByTeamID)
+        groups = scanned
+        radar.record(scanned)
+        recorder.record(scanned)
+        // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
+        // kann sich ändern, wenn inzwischen ein Programm verschwunden ist.
+        if pinned { refreshTimeline() }
+
+        var freshVerdicts: [String: LeakVerdict] = [:]
+        var freshLines: [String: [Double]] = [:]
+        var freshDetails: [String: [HistoryPoint]] = [:]
+        for group in scanned {
+            if let verdict = radar.verdict(for: group) { freshVerdicts[group.id] = verdict }
+            if let line = normalisedHistory(for: group) { freshLines[group.id] = line }
+            if expanded.contains(group.id) {
+                freshDetails[group.id] = radar.history(for: group)
+            }
+        }
+        verdicts = freshVerdicts
+        sparklines = freshLines
+        detailSeries = freshDetails
+        persistIfDue()
+    }
+
+    /// Beide Aufzeichnungen einmal je Minute sichern. Nur beim regulären Beenden zu
+    /// speichern reicht nicht: ein Abschuss, ein Absturz oder eine Abmeldung ließe die
+    /// Zeitreise mit einer Lücke zurück — und das Hauptdiagramm käme von der Platte
+    /// zurück, ohne dass es dazu Schnappschüsse gäbe.
+    private func persistIfDue() {
+        guard Date().timeIntervalSince(lastPersist) > 60 else { return }
+        lastPersist = Date()
+        Self.saveHistory(history)
+        recorder.save()
+    }
+
+    /// Der jüngste Abschnitt des Verlaufs, auf 0…1 gestaucht. Der Maßstab ist die
+    /// Gruppe selbst — die Kurve zeigt die Form des Verlaufs, nicht die absolute Größe.
+    private func normalisedHistory(for group: AppGroup) -> [Double]? {
+        let points = radar.history(for: group).suffix(Self.sparklineMinutes).map { Double($0.bytes) }
+        guard points.count >= 3 else { return nil }
+        guard let lowest = points.min(), let highest = points.max() else { return nil }
+
+        let span = highest - lowest
+        guard span > 0 else { return points.map { _ in 0.5 } }
+        return points.map { ($0 - lowest) / span }
+    }
+
+    // MARK: Zeitreise
+
+    /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
+    func inspect(index: Int?) {
+        guard !pinned, inspectedIndex != index else { return }
+        inspectedIndex = index
+        refreshTimeline()
+    }
+
+    /// Klick auf das Diagramm hält den Zeitpunkt fest, erneuter Klick löst ihn.
+    func togglePin(at index: Int?) {
+        if pinned {
+            releaseTimeline()
+        } else if let index {
+            inspectedIndex = index
+            pinned = true
+            // Wer einen Zeitpunkt festhält, will die Liste sehen.
+            programsExpanded = true
+            refreshTimeline()
+        }
+    }
+
+    func releaseTimeline() {
+        pinned = false
+        inspectedIndex = nil
+        timeline = nil
+    }
+
+    private func refreshTimeline() {
+        guard let index = inspectedIndex, history.indices.contains(index) else {
+            timeline = nil
+            return
+        }
+        timeline = recorder.state(
+            at: history[index].time,
+            liveIDs: Set(groups.map(\.id))
+        )
+    }
+
+    /// Positionen der auffälligen Sprünge, umgerechnet auf Punkte des Diagramms.
+    var eventMarkers: [(index: Int, event: TimelineEvent)] {
+        guard !history.isEmpty else { return [] }
+        return recorder.events.compactMap { event in
+            var best = 0
+            var smallest = Double.greatestFiniteMagnitude
+            for (index, sample) in history.enumerated() {
+                let distance = abs(sample.time.timeIntervalSince(event.time))
+                if distance < smallest { smallest = distance; best = index }
+            }
+            // Nur markieren, wenn der Sprung wirklich im gezeigten Fenster liegt.
+            return smallest <= 3 ? (best, event) : nil
+        }
+    }
+
+    // MARK: Fenster
+
+    func popoverOpened() {
+        isPopoverOpen = true
+        switch sectionStart {
+        case .remember: break
+        case .collapsed: programsExpanded = false
+        case .expanded: programsExpanded = true
+        }
+        scheduleProcessTimer(interval: foregroundScanInterval)
+        refreshProcesses()
+    }
+
+    /// Übernimmt das eingestellte Fenster in alle drei Aufzeichnungen und wirft
+    /// sofort weg, was jetzt zu alt ist.
+    private func applyHistorySpan() {
+        radar.retention = min(historySpan.seconds, LeakRadar.hardLimit)
+        recorder.window = historySpan.seconds + 60
+        recorder.minimumSpacing = historyPointInterval
+        trimHistory()
+        Self.saveHistory(history)
+    }
+
+    private func trimHistory() {
+        let cutoff = Date().addingTimeInterval(-historySpan.seconds)
+        history.removeAll { $0.time < cutoff }
+        if history.count > Self.historyLength {
+            history.removeFirst(history.count - Self.historyLength)
+        }
+    }
+
+    // MARK: Verlauf des Systemspeichers auf der Platte
+
+    /// Der Verlauf je Programm überlebte einen Neustart schon immer, der des
+    /// Systemspeichers nicht — das Diagramm startete deshalb jedes Mal leer, während
+    /// eine aufgeklappte Zeile bereits Stunden zeigte. Derselbe Ablageort, dieselbe
+    /// Regel: rund 450 Punkte, unter 100 KB.
+    private static var historyFile: URL {
+        let support = FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom"
+        return support.appendingPathComponent(name, isDirectory: true)
+            .appendingPathComponent("pressure.json")
+    }
+
+    private static func loadHistory() -> [MemorySample] {
+        guard let data = try? Data(contentsOf: historyFile),
+              let samples = try? JSONDecoder().decode([MemorySample].self, from: data) else { return [] }
+        return samples
+    }
+
+    private static func saveHistory(_ samples: [MemorySample]) {
+        guard let data = try? JSONEncoder().encode(samples) else { return }
+        try? data.write(to: historyFile, options: .atomic)
+    }
+
+    func popoverClosed() {
+        isPopoverOpen = false
+        releaseTimeline()
+        scheduleProcessTimer(interval: backgroundScanInterval)
+        Self.saveHistory(history)
+        recorder.save()
+        radar.flush()
+    }
+
+    // MARK: Liste
+
+    var visibleGroups: [AppGroup] { groups }
+
+    /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
+    /// leere Fläche unter dem letzten Programm erzeugt.
+    var naturalListHeight: Double {
+        let rows = Double(visibleGroups.count) * 36
+        let details = expanded.reduce(0.0) { total, id in
+            guard let group = groups.first(where: { $0.id == id }) else { return total }
+            let processes = group.processes.count > 1 ? Double(group.processes.count) * 18 : 0
+            return total + 102 + processes
+        }
+        return max(rows + details, Self.minimumListHeight)
+    }
+
+    /// Die tatsächlich gezeigte Höhe: die gewünschte, aber nie mehr als nötig.
+    var effectiveListHeight: Double { min(listHeight, naturalListHeight) }
+
+    func isProtected(_ group: AppGroup) -> Bool { protectedGroups.contains(group.id) }
+
+    func toggleProtection(_ group: AppGroup) {
+        if protectedGroups.contains(group.id) {
+            protectedGroups.remove(group.id)
+        } else {
+            protectedGroups.insert(group.id)
+        }
+    }
+
+    func toggleExpansion(_ group: AppGroup) {
+        if expanded.contains(group.id) {
+            expanded.remove(group.id)
+            detailSeries.removeValue(forKey: group.id)
+        } else {
+            expanded.insert(group.id)
+            // Verlauf erst beim Aufklappen holen.
+            detailSeries[group.id] = radar.history(for: group)
+        }
+    }
+
+    func canTerminate(_ group: AppGroup) -> Bool {
+        group.killable && !isProtected(group)
+    }
+
+    // MARK: Beenden
+
+    /// Wie viele Programme ein „alle beenden“ tatsächlich träfe — Geschützte und
+    /// nicht Beendbare zählen nicht mit.
+    var terminableCount: Int { groups.filter { canTerminate($0) }.count }
+
+    /// Beendet alle beendbaren, ungeschützten Programme der Reihe nach — regulär,
+    /// also mit der Möglichkeit für Sicherungsdialoge.
+    func terminateAll() {
+        for group in groups where canTerminate(group) {
+            scanner.terminate(group, style: .graceful)
+        }
+        scheduleRefresh()
+    }
+
+    func terminate(_ group: AppGroup, forced: Bool) {
+        guard canTerminate(group) else { return }
+        scanner.terminate(group, style: forced ? .forced : .graceful)
+        scheduleRefresh()
+    }
+
+    func terminate(_ entry: ProcessEntry, in group: AppGroup, forced: Bool) {
+        guard !isProtected(group) else { return }
+        scanner.terminate(entry, style: forced ? .forced : .graceful)
+        scheduleRefresh()
+    }
+
+    /// Beendete Prozesse brauchen einen Moment, bis sie wirklich weg sind.
+    private func scheduleRefresh() {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            refreshProcesses()
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            refreshProcesses()
+        }
+    }
+
+    // MARK: Anmeldeobjekt
+
+    private func applyLaunchAtLogin() {
+        do {
+            if launchAtLogin {
+                if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
+            } else {
+                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+            }
+        } catch {
+            // Nicht registrierbar (z.B. App liegt nicht in /Applications) — Schalter zurücksetzen.
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
+
+    func quit() {
+        Self.saveHistory(history)
+        recorder.save()
+        radar.flush()
+        NSApplication.shared.terminate(nil)
+    }
+}

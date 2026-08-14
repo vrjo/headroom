@@ -1,0 +1,89 @@
+#!/bin/bash
+# Baut das Programm und packt es in ein Installationsabbild (.dmg).
+#
+# Das Abbild enthält Headroom.app und eine Verknüpfung auf den Programme-Ordner —
+# das ist die Bewegung, die jeder Mac-Nutzer kennt: Fenster öffnen, Symbol nach
+# rechts ziehen, fertig. Keine Installationsroutine, keine Administratorrechte.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+VERSION="${VERSION:-1.0.0}"
+APP="Headroom.app"
+VOLUME="Headroom RAM Management"
+STAGE="dist/stage"
+DMG="dist/Headroom-$VERSION.dmg"
+
+VERSION="$VERSION" ./build.sh
+
+echo "==> Bereite Abbild vor…"
+rm -rf "$STAGE" "$DMG"
+mkdir -p "$STAGE" dist
+
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+
+# Hintergrundbild, falls vorhanden. Ohne bleibt das Fenster schlicht — das Ziehen
+# funktioniert genauso, es sieht nur weniger einladend aus.
+BACKGROUND=""
+if [ -f assets/dmg-background.png ]; then
+    mkdir -p "$STAGE/.background"
+    cp assets/dmg-background.png "$STAGE/.background/background.png"
+    BACKGROUND="yes"
+    echo "    Hintergrundbild eingebunden"
+fi
+
+# Damit das gemountete Abbild im Finder das Programmsymbol trägt.
+cp assets/Headroom.icns "$STAGE/.VolumeIcon.icns"
+SetFile -a C "$STAGE" 2>/dev/null || true
+
+echo "==> Erzeuge beschreibbares Abbild…"
+hdiutil create -volname "$VOLUME" -srcfolder "$STAGE" -ov \
+    -fs HFS+ -format UDRW "dist/rw.dmg" >/dev/null
+
+MOUNT="$(hdiutil attach "dist/rw.dmg" -readwrite -noverify -noautoopen | \
+    grep -o '/Volumes/.*' | head -1)"
+
+# Fensterlayout setzen. Schlägt es fehl — etwa weil dieser Rechner die
+# Finder-Automatisierung nicht freigegeben hat —, bleibt das Abbild trotzdem
+# vollständig benutzbar; es sieht dann nur weniger aufgeräumt aus.
+echo "==> Richte Fenster ein…"
+osascript <<APPLESCRIPT 2>/dev/null || echo "    (Finder-Layout übersprungen)"
+tell application "Finder"
+    tell disk "$VOLUME"
+        open
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set the bounds of container window to {200, 140, 800, 540}
+        set viewOptions to the icon view options of container window
+        set arrangement of viewOptions to not arranged
+        set icon size of viewOptions to 128
+        try
+            set background picture of viewOptions to file ".background:background.png"
+        end try
+        -- Beide Symbole liegen auf Höhe des Pfeils im Hintergrundbild, links und
+        -- rechts davon: die Bewegung, die das Bild vormacht.
+        set position of item "$APP" of container window to {165, 250}
+        set position of item "Applications" of container window to {435, 250}
+        update without registering applications
+        delay 1
+        close
+    end tell
+end tell
+APPLESCRIPT
+
+sync
+hdiutil detach "$MOUNT" >/dev/null
+
+echo "==> Komprimiere…"
+hdiutil convert "dist/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
+rm -f "dist/rw.dmg"
+rm -rf "$STAGE"
+
+codesign --force --sign - "$DMG" 2>/dev/null || true
+
+echo
+echo "==> Fertig: $(pwd)/$DMG"
+ls -lh "$DMG" | awk '{print "    Größe: " $5}'
+shasum -a 256 "$DMG" | awk '{print "    SHA-256: " $1}'
