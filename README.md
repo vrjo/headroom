@@ -6,7 +6,7 @@
 
 **See memory pressure in your menu bar. Find what is eating your RAM. Quit it in one click.**
 
-[![Download](https://img.shields.io/github/v/release/YOUR_USERNAME/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
+[![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
 [![Size](https://img.shields.io/badge/Download-1.7%20MB-blue?style=for-the-badge)](../../releases/latest)
 [![Memory](https://img.shields.io/badge/Uses-21%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
@@ -131,7 +131,7 @@ The things nobody asks for but everybody feels:
 No Xcode required — Command Line Tools are enough.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/headroom.git
+git clone https://github.com/vrjo/headroom.git
 cd headroom
 ./build.sh      # → Headroom.app
 ./package.sh    # → dist/Headroom-1.0.0.dmg
