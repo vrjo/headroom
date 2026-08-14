@@ -124,8 +124,9 @@ The things nobody asks for but everybody feels:
 brew install --cask vrjo/tap/headroom
 ```
 
-Homebrew strips the download quarantine flag, so the app just opens. This is the
-recommended route.
+Homebrew strips the download quarantine flag, so the app just opens without the
+Gatekeeper warning below. This is the recommended route. The cask lives in
+[vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
 
 ### Manual download
 
