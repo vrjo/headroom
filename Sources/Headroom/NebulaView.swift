@@ -677,7 +677,7 @@ private struct Footer: View {
                 icon("questionmark.circle", tint: Nebula.body, action: explain)
                 icon(
                     floatingWindow.isOpen ? "pin.fill" : "pin",
-                    tint: floatingWindow.isOpen ? Nebula.accent(model.sample.level) : Nebula.body,
+                    tint: floatingWindow.isOpen ? Nebula.accent(model.sample.level) : Nebula.body
                 ) {
                     FloatingWindow.shared.toggle(model: model)
                 }

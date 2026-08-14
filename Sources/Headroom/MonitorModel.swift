@@ -236,7 +236,10 @@ final class MonitorModel: ObservableObject {
 
     private func start() {
         pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tickPressure() }
+            // Erst binden, dann übergeben: `self?` direkt im nebenläufigen Task ist
+            // ein Zugriff auf eine veränderliche Größe und unter Swift 5.9 ein Fehler.
+            guard let self else { return }
+            Task { @MainActor in self.tickPressure() }
         }
         // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
         // keinen Verlauf und könnte gar nichts erkennen.
@@ -248,7 +251,8 @@ final class MonitorModel: ObservableObject {
     private func scheduleProcessTimer(interval: TimeInterval) {
         processTimer?.invalidate()
         processTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshProcesses() }
+            guard let self else { return }
+            Task { @MainActor in self.refreshProcesses() }
         }
     }
 
