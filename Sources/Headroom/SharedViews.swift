@@ -234,7 +234,6 @@ struct ResizeGrabber: View {
                         model.persistListHeight()
                     }
             )
-            .help("Drag to resize the list")
     }
 }
 
@@ -273,9 +272,6 @@ struct TerminateButton: View {
                 .buttonStyle(.plain)
                 .disabled(!enabled)
                 .opacity(visible ? 1 : 0.2)
-                .help(enabled
-                      ? "Quit — hold Option to force quit"
-                      : "Protected. Remove protection from the context menu.")
             }
         }
         .frame(width: 26)

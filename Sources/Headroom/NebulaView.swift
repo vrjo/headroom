@@ -44,7 +44,6 @@ struct NebulaSurface: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Close")
                 }
                 .padding(.bottom, 6)
             }
@@ -424,24 +423,31 @@ private struct ProgramList: View {
 ///
 /// Zwei Dinge darf er nie tun: seine Breite ändern und seine Höhe ändern.
 ///
-/// Die Hervorhebung beim Überfahren hebt deshalb **nur das rechte Ende** des
-/// Verlaufs an, nicht den Anfang. Genau daran war der erste Versuch gescheitert: wird
-/// der schwache linke Teil mit angehoben, wird er überhaupt erst sichtbar und der
-/// Balken wirkt länger, obwohl seine Breite gleich blieb. Das sichtbare Ende heller zu
-/// machen ändert an der wahrgenommenen Länge nichts.
+/// Die Hervorhebung beim Überfahren hebt deshalb **nur das rechte Ende** des Verlaufs
+/// an, nicht den Anfang. Genau daran war der erste Versuch gescheitert: wird der
+/// schwache linke Teil mit angehoben, wird er überhaupt erst sichtbar und der Balken
+/// wirkt länger, obwohl seine Breite gleich blieb.
 ///
-/// Bewusst ohne Animation: eine wandernde Lichtwolke sah gut aus, hielt die
-/// Grafikeinheit aber dauerhaft in Betrieb.
+/// Bei erkanntem Wachstum trägt der Balken denselben Bernsteinton wie der Pfeil — aber
+/// kräftiger. Bei 5 bis 22 Prozent Deckkraft las sich die Farbe schlicht nicht als
+/// Warnung, sondern wie ein etwas anderes Grau.
 private struct ShareBar: View {
     let share: Double
     let tone: Color
+    var flagged = false
     var highlighted = false
+
+    private var startOpacity: Double { flagged ? 0.12 : 0.05 }
+    private var endOpacity: Double {
+        let base = flagged ? 0.38 : 0.22
+        return highlighted ? base + 0.14 : base
+    }
 
     var body: some View {
         GeometryReader { geometry in
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(LinearGradient(
-                    colors: [tone.opacity(0.05), tone.opacity(highlighted ? 0.36 : 0.22)],
+                    colors: [tone.opacity(startOpacity), tone.opacity(endOpacity)],
                     startPoint: .leading, endPoint: .trailing
                 ))
                 .frame(width: max(geometry.size.width * min(share, 1), 3))
@@ -527,7 +533,6 @@ private struct ProgramRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { model.toggleExpansion(group) }
-        .help(helpText)
         .contextMenu {
             if group.killable {
                 Button("Quit") { model.terminate(group, forced: false) }
@@ -544,15 +549,6 @@ private struct ProgramRow: View {
         }
     }
 
-    private var helpText: String {
-        var lines: [String] = []
-        if let verdict = model.verdicts[group.id] { lines.append("Growing — \(verdict.summary)") }
-        lines.append("\(group.processes.count) process(es), largest \(ByteFormat.string(group.largest))")
-        if group.processes.count > 1 {
-            lines.append("The sum counts shared memory more than once — a little less will actually be freed.")
-        }
-        return lines.joined(separator: "\n")
-    }
 }
 
 /// A row from the past — no quit button, since the process IDs are stale.
@@ -564,7 +560,11 @@ private struct HistoryRow: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            ShareBar(share: Double(row.bytes) / Double(max(largest, 1)), tone: tone)
+            ShareBar(
+                share: Double(row.bytes) / Double(max(largest, 1)),
+                tone: tone,
+                flagged: row.isDominant
+            )
                 .opacity(row.isGone ? 0.5 : 1)
 
             HStack(spacing: 9) {
@@ -673,12 +673,11 @@ private struct Footer: View {
             if confirming { confirmation }
 
             HStack(spacing: 14) {
-                icon("gearshape", tint: Nebula.body, help: "Settings") { model.page = .settings }
-                icon("questionmark.circle", tint: Nebula.body, help: "What the figures mean", action: explain)
+                icon("gearshape", tint: Nebula.body) { model.page = .settings }
+                icon("questionmark.circle", tint: Nebula.body, action: explain)
                 icon(
                     floatingWindow.isOpen ? "pin.fill" : "pin",
                     tint: floatingWindow.isOpen ? Nebula.accent(model.sample.level) : Nebula.body,
-                    help: floatingWindow.isOpen ? "Release" : "Keep on top"
                 ) {
                     FloatingWindow.shared.toggle(model: model)
                 }
@@ -694,9 +693,8 @@ private struct Footer: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.terminableCount == 0)
-                .help("Quit every listed program")
 
-                icon("power", tint: Nebula.mute, help: "Quit Headroom") { model.quit() }
+                icon("power", tint: Nebula.mute) { model.quit() }
             }
         }
     }
@@ -752,7 +750,7 @@ private struct Footer: View {
         )
     }
 
-    private func icon(_ name: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+    private func icon(_ name: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
                 .font(.system(size: 12))
@@ -761,6 +759,5 @@ private struct Footer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
     }
 }
