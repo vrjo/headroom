@@ -118,13 +118,45 @@ The things nobody asks for but everybody feels:
 
 ## Install
 
+### Homebrew (no security warning)
+
+```bash
+brew install --cask vrjo/tap/headroom
+```
+
+Homebrew strips the download quarantine flag, so the app just opens. This is the
+recommended route.
+
+### Manual download
+
 1. Download the latest **[`Headroom.dmg`](../../releases/latest)**
 2. Open it and drag **Headroom** onto **Applications**
 3. Launch it — a coloured dot appears in your menu bar
 
-> **First launch:** macOS says *"Headroom cannot be opened because the developer cannot
-> be verified"*. That is Gatekeeper on any app without a $99/year Apple certificate.
-> Right-click → **Open** → **Open**. Once, then never again.
+> **⚠️ "Apple could not verify Headroom is free of malware"**
+>
+> Headroom is not notarised by Apple. Notarisation requires a paid Apple Developer
+> Program membership ($99/year), which this project does not have. The app is *not*
+> unsafe — the entire source is in this repository and contains no networking code at
+> all. macOS simply cannot tell the difference between "unknown developer" and
+> "malicious".
+>
+> **macOS 15 Sequoia and later** — right-clicking no longer works:
+> 1. Try to open the app once and dismiss the warning
+> 2. **System Settings → Privacy & Security**
+> 3. Scroll down to **Security** — *"Headroom was blocked to protect your Mac"*
+> 4. Click **Open Anyway**, then confirm with Touch ID or your password
+>
+> **macOS 14 Sonoma** — right-click the app → **Open** → **Open**.
+>
+> **If the .dmg itself will not open**, remove the quarantine flag first:
+> ```bash
+> xattr -d com.apple.quarantine ~/Downloads/Headroom-1.0.0.dmg
+> ```
+> That command tells macOS you trust this particular file. Only run it on files you
+> obtained from a source you trust — here, this repository's releases page.
+>
+> You only do any of this once.
 
 ### Build from source
 

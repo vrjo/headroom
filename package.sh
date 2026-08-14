@@ -81,7 +81,36 @@ hdiutil convert "dist/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/de
 rm -f "dist/rw.dmg"
 rm -rf "$STAGE"
 
-codesign --force --sign - "$DMG" 2>/dev/null || true
+# Signieren und beglaubigen — nur wenn ein Entwicklerzertifikat hinterlegt ist.
+#
+# Ohne diesen Schritt zeigt macOS beim ersten Öffnen die Warnung „Apple konnte nicht
+# überprüfen, ob … frei von Schadsoftware ist". Das lässt sich nicht umgehen, nur
+# beglaubigen: dafür braucht es die Mitgliedschaft im Apple Developer Program
+# (99 $/Jahr) und ein „Developer ID Application"-Zertifikat.
+#
+#   SIGN_IDENTITY  Name des Zertifikats, z. B. "Developer ID Application: Name (TEAMID)"
+#   NOTARY_PROFILE Name eines mit `xcrun notarytool store-credentials` abgelegten Profils
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    echo "==> Signiere mit Entwickler-ID…"
+    # Hardened Runtime und Zeitstempel sind Voraussetzung für die Beglaubigung.
+    codesign --force --deep --options runtime --timestamp \
+        --sign "$SIGN_IDENTITY" "$APP"
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+
+    if [ -n "${NOTARY_PROFILE:-}" ]; then
+        echo "==> Beglaubige bei Apple (dauert ein paar Minuten)…"
+        xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+        # Das Ticket ins Abbild heften, damit es auch offline anerkannt wird.
+        xcrun stapler staple "$DMG"
+        echo "==> Prüfung:"
+        spctl -a -vv -t install "$DMG" 2>&1 | sed 's/^/    /'
+    fi
+else
+    codesign --force --sign - "$DMG" 2>/dev/null || true
+    echo
+    echo "    Hinweis: ad-hoc signiert, nicht beglaubigt. Beim ersten Öffnen zeigt"
+    echo "    macOS eine Warnung. Siehe README, Abschnitt \"First launch\"."
+fi
 
 echo
 echo "==> Fertig: $(pwd)/$DMG"

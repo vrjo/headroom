@@ -25,9 +25,28 @@ jobs:
             *)            echo "value=0.0.0-dev"          >> "$GITHUB_OUTPUT" ;;
           esac
 
+      # Läuft nur, wenn die drei Secrets hinterlegt sind. Fehlen sie, wird
+      # unbeglaubigt gebaut und der Schritt übersprungen.
+      - name: Zertifikat einspielen
+        if: ${{ secrets.SIGNING_CERTIFICATE != '' }}
+        env:
+          CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          echo "$CERTIFICATE" | base64 --decode > /tmp/cert.p12
+          security create-keychain -p runner build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p runner build.keychain
+          security import /tmp/cert.p12 -k build.keychain \
+              -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
+          rm -f /tmp/cert.p12
+
       - name: Abbild bauen
         env:
           VERSION: ${{ steps.version.outputs.value }}
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          NOTARY_PROFILE: ${{ secrets.NOTARY_PROFILE }}
         run: ./package.sh
 
       - name: Prüfsumme
