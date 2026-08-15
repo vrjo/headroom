@@ -29,7 +29,7 @@ struct MemorySample: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
-        case cpuPercent, gpuPercent
+        case cpuPercent, gpuPercent, thermal
     }
 
     let id = UUID()
@@ -55,6 +55,9 @@ struct MemorySample: Identifiable, Codable {
     /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
     var cpuPercent: Double = 0
     var gpuPercent: Double = 0
+    /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
+    /// so wie `level` die Speicherkurve.
+    var thermal: PressureLevel = .normal
 
     /// Von Hand, damit `pressure.json` aus der Zeit vor der CPU/GPU-Erweiterung
     /// lesbar bleibt — den fehlenden Feldern wird 0 unterstellt statt zu scheitern.
@@ -74,6 +77,7 @@ struct MemorySample: Identifiable, Codable {
         level = try c.decode(PressureLevel.self, forKey: .level)
         cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
         gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
+        thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
     }
 
     init(time: Date, total: UInt64, appMemory: UInt64, wired: UInt64, compressed: UInt64,

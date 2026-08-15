@@ -27,11 +27,11 @@ struct NebulaSurface: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Eine Zeile für beides: die Ansichtswahl links, im schwebenden Fenster
-            // der Schließen-Knopf rechts. Kein eigener Streifen mehr.
-            HStack {
+            // Ansichtswahl mittig; im schwebenden Fenster liegt der Schließen-Knopf
+            // rechts darüber, ohne die Mitte zu verschieben.
+            ZStack(alignment: .trailing) {
                 MetricSwitcher(model: model)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .center)
                 if floating {
                     Button { FloatingWindow.shared.close() } label: {
                         Image(systemName: "xmark")
@@ -51,29 +51,37 @@ struct NebulaSurface: View {
 
             Header(model: model)
 
-            if model.showDetails, model.metric == .ram {
+            if model.showDetails {
+                // In allen drei Ansichten, nicht nur im RAM-Modus: die Tafel wegzu-
+                // klappen, sobald man umschaltet, hieße wieder Größenwechsel.
                 Metrics(sample: model.sample).padding(.top, 14)
             }
 
-            if model.metric == .gpu {
-                // Je Prozess gibt macOS die Grafiklast nicht preis — statt einer
-                // leeren Liste eine Tafel mit dem, was es ehrlich zu wissen gibt.
-                GPUPanel(model: model).padding(.top, 14)
-            } else {
-                SectionHeader(
-                    title: "Programs",
-                    subtitle: "\(model.visibleGroups.count)",
-                    expanded: $model.programsExpanded
-                )
-                .padding(.top, 10)
-                if model.programsExpanded {
-                    ProgramList(model: model).padding(.top, 6)
+            // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
+            // deshalb behält das Fenster beim Umschalten exakt seine Größe.
+            SectionHeader(
+                title: model.metric == .gpu ? "Graphics" : "Programs",
+                subtitle: model.metric == .gpu ? nil : "\(model.visibleGroups.count)",
+                expanded: $model.programsExpanded
+            )
+            .padding(.top, 10)
+            if model.programsExpanded {
+                Group {
+                    if model.metric == .gpu {
+                        // Je Prozess gibt macOS die Grafiklast nicht preis — statt
+                        // einer leeren Liste das, was es ehrlich zu wissen gibt.
+                        ScrollView { GPUPanel(model: model) }
+                            .frame(height: model.effectiveListHeight)
+                    } else {
+                        ProgramList(model: model)
+                    }
                 }
+                .padding(.top, 6)
             }
 
             Footer(model: model, explain: explain).padding(.top, 16)
 
-            if model.programsExpanded, model.metric != .gpu {
+            if model.programsExpanded {
                 ResizeGrabber(model: model, tint: .white)
             }
         }
@@ -90,16 +98,16 @@ private struct MetricSwitcher: View {
         HStack(spacing: 2) {
             ForEach(Metric.allCases) { metric in
                 let active = model.metric == metric
+                // Neutralweiß statt Zustandsfarbe: die Wahl ist Navigation, kein
+                // Zustand — Farbe bleibt den Kurven und der Ampel vorbehalten.
                 Text(metric.label)
                     .font(.system(size: 10, weight: active ? .semibold : .regular))
                     .tracking(0.6)
-                    .foregroundStyle(active ? Nebula.void : Nebula.body)
+                    .foregroundStyle(active ? Nebula.ink : Nebula.mute)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
                     .background(
-                        active
-                        ? AnyShapeStyle(Nebula.accent(model.stateLevel).opacity(0.85))
-                        : AnyShapeStyle(Color.clear),
+                        active ? AnyShapeStyle(Color.white.opacity(0.13)) : AnyShapeStyle(Color.clear),
                         in: Capsule()
                     )
                     .contentShape(Capsule())
@@ -150,6 +158,9 @@ private struct Aurora: View {
 
     var body: some View {
         Canvas(opaque: false) { context, size in
+            // Kaum mehr als eine Ahnung von Farbe. Die erste Fassung stand mit
+            // 26 % Deckkraft im Raum; die Fläche soll den Inhalt tragen, nicht mit
+            // ihm konkurrieren.
             let blobs: [(Color, Double, Double)] = [
                 (accent, 0.72, 0.30),
                 (Color(red: 0.32, green: 0.28, blue: 0.92), 0.24, 0.68)
@@ -163,7 +174,7 @@ private struct Aurora: View {
                         width: radius * 2, height: radius * 2
                     )),
                     with: .radialGradient(
-                        Gradient(colors: [color.opacity(0.26), color.opacity(0)]),
+                        Gradient(colors: [color.opacity(0.11), color.opacity(0)]),
                         center: center, startRadius: 0, endRadius: radius
                     )
                 )
@@ -193,11 +204,21 @@ private struct Header: View {
                     value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", accent)
                     value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
                 case .cpu:
+                    // Die zweite Zahl beantwortet die Frage, die nach der ersten
+                    // sofort kommt: *wer* ist es gerade? Die Lastwarteschlange stand
+                    // hier zuerst — eine Zahl ohne Bezugsgröße erklärt niemandem
+                    // etwas.
                     value("\(Int(shown.cpuPercent.rounded()))", "%", "CPU", accent)
-                    value(String(format: "%.1f", model.cpu.load), "", "LOAD", usedTone)
+                    if let top = model.visibleGroups.first {
+                        value("\(Int(top.cpu.rounded()))", "%", String(top.name.prefix(12)).uppercased(), usedTone)
+                    } else {
+                        value("0", "%", "TOP", usedTone)
+                    }
                 case .gpu:
+                    // Beide Zahlen im selben Format; die absoluten Größen stehen
+                    // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
                     value("\(Int(shown.gpuPercent.rounded()))", "%", "GPU", accent)
-                    value(ByteFormat.compact(model.gpu.memoryUsed), "", "MEMORY", usedTone)
+                    value("\(Int(memoryShare.rounded()))", "%", "MEMORY", usedTone)
                 }
 
                 Spacer(minLength: 12)
@@ -249,6 +270,12 @@ private struct Header: View {
         return model.history[hoverIndex]
     }
 
+    /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.
+    private var memoryShare: Double {
+        guard model.gpu.memoryAllocated > 0 else { return 0 }
+        return Double(model.gpu.memoryUsed) / Double(model.gpu.memoryAllocated) * 100
+    }
+
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var caption: String {
@@ -264,14 +291,15 @@ private struct Header: View {
         case .ram:
             return "\(ByteFormat.string(model.sample.used)) of \(ByteFormat.string(model.sample.total))"
         case .cpu:
-            // Auf Apple Silicon die Aufteilung, auf Intel schlicht die Kernzahl.
-            if model.cpu.efficiencyCores > 0 {
-                return "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E cores"
-            }
-            return "\(model.cpu.coreCount) cores"
+            // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
+            // mit Zusammenhang, nicht als große Zahl ohne Bezugsgröße.
+            let cores = model.cpu.efficiencyCores > 0
+                ? "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E"
+                : "\(model.cpu.coreCount) cores"
+            return String(format: "load %.1f · %@", model.cpu.load, cores)
         case .gpu:
             guard model.gpu.available else { return "no GPU statistics" }
-            return "of \(ByteFormat.string(model.gpu.memoryAllocated)) allocated"
+            return "\(ByteFormat.string(model.gpu.memoryUsed)) of \(ByteFormat.string(model.gpu.memoryAllocated))"
         }
     }
 }
@@ -325,21 +353,54 @@ private struct Trace: View {
                 }
 
                 let mainValue: (MemorySample) -> Double
+                let levelOf: (MemorySample) -> PressureLevel
                 switch metric {
-                case .ram: mainValue = { $0.pressurePercent }
-                case .cpu: mainValue = { $0.cpuPercent }
-                case .gpu: mainValue = { $0.gpuPercent }
+                case .ram:
+                    mainValue = { $0.pressurePercent }
+                    levelOf = { $0.level }
+                case .cpu:
+                    mainValue = { $0.cpuPercent }
+                    levelOf = { $0.thermal }
+                case .gpu:
+                    mainValue = { $0.gpuPercent }
+                    levelOf = { $0.thermal }
                 }
+
                 let pressure = line(mainValue)
                 var area = pressure
                 area.addLine(to: CGPoint(x: x(history.count - 1), y: size.height))
                 area.addLine(to: CGPoint(x: x(0), y: size.height))
                 area.closeSubpath()
                 context.fill(area, with: .linearGradient(
-                    Gradient(colors: [accent.opacity(0.24), accent.opacity(0.01)]),
+                    Gradient(colors: [accent.opacity(0.20), accent.opacity(0.01)]),
                     startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
                 ))
-                context.stroke(pressure, with: .color(accent), lineWidth: 1.4)
+
+                // Die Kurve trägt den Zustand ihres Zeitpunkts, nicht den von jetzt.
+                // Eine durchgehend grüne Linie über einer Viertelstunde Rot wäre
+                // Geschichtsfälschung — genau die Minuten, in denen es eng war, sind
+                // die, nach denen man im Verlauf sucht. Gezeichnet wird in Läufen
+                // gleichen Zustands, den Übergangspunkt teilen sich beide Läufe.
+                var runStart = 0
+                while runStart < history.count - 1 {
+                    let level = levelOf(history[runStart])
+                    var segment = Path()
+                    segment.move(to: CGPoint(
+                        x: x(runStart),
+                        y: size.height * (1 - CGFloat(mainValue(history[runStart])) / 100)
+                    ))
+                    var runEnd = runStart + 1
+                    while runEnd < history.count {
+                        segment.addLine(to: CGPoint(
+                            x: x(runEnd),
+                            y: size.height * (1 - CGFloat(mainValue(history[runEnd])) / 100)
+                        ))
+                        if levelOf(history[runEnd]) != level { break }
+                        runEnd += 1
+                    }
+                    context.stroke(segment, with: .color(Nebula.accent(level)), lineWidth: 1.4)
+                    runStart = runEnd
+                }
 
                 if let hoverIndex, history.indices.contains(hoverIndex) {
                     var guideline = Path()
@@ -766,11 +827,6 @@ private struct GPUPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Graphics")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Nebula.ink)
-                .padding(.bottom, 8)
-
             if model.gpu.available {
                 row("Device", percent(model.gpu.utilization), first: true)
                 if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {

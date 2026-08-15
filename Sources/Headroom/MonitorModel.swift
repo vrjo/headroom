@@ -303,6 +303,7 @@ final class MonitorModel: ObservableObject {
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
+        fresh.thermal = thermal
 
         sample = fresh
 
@@ -539,7 +540,10 @@ final class MonitorModel: ObservableObject {
     /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
     /// leere Fläche unter dem letzten Programm erzeugt.
     var naturalListHeight: Double {
-        let rows = Double(visibleGroups.count) * 36
+        // Bewusst aus der RAM-Liste berechnet, egal welche Ansicht gerade gewählt
+        // ist: die Region hat in allen drei Ansichten dieselbe Höhe, sonst springt
+        // das Fenster bei jedem Wechsel — genau das Zittern, das auffiel.
+        let rows = Double(groups.count) * 36
         let details = expanded.reduce(0.0) { total, id in
             guard let group = groups.first(where: { $0.id == id }) else { return total }
             let processes = group.processes.count > 1 ? Double(group.processes.count) * 18 : 0

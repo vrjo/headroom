@@ -19,6 +19,7 @@ struct HeadroomApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
+    private var popoverTinted = false
     private var levelWatcher: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,7 +66,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
             popover.contentViewController?.view.window?.makeKey()
+            tintPopoverChrome()
         }
+    }
+
+    /// Färbt den Rahmen des Popovers — einschließlich des Pfeils zur Menüleiste — im
+    /// Grundton des Programms. macOS zeichnet beides im Systemgrau, und dieser eine
+    /// graue Zipfel über einem durchgehend dunkelblauen Fenster fiel sofort auf.
+    /// Der Weg: eine eigene Ansicht zuunterst in die Rahmenansicht des Popover-
+    /// Fensters legen; Unteransichten zeichnen über deren eigener Füllung, der
+    /// Inhalt liegt weiterhin darüber.
+    private func tintPopoverChrome() {
+        guard !popoverTinted,
+              let frameView = popover?.contentViewController?.view.window?.contentView?.superview
+        else { return }
+        popoverTinted = true
+
+        let backdrop = NSView(frame: frameView.bounds)
+        backdrop.autoresizingMask = [.width, .height]
+        backdrop.wantsLayer = true
+        backdrop.layer?.backgroundColor = NSColor(
+            red: 0.043, green: 0.043, blue: 0.067, alpha: 1
+        ).cgColor
+        frameView.addSubview(backdrop, positioned: .below, relativeTo: frameView.subviews.first)
     }
 
     /// Vom schwebenden Fenster benutzt, um das Popup zu schließen, wenn es dorthin
