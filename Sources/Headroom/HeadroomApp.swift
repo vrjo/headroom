@@ -31,7 +31,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.behavior = .transient
         popover.animates = false
         popover.appearance = NSAppearance(named: .darkAqua)
-        popover.contentViewController = NSHostingController(rootView: PopoverView(model: model))
+        let controller = NSHostingController(rootView: PopoverView(model: model))
+        // Ohne dies bleibt `preferredContentSize` auf dem Wert des ersten Aufbaus
+        // stehen. Schrumpft der Inhalt — Abschnitt zugeklappt, Liste kleiner gezogen —,
+        // behält das Popup seine alte Höhe und über dem Inhalt klafft eine leere
+        // Fläche. Mit dieser Option meldet der Controller jede Größenänderung weiter.
+        controller.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = controller
         self.popover = popover
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

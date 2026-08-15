@@ -6,6 +6,14 @@ import ServiceManagement
 /// Die drei Seiten des Fensters.
 enum Page { case main, settings, explanation }
 
+/// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
+/// Gestaltung und — wo es sie gibt — die Programmliste.
+enum Metric: String, CaseIterable, Identifiable {
+    case ram, cpu, gpu
+    var id: String { rawValue }
+    var label: String { rawValue.uppercased() }
+}
+
 /// Wie weit Diagramm und Aufzeichnung zurückreichen. Vier Stunden sind die
 /// Obergrenze — was älter ist, wird gelöscht, nicht nur ausgeblendet.
 enum HistorySpan: Int, CaseIterable, Identifiable {
@@ -84,7 +92,30 @@ final class MonitorModel: ObservableObject {
     /// Menüleisten-Fenster denselben Zustand teilen.
     @Published var page: Page = .main
 
+    /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
+    @Published var metric: Metric {
+        didSet {
+            defaults.set(metric.rawValue, forKey: "metric")
+            releaseTimeline()
+        }
+    }
+
+    /// Prozessor- und Grafikwerte der letzten Messung.
+    @Published private(set) var cpu = CPUSampler.Reading()
+    @Published private(set) var gpu = GPUSampler.Reading()
+    /// Wärmezustand des Systems, auf die Ampelskala abgebildet. Für Prozessor und
+    /// Grafik das, was der Speicherdruck für den Arbeitsspeicher ist.
+    @Published private(set) var thermal: PressureLevel = .normal
+    /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
+    /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
+    @Published private(set) var runaways: [String: TimeInterval] = [:]
+    private var highSince: [String: Date] = [:]
+
     @Published var expanded: Set<String> = []
+
+    /// Ampelfarbe der gerade gezeigten Ansicht: Speicherdruck im RAM-Modus,
+    /// Wärmezustand bei Prozessor und Grafik.
+    var stateLevel: PressureLevel { metric == .ram ? sample.level : thermal }
 
     // MARK: Zeitreise
 
@@ -155,6 +186,8 @@ final class MonitorModel: ObservableObject {
     // MARK: Innereien
 
     private let sampler = MemorySampler()
+    private let cpuSampler = CPUSampler()
+    private let gpuSampler = GPUSampler()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
     private let recorder = TimelineRecorder()
@@ -223,6 +256,7 @@ final class MonitorModel: ObservableObject {
         showDetails = defaults.bool(forKey: "showDetails")
         programsExpanded = defaults.object(forKey: "programsExpanded") as? Bool ?? true
         listHeight = defaults.object(forKey: "listHeight") as? Double ?? 280
+        metric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
 
         sample = sampler.sample()
         history = Self.loadHistory()
@@ -257,7 +291,19 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickPressure() {
-        let fresh = sampler.sample()
+        var fresh = sampler.sample()
+
+        // Prozessor und Grafik im selben Takt — alle drei Kurven teilen sich damit
+        // dieselben Zeitpunkte, und der Zeiger über dem Diagramm trifft immer einen
+        // Messwert, egal welche Ansicht gerade gewählt ist.
+        let cpuReading = cpuSampler.sample()
+        let gpuReading = gpuSampler.sample()
+        fresh.cpuPercent = cpuReading.usagePercent
+        fresh.gpuPercent = gpuReading.utilization
+        cpu = cpuReading
+        gpu = gpuReading
+        thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
+
         sample = fresh
 
         // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters.
@@ -265,9 +311,13 @@ final class MonitorModel: ObservableObject {
             history.append(fresh)
             trimHistory()
         }
-        // Nur bei echtem Wechsel zuweisen, sonst zeichnet die Menüleiste umsonst.
-        if indicator.level != fresh.level {
-            indicator.level = fresh.level
+        // Der Punkt in der Menüleiste meldet den schlechteren der beiden Zustände —
+        // ein thermisch gedrosselter Mac ist genauso ein Grund hinzusehen wie ein
+        // voller Speicher. Nur bei echtem Wechsel zuweisen, sonst zeichnet die
+        // Menüleiste umsonst.
+        let combined = max(fresh.level, thermal)
+        if indicator.level != combined {
+            indicator.level = combined
         }
         notifier.evaluate(
             level: fresh.level,
@@ -298,7 +348,29 @@ final class MonitorModel: ObservableObject {
         verdicts = freshVerdicts
         sparklines = freshLines
         detailSeries = freshDetails
+        updateRunaways(scanned)
         persistIfDue()
+    }
+
+    /// Dauerhaft hohe CPU ist das Gegenstück zum Speicherleck: nicht „wer ist gerade
+    /// beschäftigt“ — das ist jeder Compiler —, sondern „wer kommt seit Minuten nicht
+    /// zur Ruhe“. Ein Programm wird gemeldet, wenn es ununterbrochen mindestens einen
+    /// vollen Kern auslastet, drei Minuten lang. Kurze Spitzen fallen durch das Raster,
+    /// eine hängengebliebene Schleife nicht.
+    private func updateRunaways(_ scanned: [AppGroup]) {
+        let now = Date()
+        var fresh: [String: TimeInterval] = [:]
+        for group in scanned where group.killable {
+            if group.cpu >= 95 {
+                let since = highSince[group.id] ?? now
+                highSince[group.id] = since
+                let duration = now.timeIntervalSince(since)
+                if duration >= 180 { fresh[group.id] = duration }
+            } else {
+                highSince.removeValue(forKey: group.id)
+            }
+        }
+        if runaways != fresh { runaways = fresh }
     }
 
     /// Beide Aufzeichnungen einmal je Minute sichern. Nur beim regulären Beenden zu
@@ -328,6 +400,9 @@ final class MonitorModel: ObservableObject {
 
     /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
     func inspect(index: Int?) {
+        // Die Zeitreise-Liste ist eine Speicheraufzeichnung; in den anderen
+        // Ansichten zeigt das Überfahren nur die Werte im Kopf.
+        guard metric == .ram else { return }
         guard !pinned, inspectedIndex != index else { return }
         inspectedIndex = index
         refreshTimeline()
@@ -335,6 +410,7 @@ final class MonitorModel: ObservableObject {
 
     /// Klick auf das Diagramm hält den Zeitpunkt fest, erneuter Klick löst ihn.
     func togglePin(at index: Int?) {
+        guard metric == .ram else { return }
         if pinned {
             releaseTimeline()
         } else if let index {
@@ -445,7 +521,20 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Liste
 
-    var visibleGroups: [AppGroup] { groups }
+    var visibleGroups: [AppGroup] {
+        switch metric {
+        case .ram:
+            return groups
+        case .cpu:
+            // Nach Prozessorlast sortiert; wer unter einem halben Prozent liegt,
+            // ist Rauschen und macht die Liste nur lang.
+            return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
+        case .gpu:
+            // Je Prozess gibt macOS die Grafiklast nicht preis — es gibt keine
+            // ehrliche Liste, also gibt es keine.
+            return []
+        }
+    }
 
     /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
     /// leere Fläche unter dem letzten Programm erzeugt.
@@ -473,6 +562,8 @@ final class MonitorModel: ObservableObject {
     }
 
     func toggleExpansion(_ group: AppGroup) {
+        // Die aufgeklappten Verläufe sind Speicherverläufe.
+        guard metric == .ram else { return }
         if expanded.contains(group.id) {
             expanded.remove(group.id)
             detailSeries.removeValue(forKey: group.id)

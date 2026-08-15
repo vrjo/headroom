@@ -106,6 +106,34 @@ struct ExplanationView: View {
                     )
 
                     Topic(
+                        title: "What do CPU and GPU measure?",
+                        text: """
+                        **CPU** is the share of all cores' time spent working, 0–100 %. \
+                        In the program list, percentages are per core — a process \
+                        keeping two cores busy shows 200 %, the same convention `top` \
+                        and Activity Monitor use. A program flagged with an arrow has \
+                        been holding at least one full core for three minutes without \
+                        pause: short bursts are normal, a stuck loop is not.
+
+                        **GPU** is the device utilisation the graphics driver itself \
+                        reports. There is no per-program list here, deliberately — \
+                        macOS only exposes per-process GPU usage through private \
+                        interfaces, and a guessed list would be worse than none.
+                        """
+                    )
+
+                    Topic(
+                        title: "What colours CPU and GPU?",
+                        text: """
+                        The thermal state of the machine — the system's own judgement, \
+                        not a threshold invented here. Amber means the Mac is getting \
+                        warm; red means macOS is already slowing things down to cool \
+                        off. The menu bar dot always shows the worse of memory \
+                        pressure and thermal state.
+                        """
+                    )
+
+                    Topic(
                         title: "Going back in time",
                         text: """
                         Point at the chart and the list below shows the state at that \
@@ -120,7 +148,7 @@ struct ExplanationView: View {
             }
         }
         .padding(16)
-        .frame(width: 480, height: 520)
+        .frame(width: 384, height: 520)
     }
 }
 

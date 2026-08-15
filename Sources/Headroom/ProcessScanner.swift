@@ -10,6 +10,9 @@ struct ProcessEntry: Identifiable, Hashable {
     let name: String
     let path: String
     let footprint: UInt64
+    /// Prozessoranteil seit dem letzten Scan, wie in `top`: 100 je voll genutztem
+    /// Kern, kann also über 100 liegen.
+    let cpuPercent: Double
     let uid: uid_t
     let ppid: pid_t
     /// Nur eigene Prozesse dürfen beendet werden. Fremde (root) sind rein informativ.
@@ -33,6 +36,9 @@ struct AppGroup: Identifiable {
     /// gezählt, die Gruppensumme liegt also etwas über dem tatsächlich freiwerdenden
     /// Speicher. Die Aktivitätsanzeige macht in ihrer Baumansicht dasselbe.
     var total: UInt64 { processes.reduce(0) { $0 &+ $1.footprint } }
+    /// Prozessoranteil der Gruppe — anders als beim Speicher eine ehrliche Summe,
+    /// CPU-Zeit wird nicht geteilt.
+    var cpu: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
     var largest: UInt64 { processes.map(\.footprint).max() ?? 0 }
     var killable: Bool { processes.contains { $0.killable } }
 
@@ -59,6 +65,17 @@ final class ProcessScanner {
     private var iconCache: [String: NSImage] = [:]
     private var customIconCache: [String: Bool] = [:]
     private var systemSizes: [pid_t: UInt64] = [:]
+    /// Kumulierte CPU-Zeit je Prozess beim letzten Scan — die Differenz geteilt durch
+    /// die verstrichene Zeit ist der Prozentwert. Kein zusätzlicher Systemaufruf:
+    /// `proc_pid_rusage` liefert die CPU-Zeit ohnehin mit der Speichermessung.
+    private var previousCPUTime: [pid_t: (stamp: Date, nanoseconds: UInt64)] = [:]
+
+    /// rusage-Zeiten kommen in Mach-Einheiten; einmal umgerechnet, nie wieder.
+    private static let timebase: (numer: UInt64, denom: UInt64) = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return (UInt64(info.numer), UInt64(info.denom))
+    }()
     private var systemSizesTime = Date.distantPast
     private let ownUID = getuid()
 
@@ -210,11 +227,13 @@ final class ProcessScanner {
             let name = displayName(pid: pid, executableName: executableName)
 
             let mine = uid == ownUID
+            let usage = mine ? resourceUsage(pid) : (footprint: UInt64(0), cpuPercent: 0.0)
             entries.append(ProcessEntry(
                 pid: pid,
                 name: name,
                 path: path,
-                footprint: mine ? physicalFootprint(pid) : 0,
+                footprint: usage.footprint,
+                cpuPercent: usage.cpuPercent,
                 uid: uid,
                 ppid: record.kp_eproc.e_ppid,
                 killable: mine
@@ -226,6 +245,7 @@ final class ProcessScanner {
         let alive = Set(entries.map(\.pid))
         groupKeyCache = groupKeyCache.filter { alive.contains($0.key) }
         displayNameCache = displayNameCache.filter { alive.contains($0.key) }
+        previousCPUTime = previousCPUTime.filter { alive.contains($0.key) }
 
         return entries
     }
@@ -257,15 +277,30 @@ final class ProcessScanner {
     }
 
     /// `phys_footprint` ist exakt die Größe, die die Aktivitätsanzeige in der Spalte
-    /// „Speicher“ zeigt. Ohne Root nur für eigene Prozesse lesbar.
-    private func physicalFootprint(_ pid: pid_t) -> UInt64 {
+    /// „Speicher“ zeigt; die CPU-Zeit liegt im selben Aufruf gleich mit bei. Ohne
+    /// Root nur für eigene Prozesse lesbar.
+    private func resourceUsage(_ pid: pid_t) -> (footprint: UInt64, cpuPercent: Double) {
         var usage = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &usage) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { reboundPointer in
                 proc_pid_rusage(pid, RUSAGE_INFO_V4, reboundPointer)
             }
         }
-        return result == 0 ? usage.ri_phys_footprint : 0
+        guard result == 0 else { return (0, 0) }
+
+        let now = Date()
+        let machTicks = usage.ri_user_time &+ usage.ri_system_time
+        let nanoseconds = machTicks &* Self.timebase.numer / Self.timebase.denom
+
+        var percent = 0.0
+        if let previous = previousCPUTime[pid], nanoseconds >= previous.nanoseconds {
+            let elapsed = now.timeIntervalSince(previous.stamp)
+            if elapsed > 0.5 {
+                percent = Double(nanoseconds - previous.nanoseconds) / (elapsed * 1e9) * 100
+            }
+        }
+        previousCPUTime[pid] = (now, nanoseconds)
+        return (usage.ri_phys_footprint, percent)
     }
 
     // MARK: Gruppierungs-Kaskade
@@ -416,7 +451,7 @@ final class ProcessScanner {
             let old = entries[index]
             entries[index] = ProcessEntry(
                 pid: old.pid, name: old.name, path: old.path,
-                footprint: size, uid: old.uid, ppid: old.ppid, killable: false
+                footprint: size, cpuPercent: 0, uid: old.uid, ppid: old.ppid, killable: false
             )
         }
     }

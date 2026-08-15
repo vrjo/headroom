@@ -29,6 +29,7 @@ struct MemorySample: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
+        case cpuPercent, gpuPercent
     }
 
     let id = UUID()
@@ -49,6 +50,40 @@ struct MemorySample: Identifiable, Codable {
     var swapRate: Double
 
     var level: PressureLevel
+
+    /// Vom Modell nach der Speichermessung eingetragen — Prozessor und Grafik teilen
+    /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
+    var cpuPercent: Double = 0
+    var gpuPercent: Double = 0
+
+    /// Von Hand, damit `pressure.json` aus der Zeit vor der CPU/GPU-Erweiterung
+    /// lesbar bleibt — den fehlenden Feldern wird 0 unterstellt statt zu scheitern.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        time = try c.decode(Date.self, forKey: .time)
+        total = try c.decode(UInt64.self, forKey: .total)
+        appMemory = try c.decode(UInt64.self, forKey: .appMemory)
+        wired = try c.decode(UInt64.self, forKey: .wired)
+        compressed = try c.decode(UInt64.self, forKey: .compressed)
+        cachedFiles = try c.decode(UInt64.self, forKey: .cachedFiles)
+        free = try c.decode(UInt64.self, forKey: .free)
+        fileBacked = try c.decode(UInt64.self, forKey: .fileBacked)
+        swapTotal = try c.decode(UInt64.self, forKey: .swapTotal)
+        swapUsed = try c.decode(UInt64.self, forKey: .swapUsed)
+        swapRate = try c.decode(Double.self, forKey: .swapRate)
+        level = try c.decode(PressureLevel.self, forKey: .level)
+        cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
+        gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
+    }
+
+    init(time: Date, total: UInt64, appMemory: UInt64, wired: UInt64, compressed: UInt64,
+         cachedFiles: UInt64, free: UInt64, fileBacked: UInt64, swapTotal: UInt64,
+         swapUsed: UInt64, swapRate: Double, level: PressureLevel) {
+        self.time = time; self.total = total; self.appMemory = appMemory
+        self.wired = wired; self.compressed = compressed; self.cachedFiles = cachedFiles
+        self.free = free; self.fileBacked = fileBacked; self.swapTotal = swapTotal
+        self.swapUsed = swapUsed; self.swapRate = swapRate; self.level = level
+    }
 
     /// „Speicher (belegt)“ der Aktivitätsanzeige. Gegen sie gemessen: die naheliegende
     /// Summe aus App-Speicher, nicht auslagerbarem und komprimiertem Speicher ergibt

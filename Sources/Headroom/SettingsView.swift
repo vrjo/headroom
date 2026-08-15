@@ -110,7 +110,7 @@ struct SettingsView: View {
             }
         }
         .padding(18)
-        .frame(width: 480, height: 580)
+        .frame(width: 384, height: 580)
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
     }

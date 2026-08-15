@@ -34,6 +34,12 @@ where your RAM went: grouped by program, sorted by size, ready to quit.
 
 ## Features
 
+**🎛 RAM, CPU and GPU in one window**
+A three-way switch at the top. All three views share the same time axis, the same
+chart and the same design — switching never loses your place. CPU per program rides
+on the scan the app already does for memory, so it costs nothing extra. The menu bar
+dot shows the worse of memory pressure and thermal state.
+
 **🟢 Real memory pressure, not a guess**
 Driven by `kern.memorystatus_vm_pressure_level` — the same value macOS consults
 internally. Not a formula someone invented.
@@ -50,7 +56,9 @@ under ChatGPT automatically — because it physically lives inside `ChatGPT.app`
 
 **📈 Memory leak detection**
 Every program's history is recorded and run through a linear regression. Programs that
-grow *steadily* rather than fluctuate get flagged: *743 MB → 1.03 GB in 3 h*.
+grow *steadily* rather than fluctuate get flagged: *743 MB → 1.03 GB in 3 h*. The CPU
+view has its own counterpart: a program holding a full core for three minutes without
+pause is flagged as a runaway.
 
 **⏱ Scrub back in time**
 Hover the chart and the list below reorders itself to the state at that moment —

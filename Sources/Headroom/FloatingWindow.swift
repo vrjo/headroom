@@ -49,6 +49,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         let buttonFrame = delegate?.statusItemFrame
 
         let controller = NSHostingController(rootView: FloatingRoot(model: model))
+        controller.sizingOptions = [.preferredContentSize]
         let size = controller.view.fittingSize
         controller.view.setFrameSize(size)
 

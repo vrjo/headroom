@@ -19,19 +19,20 @@ struct NebulaSurface: View {
 
     var body: some View {
         content
-            .frame(width: 480)
-            .background(Aurora(accent: Nebula.accent(model.sample.level)))
+            .frame(width: 384)
+            .background(Aurora(accent: Nebula.accent(model.stateLevel)))
             .background(Nebula.void)
             .environment(\.colorScheme, .dark)
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if floating {
-                // Ersetzt die Titelleiste: ein schmaler Streifen zum Verschieben mit
-                // einem Schließen-Knopf in der Gestaltung des Programms.
-                HStack {
-                    Spacer()
+            // Eine Zeile für beides: die Ansichtswahl links, im schwebenden Fenster
+            // der Schließen-Knopf rechts. Kein eigener Streifen mehr.
+            HStack {
+                MetricSwitcher(model: model)
+                Spacer()
+                if floating {
                     Button { FloatingWindow.shared.close() } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 9, weight: .bold))
@@ -45,32 +46,70 @@ struct NebulaSurface: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.bottom, 6)
             }
+            .padding(.bottom, 12)
 
             Header(model: model)
 
-            if model.showDetails {
+            if model.showDetails, model.metric == .ram {
                 Metrics(sample: model.sample).padding(.top, 14)
             }
 
-            SectionHeader(
-                title: "Programs",
-                subtitle: "\(model.groups.count)",
-                expanded: $model.programsExpanded
-            )
-            .padding(.top, 10)
-            if model.programsExpanded {
-                ProgramList(model: model).padding(.top, 6)
+            if model.metric == .gpu {
+                // Je Prozess gibt macOS die Grafiklast nicht preis — statt einer
+                // leeren Liste eine Tafel mit dem, was es ehrlich zu wissen gibt.
+                GPUPanel(model: model).padding(.top, 14)
+            } else {
+                SectionHeader(
+                    title: "Programs",
+                    subtitle: "\(model.visibleGroups.count)",
+                    expanded: $model.programsExpanded
+                )
+                .padding(.top, 10)
+                if model.programsExpanded {
+                    ProgramList(model: model).padding(.top, 6)
+                }
             }
 
             Footer(model: model, explain: explain).padding(.top, 16)
 
-            if model.programsExpanded {
+            if model.programsExpanded, model.metric != .gpu {
                 ResizeGrabber(model: model, tint: .white)
             }
         }
         .padding(18)
+    }
+}
+
+/// Die Wahl zwischen den drei Ansichten — dieselbe Kapselform wie die Segmentwahl in
+/// den Einstellungen, damit es ein Programm bleibt und nicht drei.
+private struct MetricSwitcher: View {
+    @ObservedObject var model: MonitorModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Metric.allCases) { metric in
+                let active = model.metric == metric
+                Text(metric.label)
+                    .font(.system(size: 10, weight: active ? .semibold : .regular))
+                    .tracking(0.6)
+                    .foregroundStyle(active ? Nebula.void : Nebula.body)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        active
+                        ? AnyShapeStyle(Nebula.accent(model.stateLevel).opacity(0.85))
+                        : AnyShapeStyle(Color.clear),
+                        in: Capsule()
+                    )
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) { model.metric = metric }
+                    }
+            }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.06), in: Capsule())
     }
 }
 
@@ -140,32 +179,40 @@ private struct Header: View {
     @ObservedObject var model: MonitorModel
     @State private var hoverIndex: Int?
 
-    private var accent: Color { Nebula.accent(model.sample.level) }
+    private var accent: Color { Nebula.accent(model.stateLevel) }
     /// Dieselbe Farbe wie die gestrichelte Kurve — die Zahl ist damit ihre Legende.
     private var usedTone: Color { Color.white.opacity(0.55) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 28) {
+            HStack(alignment: .top, spacing: 20) {
                 // Beide Werte gleich groß gesetzt: keiner ist eine Fußnote des
-                // anderen. Die Farben binden sie an ihre Kurve im Diagramm, wodurch
-                // die Legendenzeile darunter entfallen konnte.
-                value(shown.pressurePercent, "PRESSURE", accent)
-                value(shown.usedPercent, "USED", usedTone)
+                // anderen. Im RAM-Modus binden die Farben sie an ihre Kurve.
+                switch model.metric {
+                case .ram:
+                    value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", accent)
+                    value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
+                case .cpu:
+                    value("\(Int(shown.cpuPercent.rounded()))", "%", "CPU", accent)
+                    value(String(format: "%.1f", model.cpu.load), "", "LOAD", usedTone)
+                case .gpu:
+                    value("\(Int(shown.gpuPercent.rounded()))", "%", "GPU", accent)
+                    value(ByteFormat.compact(model.gpu.memoryUsed), "", "MEMORY", usedTone)
+                }
 
                 Spacer(minLength: 12)
 
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 6) {
                         Circle().fill(accent).frame(width: 6, height: 6)
-                        Text(model.sample.level.label)
+                        Text(model.stateLevel.label)
                             .font(.system(size: 13))
                             .foregroundStyle(Nebula.ink)
                     }
                     Text(caption)
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Nebula.mute)
-                    if model.sample.swapRate > 1_048_576 {
+                    if model.metric == .ram, model.sample.swapRate > 1_048_576 {
                         Text("swapping \(ByteFormat.rate(model.sample.swapRate))")
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(Nebula.alert)
@@ -178,15 +225,17 @@ private struct Header: View {
         }
     }
 
-    private func value(_ percent: Double, _ label: String, _ color: Color) -> some View {
+    private func value(_ number: String, _ suffix: String, _ label: String, _ color: Color) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(Int(percent.rounded()))")
+                Text(number)
                     .font(.system(size: 36, weight: .ultraLight).monospacedDigit())
                     .foregroundStyle(color)
-                Text("%")
-                    .font(.system(size: 13, weight: .light))
-                    .foregroundStyle(color.opacity(0.55))
+                if !suffix.isEmpty {
+                    Text(suffix)
+                        .font(.system(size: 13, weight: .light))
+                        .foregroundStyle(color.opacity(0.55))
+                }
             }
             Text(label)
                 .font(.system(size: 8, weight: .semibold))
@@ -203,20 +252,34 @@ private struct Header: View {
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var caption: String {
-        guard let hoverIndex, model.history.indices.contains(hoverIndex) else {
-            return "\(ByteFormat.string(model.sample.used)) of \(ByteFormat.string(model.sample.total))"
+        if let hoverIndex, model.history.indices.contains(hoverIndex) {
+            let seconds = Int(Date().timeIntervalSince(model.history[hoverIndex].time).rounded())
+            let stamp: String
+            if seconds < 5 { stamp = "now" }
+            else if seconds < 60 { stamp = "\(seconds) s ago" }
+            else { stamp = "\(seconds / 60):\(String(format: "%02d", seconds % 60)) min ago" }
+            return model.pinned ? "\(stamp) · held" : stamp
         }
-        let seconds = Int(Date().timeIntervalSince(model.history[hoverIndex].time).rounded())
-        let stamp: String
-        if seconds < 5 { stamp = "now" }
-        else if seconds < 60 { stamp = "\(seconds) s ago" }
-        else { stamp = "\(seconds / 60):\(String(format: "%02d", seconds % 60)) min ago" }
-        return model.pinned ? "\(stamp) · held" : stamp
+        switch model.metric {
+        case .ram:
+            return "\(ByteFormat.string(model.sample.used)) of \(ByteFormat.string(model.sample.total))"
+        case .cpu:
+            // Auf Apple Silicon die Aufteilung, auf Intel schlicht die Kernzahl.
+            if model.cpu.efficiencyCores > 0 {
+                return "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E cores"
+            }
+            return "\(model.cpu.coreCount) cores"
+        case .gpu:
+            guard model.gpu.available else { return "no GPU statistics" }
+            return "of \(ByteFormat.string(model.gpu.memoryAllocated)) allocated"
+        }
     }
 }
 
-/// Pressure over half an hour. State colour for pressure, neutral white for used —
-/// the two roles stay apart here as well.
+/// Der Verlauf der gewählten Ansicht über das eingestellte Zeitfenster. Alle drei
+/// Kurven leben in denselben Messpunkten, deshalb wechselt die Ansicht ohne Bruch:
+/// gleiche Zeitachse, gleiche Bedienung. Die gestrichelte Zweitkurve gibt es nur im
+/// RAM-Modus — Druck und Belegung sind zwei Größen, CPU und GPU je eine.
 private struct Trace: View {
     @ObservedObject var model: MonitorModel
     @Binding var hoverIndex: Int?
@@ -228,7 +291,8 @@ private struct Trace: View {
             // width instead of huddling at the right edge. Once full, this is the same
             // spacing as before.
             let step = geometry.size.width / CGFloat(max(min(history.count, MonitorModel.historyLength) - 1, 1))
-            let accent = Nebula.accent(model.sample.level)
+            let accent = Nebula.accent(model.stateLevel)
+            let metric = model.metric
 
             Canvas(opaque: false) { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
@@ -252,13 +316,21 @@ private struct Trace: View {
                     return path
                 }
 
-                context.stroke(
-                    line { $0.usedPercent },
-                    with: .color(.white.opacity(0.30)),
-                    style: StrokeStyle(lineWidth: 1, dash: [2, 3])
-                )
+                if metric == .ram {
+                    context.stroke(
+                        line { $0.usedPercent },
+                        with: .color(.white.opacity(0.30)),
+                        style: StrokeStyle(lineWidth: 1, dash: [2, 3])
+                    )
+                }
 
-                let pressure = line { $0.pressurePercent }
+                let mainValue: (MemorySample) -> Double
+                switch metric {
+                case .ram: mainValue = { $0.pressurePercent }
+                case .cpu: mainValue = { $0.cpuPercent }
+                case .gpu: mainValue = { $0.gpuPercent }
+                }
+                let pressure = line(mainValue)
                 var area = pressure
                 area.addLine(to: CGPoint(x: x(history.count - 1), y: size.height))
                 area.addLine(to: CGPoint(x: x(0), y: size.height))
@@ -376,9 +448,7 @@ private struct ProgramList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(model.timeline == nil
-                 ? "Trend: last \(MonitorModel.sparklineMinutes) min"
-                 : "Order at the selected moment")
+            Text(hint)
                 .font(.system(size: 10))
                 .foregroundStyle(Nebula.mute)
 
@@ -417,6 +487,14 @@ private struct ProgramList: View {
     }
 
     private var largest: UInt64 { max(model.groups.first?.total ?? 1, 1) }
+
+    private var hint: String {
+        if model.timeline != nil { return "Order at the selected moment" }
+        switch model.metric {
+        case .cpu: return "Sorted by current CPU · since last scan"
+        default: return "Trend: last \(MonitorModel.sparklineMinutes) min"
+        }
+    }
 }
 
 /// The bar behind each row.
@@ -466,16 +544,37 @@ private struct ProgramRow: View {
     static let rowHeight: CGFloat = 34
 
     private var verdict: LeakVerdict? { model.verdicts[group.id] }
-    private var tone: Color { verdict != nil ? Nebula.alert : .white }
+    /// Markiert je nach Ansicht das Speicherleck oder den Dauerläufer.
+    private var flagged: Bool {
+        model.metric == .cpu ? model.runaways[group.id] != nil : verdict != nil
+    }
+    private var tone: Color { flagged ? Nebula.alert : .white }
+
+    /// Anteil am größten Programm der Liste, in der Größe der gewählten Ansicht.
+    private var share: Double {
+        switch model.metric {
+        case .cpu:
+            let top = model.visibleGroups.first?.cpu ?? 1
+            return group.cpu / max(top, 1)
+        default:
+            return Double(group.total) / Double(max(largest, 1))
+        }
+    }
+
+    private var valueText: String {
+        model.metric == .cpu
+            ? String(format: "%.0f %%", group.cpu)
+            : ByteFormat.string(group.total)
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
-            ShareBar(share: Double(group.total) / Double(max(largest, 1)), tone: tone, highlighted: hovering)
+            ShareBar(share: share, tone: tone, flagged: flagged, highlighted: hovering)
 
             HStack(spacing: 9) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(Nebula.mute)
+                    .foregroundStyle(model.metric == .ram ? Nebula.mute : .clear)
                     .rotationEffect(.degrees(model.expanded.contains(group.id) ? 0 : -90))
                     .frame(width: 9)
 
@@ -496,7 +595,7 @@ private struct ProgramRow: View {
                         .font(.system(size: 13))
                         .foregroundStyle(Nebula.ink)
                         .lineLimit(1)
-                    if verdict != nil {
+                    if flagged {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(Nebula.alert)
@@ -508,16 +607,16 @@ private struct ProgramRow: View {
 
                 Spacer(minLength: 8)
 
-                if let line = model.sparklines[group.id] {
+                if model.metric == .ram, let line = model.sparklines[group.id] {
                     Sparkline(values: line, color: tone)
-                        .frame(width: 42, height: 16)
-                        .opacity(verdict != nil ? 0.95 : 0.55)
+                        .frame(width: 36, height: 16)
+                        .opacity(flagged ? 0.95 : 0.55)
                 }
 
-                Text(ByteFormat.string(group.total))
+                Text(valueText)
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(Nebula.ink)
-                    .frame(width: 72, alignment: .trailing)
+                    .frame(width: 66, alignment: .trailing)
 
                 TerminateButton(
                     visible: hovering,
@@ -605,7 +704,7 @@ private struct HistoryRow: View {
                 Text(ByteFormat.string(row.bytes))
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(row.isGone ? Nebula.body : Nebula.ink)
-                    .frame(width: 72, alignment: .trailing)
+                    .frame(width: 66, alignment: .trailing)
 
                 Spacer().frame(width: 26)
             }
@@ -639,7 +738,7 @@ private struct Detail: View {
                     Text(ByteFormat.string(entry.footprint))
                         .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(Nebula.mute)
-                        .frame(width: 72, alignment: .trailing)
+                        .frame(width: 66, alignment: .trailing)
                     TerminateButton(
                         visible: true,
                         enabled: entry.killable && !model.isProtected(group),
@@ -654,6 +753,61 @@ private struct Detail: View {
         .padding(.leading, 26)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
+    }
+}
+
+// MARK: - GPU
+
+/// Was es über die Grafikeinheit ehrlich zu wissen gibt. Eine Liste je Programm gibt
+/// es bewusst nicht: macOS legt die Grafiklast einzelner Prozesse nur über private
+/// Schnittstellen offen, und geratene Zahlen wären schlimmer als keine.
+private struct GPUPanel: View {
+    @ObservedObject var model: MonitorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Graphics")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Nebula.ink)
+                .padding(.bottom, 8)
+
+            if model.gpu.available {
+                row("Device", percent(model.gpu.utilization), first: true)
+                if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {
+                    row("Renderer", percent(model.gpu.rendererUtilization))
+                    row("Tiler", percent(model.gpu.tilerUtilization))
+                }
+                row("Memory in use", ByteFormat.string(model.gpu.memoryUsed))
+                row("Memory allocated", ByteFormat.string(model.gpu.memoryAllocated))
+            } else {
+                Text("This Mac's graphics driver does not publish statistics.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+            }
+
+            Text("macOS does not expose per-process GPU usage through public interfaces, so there is no program list here — a guessed one would be worse than none.")
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(1)
+                .padding(.top, 12)
+        }
+    }
+
+    private func percent(_ value: Double) -> String { "\(Int(value.rounded())) %" }
+
+    private func row(_ title: String, _ value: String, first: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
+            HStack {
+                Text(title).font(.system(size: 11)).foregroundStyle(Nebula.mute)
+                Spacer()
+                Text(value)
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Nebula.ink)
+            }
+            .padding(.vertical, 7)
+        }
     }
 }
 
