@@ -361,35 +361,67 @@ private struct Trace: View {
                 area.addLine(to: CGPoint(x: x(history.count - 1), y: size.height))
                 area.addLine(to: CGPoint(x: x(0), y: size.height))
                 area.closeSubpath()
-                context.fill(area, with: .linearGradient(
-                    Gradient(colors: [accent.opacity(0.20), accent.opacity(0.01)]),
-                    startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
-                ))
 
-                // Die Kurve trägt den Zustand ihres Zeitpunkts, nicht den von jetzt.
-                // Eine durchgehend grüne Linie über einer Viertelstunde Rot wäre
-                // Geschichtsfälschung — genau die Minuten, in denen es eng war, sind
-                // die, nach denen man im Verlauf sucht. Gezeichnet wird in Läufen
-                // gleichen Zustands, den Übergangspunkt teilen sich beide Läufe.
-                var runStart = 0
-                while runStart < history.count - 1 {
-                    let level = levelOf(history[runStart])
-                    var segment = Path()
-                    segment.move(to: CGPoint(
-                        x: x(runStart),
-                        y: size.height * (1 - CGFloat(mainValue(history[runStart])) / 100)
+                if metric == .ram {
+                    // Beim Speicher sind Kurvenhöhe und Zustand dieselbe Dimension —
+                    // der Druck. Hier darf die Linie selbst den Zustand ihres
+                    // Zeitpunkts tragen: Läufe gleichen Zustands, der Übergangspunkt
+                    // gehört beiden.
+                    context.fill(area, with: .linearGradient(
+                        Gradient(colors: [accent.opacity(0.20), accent.opacity(0.01)]),
+                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
                     ))
-                    var runEnd = runStart + 1
-                    while runEnd < history.count {
-                        segment.addLine(to: CGPoint(
-                            x: x(runEnd),
-                            y: size.height * (1 - CGFloat(mainValue(history[runEnd])) / 100)
+                    var runStart = 0
+                    while runStart < history.count - 1 {
+                        let level = levelOf(history[runStart])
+                        var segment = Path()
+                        segment.move(to: CGPoint(
+                            x: x(runStart),
+                            y: size.height * (1 - CGFloat(mainValue(history[runStart])) / 100)
                         ))
-                        if levelOf(history[runEnd]) != level { break }
-                        runEnd += 1
+                        var runEnd = runStart + 1
+                        while runEnd < history.count {
+                            segment.addLine(to: CGPoint(
+                                x: x(runEnd),
+                                y: size.height * (1 - CGFloat(mainValue(history[runEnd])) / 100)
+                            ))
+                            if levelOf(history[runEnd]) != level { break }
+                            runEnd += 1
+                        }
+                        context.stroke(segment, with: .color(Nebula.accent(level)), lineWidth: 1.4)
+                        runStart = runEnd
                     }
-                    context.stroke(segment, with: .color(Nebula.accent(level)), lineWidth: 1.4)
-                    runStart = runEnd
+                } else {
+                    // Bei CPU und GPU ist die Höhe eine Menge, der Zustand aber die
+                    // Wärme — zwei Dimensionen. Die erste Fassung färbte die Linie
+                    // nach der Wärme, und prompt standen hohe Spitzen grün neben
+                    // einem gelben Ausläufer: für das Auge Unsinn. Deshalb gilt hier
+                    // die Farbregel des Programms wörtlich — Menge ist weiß, Zustand
+                    // ist Fläche: die Kurve bleibt neutral, und wo der Mac warm war
+                    // oder drosselte, liegt eine zarte Ampelfläche hinter ihr.
+                    var bandStart = 0
+                    while bandStart < history.count {
+                        let level = levelOf(history[bandStart])
+                        var bandEnd = bandStart + 1
+                        while bandEnd < history.count, levelOf(history[bandEnd]) == level {
+                            bandEnd += 1
+                        }
+                        if level != .normal {
+                            let from = x(bandStart)
+                            let to = x(min(bandEnd, history.count - 1))
+                            context.fill(
+                                Path(CGRect(x: from, y: 0, width: max(to - from, 2), height: size.height)),
+                                with: .color(Nebula.accent(level).opacity(0.10))
+                            )
+                        }
+                        bandStart = bandEnd
+                    }
+
+                    context.fill(area, with: .linearGradient(
+                        Gradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.01)]),
+                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
+                    ))
+                    context.stroke(pressure, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                 }
 
                 if let hoverIndex, history.indices.contains(hoverIndex) {

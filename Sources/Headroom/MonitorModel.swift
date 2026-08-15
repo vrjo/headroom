@@ -97,6 +97,7 @@ final class MonitorModel: ObservableObject {
         didSet {
             defaults.set(metric.rawValue, forKey: "metric")
             releaseTimeline()
+            refreshProcesses()
         }
     }
 
@@ -328,7 +329,11 @@ final class MonitorModel: ObservableObject {
     }
 
     func refreshProcesses() {
-        let scanned = scanner.scan(showEverything: showEverything, mergeByTeamID: mergeByTeamID)
+        // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
+        // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
+        // immer, sobald das Fenster offen ist.
+        let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
+        let scanned = scanner.scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID)
         groups = scanned
         radar.record(scanned)
         recorder.record(scanned)
@@ -525,10 +530,11 @@ final class MonitorModel: ObservableObject {
     var visibleGroups: [AppGroup] {
         switch metric {
         case .ram:
-            return groups
+            return showEverything ? groups : groups.filter { !$0.isSystem }
         case .cpu:
-            // Nach Prozessorlast sortiert; wer unter einem halben Prozent liegt,
-            // ist Rauschen und macht die Liste nur lang.
+            // Systemprozesse gehören hier dazu — WindowServer und kernel_task sind
+            // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
+            // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
             return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
         case .gpu:
             // Je Prozess gibt macOS die Grafiklast nicht preis — es gibt keine
@@ -543,7 +549,7 @@ final class MonitorModel: ObservableObject {
         // Bewusst aus der RAM-Liste berechnet, egal welche Ansicht gerade gewählt
         // ist: die Region hat in allen drei Ansichten dieselbe Höhe, sonst springt
         // das Fenster bei jedem Wechsel — genau das Zittern, das auffiel.
-        let rows = Double(groups.count) * 36
+        let rows = Double((showEverything ? groups : groups.filter { !$0.isSystem }).count) * 36
         let details = expanded.reduce(0.0) { total, id in
             guard let group = groups.first(where: { $0.id == id }) else { return total }
             let processes = group.processes.count > 1 ? Double(group.processes.count) * 18 : 0

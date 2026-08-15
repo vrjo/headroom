@@ -31,6 +31,10 @@ struct AppGroup: Identifiable {
     /// Einmal beim Scan geholt statt bei jedem Zeichnen — `NSWorkspace.icon` geht
     /// sonst pro Bildaufbau und Zeile ans Dateisystem.
     var icon: NSImage?
+    /// System- oder Hintergrunddienst. Bleibt in den Daten und wird je Ansicht
+    /// gefiltert: die RAM-Liste blendet solche Gruppen standardmäßig aus, die
+    /// CPU-Liste zeigt sie — WindowServer und kernel_task gehören dort hin.
+    var isSystem = false
 
     /// Summe der Prozesse. Achtung: gemeinsam genutzte Seiten werden dabei mehrfach
     /// gezählt, die Gruppensumme liegt also etwas über dem tatsächlich freiwerdenden
@@ -64,7 +68,6 @@ final class ProcessScanner {
     private var displayNameCache: [pid_t: String] = [:]
     private var iconCache: [String: NSImage] = [:]
     private var customIconCache: [String: Bool] = [:]
-    private var systemSizes: [pid_t: UInt64] = [:]
     /// Kumulierte CPU-Zeit je Prozess beim letzten Scan — die Differenz geteilt durch
     /// die verstrichene Zeit ist der Prozentwert. Kein zusätzlicher Systemaufruf:
     /// `proc_pid_rusage` liefert die CPU-Zeit ohnehin mit der Speichermessung.
@@ -76,7 +79,9 @@ final class ProcessScanner {
         mach_timebase_info(&info)
         return (UInt64(info.numer), UInt64(info.denom))
     }()
-    private var systemSizesTime = Date.distantPast
+    private var systemStats: [pid_t: (memory: UInt64, cpu: Double)] = [:]
+    private var systemStatsTime = Date.distantPast
+    private var systemStatsFetchRunning = false
     private let ownUID = getuid()
 
     /// macOS' eigene Zuordnung „welcher Prozess ist eigentlich verantwortlich“.
@@ -90,10 +95,10 @@ final class ProcessScanner {
 
     // MARK: Öffentlich
 
-    func scan(showEverything: Bool, mergeByTeamID: Bool) -> [AppGroup] {
+    func scan(includeSystem: Bool, mergeByTeamID: Bool) -> [AppGroup] {
         var entries = liveProcesses()
 
-        if showEverything {
+        if includeSystem {
             enrichSystemProcesses(&entries)
         } else {
             entries.removeAll { !$0.killable }
@@ -119,10 +124,10 @@ final class ProcessScanner {
         if mergeByTeamID {
             result = mergeByVendor(result)
         }
-        if !showEverything {
-            result.removeAll { isBackgroundService($0) }
-        }
+        // Nicht mehr entfernen, nur kennzeichnen — welche Ansicht Systemgruppen
+        // zeigt, entscheidet das Modell.
         for index in result.indices {
+            result[index].isSystem = !result[index].killable || isBackgroundService(result[index])
             result[index].processes.sort { $0.footprint > $1.footprint }
         }
         return result.sorted { $0.total > $1.total }
@@ -431,36 +436,47 @@ final class ProcessScanner {
 
     // MARK: System-Prozesse nachreichen
 
-    /// Fremde Prozesse (root) geben ihren Speicher ohne Sonderrechte nicht preis.
-    /// `/usr/bin/top` ist setuid root und darf es — also holen wir die Werte dort ab.
-    /// Läuft nur, wenn das Fenster offen ist, und ist rein informativ.
+    /// Fremde Prozesse (root) geben Speicher und CPU ohne Sonderrechte nicht preis.
+    /// `/usr/bin/top` ist setuid root und darf beides — also holen wir die Werte dort
+    /// ab. Der Aufruf läuft im Hintergrund: `top` braucht **zwei** Messrunden, weil
+    /// die erste die CPU seit dem Systemstart mittelt statt sie zu messen, und gut
+    /// eine Sekunde synchron im Scan würde die Oberfläche einfrieren. Bis die erste
+    /// Antwort da ist, stehen Systemprozesse schlicht mit 0 in der Liste und
+    /// erscheinen beim nächsten Scan.
     private func enrichSystemProcesses(_ entries: inout [ProcessEntry]) {
         guard entries.contains(where: { !$0.killable }) else { return }
-
-        // `top` zu starten kostet rund 350 ms — zu viel für jeden Durchlauf. System-
-        // Prozesse ändern ihren Speicher ohnehin träge, also reicht ein Wert alle
-        // zehn Sekunden.
-        if Date().timeIntervalSince(systemSizesTime) > 10, let fresh = topMemorySizes() {
-            systemSizes = fresh
-            systemSizesTime = Date()
-        }
-        guard !systemSizes.isEmpty else { return }
+        refreshSystemStatsIfDue()
+        guard !systemStats.isEmpty else { return }
 
         for index in entries.indices where !entries[index].killable {
-            guard let size = systemSizes[entries[index].pid] else { continue }
+            guard let stats = systemStats[entries[index].pid] else { continue }
             let old = entries[index]
             entries[index] = ProcessEntry(
                 pid: old.pid, name: old.name, path: old.path,
-                footprint: size, cpuPercent: 0, uid: old.uid, ppid: old.ppid, killable: false
+                footprint: stats.memory, cpuPercent: stats.cpu,
+                uid: old.uid, ppid: old.ppid, killable: false
             )
         }
     }
 
-    private func topMemorySizes() -> [pid_t: UInt64]? {
+    private func refreshSystemStatsIfDue() {
+        guard Date().timeIntervalSince(systemStatsTime) > 10, !systemStatsFetchRunning else { return }
+        systemStatsFetchRunning = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let parsed = Self.fetchTopStats()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let parsed { self.systemStats = parsed }
+                self.systemStatsTime = Date()
+                self.systemStatsFetchRunning = false
+            }
+        }
+    }
+
+    private static func fetchTopStats() -> [pid_t: (memory: UInt64, cpu: Double)]? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/top")
-        // Nur die größten Verbraucher — kleine System-Dienste sind ohnehin uninteressant.
-        process.arguments = ["-l", "1", "-o", "mem", "-n", "60", "-stats", "pid,mem"]
+        process.arguments = ["-l", "2", "-s", "1", "-n", "0", "-stats", "pid,mem,cpu"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
@@ -470,17 +486,22 @@ final class ProcessScanner {
         process.waitUntilExit()
         guard let text = String(data: data, encoding: .utf8) else { return nil }
 
-        var sizes: [pid_t: UInt64] = [:]
+        // Beide Runden liegen hintereinander im Text; späteres Vorkommen einer PID
+        // überschreibt das frühere — damit gewinnt automatisch die zweite, echte.
+        var stats: [pid_t: (memory: UInt64, cpu: Double)] = [:]
         for line in text.split(separator: "\n") {
             let fields = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard fields.count >= 2, let pid = pid_t(fields[0]),
-                  let bytes = parseTopSize(String(fields[1])) else { continue }
-            sizes[pid] = bytes
+            guard fields.count >= 3, let pid = pid_t(fields[0]),
+                  let memory = parseTopSize(String(fields[1])),
+                  let cpu = Double(fields[2]) else { continue }
+            stats[pid] = (memory, cpu)
         }
-        return sizes
+        return stats.isEmpty ? nil : stats
     }
 
-    private func parseTopSize(_ text: String) -> UInt64? {
+    private static func parseTopSize(_ raw: String) -> UInt64? {
+        // top hängt an wachsende oder schrumpfende Werte ein +/- an.
+        let text = raw.hasSuffix("+") || raw.hasSuffix("-") ? String(raw.dropLast()) : raw
         guard let unit = text.last else { return nil }
         let numberPart = String(text.dropLast())
         guard let value = Double(numberPart) else { return nil }
