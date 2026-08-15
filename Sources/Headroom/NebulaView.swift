@@ -66,17 +66,7 @@ struct NebulaSurface: View {
             )
             .padding(.top, 10)
             if model.programsExpanded {
-                Group {
-                    if model.metric == .gpu {
-                        // Je Prozess gibt macOS die Grafiklast nicht preis — statt
-                        // einer leeren Liste das, was es ehrlich zu wissen gibt.
-                        ScrollView { GPUPanel(model: model) }
-                            .frame(height: model.effectiveListHeight)
-                    } else {
-                        ProgramList(model: model)
-                    }
-                }
-                .padding(.top, 6)
+                ProgramList(model: model).padding(.top, 6)
             }
 
             Footer(model: model, explain: explain).padding(.top, 16)
@@ -514,6 +504,13 @@ private struct ProgramList: View {
                 .foregroundStyle(Nebula.mute)
 
             ScrollView {
+                // Die GPU-Tafel ist Inhalt der Liste, nicht ihr Ersatz. Als eigener
+                // Zweig ohne Hinweiszeile war die Region rund zwanzig Punkte kürzer —
+                // exakt der Sprung, der beim Wechsel zu GPU sichtbar blieb, während
+                // RAM und CPU längst denselben Aufbau teilten.
+                if model.metric == .gpu {
+                    GPUPanel(model: model)
+                } else {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if let timeline = model.timeline {
                         ForEach(timeline.rows) { row in
@@ -542,6 +539,7 @@ private struct ProgramList: View {
                         }
                     }
                 }
+                }
             }
             .frame(height: model.effectiveListHeight)
         }
@@ -553,7 +551,8 @@ private struct ProgramList: View {
         if model.timeline != nil { return "Order at the selected moment" }
         switch model.metric {
         case .cpu: return "Sorted by current CPU · since last scan"
-        default: return "Trend: last \(MonitorModel.sparklineMinutes) min"
+        case .gpu: return "As reported by the graphics driver"
+        case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         }
     }
 }
