@@ -13,6 +13,11 @@ final class MenuBarController: NSObject {
     private let model: MonitorModel
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
+    private var batteryItem: NSStatusItem?
+    /// Zur Energie-Ansicht führen zwei Items. Der Pfeil soll auf das zeigen, das
+    /// zuletzt benutzt wurde — sonst deutet er nach einem Klick auf die Batterie
+    /// neben sie, auf das Watt-Item.
+    private weak var energySource: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
 
     init(model: MonitorModel) {
@@ -34,6 +39,7 @@ final class MenuBarController: NSObject {
         // Damit die Punkte links und die Watt rechts stehen — wie im Konzept skizziert —
         // muss das Watt-Item zuerst entstehen. Umgekehrt ausprobiert stand es links.
         // Wo beide am Ende landen, entscheidet ohnehin der Benutzer per Cmd-Ziehen.
+        rebuildBatteryItem()
         rebuildWattsItem()
         rebuildItem()
 
@@ -59,6 +65,10 @@ final class MenuBarController: NSObject {
         model.$showWatts
             .dropFirst()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildWattsItem() } }
+            .store(in: &watchers)
+
+        model.menuBar.$battery
+            .sink { [weak self] battery in self?.redrawBattery(battery) }
             .store(in: &watchers)
     }
 
@@ -122,7 +132,7 @@ final class MenuBarController: NSObject {
         }
         guard wattsItem == nil else { return }
 
-        let item = NSStatusBar.system.statusItem(withLength: WattsImage.width)
+        let item = NSStatusBar.system.statusItem(withLength: 0)
         item.button?.target = self
         item.button?.action = #selector(wattsClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -138,7 +148,12 @@ final class MenuBarController: NSObject {
             wattsItem = nil
             return
         }
-        button.image = WattsImage.image(for: watts)
+        let image = WattsImage.image(for: watts)
+        button.image = image
+        // Breite aus dem Bild: die Zahlen wechseln die Stellenzahl selten, und eine
+        // feste Breite für den seltenen dreistelligen Fall stünde im Alltag als leerer
+        // Klickraum links neben der Zahl.
+        wattsItem?.length = image.size.width
         button.setAccessibilityLabel(
             "Headroom — \(watts.dcIn) watt in, \(watts.systemTotal) watt system"
         )
@@ -150,6 +165,53 @@ final class MenuBarController: NSObject {
             showMenu(on: wattsItem)
             return
         }
+        energySource = wattsItem
+        select(metric: .energy)
+    }
+
+    // MARK: Batterie-Item
+
+    private func rebuildBatteryItem() {
+        guard model.menuBar.battery != nil else {
+            if let item = batteryItem { NSStatusBar.system.removeStatusItem(item) }
+            batteryItem = nil
+            return
+        }
+        guard batteryItem == nil else { return }
+
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        item.button?.target = self
+        item.button?.action = #selector(batteryClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        batteryItem = item
+    }
+
+    private func redrawBattery(_ battery: BatteryReadout?) {
+        guard let battery else {
+            if let item = batteryItem { NSStatusBar.system.removeStatusItem(item) }
+            batteryItem = nil
+            return
+        }
+        if batteryItem == nil { rebuildBatteryItem() }
+        guard let item = batteryItem, let button = item.button else { return }
+
+        let image = BatteryImage.image(for: battery.charge, level: battery.level)
+        button.image = image
+        // Das Item ist so breit wie sein Bild — sonst zentriert AppKit das Symbol in
+        // einer weiteren Fläche und die Klickfläche passt nicht mehr zum Gesehenen.
+        item.length = image.size.width
+        button.setAccessibilityLabel(
+            "Headroom — battery \(battery.charge) %"
+        )
+    }
+
+    @objc private func batteryClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu(on: batteryItem)
+            return
+        }
+        energySource = batteryItem
         select(metric: .energy)
     }
 
@@ -196,7 +258,9 @@ final class MenuBarController: NSObject {
         model.metric = metric
         TransientPanel.shared.open(
             model: model,
-            from: metric == .energy ? wattsItem?.button : dotsItem?.button,
+            from: metric == .energy
+                ? (energySource ?? wattsItem ?? batteryItem)?.button
+                : dotsItem?.button,
             anchorScreenX: anchorScreenX(for: metric)
         )
     }
@@ -242,7 +306,8 @@ final class MenuBarController: NSObject {
     /// statt auf etwas zu deuten, das es nicht gibt.
     func anchorScreenX(for metric: Metric) -> CGFloat? {
         if metric == .energy {
-            guard let button = wattsItem?.button, let window = button.window else { return nil }
+            guard let button = (energySource ?? wattsItem ?? batteryItem)?.button,
+                  let window = button.window else { return nil }
             return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
         }
         guard let button = dotsItem?.button, let window = button.window,

@@ -74,9 +74,16 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "Power readout",
-                            note: "Two lines of watts: what the adapter delivers, and what the system draws. Only on Macs whose controller reports it."
+                            note: "Two lines of watts: what the adapter delivers, and what the system draws. Only on Macs whose controller reports it.",
+                            divider: true
                         ) {
                             Switch(isOn: $model.showWatts, accent: accent)
+                        }
+                        SettingRow(
+                            title: "Battery percentage",
+                            note: "A battery of its own, with the figure inside it. Clicking it opens the power view."
+                        ) {
+                            Switch(isOn: $model.showBattery, accent: accent)
                         }
                     }
 

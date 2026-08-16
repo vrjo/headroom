@@ -64,3 +64,42 @@ enum Watts {
         return shown
     }
 }
+
+/// Woher der Strom kommt. Die obere Zeile des Watt-Items trägt diesen Zustand als
+/// Farbe — grün, solange der Akku geladen wird, gelb, sobald er den Fehlbetrag deckt.
+///
+/// Bewusst aus dem gemeldeten Ladezustand und **nicht** aus dem Vergleich der beiden
+/// Wattzahlen: am Netz liegen die dicht beieinander und kreuzen sich sekündlich, die
+/// Farbe flackerte dann im Takt der Messung. Der Zustand dagegen wechselt, wenn sich
+/// wirklich etwas ändert.
+enum PowerFlow {
+    /// Es kommt mindestens so viel herein, wie hinausgeht.
+    case gaining
+    /// Der Akku deckt den Fehlbetrag — ohne Netzteil immer, am Netz dann, wenn die
+    /// Last über dem liegt, was das Netzteil hergibt.
+    case losing
+}
+
+/// In welche Richtung die Energie fließt — die Farbe der oberen Zeile im Watt-Item.
+enum PowerDirection {
+    /// Ab diesem Fehlbetrag gilt der Akku als zuzahlend. Erst darüber wechselt die
+    /// Farbe; zurück geht es, sobald das Netzteil wieder mindestens deckt. Ohne diese
+    /// Spanne kreuzen sich die beiden Wattzahlen am Netz sekündlich und die Farbe
+    /// flackert im Takt der Messung.
+    static let deficitThreshold = 1.0
+
+    static func flow(
+        charging: Bool, onAC: Bool, dcIn: Double, systemTotal: Double, previous: PowerFlow?
+    ) -> PowerFlow {
+        // Lädt der Akku, kommt sicher mehr herein als heraus.
+        if charging { return .gaining }
+        // Kein Netzteil: der Akku trägt alles, ganz gleich wie viel das ist.
+        if !onAC { return .losing }
+
+        // Am Netz, ohne zu laden. Jetzt entscheidet der Vergleich: ein 35-W-Netzteil
+        // deckt eine schwere Last nicht, und die Differenz kommt aus dem Akku, obwohl
+        // das Kabel steckt.
+        let deficit = systemTotal - dcIn
+        return deficit > (previous == .losing ? 0 : deficitThreshold) ? .losing : .gaining
+    }
+}

@@ -199,6 +199,25 @@ Both live in `Bands.swift`, which has no dependencies and compiles on its own, s
 logic can be exercised without launching anything: a load oscillating around 60 %
 changes colour exactly once across 200 ticks.
 
+### Menu bar images
+
+**A status item is as wide as its image, and empty image is empty click area.** The
+first watt readout was nailed to the width of "000W" so it would never twitch; at
+two-digit values that left six points of dead space to the left of the figure, and the
+number read as pushed to the right. Every image is now exactly as wide as its content.
+
+**Stack digits by cap height, not line height.** Two 9 pt lines need about 22 points
+with the font's own metrics and overflowed a 16 pt image. Digits have neither
+ascenders nor descenders, so stacking cap heights fits both lines comfortably — and
+left enough room to raise the type to 11 pt, slightly larger than Stats renders the
+same reading. Ask `NSStatusBar.system.thickness` for the height instead of assuming 16.
+
+`NSString.draw(at:)` takes the bottom-left of the text box *including* the descender,
+so a baseline has to be offset by `font.descender` to land where it is meant to.
+
+**Item creation order is layout.** macOS inserts each new status item to the *left* of
+the existing ones, so the items are created right-to-left: battery, watts, dots.
+
 ## Known limits
 
 - **Group totals are upper bounds.** Helper processes share memory; summing counts it

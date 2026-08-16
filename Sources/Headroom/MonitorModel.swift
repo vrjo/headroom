@@ -85,15 +85,34 @@ struct WattsReadout: Equatable {
     /// die Zeile auszublenden.
     var dcIn: Int
     var systemTotal: Int
+    var flow: PowerFlow = .gaining
 }
 
 /// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
 /// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
 /// einen Neuaufbau der Symbole nach sich.
+/// Der Ladestand, wie er in der Menüleiste steht.
+struct BatteryReadout: Equatable {
+    var charge: Int
+    /// Ob gerade etwas hereinkommt. Färbt die Zahl.
+    var flow: PowerFlow
+
+    /// Grün, solange mindestens so viel hereinkommt wie hinausgeht — ob das Laden oder
+    /// bloßes Decken ist, ändert für den Ladestand nichts. Gelb, sobald der Akku
+    /// zuzahlt. Rot, wenn er dabei unter ein Fünftel fällt: dann ist es keine Frage
+    /// des Zustands mehr, sondern der verbleibenden Zeit.
+    var level: PressureLevel {
+        if flow == .gaining { return .normal }
+        return charge <= 20 ? .critical : .warning
+    }
+}
+
 final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var dots = DotColors()
     /// `nil`, wenn die Anzeige abgeschaltet ist oder der Mac keine Leistung meldet.
     @Published fileprivate(set) var watts: WattsReadout?
+    /// `nil` ohne Akku oder bei abgeschalteter Anzeige.
+    @Published fileprivate(set) var battery: BatteryReadout?
 }
 
 @MainActor
@@ -203,6 +222,13 @@ final class MonitorModel: ObservableObject {
     /// Die Watt-Anzeige in der Menüleiste.
     @Published var showWatts: Bool {
         didSet { defaults.set(showWatts, forKey: "showWatts") }
+    }
+    /// Der Ladestand in der Menüleiste.
+    @Published var showBattery: Bool {
+        didSet {
+            defaults.set(showBattery, forKey: "showBattery")
+            updateBatteryReadout()
+        }
     }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
@@ -326,6 +352,7 @@ final class MonitorModel: ObservableObject {
             .compactMap(Metric.init(rawValue:))
         visibleDots = storedDots.isEmpty ? Set(Metric.dotMetrics) : Set(storedDots)
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
+        showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
         // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
@@ -359,7 +386,15 @@ final class MonitorModel: ObservableObject {
         batterySampler.start { [weak self] in
             guard let self else { return }
             self.battery = self.batterySampler.reading
+            // Der Ladestand kommt allein aus diesen Meldungen — im Sekundentakt
+            // abgefragt würde er nichts Neues sagen und nur Registry-Zugriffe kosten.
+            self.updateBatteryReadout()
         }
+        // Einmal von Hand: `start` füllt den Sampler, meldet sich aber erst wieder,
+        // wenn sich etwas ändert — und bis der Ladestand um ein Prozent springt, kann
+        // eine Viertelstunde vergehen. Ohne diese Zeile fehlte das Symbol so lange.
+        battery = batterySampler.reading
+        updateBatteryReadout()
         // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
         // keinen Verlauf und könnte gar nichts erkennen.
         scheduleProcessTimer(interval: backgroundScanInterval)
@@ -413,6 +448,11 @@ final class MonitorModel: ObservableObject {
         updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
         updateMenuBar(ram: fresh.level)
         updateWatts()
+        // Auch im Takt, nicht nur bei Systemmeldungen: der Ladestand selbst ändert
+        // sich langsam, die Flussrichtung aber sofort — bleibt sie stehen, zeigt die
+        // Batterie grün, während die Wattzeile daneben schon gelb meldet, dass der
+        // Akku zuzahlt. Kostet nichts: beide Werte liegen längst vor.
+        updateBatteryReadout()
         notifier.evaluate(
             level: fresh.level,
             topGroup: groups.first { $0.killable },
@@ -462,6 +502,24 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    private func updateBatteryReadout() {
+        guard showBattery, battery.available else {
+            if menuBar.battery != nil { menuBar.battery = nil }
+            return
+        }
+        let next = BatteryReadout(
+            charge: Int(battery.charge.rounded()),
+            flow: PowerDirection.flow(
+                charging: battery.isCharging,
+                onAC: battery.onAC,
+                dcIn: power.dcIn ?? 0,
+                systemTotal: power.systemTotal ?? 0,
+                previous: menuBar.battery?.flow
+            )
+        )
+        if menuBar.battery != next { menuBar.battery = next }
+    }
+
     /// Die zwei Zahlen des Watt-Items. Gerundet wird in `Watts.settle`.
     private func updateWatts() {
         guard showWatts, power.available,
@@ -471,9 +529,18 @@ final class MonitorModel: ObservableObject {
         }
         let dcIn = power.dcIn ?? 0
         let current = menuBar.watts
+        let flow = PowerDirection.flow(
+            charging: battery.isCharging,
+            onAC: battery.onAC || !battery.available,
+            dcIn: power.dcIn ?? 0,
+            systemTotal: system,
+            previous: current?.flow
+        )
+
         let next = WattsReadout(
             dcIn: Watts.settle(dcIn, shown: current?.dcIn),
-            systemTotal: Watts.settle(system, shown: current?.systemTotal)
+            systemTotal: Watts.settle(system, shown: current?.systemTotal),
+            flow: flow
         )
         if current != next { menuBar.watts = next }
     }

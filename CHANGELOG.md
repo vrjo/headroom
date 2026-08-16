@@ -15,9 +15,17 @@
   controller, the same source Stats and iStat Menus use, with no administrator
   rights and nothing estimated. Which key means what was verified against voltage
   times current before anything was wired up.
-- **A watt readout in the menu bar**: what the adapter delivers, what the system
-  draws. Fixed width, and the figure only changes once the reading is more than
-  0.75 W away from it, so it neither twitches nor flickers.
+- **A watt readout in the menu bar**: what the adapter delivers on top, what the
+  system draws below. The upper line is green while at least as much comes in as goes
+  out, and amber the moment the battery starts paying the difference — which happens
+  on mains too, whenever the load exceeds what the adapter can supply. The figure only
+  changes once the reading is more than 0.75 W away from it, so it does not flicker.
+- **A battery percentage**, as plain text rather than a second battery symbol beside
+  the system's own. Green while charge is holding or rising, amber once the battery is
+  covering the load, red below 20 %.
+- Menu bar items are exactly as wide as what they draw. Nothing is padded out to a
+  worst-case width, so there is no empty click area beside a figure, and both readouts
+  sit on the same optical centre as the system's own items.
 - Each dot and the watt readout can be switched off in Settings. The last remaining
   one is locked — a menu-bar-only program without a menu bar item cannot be reached.
 - **Everything is measured once a second** now, not every four. It costs less than

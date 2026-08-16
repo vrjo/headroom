@@ -47,8 +47,9 @@ slides across the menu bar. Any dot can be switched off — the last one is lock
 because a menu bar app without a menu bar item cannot be reached.
 
 **⚡ Watts, measured not estimated**
-What the adapter delivers and what the system draws, in the menu bar and in a view
-of its own — with voltage, current, battery health, cycles, temperature and the
+What the adapter delivers and what the system draws — in the menu bar, where the
+incoming figure turns amber the moment your battery starts covering the difference,
+and in a view of its own — with voltage, current, battery health, cycles, temperature and the
 adapter's own figures. Read from the system management controller, the same chip
 Stats and iStat Menus read, with no administrator rights. Which key means what was
 verified against voltage times current before a single number reached the screen.
@@ -82,6 +83,11 @@ this.
 Quit a whole app group or a single helper. Apps are asked politely and can still show
 save dialogs; hold ⌥ to force quit. Mark apps as protected so you never hit them by
 accident.
+
+**🔋 Battery, in one glance**
+Charge as plain text beside the watts — green while it holds or rises, amber once the
+battery is paying for the load, red below 20 %. Health, cycles, temperature and the
+adapter's own figures sit in the power view.
 
 **🔒 Zero data collection**
 The app contains no networking code at all — not disabled, absent. Verify it yourself:
