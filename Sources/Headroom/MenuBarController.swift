@@ -23,7 +23,7 @@ final class MenuBarController: NSObject {
     /// wie im Schalter des Fensters. Punkte, Pfeil und Schalter sind damit immer
     /// gleich sortiert, ohne dass es irgendwo doppelt festgelegt wäre.
     private var activeMetrics: [Metric] {
-        Metric.allCases.filter { model.showsDot(for: $0) }
+        Metric.dotMetrics.filter { model.showsDot(for: $0) }
     }
 
     // MARK: Aufbau
@@ -81,6 +81,7 @@ final class MenuBarController: NSObject {
         case .ram: return dots.ram
         case .cpu: return dots.cpu
         case .gpu: return dots.gpu
+        case .energy: return .normal   // hat keinen Punkt, siehe `Metric.dotMetrics`
         }
     }
 
@@ -90,6 +91,7 @@ final class MenuBarController: NSObject {
             case .ram: return "RAM \(dots.ram.label.lowercased())"
             case .cpu: return "CPU \(Int(model.displayCPU.rounded())) %"
             case .gpu: return "GPU \(Int(model.displayGPU.rounded())) %"
+            case .energy: return ""
             }
         }
         return "Headroom — " + parts.joined(separator: ", ")

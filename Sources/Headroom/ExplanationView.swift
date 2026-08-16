@@ -45,6 +45,63 @@ struct ExplanationView: View {
                     )
 
                     Topic(
+                        title: "What do the three dots mean?",
+                        text: """
+                        Left to right: memory, processor, graphics — the same order as \
+                        the switch at the top of the window, so a dot and a view always \
+                        line up.
+
+                        The **memory** dot keeps its old meaning: pressure, the system's \
+                        own verdict on whether it must reclaim memory.
+
+                        The **processor** and **graphics** dots mean something different \
+                        — plain load. Green below 60 %, amber to 85 %, red above. A red \
+                        dot there is not a fault; it says the Mac is working hard, which \
+                        may be exactly what you asked it to do. Colours change one \
+                        threshold late on the way down, so load hovering at a boundary \
+                        does not flicker.
+
+                        How warm the Mac is getting is no longer mixed into the dots. It \
+                        sits behind the processor and graphics curves as a coloured band \
+                        instead — the dots say how busy, the window says how the machine \
+                        is coping.
+                        """
+                    )
+
+                    Topic(
+                        title: "Where do the watt figures come from?",
+                        text: """
+                        From the system management controller, the small chip that \
+                        oversees power and charging. The same source iStat Menus and \
+                        Stats read, and it needs no administrator rights — nothing here \
+                        is estimated or modelled.
+
+                        **System total** is what the machine draws, **DC In** what the \
+                        adapter delivers. On mains with a full battery the two nearly \
+                        coincide; while charging, DC In is the larger of the two.
+
+                        Which key means what was verified rather than copied: the \
+                        controller's voltage times its current matched the DC In figure \
+                        to two decimal places in every sample.
+                        """
+                    )
+
+                    Topic(
+                        title: "Why is there no power figure per program?",
+                        text: """
+                        Because macOS does not publish one. Power is measured at the \
+                        machine, not per process, and nothing public divides it up.
+
+                        Activity Monitor's *Energy Impact* is not watts either — it is a \
+                        score from processor time, wakeups and similar, on a scale Apple \
+                        has never documented. Reprinting a number like that beside real \
+                        measurements would suggest a precision that does not exist.
+
+                        The same reason there is no graphics usage per program.
+                        """
+                    )
+
+                    Topic(
                         title: "What is 100 % measured against?",
                         text: """
                         Your physical memory, 16.00 GB. Both curves share that scale: \

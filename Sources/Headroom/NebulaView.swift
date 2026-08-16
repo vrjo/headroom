@@ -25,6 +25,16 @@ struct NebulaSurface: View {
             .environment(\.colorScheme, .dark)
     }
 
+    /// Ein Kopf für alle vier Ansichten — jede mit einem eigenen Zweig hat das Fenster
+    /// schon zweimal beim Umschalten springen lassen.
+    private var sectionTitle: String {
+        switch model.metric {
+        case .gpu: return "Graphics"
+        case .energy: return "Power"
+        case .ram, .cpu: return "Programs"
+        }
+    }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Ansichtswahl mittig; im schwebenden Fenster liegt der Schließen-Knopf
@@ -60,8 +70,8 @@ struct NebulaSurface: View {
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
             SectionHeader(
-                title: model.metric == .gpu ? "Graphics" : "Programs",
-                subtitle: model.metric == .gpu ? nil : "\(model.visibleGroups.count)",
+                title: sectionTitle,
+                subtitle: model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)",
                 expanded: $model.programsExpanded
             )
             .padding(.top, 10)
@@ -209,6 +219,15 @@ private struct Header: View {
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
                     value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
                     value("\(Int(memoryShare.rounded()))", "%", "MEMORY", usedTone)
+                case .energy:
+                    // Was das System zieht, und daneben der Ladestand — die zwei
+                    // Zahlen, wegen derer man diese Ansicht aufmacht.
+                    value(watts(liveWatts), "W", "SYSTEM", accent)
+                    if model.battery.available {
+                        value("\(Int(model.battery.charge.rounded()))", "%", "BATTERY", usedTone)
+                    } else if let dcIn = model.power.dcIn {
+                        value(watts(dcIn), "W", "ADAPTER", usedTone)
+                    }
                 }
 
                 Spacer(minLength: 12)
@@ -233,6 +252,17 @@ private struct Header: View {
 
             Trace(model: model, hoverIndex: $hoverIndex)
                 .frame(height: 116)
+                // Nur bei der Leistung: 0 bis 100 versteht sich von selbst, 0 bis
+                // 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
+                // genug, um die Kurve nicht zu stören.
+                .overlay(alignment: .topLeading) {
+                    if model.metric == .energy {
+                        Text(String(Int(model.chartTop)) + " W")
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(Nebula.mute)
+                            .padding(.leading, 2)
+                    }
+                }
         }
     }
 
@@ -272,6 +302,16 @@ private struct Header: View {
         hoverIndex == nil ? model.displayGPU : shown.gpuPercent
     }
 
+    /// Leistung: live der Messwert, beim Zurückblättern der aufgezeichnete. Punkte aus
+    /// der Zeit vor dieser Fassung tragen keinen — dann bleibt es bei 0.
+    private var liveWatts: Double {
+        hoverIndex == nil ? (model.power.systemTotal ?? 0) : (shown.watts ?? 0)
+    }
+
+    /// Eine Nachkommastelle: bei zweistelligen Watt ist alles Weitere Rauschen, und
+    /// ganzzahlig zu runden verschluckt genau die Bewegung, die man sehen will.
+    private func watts(_ value: Double) -> String { String(format: "%.1f", value) }
+
     /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.
     private var memoryShare: Double {
         guard model.gpu.memoryAllocated > 0 else { return 0 }
@@ -292,6 +332,9 @@ private struct Header: View {
         switch model.metric {
         case .ram:
             return "\(ByteFormat.string(model.sample.used)) of \(ByteFormat.string(model.sample.total))"
+        case .energy:
+            guard let adapter = model.battery.adapterMaxWatts else { return "on battery" }
+            return "\(Int(adapter.rounded())) W adapter"
         case .cpu:
             // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
             // mit Zusammenhang, nicht als große Zahl ohne Bezugsgröße.
@@ -323,6 +366,10 @@ private struct Trace: View {
             let step = geometry.size.width / CGFloat(max(min(history.count, MonitorModel.historyLength) - 1, 1))
             let accent = Nebula.accent(model.stateLevel)
             let metric = model.metric
+            // Drei Ansichten messen in Prozent und haben damit eine natürliche Decke.
+            // Watt haben keine — die Skala wächst mit dem Fenstermaximum, aufgerundet
+            // auf fünf, damit sie nicht bei jedem Ausschlag springt.
+            let top = model.chartTop
 
             Canvas(opaque: false) { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
@@ -337,11 +384,17 @@ private struct Trace: View {
                 func x(_ index: Int) -> CGFloat {
                     size.width - CGFloat(history.count - 1 - index) * step
                 }
-                func line(_ value: (MemorySample) -> Double) -> Path {
+                /// Ein `nil` **unterbricht** die Kurve, statt sie auf null zu ziehen.
+                /// Punkte aus der Zeit vor der Leistungsmessung tragen keinen Wert; eine
+                /// Nulllinie dort behauptete, der Rechner hätte nichts verbraucht.
+                func line(_ value: (MemorySample) -> Double?) -> Path {
                     var path = Path()
+                    var pendingMove = true
                     for (index, sample) in history.enumerated() {
-                        let point = CGPoint(x: x(index), y: size.height * (1 - CGFloat(value(sample)) / 100))
-                        if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                        guard let raw = value(sample) else { pendingMove = true; continue }
+                        let point = CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / top))
+                        if pendingMove { path.move(to: point); pendingMove = false }
+                        else { path.addLine(to: point) }
                     }
                     return path
                 }
@@ -354,7 +407,7 @@ private struct Trace: View {
                     )
                 }
 
-                let mainValue: (MemorySample) -> Double
+                let mainValue: (MemorySample) -> Double?
                 let levelOf: (MemorySample) -> PressureLevel
                 switch metric {
                 case .ram:
@@ -366,12 +419,18 @@ private struct Trace: View {
                 case .gpu:
                     mainValue = { $0.gpuPercent }
                     levelOf = { $0.thermal }
+                case .energy:
+                    mainValue = { $0.watts }
+                    levelOf = { $0.thermal }
                 }
 
                 let pressure = line(mainValue)
+                // Die Fläche darunter beginnt beim ersten Punkt, der wirklich einen
+                // Wert hat — sonst spannte sie sich über den leeren Anfang.
+                let firstMeasured = history.firstIndex { mainValue($0) != nil } ?? 0
                 var area = pressure
                 area.addLine(to: CGPoint(x: x(history.count - 1), y: size.height))
-                area.addLine(to: CGPoint(x: x(0), y: size.height))
+                area.addLine(to: CGPoint(x: x(firstMeasured), y: size.height))
                 area.closeSubpath()
 
                 if metric == .ram {
@@ -389,13 +448,13 @@ private struct Trace: View {
                         var segment = Path()
                         segment.move(to: CGPoint(
                             x: x(runStart),
-                            y: size.height * (1 - CGFloat(mainValue(history[runStart])) / 100)
+                            y: size.height * (1 - CGFloat(mainValue(history[runStart]) ?? 0) / top)
                         ))
                         var runEnd = runStart + 1
                         while runEnd < history.count {
                             segment.addLine(to: CGPoint(
                                 x: x(runEnd),
-                                y: size.height * (1 - CGFloat(mainValue(history[runEnd])) / 100)
+                                y: size.height * (1 - CGFloat(mainValue(history[runEnd]) ?? 0) / top)
                             ))
                             if levelOf(history[runEnd]) != level { break }
                             runEnd += 1
@@ -597,6 +656,8 @@ private struct ProgramList: View {
                 // RAM und CPU längst denselben Aufbau teilten.
                 if model.metric == .gpu {
                     GPUPanel(model: model)
+                } else if model.metric == .energy {
+                    EnergyPanel(model: model)
                 } else {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if let timeline = model.timeline {
@@ -640,6 +701,7 @@ private struct ProgramList: View {
         case .cpu: return "Sorted by current CPU · since last scan"
         case .gpu: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
+        case .energy: return "As reported by the system management controller"
         }
     }
 }
@@ -939,6 +1001,20 @@ private struct GPUPanel: View {
     private func percent(_ value: Double) -> String { "\(Int(value.rounded())) %" }
 
     private func row(_ title: String, _ value: String, first: Bool = false) -> some View {
+        PanelRow(title: title, value: value, first: first)
+    }
+}
+
+/// Eine Beschriftung links, ein Wert rechts. Von der Grafik- und der Energie-Tafel
+/// geteilt — zwei Kopien derselben zwölf Zeilen wären zwei Gelegenheiten, sie
+/// auseinanderlaufen zu lassen.
+private struct PanelRow: View {
+    let title: String
+    let value: String
+    var first = false
+    var tint: Color = Nebula.ink
+
+    var body: some View {
         VStack(spacing: 0) {
             if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
             HStack {
@@ -946,7 +1022,7 @@ private struct GPUPanel: View {
                 Spacer()
                 Text(value)
                     .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Nebula.ink)
+                    .foregroundStyle(tint)
             }
             .padding(.vertical, 7)
         }
@@ -1055,5 +1131,195 @@ private struct Footer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Energie
+
+/// Leistung, Spannung, Strom, Akku und Netzteil.
+///
+/// Kein Programm steht hier: Leistung je Prozess gibt macOS nicht öffentlich preis —
+/// dieselbe Lage wie bei der Grafiklast, und dieselbe Antwort darauf.
+///
+/// **Ein fehlender Wert bekommt keine Zeile.** Nicht Null, nicht Strich: was dieser Mac
+/// nicht meldet, behauptet das Programm auch nicht. Auf einem Rechner ohne Akku
+/// entfallen die letzten beiden Abschnitte vollständig.
+private struct EnergyPanel: View {
+    @ObservedObject var model: MonitorModel
+
+    /// Mittel über das dargestellte Fenster — die Zahl, die man eigentlich meint, wenn
+    /// man fragt „wie viel zieht der Rechner gerade".
+    private var averageWatts: Double? {
+        let values = model.history.compactMap(\.watts)
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +) / Double(values.count)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.power.available {
+                section("POWER", first: true) {
+                    watts("Battery", model.power.battery)
+                    watts("DC In", model.power.dcIn)
+                    watts("System total", model.power.systemTotal)
+                    watts("Average system total", averageWatts)
+                }
+
+                if model.power.dcInVolts != nil || model.power.railVolts != nil {
+                    section("VOLTAGE") {
+                        unit("DC In", model.power.dcInVolts, "V")
+                        unit("12V rail", model.power.railVolts, "V")
+                    }
+                }
+
+                if let amps = model.power.dcInAmps {
+                    section("CURRENT") {
+                        PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
+                    }
+                }
+            } else {
+                Text("This Mac's management controller does not publish power readings.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+            }
+
+            if model.battery.available { batterySection }
+
+            Text("macOS does not expose power draw per process through public interfaces, so there is no program list here — a guessed one would be worse than none.")
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(1)
+                .padding(.top, 12)
+        }
+    }
+
+    // MARK: Akku
+
+    private var batterySection: some View {
+        let battery = model.battery
+        return VStack(alignment: .leading, spacing: 0) {
+            section("BATTERY") {
+                PanelRow(title: battery.state, value: chargeLine, first: true)
+
+                if let maximum = battery.maxCapacity, let design = battery.designCapacity {
+                    capacityBar(maximum: maximum, design: design, health: battery.health)
+                }
+                if let health = battery.health {
+                    // Eine der genau zwei Ausnahmen von „Mengen sind weiß": unter 80 %
+                    // ist der Akku ein Fall für die Werkstatt, und das darf man sehen.
+                    PanelRow(
+                        title: "Health", value: "\(Int(health.rounded())) %",
+                        tint: health < 80 ? Nebula.alert : Nebula.ink
+                    )
+                }
+                if let cycles = battery.cycleCount {
+                    PanelRow(title: "Cycles", value: "\(cycles)")
+                }
+                if let temperature = battery.temperature {
+                    PanelRow(
+                        title: "Temperature",
+                        value: String(format: "%.1f °C", temperature),
+                        tint: temperature > 40 ? Nebula.alert : Nebula.ink
+                    )
+                }
+                if let voltage = battery.voltage {
+                    PanelRow(title: "Voltage", value: String(format: "%.2f V", voltage))
+                }
+                if let amperage = battery.amperage, amperage != 0 {
+                    // Betrag, nicht Vorzeichen: die Richtung steht als Zustand darüber,
+                    // und das Vorzeichen dieser Registry ist ungeprüft.
+                    PanelRow(title: "Current", value: "\(abs(amperage)) mA")
+                }
+            }
+
+            if battery.adapterMaxWatts != nil {
+                section("ADAPTER") {
+                    PanelRow(
+                        title: battery.adapterName?.trimmingCharacters(in: .whitespaces) ?? "Connected",
+                        value: adapterPower, first: true
+                    )
+                    if let voltage = battery.adapterVoltage {
+                        PanelRow(title: "Voltage", value: String(format: "%.1f V", voltage))
+                    }
+                    if let amperage = battery.adapterAmperage {
+                        PanelRow(title: "Current", value: String(format: "%.2f A", amperage))
+                    }
+                }
+            }
+        }
+    }
+
+    private var chargeLine: String {
+        let charge = "\(Int(model.battery.charge.rounded())) %"
+        guard let minutes = model.battery.minutesRemaining else { return charge }
+        return "\(charge) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
+    }
+
+    /// Was jetzt fließt gegen das, was das Netzteil könnte. Die linke Zahl kommt aus
+    /// dem SMC, die rechte aus dem Typenschild des Netzteils — die Registry kennt nur
+    /// den ausgehandelten Vertrag, nicht den Fluss.
+    private var adapterPower: String {
+        let maximum = model.battery.adapterMaxWatts.map { "\(Int($0.rounded())) W" } ?? "—"
+        guard let now = model.power.dcIn else { return maximum }
+        return String(format: "%.1f W / %@", now, maximum)
+    }
+
+    private func capacityBar(maximum: Int, design: Int, health: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Rectangle().fill(Nebula.hair).frame(height: 1)
+            HStack {
+                Text("Capacity").font(.system(size: 11)).foregroundStyle(Nebula.mute)
+                Spacer()
+                // `Text("\(int)")` formatiert nach Systemsprache — auf einem deutschen
+                // Mac stand hier „5.765 of 5.760 mAh", also ein deutscher Tausenderpunkt
+                // mitten in einer englischen Oberfläche. Die Zahl wird deshalb vorher zu
+                // Text gemacht.
+                Text(String(maximum) + " of " + String(design) + " mAh")
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Nebula.ink)
+            }
+            .padding(.top, 7)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule()
+                        // Die zweite erlaubte Ausnahme: ein gesunder Akku darf grün sein.
+                        .fill(Nebula.accent(health.map { $0 < 80 ? .warning : .normal } ?? .normal))
+                        .frame(width: min(1, Double(maximum) / Double(max(design, 1))) * geometry.size.width)
+                }
+            }
+            .frame(height: 3)
+            .padding(.bottom, 7)
+        }
+    }
+
+    // MARK: Bausteine
+
+    private func section<Content: View>(
+        _ title: String, first: Bool = false, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.6)
+                .foregroundStyle(Nebula.mute)
+                .padding(.top, first ? 0 : 14)
+            VStack(spacing: 0) { content() }
+        }
+    }
+
+    @ViewBuilder
+    private func watts(_ title: String, _ value: Double?) -> some View {
+        if let value {
+            PanelRow(title: title, value: String(format: "%.1f W", value))
+        }
+    }
+
+    @ViewBuilder
+    private func unit(_ title: String, _ value: Double?, _ suffix: String) -> some View {
+        if let value {
+            PanelRow(title: title, value: String(format: "%.2f %@", value, suffix))
+        }
     }
 }

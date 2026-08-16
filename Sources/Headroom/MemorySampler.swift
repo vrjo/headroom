@@ -30,6 +30,7 @@ struct MemorySample: Identifiable, Codable {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
         case cpuPercent, gpuPercent, thermal
+        case watts, dcInWatts
     }
 
     let id = UUID()
@@ -55,6 +56,12 @@ struct MemorySample: Identifiable, Codable {
     /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
     var cpuPercent: Double = 0
     var gpuPercent: Double = 0
+    /// Leistungsaufnahme, sofern der Mac sie hergibt. Optional und **nachträglich**
+    /// eingeführt: eine ältere `pressure.json` lädt unverändert weiter, ihre Punkte
+    /// tragen nur keinen Wert. Die Kurve beginnt dann ehrlich lückig, statt Nullen zu
+    /// zeigen, die nie gemessen wurden.
+    var watts: Double?
+    var dcInWatts: Double?
     /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
     /// so wie `level` die Speicherkurve.
     var thermal: PressureLevel = .normal

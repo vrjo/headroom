@@ -9,9 +9,15 @@ enum Page { case main, settings, explanation }
 /// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
 /// Gestaltung und — wo es sie gibt — die Programmliste.
 enum Metric: String, CaseIterable, Identifiable {
-    case ram, cpu, gpu
+    case ram, cpu, gpu, energy
     var id: String { rawValue }
-    var label: String { rawValue.uppercased() }
+    /// „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
+    var label: String { self == .energy ? "POWER" : rawValue.uppercased() }
+
+    /// Die Metriken mit einem Punkt in der Menüleiste. Die Energie hat dort kein
+    /// Ampelband — sie bekommt ein eigenes Item mit Zahlen, weil „viel Watt" für sich
+    /// genommen weder gut noch schlecht ist.
+    static let dotMetrics: [Metric] = [.ram, .cpu, .gpu]
 }
 
 /// Wie weit Diagramm und Aufzeichnung zurückreichen. Vier Stunden sind die
@@ -120,6 +126,9 @@ final class MonitorModel: ObservableObject {
     /// Leistungsaufnahme aus dem SMC. Auf Rechnern ohne die Schlüssel bleibt
     /// `available` falsch, und die Anzeigen dazu entfallen.
     @Published private(set) var power = PowerSampler.Reading()
+    /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
+    /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
+    @Published private(set) var battery = BatterySampler.Reading()
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -226,6 +235,7 @@ final class MonitorModel: ObservableObject {
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
     private let powerSampler = PowerSampler()
+    private let batterySampler = BatterySampler()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
     private let recorder = TimelineRecorder()
@@ -329,6 +339,11 @@ final class MonitorModel: ObservableObject {
         // macOS den Wakeup an einen ohnehin fälligen anhängen, was den Großteil der
         // Energiekosten des kürzeren Takts wieder einspart.
         pressureTimer?.tolerance = Tuning.tickTolerance
+        // Der Akku meldet sich von selbst; abgefragt wird er nur bei offener Ansicht.
+        batterySampler.start { [weak self] in
+            guard let self else { return }
+            self.battery = self.batterySampler.reading
+        }
         // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
         // keinen Verlauf und könnte gar nichts erkennen.
         scheduleProcessTimer(interval: backgroundScanInterval)
@@ -357,7 +372,18 @@ final class MonitorModel: ObservableObject {
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
-        power = powerSampler.sample()
+
+        // Spannung, Strom und die Registry des Akkus nur, solange jemand hinsieht:
+        // sie stehen ausschließlich in der Energie-Ansicht. Die drei Leistungswerte
+        // laufen immer mit, weil sie in die Menüleiste gehören.
+        let showingEnergy = isPopoverOpen && metric == .energy
+        power = powerSampler.sample(detailed: showingEnergy)
+        if showingEnergy {
+            batterySampler.refresh()
+            battery = batterySampler.reading
+        }
+        fresh.watts = power.systemTotal
+        fresh.dcInWatts = power.dcIn
         fresh.thermal = thermal
 
         sample = fresh
@@ -627,11 +653,19 @@ final class MonitorModel: ObservableObject {
             // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
             // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
             return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
-        case .gpu:
-            // Je Prozess gibt macOS die Grafiklast nicht preis — es gibt keine
-            // ehrliche Liste, also gibt es keine.
+        case .gpu, .energy:
+            // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
+            // preis — es gäbe keine ehrliche Liste, also gibt es keine.
             return []
         }
+    }
+
+    /// Der obere Rand des Diagramms. Prozentwerte enden bei 100; Leistung hat keine
+    /// solche Decke und bekommt das auf fünf Watt aufgerundete Fenstermaximum.
+    var chartTop: Double {
+        guard metric == .energy else { return 100 }
+        let peak = history.compactMap(\.watts).max() ?? 0
+        return max(5, (peak / 5).rounded(.up) * 5)
     }
 
     /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur

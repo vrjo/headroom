@@ -36,15 +36,24 @@ import IOKit
 /// führt der SMC keinen solchen Schlüssel — weder `PCPC` noch `PCPG` noch etwas
 /// Vergleichbares in den 2158 vorhandenen. Erfundene Zahlen wären schlimmer als keine.
 final class PowerSampler {
+    /// Alles optional: **ein fehlender Schlüssel bedeutet keine Zeile**, keine Null und
+    /// keinen Strich. Dasselbe Prinzip wie bei der fehlenden GPU-Liste — was dieser Mac
+    /// nicht hergibt, wird nicht behauptet.
     struct Reading {
         var available = false
         /// Was das System aufnimmt.
-        var systemTotal: Double = 0
-        /// Was das Netzteil liefert. Ohne Netzteil 0 — das ist die Antwort, kein
-        /// Sonderfall.
-        var dcIn: Double = 0
+        var systemTotal: Double?
+        /// Was das Netzteil liefert.
+        var dcIn: Double?
         /// Leistung am Akku.
-        var battery: Double = 0
+        var battery: Double?
+
+        // Nur erhoben, solange die Energie-Ansicht offen ist — sie erscheinen nirgends
+        // sonst, und sechs Schlüssel je Sekunde wären doppelt so teuer wie drei.
+        var dcInVolts: Double?
+        /// Die 12-V-Schiene.
+        var railVolts: Double?
+        var dcInAmps: Double?
     }
 
     private var connection: io_connect_t = 0
@@ -63,16 +72,24 @@ final class PowerSampler {
         if connection != 0 { IOServiceClose(connection) }
     }
 
-    func sample() -> Reading {
+    /// `detailed` erhebt zusätzlich Spannung und Strom. Die stehen nur in der
+    /// Energie-Ansicht, also werden sie auch nur dann gelesen.
+    func sample(detailed: Bool = false) -> Reading {
         var reading = Reading()
         guard available else { return reading }
         // Ein Fehlen von `PSTR` heißt: dieser Mac führt die Werte nicht. Dann bleibt
-        // `available` falsch und die Energie-Ansicht zeigt gar nichts an.
+        // `available` falsch und alles Abhängige verschwindet.
         guard let system = value(for: "PSTR") else { return reading }
         reading.available = true
         reading.systemTotal = system
-        reading.dcIn = value(for: "PDTR") ?? 0
-        reading.battery = value(for: "PPBR") ?? 0
+        reading.dcIn = value(for: "PDTR")
+        reading.battery = value(for: "PPBR")
+
+        if detailed {
+            reading.dcInVolts = value(for: "VD0R")
+            reading.railVolts = value(for: "VP0R")
+            reading.dcInAmps = value(for: "ID0R")
+        }
         return reading
     }
 
