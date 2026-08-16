@@ -232,6 +232,37 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(sectionStart.rawValue, forKey: "sectionStart") }
     }
 
+    /// Die Reihenfolge der Ansichten, vom Benutzer gezogen.
+    ///
+    /// **Eine** Liste für alles: den Schalter im Fenster, die Punkte in der Menüleiste
+    /// und damit auch den Pfeil, der auf den Punkt der laufenden Ansicht zeigt. Zwei
+    /// getrennte Sortierungen hätten genau einen Effekt — der Pfeil zeigte irgendwann
+    /// auf den falschen Punkt.
+    @Published var metricOrder: [Metric] {
+        didSet { defaults.set(metricOrder.map(\.rawValue), forKey: "metricOrder") }
+    }
+
+    /// Verschiebt eine Ansicht an eine Stelle. Herausnehmen und neu einsetzen, nicht
+    /// tauschen: beim Tausch überspränge das Segment dazwischenliegende, sobald man
+    /// über mehrere zieht.
+    func moveMetric(_ metric: Metric, to index: Int) {
+        guard let from = metricOrder.firstIndex(of: metric),
+              from != index, metricOrder.indices.contains(index) else { return }
+        var order = metricOrder
+        order.remove(at: from)
+        order.insert(metric, at: index)
+        metricOrder = order
+    }
+
+    /// Wie die Items zuletzt in der Menüleiste standen, von links nach rechts.
+    ///
+    /// Bewusst kein `@Published`: daran hängt keine Anzeige. Es ist die Erinnerung, an
+    /// der sich entscheidet, ob jemand seine Symbole umgeräumt hat — und nur dann
+    /// ziehen die Segmente nach. Siehe `MenuBarController.adoptMenuBarArrangement`.
+    var menuBarArrangement: [String] {
+        didSet { defaults.set(menuBarArrangement, forKey: "menuBarArrangement") }
+    }
+
     /// Welche Punkte in der Menüleiste stehen. Als Menge statt drei Schalter, damit
     /// „wie viele sind noch an" eine Frage an einen Wert ist und nicht an drei.
     @Published var visibleDots: Set<Metric> {
@@ -381,6 +412,18 @@ final class MonitorModel: ObservableObject {
         let storedDots = (defaults.array(forKey: "visibleDots") as? [String] ?? [])
             .compactMap(Metric.init(rawValue:))
         visibleDots = storedDots.isEmpty ? Set(Metric.dotMetrics) : Set(storedDots)
+        // Die gespeicherte Reihenfolge wird nicht geglaubt, sondern geprüft:
+        // Unbekanntes und Doppeltes fällt weg, Fehlendes kommt hinten an. Eine später
+        // hinzukommende siebte Ansicht erscheint dadurch von selbst, statt an einer
+        // alten Liste hängenzubleiben — und eine von Hand verdorbene Ablage kann keine
+        // Ansicht verschwinden lassen.
+        var order: [Metric] = []
+        for metric in (defaults.array(forKey: "metricOrder") as? [String] ?? [])
+            .compactMap(Metric.init(rawValue:)) where !order.contains(metric) {
+            order.append(metric)
+        }
+        metricOrder = order + Metric.allCases.filter { !order.contains($0) }
+        menuBarArrangement = defaults.stringArray(forKey: "menuBarArrangement") ?? []
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? true

@@ -51,7 +51,10 @@ struct SettingsView: View {
                     }
 
                     group("MENU BAR") {
-                        ForEach(Metric.dotMetrics) { metric in
+                        // In der Reihenfolge, in der die Punkte tatsächlich stehen —
+                        // eine feste Liste hier hieße, dass die Schalter nach dem
+                        // Umsortieren anders sortiert sind als das, was sie schalten.
+                        ForEach(model.metricOrder.filter(Metric.dotMetrics.contains)) { metric in
                             SettingRow(
                                 title: "\(metric.label) dot",
                                 note: dotNote(for: metric),
@@ -92,6 +95,9 @@ struct SettingsView: View {
                         ) {
                             Switch(isOn: $model.showBattery, accent: accent)
                         }
+                        // Eine Geste ohne sichtbaren Griff findet niemand von selbst.
+                        Hint("Drag the tabs at the top of the window to put them in your own order. Rearranging these icons in the menu bar — hold Command and drag — moves the tabs to match, and the arrow keeps pointing at the view you are in.")
+                            .padding(.top, 14)
                     }
 
                     group("DISPLAY") {

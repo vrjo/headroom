@@ -114,35 +114,153 @@ struct NebulaSurface: View {
     }
 }
 
-/// Die Wahl zwischen den drei Ansichten — dieselbe Kapselform wie die Segmentwahl in
+/// Die Wahl zwischen den sechs Ansichten — dieselbe Kapselform wie die Segmentwahl in
 /// den Einstellungen, damit es ein Programm bleibt und nicht drei.
+///
+/// ## Die Reihenfolge gehört dem Benutzer
+///
+/// Ein Segment lässt sich vor ein anderes ziehen, wie ein Symbol auf dem Startbildschirm
+/// eines iPhones. Dieselbe Reihenfolge gilt für die Punkte in der Menüleiste — deshalb
+/// zeigt der Pfeil der Sprechblase auch nach dem Umsortieren auf den Punkt der Ansicht,
+/// die gerade offen ist. Es gibt nur **eine** Liste, siehe `MonitorModel.metricOrder`.
+///
+/// ## Warum eine Geste statt zweier
+///
+/// Klick und Ziehen liegen auf demselben `DragGesture`. Mit einer zusätzlichen
+/// Tippgeste feuerten beide, und ein Segment wechselte die Ansicht, während man es noch
+/// in der Hand hielt. Unter vier Punkten Weg ist es ein Klick, darüber ein Zug —
+/// aufgenommen wird also erst, wenn sich der Zeiger wirklich bewegt, und ein Klick
+/// bleibt so unmittelbar wie zuvor.
 private struct MetricSwitcher: View {
     @ObservedObject var model: MonitorModel
 
+    /// Das Segment in der Hand und die Zeigerposition, beide in Leistenkoordinaten.
+    @State private var dragging: Metric?
+    @State private var pointerX: CGFloat = 0
+    /// Gemessen wird nur die **Breite** je Segment, nicht seine Lage. Eine gemessene
+    /// Lage wanderte mit dem Versatz des gezogenen Segments mit und triebe sich selbst
+    /// vor sich her; Breiten sind von der Geste unberührt, und die Mitten rechnet die
+    /// Ansicht daraus aus.
+    @State private var widths: [Metric: CGFloat] = [:]
+
+    private static let space = "metric-switcher"
+    private static let spacing: CGFloat = 2
+
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(Metric.allCases) { metric in
-                let active = model.metric == metric
-                // Neutralweiß statt Zustandsfarbe: die Wahl ist Navigation, kein
-                // Zustand — Farbe bleibt den Kurven und der Ampel vorbehalten.
-                Text(metric.label)
-                    .font(.system(size: 10, weight: active ? .semibold : .regular))
-                    .tracking(0.6)
-                    .foregroundStyle(active ? Nebula.ink : Nebula.mute)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(
-                        active ? AnyShapeStyle(Color.white.opacity(0.13)) : AnyShapeStyle(Color.clear),
-                        in: Capsule()
-                    )
-                    .contentShape(Capsule())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.16)) { model.metric = metric }
-                    }
-            }
+        HStack(spacing: Self.spacing) {
+            ForEach(model.metricOrder) { metric in segment(metric) }
         }
+        .coordinateSpace(name: Self.space)
+        .onPreferenceChange(SegmentWidths.self) { widths = $0 }
         .padding(2)
         .background(Color.white.opacity(0.06), in: Capsule())
+    }
+
+    private func segment(_ metric: Metric) -> some View {
+        let active = model.metric == metric
+        let lifted = dragging == metric
+        // Neutralweiß statt Zustandsfarbe: die Wahl ist Navigation, kein Zustand —
+        // Farbe bleibt den Kurven und der Ampel vorbehalten.
+        return Text(metric.label)
+            .font(.system(size: 10, weight: active ? .semibold : .regular))
+            .tracking(0.6)
+            .foregroundStyle(active || lifted ? Nebula.ink : Nebula.mute)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+                active || lifted
+                    ? AnyShapeStyle(Color.white.opacity(lifted ? 0.22 : 0.13))
+                    : AnyShapeStyle(Color.clear),
+                in: Capsule()
+            )
+            .contentShape(Capsule())
+            .background(
+                GeometryReader { geometry in
+                    Color.clear.preference(key: SegmentWidths.self, value: [metric: geometry.size.width])
+                }
+            )
+            // Anheben und Versatz sind reine Darstellung: beide ändern die Größe der
+            // Leiste nicht, und das Fenster misst sich am Inhalt.
+            .scaleEffect(lifted ? 1.08 : 1)
+            .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: 6, y: 2)
+            .offset(x: lifted ? pointerX - center(of: metric) : 0)
+            .zIndex(lifted ? 1 : 0)
+            // Das gezogene Segment folgt dem Zeiger **ohne** Animation. Sonst liefe es
+            // der Hand hinterher: beim Umsortieren springt seine Sollposition, und die
+            // laufende Animation der anderen Segmente nähme es sonst mit.
+            .transaction { transaction in if lifted { transaction.animation = nil } }
+            .gesture(drag(metric))
+    }
+
+    private func drag(_ metric: Metric) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                if dragging == nil {
+                    guard abs(value.translation.width) > 4 || abs(value.translation.height) > 4
+                    else { return }
+                    dragging = metric
+                }
+                pointerX = value.location.x
+                let target = targetIndex(for: metric, at: pointerX)
+                withAnimation(.easeOut(duration: 0.18)) { model.moveMetric(metric, to: target) }
+            }
+            .onEnded { _ in
+                guard dragging != nil else {
+                    withAnimation(.easeOut(duration: 0.16)) { model.metric = metric }
+                    return
+                }
+                // Absetzen, nicht fallen lassen: das Segment federt an seinen Platz.
+                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { dragging = nil }
+            }
+    }
+
+    // MARK: Rechnen statt messen
+
+    /// Die Mitte des Segments an dieser Stelle der laufenden Reihenfolge.
+    private func center(at index: Int) -> CGFloat {
+        var x: CGFloat = 0
+        for metric in model.metricOrder.prefix(index) { x += (widths[metric] ?? 0) + Self.spacing }
+        return x + (widths[model.metricOrder[index]] ?? 0) / 2
+    }
+
+    private func center(of metric: Metric) -> CGFloat {
+        guard let index = model.metricOrder.firstIndex(of: metric) else { return pointerX }
+        return center(at: index)
+    }
+
+    /// Wohin das gezogene Segment gehört — entschieden an der **Mitte** des Nachbarn,
+    /// nicht an seiner Kante.
+    ///
+    /// An der Kante entschieden, zappelte die Leiste: ist der Nachbar breiter als das
+    /// gezogene Segment, liegt der Zeiger nach dem Wechsel sofort wieder über dem
+    /// Nachbarn, der Tausch kehrt sich um, und das im Takt der Bilder. Über die Mitte
+    /// gerechnet kann das nicht eintreten — der Weg zurück ist immer länger als der
+    /// gerade gegangene.
+    private func targetIndex(for metric: Metric, at x: CGFloat) -> Int {
+        guard let current = model.metricOrder.firstIndex(of: metric) else { return 0 }
+        var target = current
+        if x > center(at: current) {
+            var index = current + 1
+            while index < model.metricOrder.count, x > center(at: index) {
+                target = index
+                index += 1
+            }
+        } else {
+            var index = current - 1
+            while index >= 0, x < center(at: index) {
+                target = index
+                index -= 1
+            }
+        }
+        return target
+    }
+}
+
+/// Sammelt die Breiten der Segmente ein.
+private struct SegmentWidths: PreferenceKey {
+    static var defaultValue: [Metric: CGFloat] = [:]
+    static func reduce(value: inout [Metric: CGFloat], nextValue: () -> [Metric: CGFloat]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 

@@ -16,6 +16,8 @@ final class MenuBarController: NSObject {
     private var batteryItem: NSStatusItem?
     private var temperatureItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
+    private var moveObserver: NSObjectProtocol?
+    private var pendingAdopt: DispatchWorkItem?
 
     init(model: MonitorModel) {
         self.model = model
@@ -26,7 +28,7 @@ final class MenuBarController: NSObject {
     /// wie im Schalter des Fensters. Punkte, Pfeil und Schalter sind damit immer
     /// gleich sortiert, ohne dass es irgendwo doppelt festgelegt wäre.
     private var activeMetrics: [Metric] {
-        Metric.dotMetrics.filter { model.showsDot(for: $0) }
+        model.metricOrder.filter { Metric.dotMetrics.contains($0) && model.showsDot(for: $0) }
     }
 
     // MARK: Aufbau
@@ -58,6 +60,23 @@ final class MenuBarController: NSObject {
             }
             .store(in: &watchers)
 
+        // Zieht jemand die Segmente im Fenster um, stehen die Punkte anders — und der
+        // Pfeil zeigte auf den Punkt, der vorher an dieser Stelle stand. Er wird
+        // deshalb hier nachgeführt; das ist neben dem Wechsel der Ansicht der zweite
+        // und letzte Anlass, zu dem er sich bewegt.
+        model.$metricOrder
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.redraw(dots: self.model.menuBar.dots)
+                    TransientPanel.shared.updateArrow(
+                        anchorScreenX: self.anchorScreenX(for: self.model.metric)
+                    )
+                }
+            }
+            .store(in: &watchers)
+
         model.menuBar.$watts
             .sink { [weak self] watts in self?.redrawWatts(watts) }
             .store(in: &watchers)
@@ -79,6 +98,26 @@ final class MenuBarController: NSObject {
             .dropFirst()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildTemperatureItem() } }
             .store(in: &watchers)
+
+        // Zieht jemand ein Item mit der Befehlstaste an eine andere Stelle, wandert
+        // dessen Fenster — macOS sagt es uns auf keinem anderen Weg. Ein Zug meldet
+        // dabei viele Bewegungen; `scheduleAdopt` sieht erst nach der letzten hin.
+        moveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let window = notification.object as? NSWindow
+            DispatchQueue.main.async {
+                guard let self, let window, self.isStatusWindow(window) else { return }
+                self.scheduleAdopt()
+            }
+        }
+        // Einmal beim Start, sobald die Items ihren Platz gefunden haben.
+        scheduleAdopt()
+    }
+
+    private func isStatusWindow(_ window: NSWindow) -> Bool {
+        [dotsItem, wattsItem, temperatureItem, batteryItem]
+            .contains { $0?.button?.window === window }
     }
 
     private func rebuildItem() {
@@ -297,6 +336,11 @@ final class MenuBarController: NSObject {
     /// ausschließlich der Pfeil, und um den kümmert sich das Panel selbst, weil es
     /// `model.metric` beobachtet.
     private func select(metric: Metric) {
+        // Zweiter Weg neben der Fensterbewegung: spätestens wenn die Segmente sichtbar
+        // werden, stehen sie wie die Symbole darüber. Hat sich nichts verschoben, tut
+        // das hier nichts — eine von Hand gezogene Reihenfolge überlebt es also.
+        adoptMenuBarArrangement()
+
         if FloatingWindow.shared.isOpen {
             if model.metric == metric { FloatingWindow.shared.close() } else { model.metric = metric }
             return
@@ -365,6 +409,81 @@ final class MenuBarController: NSObject {
 
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         return frame.minX + StatusDot.cellWidth * (CGFloat(index) + 0.5)
+    }
+
+    // MARK: Die Anordnung der Items übernehmen
+
+    /// Die Items von links nach rechts, jeweils mit den Ansichten, für die sie stehen.
+    ///
+    /// Ein Block ist **ein Item**. Die drei Punkte teilen sich eines und wandern nur
+    /// gemeinsam; hier vertritt `ram` sie, egal welcher Punkt gerade vorne steht.
+    private func itemBlocks() -> [(representative: Metric, metrics: [Metric])] {
+        func midX(of item: NSStatusItem?) -> CGFloat? {
+            guard let button = item?.button, let window = button.window else { return nil }
+            return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
+        }
+
+        var found: [(representative: Metric, metrics: [Metric], x: CGFloat)] = []
+        let dots = model.metricOrder.filter { Metric.dotMetrics.contains($0) }
+        if !dots.isEmpty, let x = midX(of: dotsItem) { found.append((.ram, dots, x)) }
+        if let x = midX(of: wattsItem) { found.append((.energy, [.energy], x)) }
+        if let x = midX(of: temperatureItem) { found.append((.thermal, [.thermal], x)) }
+        if let x = midX(of: batteryItem) { found.append((.battery, [.battery], x)) }
+        return found.sorted { $0.x < $1.x }.map { ($0.representative, $0.metrics) }
+    }
+
+    /// Übernimmt die Anordnung der Menüleiste in die Reihenfolge der Segmente.
+    ///
+    /// **Nur diese Richtung.** Die Items ordnet der Benutzer mit Befehlstaste und Maus
+    /// selbst, und kein Programm kann sie dort verschieben — die Segmente können also
+    /// der Leiste folgen, umgekehrt ginge es gar nicht.
+    ///
+    /// Übernommen wird nur, wenn sich die Anordnung seit dem letzten Blick wirklich
+    /// **geändert** hat. Bei jeder Gelegenheit zu übernehmen hieße, ein von Hand
+    /// gezogenes Segment beim nächsten Öffnen wieder einzufangen: das Umräumen ist ein
+    /// Anlass, kein Dauerzustand.
+    ///
+    /// Kommt ein Item hinzu oder fällt eines weg — Watt ohne Messwert, Akku
+    /// abgeschaltet —, wird die neue Aufstellung nur vermerkt. Dann ist nichts
+    /// umgezogen, und die übrigen Segmente sollen deshalb auch nicht springen.
+    func adoptMenuBarArrangement() {
+        let blocks = itemBlocks()
+        guard blocks.count > 1 else { return }
+        let arrangement = blocks.map(\.representative)
+        defer { model.menuBarArrangement = arrangement.map(\.rawValue) }
+
+        let previous = model.menuBarArrangement.compactMap(Metric.init(rawValue:))
+        // Beim allerersten Mal gibt es keine Erinnerung — dann wird einmal angeglichen,
+        // damit Segmente und Symbole von Anfang an dieselbe Reihenfolge haben.
+        guard previous.isEmpty || Set(previous) == Set(arrangement) else { return }
+        guard previous != arrangement else { return }
+
+        // Die Ansichten mit Item werden in der neuen Reihenfolge auf ihre bisherigen
+        // Plätze verteilt; was kein Item hat, bleibt liegen, wo es lag.
+        var queue = blocks.flatMap(\.metrics)
+        let present = Set(queue)
+        var result: [Metric] = []
+        for metric in model.metricOrder {
+            result.append(present.contains(metric) ? queue.removeFirst() : metric)
+        }
+        guard result != model.metricOrder else { return }
+        model.metricOrder = result
+    }
+
+    /// Ein Zug an einem Item löst eine ganze Reihe von Bewegungen aus — deshalb wird
+    /// erst nach der letzten hingesehen.
+    private func scheduleAdopt() {
+        pendingAdopt?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            // Der Pfeil zeigt auf eine Stelle des Bildschirms. Steht das Item jetzt
+            // woanders, zeigt er ins Leere — auch dann, wenn sich an der Reihenfolge
+            // nichts geändert hat.
+            TransientPanel.shared.updateArrow(anchorScreenX: self.anchorScreenX(for: self.model.metric))
+            self.adoptMenuBarArrangement()
+        }
+        pendingAdopt = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
     private func itemFor(_ metric: Metric) -> NSStatusItem? {
