@@ -172,6 +172,29 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(sectionStart.rawValue, forKey: "sectionStart") }
     }
 
+    /// Welche Punkte in der Menüleiste stehen. Als Menge statt drei Schalter, damit
+    /// „wie viele sind noch an" eine Frage an einen Wert ist und nicht an drei.
+    @Published var visibleDots: Set<Metric> {
+        didSet { defaults.set(visibleDots.map(\.rawValue), forKey: "visibleDots") }
+    }
+
+    func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
+
+    /// Der letzte aktive Punkt lässt sich nicht abschalten. Ein Programm, das
+    /// ausschließlich in der Menüleiste lebt, wäre ohne Item unerreichbar — es liefe
+    /// weiter, ohne Fenster und ohne Weg zurück zu den Einstellungen.
+    func canHideDot(_ metric: Metric) -> Bool {
+        !(visibleDots.count == 1 && visibleDots.contains(metric))
+    }
+
+    func setDot(_ metric: Metric, visible: Bool) {
+        if visible {
+            visibleDots.insert(metric)
+        } else if canHideDot(metric) {
+            visibleDots.remove(metric)
+        }
+    }
+
     // Beide Abschnitte starten zugeklappt — das Fenster zeigt dann nur Ampel und
     // Diagramm. Wer aufklappt und offen lässt, findet es beim nächsten Mal offen vor.
     /// Die Zahlen-Tafel ist standardmäßig aus — die meisten Blicke gelten dem
@@ -267,6 +290,12 @@ final class MonitorModel: ObservableObject {
         protectedGroups = Set(defaults.stringArray(forKey: "protectedGroups") ?? [])
         launchAtLogin = SMAppService.mainApp.status == .enabled
         sectionStart = SectionStart(rawValue: defaults.string(forKey: "sectionStart") ?? "") ?? .remember
+        // Voreinstellung: alle drei. Eine leere gespeicherte Menge — etwa aus einer
+        // von Hand bearbeiteten Ablage — würde das Programm unerreichbar machen und
+        // wird deshalb wie „nichts gespeichert" behandelt.
+        let storedDots = (defaults.array(forKey: "visibleDots") as? [String] ?? [])
+            .compactMap(Metric.init(rawValue:))
+        visibleDots = storedDots.isEmpty ? Set(Metric.allCases) : Set(storedDots)
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
         // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.

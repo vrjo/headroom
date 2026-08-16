@@ -1,0 +1,198 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// Alles, was in der Menüleiste steht: das Punkte-Item, seine Klickzonen, das
+/// Rückfall-Menü und die Ankerpunkte, auf die der Pfeil der Sprechblase zeigt.
+///
+/// Bewusst getrennt vom `AppDelegate`: der Delegat startet das Programm, dieser
+/// Controller besitzt die Items. Er beobachtet ausschließlich `MenuBarState`, nie das
+/// Modell — sonst zöge jede Messung ein Neuzeichnen des Symbols nach sich.
+@MainActor
+final class MenuBarController: NSObject {
+    private let model: MonitorModel
+    private var dotsItem: NSStatusItem?
+    private var watchers: Set<AnyCancellable> = []
+
+    init(model: MonitorModel) {
+        self.model = model
+        super.init()
+    }
+
+    /// Die Metriken in der Reihenfolge, in der sie in der Menüleiste stehen — dieselbe
+    /// wie im Schalter des Fensters. Punkte, Pfeil und Schalter sind damit immer
+    /// gleich sortiert, ohne dass es irgendwo doppelt festgelegt wäre.
+    private var activeMetrics: [Metric] {
+        Metric.allCases.filter { model.showsDot(for: $0) }
+    }
+
+    // MARK: Aufbau
+
+    func install() {
+        rebuildItem()
+
+        // Farben: nur der Zustand der Menüleiste, nicht das Modell.
+        model.menuBar.$dots
+            .sink { [weak self] dots in self?.redraw(dots: dots) }
+            .store(in: &watchers)
+
+        // Sichtbarkeit der Punkte: ändert die Breite, also wird das Item neu gebaut.
+        model.$visibleDots
+            .dropFirst()
+            .sink { [weak self] _ in
+                // Erst nach dem Durchlauf, sonst liest `activeMetrics` noch den alten
+                // Stand — die Veröffentlichung läuft `willSet`, nicht `didSet`.
+                DispatchQueue.main.async { self?.rebuildItem() }
+            }
+            .store(in: &watchers)
+    }
+
+    private func rebuildItem() {
+        let metrics = activeMetrics
+        guard !metrics.isEmpty else {
+            // Kann über die Einstellungen nicht eintreten — der letzte Schalter ist
+            // dort gesperrt. Hier trotzdem abgefangen: ein Programm, das nur in der
+            // Menüleiste lebt, darf sich nicht selbst unerreichbar machen.
+            if let item = dotsItem { NSStatusBar.system.removeStatusItem(item) }
+            dotsItem = nil
+            return
+        }
+
+        let item = dotsItem ?? NSStatusBar.system.statusItem(withLength: 0)
+        item.length = StatusDot.cellWidth * CGFloat(metrics.count)
+        item.button?.target = self
+        item.button?.action = #selector(itemClicked)
+        // Auf `mouseUp` statt `mouseDown`, weil die Klickzone aus der Mausposition des
+        // Ereignisses kommt — und weil der Rechtsklick sonst nie ankäme.
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        dotsItem = item
+        redraw(dots: model.menuBar.dots)
+    }
+
+    private func redraw(dots: DotColors) {
+        guard let button = dotsItem?.button else { return }
+        let metrics = activeMetrics
+        button.image = StatusDot.image(for: metrics.map { level(of: $0, in: dots) })
+        button.setAccessibilityLabel(accessibilityLabel(dots: dots, metrics: metrics))
+    }
+
+    private func level(of metric: Metric, in dots: DotColors) -> PressureLevel {
+        switch metric {
+        case .ram: return dots.ram
+        case .cpu: return dots.cpu
+        case .gpu: return dots.gpu
+        }
+    }
+
+    private func accessibilityLabel(dots: DotColors, metrics: [Metric]) -> String {
+        let parts = metrics.map { metric -> String in
+            switch metric {
+            case .ram: return "RAM \(dots.ram.label.lowercased())"
+            case .cpu: return "CPU \(Int(model.displayCPU.rounded())) %"
+            case .gpu: return "GPU \(Int(model.displayGPU.rounded())) %"
+            }
+        }
+        return "Headroom — " + parts.joined(separator: ", ")
+    }
+
+    // MARK: Klicks
+
+    @objc private func itemClicked() {
+        guard let button = dotsItem?.button else { return }
+
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu()
+            return
+        }
+
+        select(metric: metric(at: NSApp.currentEvent, in: button))
+    }
+
+    /// Welcher Punkt getroffen wurde. Ohne greifbares Ereignis — etwa wenn ein
+    /// Bedienungshilfen-Werkzeug den Knopf auslöst — bleibt es bei der zuletzt
+    /// gewählten Metrik, statt willkürlich die erste zu nehmen.
+    private func metric(at event: NSEvent?, in button: NSStatusBarButton) -> Metric {
+        let metrics = activeMetrics
+        guard let event, !metrics.isEmpty else { return model.metric }
+        let x = button.convert(event.locationInWindow, from: nil).x
+        let index = min(max(Int(x / StatusDot.cellWidth), 0), metrics.count - 1)
+        return metrics[index]
+    }
+
+    /// Die Verhaltensmatrix aus dem Konzept, an einer Stelle.
+    ///
+    /// Der gemeinsame Nenner: derselbe Punkt noch einmal schließt, ein anderer Punkt
+    /// wechselt nur die Ansicht. Das Fenster bewegt sich dabei nie — es wandert
+    /// ausschließlich der Pfeil, und um den kümmert sich das Panel selbst, weil es
+    /// `model.metric` beobachtet.
+    private func select(metric: Metric) {
+        if FloatingWindow.shared.isOpen {
+            if model.metric == metric { FloatingWindow.shared.close() } else { model.metric = metric }
+            return
+        }
+        if TransientPanel.shared.isOpen {
+            if model.metric == metric { TransientPanel.shared.close() } else { model.metric = metric }
+            return
+        }
+        model.metric = metric
+        TransientPanel.shared.open(
+            model: model,
+            from: dotsItem?.button,
+            anchorScreenX: anchorScreenX(for: metric)
+        )
+    }
+
+    /// Rückfallebene: erreichbar, auch wenn das Fenster einmal nicht aufgeht.
+    private func showMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "")
+            .target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Headroom", action: #selector(quit), keyEquivalent: "q")
+            .target = self
+
+        // Das Menü nur für diesen Klick anhängen: dauerhaft gesetzt würde es auch den
+        // Linksklick abfangen, und dann käme man nie ans Fenster.
+        dotsItem?.menu = menu
+        dotsItem?.button?.performClick(nil)
+        dotsItem?.menu = nil
+    }
+
+    @objc private func openSettings() {
+        model.page = .settings
+        guard !FloatingWindow.shared.isOpen, !TransientPanel.shared.isOpen else { return }
+        TransientPanel.shared.open(
+            model: model,
+            from: dotsItem?.button,
+            anchorScreenX: anchorScreenX(for: model.metric)
+        )
+    }
+
+    @objc private func quit() {
+        model.quit()
+    }
+
+    // MARK: Anker für den Pfeil
+
+    /// Die Bildschirmmitte der Zelle, auf die der Pfeil zeigen soll — **bei jedem
+    /// Aufruf frisch berechnet**. Status-Items verschieben sich, sobald ein anderes
+    /// Programm eines an- oder abmeldet; ein gemerkter Wert zeigt danach ins Leere.
+    ///
+    /// `nil`, wenn dieser Punkt ausgeblendet ist: dann bleibt der Pfeil, wo er ist,
+    /// statt auf etwas zu deuten, das es nicht gibt.
+    func anchorScreenX(for metric: Metric) -> CGFloat? {
+        guard let button = dotsItem?.button, let window = button.window,
+              let index = activeMetrics.firstIndex(of: metric)
+        else { return nil }
+
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        return frame.minX + StatusDot.cellWidth * (CGFloat(index) + 0.5)
+    }
+
+    /// Ausweichanker für das angeheftete Fenster: der ganze Knopf.
+    var itemFrame: NSRect? {
+        guard let button = dotsItem?.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+}

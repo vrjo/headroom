@@ -17,74 +17,64 @@ struct HeadroomApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem?
-    private var levelWatcher: AnyCancellable?
+    /// Die Menüleiste gehört dem Controller. Der Delegat startet nur.
+    private(set) static var menuBar: MenuBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Reines Menüleisten-Programm: kein Dock-Symbol, kein Programmmenü.
         NSApp.setActivationPolicy(.accessory)
 
         let model = MonitorModel.shared
+        let controller = MenuBarController(model: model)
+        controller.install()
+        Self.menuBar = controller
 
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = StatusDot.image(for: model.menuBar.dots.ram)
-        item.button?.target = self
-        item.button?.action = #selector(statusItemClicked)
-        self.statusItem = item
-
-        // Bis das Punkte-Item kommt, zeigt das Symbol den Speicherdruck allein — der
-        // Wärmezustand ist bewusst nicht mehr eingemischt (siehe `updateMenuBar`).
-        levelWatcher = model.menuBar.$dots.sink { [weak self] dots in
-            self?.statusItem?.button?.image = StatusDot.image(for: dots.ram)
+        // Der Pfeil folgt **immer** `model.metric` — gleich ob der Wechsel aus der
+        // Menüleiste kam oder aus dem Schalter im Fenster. Ein Beobachter statt zwei
+        // getrennter Wege; sonst driften die beiden Pfade früher oder später
+        // auseinander.
+        TransientPanel.shared.followMetric(of: model) { [weak controller] metric in
+            controller?.anchorScreenX(for: metric)
         }
-    }
-
-    @objc private func statusItemClicked() {
-        // Ist das Fenster angeheftet, schließt der Klick es — statt daneben ein
-        // zweites mit demselben Inhalt zu öffnen.
-        if FloatingWindow.shared.isOpen {
-            FloatingWindow.shared.close()
-            return
-        }
-        TransientPanel.shared.toggle(
-            model: MonitorModel.shared,
-            from: statusItem?.button,
-            anchorScreenX: statusItemFrame?.midX
-        )
-    }
-
-    /// Ausweichanker für das angeheftete Fenster, falls nichts offen ist: die
-    /// Schaltfläche in der Menüleiste. Darunter erscheint das Fenster ohnehin.
-    var statusItemFrame: NSRect? {
-        guard let button = statusItem?.button, let window = button.window else { return nil }
-        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 }
 
 // MARK: - Menüleisten-Punkt
 
 enum StatusDot {
-    private static var cache: [Int: NSImage] = [:]
+    /// Breite einer Punktzelle — zugleich die Breite der Klickzone in der Menüleiste.
+    static let cellWidth: CGFloat = 13
 
-    static func image(for level: PressureLevel) -> NSImage {
-        if let cached = cache[level.rawValue] { return cached }
+    /// Ein Bild je Farbkombination. Bei drei Punkten und drei Farben sind das
+    /// höchstens 27 Bilder à ~2 KB, und sie entstehen erst, wenn die Kombination
+    /// wirklich auftritt. Neu gezeichnet wird also nur beim ersten Auftreten einer
+    /// Kombination, nicht bei jedem Farbwechsel.
+    private static var cache: [String: NSImage] = [:]
 
-        let size = NSSize(width: 16, height: 16)
+    static func image(for levels: [PressureLevel]) -> NSImage {
+        let key = levels.map { String($0.rawValue) }.joined(separator: "-")
+        if let cached = cache[key] { return cached }
+
+        let cell = cellWidth
+        let size = NSSize(width: cell * CGFloat(levels.count), height: 16)
         let image = NSImage(size: size, flipped: false) { rect in
             let diameter: CGFloat = 9
-            let circle = NSRect(
-                x: (rect.width - diameter) / 2,
-                y: (rect.height - diameter) / 2,
-                width: diameter,
-                height: diameter
-            )
-            level.nsColor.setFill()
-            NSBezierPath(ovalIn: circle).fill()
+            for (index, level) in levels.enumerated() {
+                let centreX = cell * (CGFloat(index) + 0.5)
+                let circle = NSRect(
+                    x: centreX - diameter / 2,
+                    y: (rect.height - diameter) / 2,
+                    width: diameter,
+                    height: diameter
+                )
+                level.nsColor.setFill()
+                NSBezierPath(ovalIn: circle).fill()
+            }
             return true
         }
         // Ohne dies zwingt macOS das Symbol auf Monochrom und die Farbe verschwindet.
         image.isTemplate = false
-        cache[level.rawValue] = image
+        cache[key] = image
         return image
     }
 }

@@ -50,6 +50,30 @@ struct SettingsView: View {
                         }
                     }
 
+                    group("MENU BAR") {
+                        ForEach(Metric.allCases) { metric in
+                            SettingRow(
+                                title: "\(metric.label) dot",
+                                note: dotNote(for: metric),
+                                divider: metric != Metric.allCases.last
+                            ) {
+                                Switch(
+                                    isOn: Binding(
+                                        get: { model.showsDot(for: metric) },
+                                        set: { model.setDot(metric, visible: $0) }
+                                    ),
+                                    accent: accent,
+                                    // Der letzte verbliebene Punkt bleibt an: ohne Item
+                                    // in der Menüleiste wäre das Programm nicht mehr
+                                    // erreichbar.
+                                    enabled: model.showsDot(for: metric)
+                                        ? model.canHideDot(metric)
+                                        : true
+                                )
+                            }
+                        }
+                    }
+
                     group("DISPLAY") {
                         SettingRow(
                             title: "Details panel",
@@ -113,6 +137,14 @@ struct SettingsView: View {
         .frame(width: 384, height: 580)
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func dotNote(for metric: Metric) -> String {
+        switch metric {
+        case .ram: return "Memory pressure — the value macOS itself uses to decide whether it must reclaim memory."
+        case .cpu: return "Processor load across all cores. Green below 60 %, amber to 85 %, then red."
+        case .gpu: return "Graphics load, on the same scale as the processor dot."
+        }
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -179,6 +211,10 @@ private struct Hint: View {
 private struct Switch: View {
     @Binding var isOn: Bool
     let accent: Color
+    /// Gesperrte Schalter werden blass gezeichnet und reagieren nicht. Bislang gab es
+    /// keinen — der letzte Menüleisten-Punkt ist der erste Schalter, den man nicht
+    /// umlegen darf.
+    var enabled = true
 
     var body: some View {
         Capsule()
@@ -190,8 +226,10 @@ private struct Switch: View {
                     .frame(width: 16, height: 16)
                     .padding(.horizontal, 3)
             }
+            .opacity(enabled ? 1 : 0.4)
             .contentShape(Capsule())
             .onTapGesture {
+                guard enabled else { return }
                 withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() }
             }
     }

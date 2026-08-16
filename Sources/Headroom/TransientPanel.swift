@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// Das transiente Fenster an der Menüleiste — der Ersatz für `NSPopover`.
 ///
@@ -47,6 +48,23 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     /// solange das Fenster steht — `NSPopover` erledigte das von selbst, und sein
     /// Fehlen fiele sofort auf.
     private weak var highlightedButton: NSStatusBarButton?
+
+    /// Woher der Pfeil erfährt, wo seine Zielzelle gerade steht. Als Abschluss statt
+    /// als Bezug auf den Controller, damit das Panel die Menüleiste nicht kennen muss.
+    private var anchorProvider: ((Metric) -> CGFloat?)?
+    private var metricWatcher: AnyCancellable?
+
+    /// Lässt den Pfeil `model.metric` folgen — der einzige Weg, auf dem er sich bewegt.
+    func followMetric(of model: MonitorModel, anchor: @escaping (Metric) -> CGFloat?) {
+        anchorProvider = anchor
+        metricWatcher = model.$metric
+            .dropFirst()
+            .sink { [weak self] metric in
+                // Erst nach dem Durchlauf: `@Published` meldet vor der Zuweisung, und
+                // der Anker soll den neuen Stand sehen.
+                DispatchQueue.main.async { self?.updateArrow(anchorScreenX: anchor(metric)) }
+            }
+    }
 
     // MARK: Öffnen und Schließen
 
@@ -335,6 +353,11 @@ private struct BubbleRoot: View {
         PopoverView(model: model)
             .padding(.top, BubbleShape.arrowHeight)
             .background(BubbleShape(arrowX: arrow.x).fill(Nebula.void))
+            // Zuschneiden, nicht nur hinterlegen: der Inhalt bringt seinen eigenen
+            // rechteckigen Grund mit und füllte damit die Ecken aus — der runde Bogen
+            // wurde zwar gezeichnet, lag aber auf einer eckigen Fläche. Das angeheftete
+            // Fenster schneidet aus genau diesem Grund seit jeher zu.
+            .clipShape(BubbleShape(arrowX: arrow.x))
             .overlay(
                 BubbleShape(arrowX: arrow.x)
                     .stroke(Color.white.opacity(0.10), lineWidth: 1)

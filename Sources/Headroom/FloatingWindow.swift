@@ -44,9 +44,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
 
     private func open(model: MonitorModel) {
         // Lage merken, solange das transiente Fenster noch steht.
-        let delegate = NSApp.delegate as? AppDelegate
         let popoverFrame = TransientPanel.shared.contentFrame
-        let buttonFrame = delegate?.statusItemFrame
+        let buttonFrame = AppDelegate.menuBar?.itemFrame
 
         let controller = NSHostingController(rootView: FloatingRoot(model: model))
         controller.sizingOptions = [.preferredContentSize]
