@@ -136,13 +136,15 @@ mouse-down monitor, Esc, a space change, and losing key status. The monitors are
 installed on open and removed on close — a forgotten global monitor keeps firing for
 every click on the machine.
 
-**The bubble sizes itself; SwiftUI does not size it.** `sizingOptions` is
+**Both windows size themselves; SwiftUI does not size them.** `sizingOptions` is
 `[.intrinsicContentSize]` — SwiftUI *measures* the content and reports it, but never
 touches the window. Emptying `sizingOptions` altogether stops the measuring too:
 `fittingSize` then returns nonsense, and the bubble appeared too tall and half a window
 width beside its own item. `watchContentSize` measures the content after the few states that affect height — list
 height, section, page, metric, details panel, the group list — and sets the window
-size once, outside any layout pass.
+size once, outside any layout pass. The bubble keeps the anchor it was opened at; the
+pinned window keeps whatever top-left corner it currently has, because it may have been
+moved and after that the position belongs to the user.
 
 This was not the first attempt. With `sizingOptions = [.preferredContentSize]` SwiftUI
 resizes the window itself, from inside `NSHostingView.windowDidLayout`, spread over

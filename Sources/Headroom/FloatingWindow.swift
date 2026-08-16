@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// „Keep on top“.
 ///
@@ -21,6 +22,9 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var isOpen = false
 
     private var panel: NSPanel?
+    private weak var controller: NSHostingController<FloatingRoot>?
+    private var contentWatcher: AnyCancellable?
+    private var fitScheduled = false
 
     /// Die obere linke Ecke, an der das Fenster erscheinen soll.
     private var anchor: NSPoint?
@@ -50,8 +54,16 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         let buttonFrame = AppDelegate.menuBar?.itemFrame
 
         let controller = NSHostingController(rootView: FloatingRoot(model: model))
-        controller.sizingOptions = [.preferredContentSize]
-        let size = controller.view.fittingSize
+        // `.intrinsicContentSize`, nicht `.preferredContentSize`: mit letzterem
+        // verändert SwiftUI die Fenstergröße selbst, aus dem eigenen Layout-Durchgang
+        // heraus und über mehrere Bilder verteilt. Ändert sich die Höhe dabei erneut —
+        // und der Größengriff tut das vierzigmal je Sekunde —, überlappen sich die
+        // Durchgänge bis zum Stack Overflow. Am transienten Fenster kostete das sieben
+        // Abstürze; hier ist derselbe Mechanismus, also dieselbe Lösung, bevor er
+        // jemanden trifft.
+        controller.sizingOptions = [.intrinsicContentSize]
+        self.controller = controller
+        let size = controller.view.intrinsicContentSize
         controller.view.setFrameSize(size)
 
         let panel = KeyablePanel(
@@ -100,10 +112,16 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         // nicht, bevor er in einem Fenster hängt. Also Layout erzwingen, Größe
         // übernehmen und danach die Ecke setzen.
         controller.view.layoutSubtreeIfNeeded()
-        panel.setContentSize(controller.view.fittingSize)
+        panel.setContentSize(controller.view.intrinsicContentSize)
+        // Der Ausweich-Anker hängt an der halben Fensterbreite, und die stand vor dem
+        // Layout noch nicht fest.
+        if popoverFrame == nil, let buttonFrame {
+            anchor = NSPoint(x: buttonFrame.midX - panel.frame.width / 2, y: buttonFrame.minY - 6)
+        }
         if let anchor { place(panel, at: anchor) }
 
         self.panel = panel
+        watchContentSize(of: model)
         isOpen = true
 
         // Das transiente Fenster daneben stehen zu lassen, wäre derselbe Inhalt zweimal.
@@ -111,10 +129,54 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func close() {
+        contentWatcher = nil
+        controller = nil
         panel?.close()
         panel = nil
         anchor = nil
         isOpen = false
+    }
+
+    /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
+    /// betrifft. Beobachtet werden nur diese wenigen Zustände — das Modell als Ganzes
+    /// meldet jede Sekunde einen Messwert, und daraus würde ein Abgleich im Sekundentakt.
+    private func watchContentSize(of model: MonitorModel) {
+        contentWatcher = Publishers.MergeMany(
+            model.$listHeight.map { _ in () }.eraseToAnyPublisher(),
+            model.$programsExpanded.map { _ in () }.eraseToAnyPublisher(),
+            model.$page.map { _ in () }.eraseToAnyPublisher(),
+            model.$metric.map { _ in () }.eraseToAnyPublisher(),
+            model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
+            model.$expanded.map { _ in () }.eraseToAnyPublisher(),
+            model.$groups.map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in
+            guard let self, !self.fitScheduled else { return }
+            self.fitToContent()
+        }
+    }
+
+    /// Hält die **aktuelle** obere linke Ecke fest, nicht den Anker vom Öffnen: dieses
+    /// Fenster darf verschoben werden, und nach dem Verschieben gehört die Lage dem
+    /// Benutzer. AppKit hielte bei einer Größenänderung die untere Kante fest, das
+    /// Fenster wüchse also nach oben.
+    private func fitToContent(remaining: Int = 4) {
+        fitScheduled = false
+        guard let panel, let controller else { return }
+        controller.view.layoutSubtreeIfNeeded()
+        let size = controller.view.intrinsicContentSize
+
+        if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
+            let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+            repositioning = true
+            panel.setContentSize(size)
+            panel.setFrameTopLeftPoint(topLeft)
+            repositioning = false
+        }
+        guard remaining > 0, !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
     }
 
     private func place(_ panel: NSPanel, at point: NSPoint) {
@@ -131,8 +193,10 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// wandert die Oberkante — das Fenster sprang dadurch sichtbar weg von der Stelle,
     /// an der es erscheinen sollte. Hier wird stattdessen die obere Kante festgehalten
     /// und nach unten gewachsen, bis der Benutzer das Fenster selbst verschiebt.
+    /// Rückfallebene für fremde Größenänderungen — die eigenen laufen über
+    /// `fitToContent`, das die Ecke gleich mitzieht.
     func windowDidResize(_ notification: Notification) {
-        guard !movedByUser, let panel, let anchor else { return }
+        guard !repositioning, !movedByUser, let panel, let anchor else { return }
         place(panel, at: anchor)
     }
 
