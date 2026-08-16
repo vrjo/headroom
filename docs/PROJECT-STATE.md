@@ -3,7 +3,7 @@
 Handover document. Written for a second session working on the same folder in an
 architect/review role, and for anyone picking the project up cold.
 
-**Status as of commit `5234de9`.** Everything described here is built, running and
+**Status as of the 1.2 work.** Everything described here is built, running and
 pushed. Nothing is uncommitted.
 
 ---
@@ -24,7 +24,7 @@ scrub back through history.
 
 | | |
 |---|---|
-| Source | `Sources/Headroom/` — 14 files, ~4200 lines |
+| Source | `Sources/Headroom/` — 19 files, ~5900 lines |
 | Build | `./build.sh` → `Headroom.app` (env `VERSION`, default 1.0.0) |
 | Package | `./package.sh` → `dist/Headroom-<version>.dmg` |
 | Icon | `assets/icon.png` (owner's artwork) → `assets/Headroom.icns` via `assets/MakeIcon.swift` |
@@ -43,7 +43,11 @@ scrub back through history.
 | `TransientPanel.swift` | The bubble window that replaced `NSPopover`: own shape, own close conditions |
 | `MonitorModel.swift` | The single `@MainActor` model. Timers, settings, persistence, metric switching |
 | `MemorySampler.swift` | `host_statistics64`, `MemorySample` (also carries CPU/GPU/thermal), `ByteFormat` |
-| `SystemSamplers.swift` | `CPUSampler` (host_processor_info), `GPUSampler` (IORegistry) |
+| `SystemSamplers.swift` | `CPUSampler` (host_processor_info, P/E split), `GPUSampler` (IORegistry) |
+| `PowerSampler.swift` | SMC: system, adapter and battery watts, voltage, current |
+| `BatterySampler.swift` | IOPS notifications plus `AppleSmartBattery` |
+| `MenuBarController.swift` | Both status items, click zones, fallback menu, arrow anchors |
+| `Bands.swift` | `Tuning` constants, load bands, watt deadband — no dependencies, testable alone |
 | `ProcessScanner.swift` | Process enumeration, grouping cascade, per-process CPU/RAM, terminate |
 | `LeakRadar.swift` | Per-group history on disk (1/min), linear regression, leak verdicts |
 | `Timeline.swift` | Fine-grained in-memory+disk snapshots for time travel, jump attribution |
@@ -66,6 +70,23 @@ owner already noticed once.
   process.
 - **`top` needs two rounds for CPU.** The first round averages since boot. It is called
   with `-l 2` on a background queue; a synchronous call would freeze the UI for ~1.5 s.
+
+### Layout and animation
+
+- **In a self-sizing window, never animate a change that alters the content height.**
+  `sizingOptions = [.preferredContentSize]` makes SwiftUI resize the window from inside
+  the layout pass; with an animation running that pass re-enters itself until the stack
+  is gone. Three crashes before the stack trace pointed there.
+
+### Measurement discipline
+
+- **Measure a call the way the app makes it.** A tight loop keeps the IORegistry warm
+  and reported 1.3 ms for a call that costs 5.6 ms cold. That warm figure sat in this
+  document as "1.55 ms" and was never what the app paid.
+- **`proc_pid_rusage` times are mach units, not nanoseconds.** On Apple silicon the
+  clock ticks at 24 MHz; dividing by 1e9 understates CPU time 41-fold. The app converts
+  through `mach_timebase_info` — a throwaway measuring tool did not, and reported a
+  busy-loop at 2.4 %.
 
 ### Colour discipline
 
@@ -117,10 +138,12 @@ Measured, not estimated. Regressions here matter.
 
 | | |
 |---|---|
-| CPU, window closed | ~0.2 % |
-| Memory | ~22 MB |
-| Scan cost | 4 ms |
-| Download | 3.1 MB |
+| CPU, window closed | 0.287 % (one-second tick) |
+| Memory | 26.1 MB physical footprint |
+| Process scan | 4 ms, every 30 s closed / 3 s open |
+| Graphics query | 0.28 ms (was 6.8 ms before the lean read) |
+| SMC, three keys | 0.91 ms |
+| Download | 3.2 MB |
 
 How it stays there: no charting library (single `Canvas` pass), **no `TimelineView`
 anywhere** (continuous animation was removed on purpose), icons redrawn once at 20 pt
@@ -129,13 +152,13 @@ bar dot observes only the level.
 
 ## 5. Known open items
 
-1. **No screenshots in the README** — the most visible gap. The popover cannot be
-   opened by script (`NSStatusItem` ignores System Events), so the owner has to capture
-   it manually.
+1. **No screenshots in the README** — the most visible gap. System Events steals focus
+   and the transient window closes before the shot; a CGEvent-based clicker that does
+   not activate works, and lives in this session's scratchpad rather than the repo.
 2. **Repo is private**, so `brew install --cask vrjo/tap/headroom` 404s for everyone.
    One command fixes it: `gh repo edit vrjo/headroom --visibility public --accept-visibility-change-consequences`.
-3. **v1.1.0 not released.** CPU/GPU work is on `main`, the tag is not cut. `build.sh`
-   still defaults to `VERSION=1.0.0`.
+3. **Neither v1.1.0 nor v1.2.0 released.** Both are on `main`, no tag is cut.
+   `build.sh` still defaults to `VERSION=1.0.0`.
 4. **Not notarised.** `package.sh` and the workflow already support it end-to-end; it
    only needs `SIGN_IDENTITY` + `NOTARY_PROFILE` (Apple Developer Program, $99/yr).
 5. **CI runs on private repo minutes** — macOS runners bill at 10×. Two runs so far.

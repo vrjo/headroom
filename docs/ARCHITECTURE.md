@@ -113,7 +113,8 @@ Performance decisions worth keeping:
   whose purpose is saving resources.
 - Icons are redrawn once at 20 pt; `NSWorkspace` hands them out at up to 1024² and
   setting `size` only changes how they draw. Worth 20 MB.
-- The menu bar dot observes only the pressure level, not the whole model.
+- The menu bar observes only `MenuBarState` — the three dot colours and the two watt
+  figures — never the model itself.
 - The status item is an `NSStatusItem` rather than `MenuBarExtra`, which does not
   expose click handling — needed so a click closes the pinned window instead of
   opening a second copy.
@@ -143,6 +144,60 @@ share one height by design, so switching never resizes the window.
 Repositioning after a resize is deferred by one run loop hop for the same reason:
 setting the window frame synchronously from `windowDidResize` runs inside the layout
 pass that caused it.
+
+## Power
+
+Three keys from `AppleSMC`, read once a second: `PSTR` system total, `PDTR` what the
+adapter delivers, `PPBR` the battery. Voltage and current (`VD0R`, `ID0R`, `VP0R`) are
+read only while the power view is open — they appear nowhere else, and six keys a
+second cost twice what three do.
+
+**The mapping was proven, not copied.** `VD0R` × `ID0R` matched `PDTR` to two decimals
+in every one of twelve samples, which fixes `PDTR` as the adapter branch beyond
+argument. `PSTR` tracked it within a watt in both directions, exactly as system draw
+behaves when `pmset` reports "AC attached; not charging".
+
+The request structure is a raw 80-byte buffer with fixed offsets. Rebuilt as a Swift
+struct it came to 76 bytes — Swift promises nothing about layout — and the driver
+rejected every call with `kIOReturnBadArgument`.
+
+Battery figures come from two places because neither is enough: `IOPSCopyPowerSources`
+for charge, source and remaining time (push-based, no polling), `AppleSmartBattery` in
+the IORegistry for capacity, cycles, temperature and the adapter. Three traps sit
+there: `MaxCapacity` is a percentage on Apple silicon, not mAh; the adapter's `Watts`
+is its rating rather than its draw; and a remaining time of zero means "no estimate",
+not "empty now".
+
+There is no per-process power and no separate CPU/GPU wattage — this Mac's controller
+carries 2158 keys and none of them reports it.
+
+## The one-second tick
+
+Everything is sampled once a second with `tolerance = 0.2` so macOS may coalesce the
+wakeup. This reversed an earlier decision to sample every four seconds, and it costs
+*less* than the old tick did:
+
+| | idle CPU, window closed |
+|---|---|
+| 4 s tick, old graphics query | 0.341 % |
+| 1 s tick, unchanged | 1.214 % |
+| 1 s tick, lean graphics query | 0.175 % |
+| plus SMC readings | 0.287 % |
+
+The graphics query was the whole story. `IORegistryEntryCreateCFProperties` builds the
+driver's complete property tree to read five values, at 6.8 ms per call; the service
+lookup ran again every second for a result that never changes. Reading only
+`PerformanceStatistics` from a cached service entry takes 0.28 ms.
+
+Measure per-call costs the way the app actually calls them. A tight loop keeps the
+registry warm and reported 1.3 ms for a call that costs 5.6 ms cold — the 1.55 ms
+figure in earlier documents was never what the app paid.
+
+**Nothing is drawn just because something was measured.** Dot colours change on band
+thresholds (60/85, five-point hysteresis), the watt figure past a 0.75 W deadband.
+Both live in `Bands.swift`, which has no dependencies and compiles on its own, so the
+logic can be exercised without launching anything: a load oscillating around 60 %
+changes colour exactly once across 200 ticks.
 
 ## Known limits
 

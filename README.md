@@ -8,15 +8,15 @@
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
-[![Size](https://img.shields.io/badge/Download-1.7%20MB-blue?style=for-the-badge)](../../releases/latest)
-[![Memory](https://img.shields.io/badge/Uses-21%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
+[![Size](https://img.shields.io/badge/Download-3.2%20MB-blue?style=for-the-badge)](../../releases/latest)
+[![Memory](https://img.shields.io/badge/Uses-26%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**1.7 MB download · 21 MB resident · 0.05 % CPU · no daemon · no network code.**
+**3.2 MB download · 26 MB resident · 0.3 % CPU · no daemon · no network code.**
 
 </div>
 
@@ -34,11 +34,24 @@ where your RAM went: grouped by program, sorted by size, ready to quit.
 
 ## Features
 
-**🎛 RAM, CPU and GPU in one window**
-A three-way switch at the top. All three views share the same time axis, the same
-chart and the same design — switching never loses your place. CPU per program rides
-on the scan the app already does for memory, so it costs nothing extra. The menu bar
-dot shows the worse of memory pressure and thermal state.
+**🎛 Memory, processor, graphics and power in one window**
+A four-way switch at the top. Every view shares the same time axis, the same chart
+and the same design — switching never loses your place, and the window does not
+resize. CPU per program rides on the scan the app already does for memory, so it
+costs nothing extra.
+
+**🔵 Three dots in the menu bar, one per metric**
+Memory, processor, graphics, in the same order as the switch. Click a dot to open
+that view, click it again to close. The window stays where it is; the bubble's arrow
+slides across the menu bar. Any dot can be switched off — the last one is locked,
+because a menu bar app without a menu bar item cannot be reached.
+
+**⚡ Watts, measured not estimated**
+What the adapter delivers and what the system draws, in the menu bar and in a view
+of its own — with voltage, current, battery health, cycles, temperature and the
+adapter's own figures. Read from the system management controller, the same chip
+Stats and iStat Menus read, with no administrator rights. Which key means what was
+verified against voltage times current before a single number reached the screen.
 
 **🟢 Real memory pressure, not a guess**
 Driven by `kern.memorystatus_vm_pressure_level` — the same value macOS consults
@@ -81,9 +94,9 @@ adjectives:
 
 | | Headroom | Typical menu bar monitor |
 |---|---|---|
-| Download | **1.7 MB** | 20–60 MB |
-| Memory, idle | **21 MB** | 80–200 MB |
-| CPU, window closed | **0.05 %** | 1–5 % |
+| Download | **3.2 MB** | 20–60 MB |
+| Memory, idle | **26 MB** | 80–200 MB |
+| CPU, window closed | **0.3 %** | 1–5 % |
 | Background processes | **0** | 1–2 helpers |
 | Third-party dependencies | **0** | Many |
 | Continuous animation | **none** | Common |
@@ -98,7 +111,15 @@ Getting there took actual decisions, not luck:
 - **The icons alone cost 20 MB.** `NSWorkspace` hands out app icons at every
   resolution up to 1024², and setting `size` only changes how they *draw*. They are
   redrawn once at 20 pt and the originals dropped.
-- **Scans cost 4 ms** and run every 30 s when the window is closed, 3 s when open.
+- **Everything is sampled once a second**, and it costs less than the four-second
+  tick it replaced. The graphics query was the reason: `IORegistryEntryCreateCFProperties`
+  builds the driver's entire property tree — hundreds of entries — to read five of
+  them, at 6.8 ms a call. Reading the one key that matters takes 0.28 ms.
+- **Process scans cost 4 ms** and run every 30 s when the window is closed, 3 s when
+  open. The one-second tick is sensors only.
+- **The menu bar draws nothing while idle.** Dot colours change on band thresholds
+  with hysteresis, the watt figure only past a 0.75 W deadband. Measuring every
+  second does not mean redrawing every second.
 - **The menu bar dot observes only the colour**, not the whole model — otherwise
   SwiftUI would redraw it every few seconds, forever.
 
@@ -187,6 +208,9 @@ macOS 14 (Sonoma) or later · Apple Silicon or Intel
 | Reading | Source |
 |---|---|
 | Pressure colour | `kern.memorystatus_vm_pressure_level` |
+| Power, voltage, current | `AppleSMC` — keys `PSTR`, `PDTR`, `PPBR`, `VD0R`, `ID0R`, `VP0R` |
+| Battery and adapter | `IOPSCopyPowerSourcesInfo` plus `AppleSmartBattery` |
+| Graphics load | `IOAccelerator` → `PerformanceStatistics` |
 | Memory breakdown | `host_statistics64` / `HOST_VM_INFO64` |
 | Per-process memory | `proc_pid_rusage` → `phys_footprint` |
 | Process list | `KERN_PROC_ALL` via `sysctl` |
@@ -232,6 +256,19 @@ combined.
 </details>
 
 <details>
+<summary><b>Why is there no power figure per program?</b></summary><br>
+
+Because macOS does not publish one. Power is measured at the machine, not per
+process, and nothing public divides it up. Activity Monitor's *Energy Impact* is not
+watts either — it is a score built from processor time, wakeups and similar, on a
+scale Apple has never documented. Reprinting a number like that beside real
+measurements would suggest a precision that does not exist.
+
+Separate processor and graphics wattage is missing for the same kind of reason: this
+Mac's management controller carries 2158 keys and not one of them reports it.
+</details>
+
+<details>
 <summary><b>What is stored, and where?</b></summary><br>
 
 Three JSON files in `~/Library/Application Support/Headroom/`, containing memory
@@ -248,7 +285,8 @@ configurable down to 15 minutes. Delete the folder any time; the app starts over
 | Memory leak detection | ✅ | ❌ | ❌ |
 | Historical scrubbing | ✅ | ❌ | ❌ |
 | Survives restart | ✅ | ❌ | — |
-| Own footprint | **21 MB** | ~150 MB | Varies |
+| Power draw in watts | ✅ | ❌ | ❌ |
+| Own footprint | **26 MB** | ~150 MB | Varies |
 | Sends data anywhere | **Never** | Never | Often |
 
 ## Contributing

@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.0 — Power, and three dots
+
+- **Three dots in the menu bar** instead of one: memory, processor, graphics, in the
+  order the window's switch uses. Clicking a dot opens that view; clicking the same
+  one again closes it. The window does not move when you switch — the bubble's arrow
+  slides along the menu bar instead.
+- The processor and graphics dots show **load**, not warnings: green below 60 %,
+  amber to 85 %, red above, with a five-point hysteresis so a load hovering at a
+  threshold does not flicker. The memory dot keeps its old meaning. Thermal state is
+  no longer folded into the menu bar; it stays behind the curves in the window.
+- **A power view.** System draw in watts over the same time axis, plus power,
+  voltage, current, battery and adapter — read from the system management
+  controller, the same source Stats and iStat Menus use, with no administrator
+  rights and nothing estimated. Which key means what was verified against voltage
+  times current before anything was wired up.
+- **A watt readout in the menu bar**: what the adapter delivers, what the system
+  draws. Fixed width, and the figure only changes once the reading is more than
+  0.75 W away from it, so it neither twitches nor flickers.
+- Each dot and the watt readout can be switched off in Settings. The last remaining
+  one is locked — a menu-bar-only program without a menu bar item cannot be reached.
+- **Everything is measured once a second** now, not every four. It costs less than
+  the old four-second tick did: the graphics query was rebuilt to read one key
+  instead of the driver's entire property tree, which took 6.8 ms per call.
+- No power figure per program, and none per processor or graphics unit on Apple
+  silicon — macOS publishes neither. The window says so instead of guessing.
+- Fixed: *Quit all* counted and terminated every process group rather than the ones
+  on screen. The confirmation offered to quit 307 programs beside a list of 22.
+  Nothing outside your own account was ever reachable, but the button now touches
+  exactly what the list shows.
+- History from 1.0.0 and 1.1.0 stays readable; the power curve simply starts where
+  the measurements do.
+
 ## 1.1.0 — CPU and GPU
 
 - A three-way switch at the top of the window: RAM, CPU, GPU. All three share the
