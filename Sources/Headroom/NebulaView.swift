@@ -1098,11 +1098,16 @@ private struct Footer: View {
     /// Beobachtet statt kopiert — sonst bliebe die Nadel gefüllt, wenn das Fenster
     /// über seinen eigenen Knopf oder die Menüleiste geschlossen wird.
     @ObservedObject private var floatingWindow = FloatingWindow.shared
-    @State private var confirming = false
+    /// Welche der beiden Bestätigungen offen ist. Zwei getrennte Fragen, weil sie
+    /// zwei verschiedene Dinge tun — dieselbe Zeile für beide zu benutzen wäre die
+    /// Einladung, das eine zu treffen und das andere zu meinen.
+    @State private var confirming: Confirmation?
+
+    private enum Confirmation { case programs, everything }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if confirming { confirmation }
+            if let confirming { confirmationRow(for: confirming) }
 
             HStack(spacing: 14) {
                 icon("gearshape", tint: Nebula.body) { model.page = .settings }
@@ -1117,7 +1122,7 @@ private struct Footer: View {
                 Spacer()
 
                 Button {
-                    confirming = true   // ohne Animation: ändert die Fensterhöhe
+                    confirming = .programs   // ohne Animation: ändert die Fensterhöhe
                 } label: {
                     Text("Quit all")
                         .font(.system(size: 11))
@@ -1125,6 +1130,12 @@ private struct Footer: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.terminableCount == 0)
+
+                // Der Rundumschlag. Bewusst als Symbol und ohne Beschriftung: er ist
+                // nicht der Normalweg, und wer ihn sucht, findet ihn.
+                icon("rectangle.stack.badge.minus", tint: Nebula.mute) {
+                    confirming = .everything
+                }
 
                 icon("power", tint: Nebula.mute) { model.quit() }
             }
@@ -1134,6 +1145,69 @@ private struct Footer: View {
     /// Bestätigung im Fenster statt als Systemdialog — sie nennt die Zahl und sagt,
     /// was verschont bleibt. Ein Griff, der 24 Programme beendet, darf nicht beim
     /// ersten Klick auslösen.
+    @ViewBuilder
+    private func confirmationRow(for kind: Confirmation) -> some View {
+        switch kind {
+        case .programs: confirmation
+        case .everything: everythingConfirmation
+        }
+    }
+
+    /// Der Rundumschlag, in eigenen Worten. Er sagt beides: was er schließt und was
+    /// er kostet — Erzwingen heißt Datenverlust, und das steht hier, nicht im Kleingedruckten.
+    private var everythingConfirmation: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Nebula.alert)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Close all \(CloseEverything.targetCount) programs?")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Nebula.ink)
+                // Ohne dies bricht SwiftUI den Satz nach einer Zeile ab — und
+                // abgeschnitten wurde ausgerechnet der Teil über den Datenverlust.
+                // Eine Warnung, die man nicht zu Ende lesen kann, ist keine.
+                Text("Apple's apps too. Anything still open after six seconds is forced, which loses unsaved work. Headroom and Sidekick reopen afterwards.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 8)
+
+            Button { confirming = nil } label: {
+                Text("Cancel")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.body)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                confirming = nil
+                CloseEverything.run()
+            } label: {
+                Text("Close all")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Nebula.void)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Nebula.alert, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Nebula.alert.opacity(0.10))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Nebula.alert.opacity(0.35), lineWidth: 1)
+                )
+        )
+    }
+
     private var confirmation: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -1152,7 +1226,7 @@ private struct Footer: View {
             Spacer(minLength: 8)
 
             Button {
-                confirming = false
+                confirming = nil
             } label: {
                 Text("Cancel")
                     .font(.system(size: 11))
@@ -1164,7 +1238,7 @@ private struct Footer: View {
 
             Button {
                 model.terminateAll()
-                confirming = false
+                confirming = nil
             } label: {
                 Text("Quit all")
                     .font(.system(size: 11, weight: .semibold))
@@ -1429,20 +1503,17 @@ private struct ChargeLimitSection: View {
                     ) { client.openLoginItemsSettings() }
 
                 case .active:
-                    PanelRow(
+                    // Der Weg zurück gehört zum Weg hin: erst Werkszustand, dann
+                    // abmelden (§5.3). Ohne ihn bliebe ein Root-Helfer zurück, den
+                    // niemand mehr los wird.
+                    action(
                         title: "Helper",
-                        value: client.connected ? "Active" : "Starting…",
+                        note: client.state.supported
+                            ? "Running with system rights. Removing it restores default charging first."
+                            : "Running. Charge limiting itself is not wired up yet.",
+                        button: "Remove",
                         first: true
-                    )
-                    // Ehrlich, solange die Engine fehlt: der Helfer läuft, aber er
-                    // fasst die Hardware noch nicht an.
-                    Text(client.state.supported
-                         ? "Ready."
-                         : "Running. Charge limiting itself is not wired up yet.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Nebula.mute)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
+                    ) { client.removeHelper() }
 
                 case .failed(let message):
                     PanelRow(title: "Helper", value: "Error", first: true, tint: Nebula.alert)

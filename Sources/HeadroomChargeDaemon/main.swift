@@ -5,10 +5,10 @@ import os
 /// Der Ladelimit-Daemon. Läuft als Root, damit er in den SMC schreiben darf — das
 /// ist der einzige Grund für seine Existenz, und er tut sonst nichts.
 ///
-/// **Stand: Schritt 1 des Konzepts — Gerüst ohne SMC.** Registrierung, XPC und der
-/// Zustandsspeicher stehen; die vier erlaubten Schlüssel werden noch nicht angefasst.
-/// So lässt sich der Freigabe- und Verbindungsweg prüfen, bevor irgendetwas an der
-/// Hardware passiert.
+/// **Stand: Schritt 2 des Konzepts.** Registrierung, XPC, Zustandsspeicher und die
+/// SMC-Schicht mit Allowlist und Read-back stehen. Die Regel-Engine — wann welches
+/// Gatter fällt — kommt in Schritt 3; bis dahin schreibt der Daemon nur bei der
+/// einmaligen Selbstprüfung und beim Herstellen des Werkszustands.
 ///
 /// Kein Netzwerk, keine Timer, kein Polling: der Daemon schläft, bis das Programm ihn
 /// anspricht. Das Lightweight-Kriterium gilt auch für den Helfer.
@@ -21,15 +21,54 @@ let configurationURL = URL(fileURLWithPath: "/Library/Application Support/Headro
 final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private var state = ChargeLimitState()
     private let queue = DispatchQueue(label: "com.headroom.chargedaemon.state")
+    private let smc = SMCWriter()
 
     override init() {
         super.init()
         loadConfiguration()
-        // Schritt 1 kennt die Hardware noch nicht; `supported` bleibt falsch, bis die
-        // SMC-Schicht in Schritt 2 dazukommt. Die Oberfläche zeigt dann ehrlich
-        // „not supported on this Mac“ statt eines Reglers, der nichts bewirkt.
-        state.supported = false
-        log.notice("Daemon gestartet, uid \(getuid(), privacy: .public), Limit \(self.state.limit)")
+        state.supported = smc.available && smc.supportsChargeLimiting()
+
+        // **Fail-safe 1 des Konzepts:** beim Start zuerst in den Werkszustand. Ein
+        // Absturz oder Neustart darf nie eine gesperrte Ladung hinterlassen, und der
+        // Entlade-Zustand ist flüchtig — er überlebt bewusst keinen Neustart.
+        if state.supported {
+            smc.restoreDefaults()
+            verifyGateSemantics()
+        }
+
+        log.notice("""
+            Daemon gestartet, uid \(getuid(), privacy: .public), Limit \(self.state.limit, privacy: .public), \
+            Gatter \(self.state.supported ? "vorhanden" : "fehlt", privacy: .public)
+            """)
+    }
+
+    /// **Einmalige Selbstprüfung des Gatters, mit sofortigem Zurücksetzen.**
+    ///
+    /// Der Daemon verlässt sich nicht darauf, dass ein Schlüssel tut, was sein Name
+    /// sagt: er sperrt das Laden für den Bruchteil einer Sekunde, liest zurück, und
+    /// gibt es sofort wieder frei. Erst wenn beides gelingt, gilt das Gatter als
+    /// benutzbar. Schlägt es fehl, bleibt `supported` falsch und die Oberfläche sagt
+    /// das — lieber keine Funktion als eine, die halb wirkt.
+    ///
+    /// Der Revert steht dabei nicht nur hier: `atexit` und die Signal-Handler stellen
+    /// den Werkszustand ohnehin her, falls der Daemon zwischen den beiden Writes
+    /// stirbt.
+    private func verifyGateSemantics() {
+        let closed = smc.write(.chargeGate, 1)
+        let readBack = smc.read(.chargeGate)
+        let reopened = smc.write(.chargeGate, 0)
+
+        let ok = closed && readBack == 1 && reopened
+        if !ok {
+            state.supported = false
+            state.faultCode = 2
+            smc.restoreDefaults()
+        }
+        log.notice("""
+            Selbstprüfung des Gatters: sperren \(closed, privacy: .public), \
+            zurückgelesen \(readBack.map(String.init) ?? "?", privacy: .public), \
+            freigeben \(reopened, privacy: .public) → \(ok ? "benutzbar" : "unbrauchbar", privacy: .public)
+            """)
     }
 
     // MARK: Zustand
@@ -100,6 +139,9 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         queue.sync {
             state.enabled = false
             state.fullChargeOverride = false
+            if state.supported, !smc.restoreDefaults() {
+                state.faultCode = 1
+            }
             saveConfiguration()
             log.notice("Werkszustand wiederhergestellt")
             reply(state.dictionary)
@@ -121,6 +163,18 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
         connection.resume()
         log.notice("Verbindung angenommen, pid \(connection.processIdentifier, privacy: .public)")
         return true
+    }
+}
+
+/// **Fail-safe 2:** endet der Daemon — regulär oder durch Signal —, wird der
+/// Werkszustand hergestellt. Ein Helfer, der mit abgeschaltetem Netzteil-Eingang
+/// verschwindet, ließe den Mac auf Akku laufen, ohne dass jemand es zurückstellt.
+let safety = SMCWriter()
+atexit { _ = safety.restoreDefaults() }
+for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
+    signal(signalNumber) { _ in
+        _ = SMCWriter().restoreDefaults()
+        exit(0)
     }
 }
 

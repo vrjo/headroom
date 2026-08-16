@@ -1,0 +1,197 @@
+import Foundation
+import IOKit
+import os
+
+/// Die einzige Stelle im Programm, die in den SMC **schreibt**.
+///
+/// ## Die Allowlist ist die Wahrheit
+///
+/// Genau zwei Schlüssel, jeder mit erwartetem Typ und Größe. Ein Schreibversuch
+/// außerhalb dieser Liste ist ein Programmierfehler, kein Laufzeitfall: er bricht im
+/// Debug-Build ab, statt still etwas anderes zu tun. Der Daemon läuft als Root — die
+/// Liste ist das, was ihn davon abhält, mehr zu können, als er soll.
+///
+/// ## Jeder Write wird nachgelesen
+///
+/// Vorher lesen, schreiben, zurücklesen, vergleichen. Weicht der Wert ab, gilt der
+/// Schreibvorgang als gescheitert und der Aufrufer stellt den Werkszustand her. Nie
+/// in einem halben Zustand weitermachen — die Reihenfolge der Sicherheit ist Akku vor
+/// Funktion.
+///
+/// ## Polarität von `CHTE` — gemessen, nicht angenommen (16. August 2026, M4)
+///
+/// `CHTE = 1` **sperrt** das Laden, `CHTE = 0` gibt es frei. Das ist die umgekehrte
+/// Bedeutung dessen, was der Name nahelegt, und sie stammt aus einer Beobachtung an
+/// fremder Software: mit laufendem Battery Toolkit („Charging On Hold") stand der
+/// Schlüssel auf 1 und der Mac lud nicht; nach dessen Ende stand er auf 0 und der Mac
+/// lud. Über mehrere Messungen stabil. Kein eigener Write war dafür nötig.
+///
+/// `CHIE = 1` schaltet den Netzteil-Eingang ab, `0` lässt ihn an — die Zahlen folgen
+/// hier dem Namen, geprüft wird es trotzdem beim ersten überwachten Write.
+enum SMCKey: String, CaseIterable {
+    /// Ladegatter. 1 = gesperrt, 0 = frei.
+    case chargeGate = "CHTE"
+    /// Netzteil-Eingang. 1 = aus, 0 = an.
+    case adapterInput = "CHIE"
+
+    /// Was der Schlüssel auf diesem Gerät melden muss, damit wir ihn anfassen.
+    var expectedSize: UInt32 {
+        switch self {
+        case .chargeGate: return 4
+        case .adapterInput: return 1
+        }
+    }
+}
+
+final class SMCWriter {
+    private let log = Logger(subsystem: "com.headroom.chargedaemon", category: "smc")
+    private var connection: io_connect_t = 0
+
+    var available: Bool { connection != 0 }
+
+    init() {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
+        guard service != 0 else { return }
+        defer { IOObjectRelease(service) }
+        if IOServiceOpen(service, mach_task_self_, 0, &connection) != kIOReturnSuccess {
+            connection = 0
+            log.error("AppleSMC nicht zu öffnen")
+        }
+    }
+
+    deinit { if connection != 0 { IOServiceClose(connection) } }
+
+    /// Ob dieses Gerät beide Schlüssel führt. Fehlt einer, gibt es die Funktion nicht —
+    /// die Oberfläche sagt das, statt einen wirkungslosen Regler zu zeigen.
+    func supportsChargeLimiting() -> Bool {
+        guard let gate = info(.chargeGate) else { return false }
+        return gate.size == SMCKey.chargeGate.expectedSize
+    }
+
+    func supportsDischarging() -> Bool {
+        guard let input = info(.adapterInput) else { return false }
+        return input.size == SMCKey.adapterInput.expectedSize
+    }
+
+    // MARK: Lesen und Schreiben
+
+    func read(_ key: SMCKey) -> UInt32? {
+        guard let info = info(key), info.size == key.expectedSize,
+              let output = call(key: fourCC(key.rawValue), selector: Selector.readKey, size: info.size)
+        else { return nil }
+        // Der SMC liefert die Bytes in der Reihenfolge, in der er sie führt; für die
+        // ein- und vierbyte-Ganzzahlen hier genügt das erste Byte als Wahrheit.
+        return UInt32(output[Offset.bytes])
+    }
+
+    /// Schreibt und liest zurück. Gibt zurück, ob der Wert danach wirklich dasteht.
+    @discardableResult
+    func write(_ key: SMCKey, _ value: UInt32) -> Bool {
+        guard let info = info(key), info.size == key.expectedSize else {
+            log.error("\(key.rawValue, privacy: .public): Schlüssel fehlt oder hat unerwartete Größe")
+            return false
+        }
+        let previous = read(key)
+
+        var payload = [UInt8](repeating: 0, count: Int(info.size))
+        payload[0] = UInt8(truncatingIfNeeded: value)
+
+        guard call(key: fourCC(key.rawValue), selector: Selector.writeKey,
+                   size: info.size, payload: payload) != nil else {
+            log.error("\(key.rawValue, privacy: .public): Schreiben abgelehnt")
+            return false
+        }
+
+        let readBack = read(key)
+        let ok = readBack == value
+        log.notice("""
+            \(key.rawValue, privacy: .public): \(previous.map(String.init) ?? "?", privacy: .public) \
+            → \(value, privacy: .public), zurückgelesen \(readBack.map(String.init) ?? "?", privacy: .public) \
+            \(ok ? "ok" : "ABWEICHUNG", privacy: .public)
+            """)
+        return ok
+    }
+
+    /// Werkszustand: Laden frei, Netzteil-Eingang an. Wird beim Start, beim Ende und
+    /// bei jedem Fehler hergestellt.
+    @discardableResult
+    func restoreDefaults() -> Bool {
+        var ok = true
+        if supportsDischarging() { ok = write(.adapterInput, 0) && ok }
+        if supportsChargeLimiting() { ok = write(.chargeGate, 0) && ok }
+        return ok
+    }
+
+    // MARK: SMC-Verkehr
+
+    private enum Offset {
+        static let key = 0, keyInfoSize = 28, keyInfoType = 32
+        static let result = 40, data8 = 42, data32 = 44, bytes = 48, total = 80
+    }
+
+    private enum Selector {
+        static let readKey: UInt8 = 5
+        static let writeKey: UInt8 = 6
+        static let keyInfo: UInt8 = 9
+    }
+
+    private struct Info { let size: UInt32; let type: String }
+
+    private func info(_ key: SMCKey) -> Info? {
+        guard let out = call(key: fourCC(key.rawValue), selector: Selector.keyInfo) else { return nil }
+        return Info(size: read32(out, Offset.keyInfoSize), type: fourCCString(read32(out, Offset.keyInfoType)))
+    }
+
+    private func call(
+        key: UInt32, selector: UInt8, size: UInt32 = 0, payload: [UInt8]? = nil
+    ) -> [UInt8]? {
+        guard connection != 0 else { return nil }
+        var input = [UInt8](repeating: 0, count: Offset.total)
+        var output = [UInt8](repeating: 0, count: Offset.total)
+        write32(&input, Offset.key, key)
+        write32(&input, Offset.keyInfoSize, size)
+        input[Offset.data8] = selector
+        if let payload {
+            for (index, byte) in payload.enumerated() where Offset.bytes + index < Offset.total {
+                input[Offset.bytes + index] = byte
+            }
+        }
+
+        var outputSize = Offset.total
+        let result = input.withUnsafeBytes { inputPointer in
+            output.withUnsafeMutableBytes { outputPointer in
+                IOConnectCallStructMethod(
+                    connection, 2,
+                    inputPointer.baseAddress!, Offset.total,
+                    outputPointer.baseAddress!, &outputSize
+                )
+            }
+        }
+        guard result == kIOReturnSuccess, output[Offset.result] == 0 else { return nil }
+        return output
+    }
+
+    private func write32(_ buffer: inout [UInt8], _ offset: Int, _ value: UInt32) {
+        buffer[offset] = UInt8(value & 0xff)
+        buffer[offset + 1] = UInt8((value >> 8) & 0xff)
+        buffer[offset + 2] = UInt8((value >> 16) & 0xff)
+        buffer[offset + 3] = UInt8((value >> 24) & 0xff)
+    }
+
+    private func read32(_ buffer: [UInt8], _ offset: Int) -> UInt32 {
+        UInt32(buffer[offset]) | UInt32(buffer[offset + 1]) << 8
+            | UInt32(buffer[offset + 2]) << 16 | UInt32(buffer[offset + 3]) << 24
+    }
+
+    private func fourCC(_ text: String) -> UInt32 {
+        text.utf8.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    }
+
+    private func fourCCString(_ value: UInt32) -> String {
+        let bytes = [
+            UInt8((value >> 24) & 0xff), UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff), UInt8(value & 0xff)
+        ]
+        return String(bytes: bytes, encoding: .ascii) ?? ""
+    }
+}
