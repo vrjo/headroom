@@ -31,7 +31,6 @@ struct MemorySample: Identifiable, Codable {
         case fileBacked, swapTotal, swapUsed, swapRate, level
         case cpuPercent, gpuPercent, thermal
         case watts, dcInWatts, batteryPercent, cpuTemperature, gpuTemperature
-        case eClusterGHz, pClusterGHz
     }
 
     let id = UUID()
@@ -68,9 +67,6 @@ struct MemorySample: Identifiable, Codable {
     /// Nachzügler — ältere Aufzeichnungen laden unverändert.
     var cpuTemperature: Double?
     var gpuTemperature: Double?
-    /// Mittlerer Takt beider Cluster, in GHz.
-    var eClusterGHz: Double?
-    var pClusterGHz: Double?
     /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
     /// so wie `level` die Speicherkurve.
     var thermal: PressureLevel = .normal
@@ -94,6 +90,15 @@ struct MemorySample: Identifiable, Codable {
         cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
         gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
         thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
+        // Diese fünf standen zwar in der Datei, wurden aber nie zurückgelesen — der
+        // Decoder ist von Hand geschrieben, und beim Nachrüsten der Felder blieb er
+        // stehen. Sichtbar war es als Loch: nach einem Neustart begann die Watt-Kurve
+        // bei null, obwohl `pressure.json` die Werte enthielt.
+        watts = try c.decodeIfPresent(Double.self, forKey: .watts)
+        dcInWatts = try c.decodeIfPresent(Double.self, forKey: .dcInWatts)
+        batteryPercent = try c.decodeIfPresent(Double.self, forKey: .batteryPercent)
+        cpuTemperature = try c.decodeIfPresent(Double.self, forKey: .cpuTemperature)
+        gpuTemperature = try c.decodeIfPresent(Double.self, forKey: .gpuTemperature)
     }
 
     init(time: Date, total: UInt64, appMemory: UInt64, wired: UInt64, compressed: UInt64,

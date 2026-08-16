@@ -124,6 +124,14 @@ final class FrequencySampler {
 
     deinit { if let handle { dlclose(handle) } }
 
+    /// Vergisst die vorige Messung.
+    ///
+    /// Der Takt entsteht aus der **Differenz** zweier Proben. Wird nach einer Pause
+    /// weitergemessen, spannt die erste Differenz über die ganze Pause — ein Mittel
+    /// über Minuten, ausgegeben als wäre es von jetzt. Nach einem Schnitt fehlt der
+    /// erste Wert stattdessen ehrlich, und ab dem zweiten stimmt er wieder.
+    func reset() { previousSample = nil }
+
     /// Der Takt seit der vorigen Messung. Beim ersten Aufruf gibt es noch keine
     /// Differenz — dann bleibt das Ergebnis leer, und ab dem zweiten steht es.
     func sample() -> Reading {

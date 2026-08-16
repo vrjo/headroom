@@ -18,15 +18,17 @@ import Foundation
 ///   Sammelpaar im ganzen Schlüsselsatz; die 18 `Tg*`-Sensoren müssen einzeln gelesen
 ///   werden.
 ///
-/// ## Warum nicht jede Sekunde
+/// ## Was wann gelesen wird (gemessen am 16. August 2026)
 ///
-/// Alle 73 Sensoren zu lesen kostet **20 bis 42 ms** — sekündlich wären das bis zu 4 %
-/// eines Kerns, gegenüber 0,31 % für das ganze Programm heute. Selbst die 18
-/// Grafiksensoren allein kosten rund 6 ms.
+/// - **Knapp** — `TCMz` und die 18 Grafiksensoren: **3,67 ms**. Das sind die zwei
+///   Zahlen der Menüleiste, und die laufen immer mit, im Sekundentakt.
+/// - **Ausführlich** — zusätzlich 39 `Tp*`, 16 `Te*` und das Mittel: **16,44 ms**.
+///   Diese Aufschlüsselung steht ausschließlich im Fenster und wird deshalb nur
+///   erhoben, solange dort jemand hinsieht — dann allerdings zweimal je Sekunde.
 ///
-/// Temperatur ändert sich langsam. Deshalb wird sie nur bei **jedem fünften Tick**
-/// erhoben — kein zweiter Timer, nur ein Zähler. Aus 6 ms alle fünf Sekunden wird gut
-/// eine Millisekunde je Sekunde.
+/// Der Unterschied ist der Grund für die Trennung: alle 55 Kernsensoren einzeln zu
+/// lesen kostet das Vierfache und beantwortet eine Frage, die bei geschlossenem
+/// Fenster niemand stellt.
 final class ThermalSampler {
     struct Reading {
         var available = false

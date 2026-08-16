@@ -27,6 +27,24 @@ enum Metric: String, CaseIterable, Identifiable {
     static let dotMetrics: [Metric] = [.ram, .cpu, .gpu]
 }
 
+/// Ein Punkt der feinen Temperatur-Aufzeichnung.
+///
+/// Bewusst **nicht** in `MemorySample`: die läuft im Sekundentakt, wird auf die Platte
+/// geschrieben und trägt zwanzig Felder, die hier keinen Wert hätten. Hier stehen genau
+/// die fünf Größen, die die Temperatur-Ansicht zeichnet — und weil die Aufzeichnung mit
+/// dem Fenster beginnt und endet, gehört sie auch in keine Datei.
+struct ThermalPoint {
+    let time: Date
+    /// Heißester Kern; die weiße Kurve.
+    var cpu: Double?
+    /// Heißeste Stelle der Grafik. Ohne eigene Kurve — sie steht im Kopf und am Balken.
+    var gpu: Double?
+    var eGHz: Double?
+    var pGHz: Double?
+    /// Für das Ampelband hinter der Kurve.
+    var thermal: PressureLevel
+}
+
 /// Wie weit Diagramm und Aufzeichnung zurückreichen. Vier Stunden sind die
 /// Obergrenze — was älter ist, wird gelöscht, nicht nur ausgeblendet.
 enum HistorySpan: Int, CaseIterable, Identifiable {
@@ -157,6 +175,7 @@ final class MonitorModel: ObservableObject {
             defaults.set(metric.rawValue, forKey: "metric")
             releaseTimeline()
             refreshProcesses()
+            updateThermalTrace()
         }
     }
 
@@ -172,11 +191,16 @@ final class MonitorModel: ObservableObject {
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
     @Published private(set) var battery = BatterySampler.Reading()
-    /// Chiptemperatur. Wird nur bei jedem fünften Tick erhoben — die Sensoren sind
-    /// teuer, die Werte träge.
+    /// Chiptemperatur. Bei geschlossener Ansicht knapp und im Sekundentakt, bei
+    /// offener ausführlich und doppelt so oft — siehe `updateThermalTrace`.
     @Published private(set) var thermalReading = ThermalSampler.Reading()
-    /// Mittlerer Takt beider Cluster. Aus IOReport, siehe `FrequencySampler`.
+    /// Mittlerer Takt beider Cluster. Aus IOReport, siehe `FrequencySampler`. Wird
+    /// **nur** bei offener Temperatur-Ansicht gemessen und ist sonst leer: er steht
+    /// nirgends sonst, und eine stehengebliebene Zahl wäre schlechter als keine.
     @Published private(set) var frequency = FrequencySampler.Reading()
+    /// Die feine Aufzeichnung der Temperatur-Ansicht. Beginnt bei jedem Öffnen von
+    /// vorn und läuft nur, solange die Ansicht offen ist.
+    @Published private(set) var thermalTrace: [ThermalPoint] = []
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -336,6 +360,7 @@ final class MonitorModel: ObservableObject {
     private let batterySampler = BatterySampler()
     private let thermalSampler = ThermalSampler()
     private let frequencySampler = FrequencySampler()
+    private var thermalTimer: Timer?
     private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
@@ -514,8 +539,6 @@ final class MonitorModel: ObservableObject {
         fresh.batteryPercent = battery.available ? battery.charge : nil
         fresh.cpuTemperature = thermalReading.cpuMax
         fresh.gpuTemperature = thermalReading.gpuMax
-        fresh.eClusterGHz = frequency.eCluster
-        fresh.pClusterGHz = frequency.pCluster
         fresh.thermal = thermal
 
         sample = fresh
@@ -526,11 +549,15 @@ final class MonitorModel: ObservableObject {
             trimHistory()
         }
 
-        // Die beiden teuren Messungen laufen zusammen auf dem gröberen Takt.
+        // Bei geschlossener Temperatur-Ansicht bleibt von den teuren Messungen nur die
+        // Temperatur selbst übrig — zwei Zahlen für die Menüleiste. Die Aufschlüsselung
+        // und der Takt stehen ausschließlich in jener Ansicht und werden deshalb auch
+        // nur dort gemessen. Ist sie offen, misst ihr eigener, feinerer Takt beides,
+        // und hier wäre es doppelt.
         tickCount += 1
-        if tickCount % Tuning.slowSensorsEveryNTicks == 0 || !thermalReading.available {
-            thermalReading = thermalSampler.sample(detailed: isPopoverOpen && metric == .thermal)
-            frequency = frequencySampler.sample()
+        if thermalTimer == nil,
+           tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
+            thermalReading = thermalSampler.sample()
             updateTemperatureReadout()
         }
 
@@ -547,6 +574,59 @@ final class MonitorModel: ObservableObject {
             topGroup: groups.first { $0.killable },
             enabled: notifyOnPressure
         )
+    }
+
+    // MARK: Die feine Aufzeichnung der Temperatur-Ansicht
+
+    /// Startet oder beendet den zweiten Takt.
+    ///
+    /// Er läuft ausschließlich, solange die Temperatur-Ansicht offen ist, und beginnt
+    /// bei jedem Öffnen mit leerem Diagramm — Owner-Vorgabe. Das ist auch das ehrlichere
+    /// Bild: was zwischen zwei Sitzungen geschah, hat niemand gemessen, und eine Kurve,
+    /// die über die Lücke hinwegzeichnet, behauptete es trotzdem.
+    private func updateThermalTrace() {
+        let wanted = isPopoverOpen && metric == .thermal
+        guard wanted != (thermalTimer != nil) else { return }
+
+        guard wanted else {
+            thermalTimer?.invalidate()
+            thermalTimer = nil
+            // Der Takt wird jetzt nicht mehr gemessen. Ihn stehenzulassen hieße, eine
+            // Minuten alte Zahl weiter als aktuell auszugeben.
+            frequency = FrequencySampler.Reading()
+            return
+        }
+
+        thermalTrace.removeAll()
+        frequencySampler.reset()
+        let timer = Timer(timeInterval: Tuning.thermalTraceInterval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.tickThermal() }
+        }
+        // Ohne `.common` steht die Aufzeichnung still, solange jemand die Liste scrollt.
+        RunLoop.main.add(timer, forMode: .common)
+        thermalTimer = timer
+        tickThermal()
+    }
+
+    private func tickThermal() {
+        thermalReading = thermalSampler.sample(detailed: true)
+        frequency = frequencySampler.sample()
+        updateTemperatureReadout()
+
+        let now = Date()
+        thermalTrace.append(ThermalPoint(
+            time: now,
+            cpu: thermalReading.cpuMax,
+            gpu: thermalReading.gpuMax,
+            eGHz: frequency.eCluster,
+            pGHz: frequency.pCluster,
+            thermal: thermal
+        ))
+        let cutoff = now.addingTimeInterval(-Tuning.thermalTraceWindow)
+        if let first = thermalTrace.first, first.time < cutoff {
+            thermalTrace.removeAll { $0.time < cutoff }
+        }
     }
 
     // MARK: Glättung und Bänder
@@ -781,6 +861,7 @@ final class MonitorModel: ObservableObject {
         }
         scheduleProcessTimer(interval: foregroundScanInterval)
         refreshProcesses()
+        updateThermalTrace()
     }
 
     /// Übernimmt das eingestellte Fenster in alle drei Aufzeichnungen und wirft
@@ -828,6 +909,7 @@ final class MonitorModel: ObservableObject {
 
     func popoverClosed() {
         isPopoverOpen = false
+        updateThermalTrace()
         releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
         Self.saveHistory(history)
@@ -856,42 +938,29 @@ final class MonitorModel: ObservableObject {
     /// Der obere Rand des Diagramms. Prozentwerte enden bei 100; Leistung hat keine
     /// solche Decke und bekommt das auf fünf Watt aufgerundete Fenstermaximum.
     var chartTop: Double {
-        if metric == .thermal {
-            let peak = chartHistory.compactMap(\.cpuTemperature).max() ?? 0
-            return max(80, (peak / 10).rounded(.up) * 10)
-        }
         guard metric == .energy else { return 100 }
         let peak = history.compactMap(\.watts).max() ?? 0
         return max(5, (peak / 5).rounded(.up) * 5)
     }
 
-    /// Wie weit das Diagramm dieser Ansicht zurückreicht.
-    ///
-    /// Temperatur und Takt sind kurzatmig: was vor zwei Stunden war, sagt nichts über
-    /// das, was der Lüfter gerade tut. Drei Minuten zeigen den Verlauf einer Last, statt
-    /// ihn in einem Vierstundenfenster zu einem Strich zu drücken. Owner-Vorgabe.
-    var chartWindow: TimeInterval? { metric == .thermal ? 180 : nil }
-
-    /// Die Punkte, die das Diagramm zeigt — bei den kurzatmigen Ansichten nur die
-    /// letzten Minuten.
-    var chartHistory: [MemorySample] {
-        guard let window = chartWindow, let last = history.last else { return history }
-        let cutoff = last.time.addingTimeInterval(-window)
-        return history.filter { $0.time >= cutoff }
-    }
-
-    /// Anschlag je Cluster — die Kurven im Temperatur-Diagramm werden darauf bezogen.
+    /// Anschlag je Cluster — die Taktkurven werden darauf bezogen.
     var clusterCeilings: (e: Double, p: Double) {
         (frequencySampler.eMaximum, frequencySampler.pMaximum)
     }
 
-    /// Wo die Skala **beginnt**. Bei Prozentwerten null, bei Temperatur nicht.
+    /// Oberer Rand des Temperatur-Diagramms, aufgerundet auf zehn Grad.
+    var traceTop: Double {
+        let peak = thermalTrace.compactMap(\.cpu).max() ?? 0
+        return max(80, (peak / 10).rounded(.up) * 10)
+    }
+
+    /// Wo die Temperaturskala **beginnt**.
     ///
     /// Ein Chip fällt nie unter Raumtemperatur. Eine Achse ab null verbraucht die
     /// unteren zwei Drittel für einen Bereich, den es nicht gibt, und drückt den
     /// interessanten Teil in einen Streifen am oberen Rand — die Kurve wurde dadurch
     /// zu einem Block. Ab 30 Grad benutzt sie die ganze Fläche.
-    var chartFloor: Double { metric == .thermal ? 30 : 0 }
+    var traceFloor: Double { 30 }
 
     /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
     /// leere Fläche unter dem letzten Programm erzeugt.

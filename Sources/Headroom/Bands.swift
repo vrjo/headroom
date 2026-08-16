@@ -21,12 +21,21 @@ enum Tuning {
     /// Dieselbe Idee für Grad. Etwas enger, weil ein Grad hier mehr bedeutet als
     /// ein Watt dort.
     static let temperatureDeadband = 0.6
-    /// Temperatur und Taktfrequenz sind die teuersten Messungen des Programms — 19
-    /// SMC-Schlüssel und ein IOReport-Durchlauf, zusammen gut zehn Millisekunden.
-    /// Beide ändern sich langsam, also laufen sie auf einem eigenen, gröberen Takt:
-    /// jeder dritte Tick. Die Zahl ist am Ruheverbrauch ausgerichtet — der Owner hat
-    /// ein Prozent als Obergrenze gesetzt, und dabei bleibt Luft.
-    static let slowSensorsEveryNTicks = 3
+    /// Bei **geschlossener** Temperatur-Ansicht wird nur noch die Temperatur selbst
+    /// gemessen — die zwei Zahlen der Menüleiste. Gemessen am 16. August 2026 auf
+    /// diesem M4: `TCMz` und 18 Grafiksensoren kosten **3,67 ms**, die ausführliche
+    /// Aufschlüsselung dagegen 16,44 ms und der Takt weitere 1,71 ms. Ohne diese
+    /// beiden ist jeder Tick bezahlbar: 3,67 ms je Sekunde sind 0,37 % eines Kerns.
+    /// Vorher lief alles zusammen auf jedem dritten Tick.
+    static let temperatureEveryNTicks = 1
+    /// Solange die Temperatur-Ansicht **offen** ist, wird alles darin doppelt so oft
+    /// aufgezeichnet wie der Sekundentakt — Owner-Vorgabe, damit die Kurven etwas
+    /// hergeben. Das kostet 18,15 ms je halber Sekunde, also 3,6 % eines Kerns, und
+    /// nur solange jemand hinsieht.
+    static let thermalTraceInterval: TimeInterval = 0.5
+    /// Wie weit die feine Aufzeichnung zurückreicht. Sie beginnt bei jedem Öffnen von
+    /// vorn, mehr als drei Minuten kommen also ohnehin selten zusammen.
+    static let thermalTraceWindow: TimeInterval = 180
     /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
     static let arrowSlide: TimeInterval = 0.16
 }

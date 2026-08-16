@@ -410,24 +410,33 @@ private struct Header: View {
                 }
             }
 
-            Trace(model: model, hoverIndex: $hoverIndex)
-                .frame(height: 116)
-                // Nur bei der Leistung: 0 bis 100 versteht sich von selbst, 0 bis
-                // 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
-                // genug, um die Kurve nicht zu stören.
-                .overlay(alignment: .topLeading) {
-                    if model.metric == .thermal {
-                        Text(String(Int(model.chartTop)) + "°")
-                            .font(.system(size: 9).monospacedDigit())
-                            .foregroundStyle(Nebula.mute)
-                            .padding(.leading, 2)
-                    } else if model.metric == .energy {
-                        Text(String(Int(model.chartTop)) + " W")
-                            .font(.system(size: 9).monospacedDigit())
-                            .foregroundStyle(Nebula.mute)
-                            .padding(.leading, 2)
-                    }
+            // Die Temperatur hat ein eigenes Diagramm: eigene Aufzeichnung, eigener
+            // Takt, eigene Skala. In den gemeinsamen `Trace` gefaltet, hätte jede
+            // Zeile dort eine Ausnahme für sie tragen müssen.
+            Group {
+                if model.metric == .thermal {
+                    ThermalTrace(model: model, hoverIndex: $hoverIndex)
+                } else {
+                    Trace(model: model, hoverIndex: $hoverIndex)
                 }
+            }
+            .frame(height: 116)
+            // Nur bei Leistung und Temperatur: 0 bis 100 versteht sich von selbst,
+            // 0 bis 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
+            // genug, um die Kurve nicht zu stören.
+            .overlay(alignment: .topLeading) {
+                if model.metric == .thermal {
+                    Text(String(Int(model.traceTop)) + "°")
+                        .font(.system(size: 9).monospacedDigit())
+                        .foregroundStyle(Nebula.mute)
+                        .padding(.leading, 2)
+                } else if model.metric == .energy {
+                    Text(String(Int(model.chartTop)) + " W")
+                        .font(.system(size: 9).monospacedDigit())
+                        .foregroundStyle(Nebula.mute)
+                        .padding(.leading, 2)
+                }
+            }
         }
     }
 
@@ -467,14 +476,20 @@ private struct Header: View {
         hoverIndex == nil ? model.displayGPU : shown.gpuPercent
     }
 
-    /// Leistung: live der Messwert, beim Zurückblättern der aufgezeichnete. Punkte aus
-    /// der Zeit vor dieser Fassung tragen keinen — dann bleibt es bei 0.
+    /// Der überfahrene Punkt der feinen Aufzeichnung. Nur die Temperatur-Ansicht hat
+    /// sie — dort zählt der Zeiger in ihr und nicht im Sekundenverlauf.
+    private var shownPoint: ThermalPoint? {
+        guard let hoverIndex, model.thermalTrace.indices.contains(hoverIndex) else { return nil }
+        return model.thermalTrace[hoverIndex]
+    }
+
+    /// Temperatur: live der Messwert, beim Zurückblättern der aufgezeichnete.
     private var liveCPUTemperature: Double? {
-        hoverIndex == nil ? model.thermalReading.cpuMax : shown.cpuTemperature
+        hoverIndex == nil ? model.thermalReading.cpuMax : shownPoint?.cpu
     }
 
     private var liveGPUTemperature: Double? {
-        hoverIndex == nil ? model.thermalReading.gpuMax : shown.gpuTemperature
+        hoverIndex == nil ? model.thermalReading.gpuMax : shownPoint?.gpu
     }
 
     private func degrees(_ value: Double?) -> String {
@@ -498,8 +513,18 @@ private struct Header: View {
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var caption: String {
-        if let hoverIndex, model.history.indices.contains(hoverIndex) {
-            let seconds = Int(Date().timeIntervalSince(model.history[hoverIndex].time).rounded())
+        // Der Zeitstempel kommt aus der Aufzeichnung, die auch gezeichnet wird — in
+        // der Temperatur-Ansicht ist das die feine, sonst der Sekundenverlauf.
+        let hoveredTime: Date? = {
+            guard let hoverIndex else { return nil }
+            if model.metric == .thermal {
+                return model.thermalTrace.indices.contains(hoverIndex)
+                    ? model.thermalTrace[hoverIndex].time : nil
+            }
+            return model.history.indices.contains(hoverIndex) ? model.history[hoverIndex].time : nil
+        }()
+        if let hoveredTime {
+            let seconds = Int(Date().timeIntervalSince(hoveredTime).rounded())
             let stamp: String
             if seconds < 5 { stamp = "now" }
             else if seconds < 60 { stamp = "\(seconds) s ago" }
@@ -541,11 +566,7 @@ private struct Trace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let history = model.chartHistory
-            /// Der Zeiger zählt im **vollen** Verlauf, das Diagramm zeichnet bei der
-            /// Temperatur nur dessen letzte drei Minuten. Das ist die Verschiebung
-            /// zwischen beiden Zählweisen — ohne sie zeigte der Balken ins Leere.
-            let chartOffset = model.history.count - history.count
+            let history = model.history
             // While the buffer is still filling, the points are spread across the full
             // width instead of huddling at the right edge. Once full, this is the same
             // spacing as before.
@@ -556,8 +577,7 @@ private struct Trace: View {
             // Watt haben keine — die Skala wächst mit dem Fenstermaximum, aufgerundet
             // auf fünf, damit sie nicht bei jedem Ausschlag springt.
             let top = model.chartTop
-            let floor = model.chartFloor
-            let span = max(top - floor, 1)
+            let span = max(top, 1)
 
             Canvas(opaque: false) { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
@@ -580,7 +600,7 @@ private struct Trace: View {
                     var pendingMove = true
                     for (index, sample) in history.enumerated() {
                         guard let raw = value(sample) else { pendingMove = true; continue }
-                        let point = CGPoint(x: x(index), y: size.height * (1 - (CGFloat(raw) - floor) / span))
+                        let point = CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / span))
                         if pendingMove { path.move(to: point); pendingMove = false }
                         else { path.addLine(to: point) }
                     }
@@ -614,7 +634,8 @@ private struct Trace: View {
                     mainValue = { $0.batteryPercent }
                     levelOf = { $0.thermal }
                 case .thermal:
-                    mainValue = { $0.cpuTemperature }
+                    // Zeichnet `ThermalTrace`; diese Ansicht kommt hier nie an.
+                    mainValue = { _ in nil }
                     levelOf = { $0.thermal }
                 }
 
@@ -638,38 +659,9 @@ private struct Trace: View {
                 }
                 for (index, sample) in history.enumerated() {
                     guard let raw = mainValue(sample) else { closeRun(); continue }
-                    run.append(CGPoint(x: x(index), y: size.height * (1 - (CGFloat(raw) - floor) / span)))
+                    run.append(CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / span)))
                 }
                 closeRun()
-
-                // Die beiden Taktkurven, jeweils auf den Anschlag ihres Clusters
-                // bezogen. Gigahertz und Grad auf **eine** Achse zu legen wäre eine
-                // Behauptung; „wie nah am Anschlag" ist dagegen eine Größe, die sich
-                // mit der Temperatur daneben sinnvoll ansehen lässt.
-                if metric == .thermal {
-                    let ceilings = model.clusterCeilings
-                    func clockLine(_ pick: @escaping (MemorySample) -> Double?, _ ceiling: Double) -> Path {
-                        var path = Path()
-                        var pending = true
-                        for (index, sample) in history.enumerated() {
-                            guard ceiling > 0, let value = pick(sample) else { pending = true; continue }
-                            let point = CGPoint(
-                                x: x(index),
-                                y: size.height * (1 - CGFloat(min(value / ceiling, 1)))
-                            )
-                            if pending { path.move(to: point); pending = false } else { path.addLine(to: point) }
-                        }
-                        return path
-                    }
-                    context.stroke(
-                        clockLine({ $0.eClusterGHz }, ceilings.e),
-                        with: .color(Nebula.eClusterCurve.opacity(0.85)), lineWidth: 1
-                    )
-                    context.stroke(
-                        clockLine({ $0.pClusterGHz }, ceilings.p),
-                        with: .color(Nebula.pClusterCurve.opacity(0.85)), lineWidth: 1
-                    )
-                }
 
                 if metric == .ram {
                     // Beim Speicher sind Kurvenhöhe und Zustand dieselbe Dimension —
@@ -686,13 +678,13 @@ private struct Trace: View {
                         var segment = Path()
                         segment.move(to: CGPoint(
                             x: x(runStart),
-                            y: size.height * (1 - (CGFloat(mainValue(history[runStart]) ?? 0) - floor) / span)
+                            y: size.height * (1 - CGFloat(mainValue(history[runStart]) ?? 0) / span)
                         ))
                         var runEnd = runStart + 1
                         while runEnd < history.count {
                             segment.addLine(to: CGPoint(
                                 x: x(runEnd),
-                                y: size.height * (1 - (CGFloat(mainValue(history[runEnd]) ?? 0) - floor) / span)
+                                y: size.height * (1 - CGFloat(mainValue(history[runEnd]) ?? 0) / span)
                             ))
                             if levelOf(history[runEnd]) != level { break }
                             runEnd += 1
@@ -733,97 +725,15 @@ private struct Trace: View {
                     context.stroke(pressure, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                 }
 
-                if let hoverIndex, history.indices.contains(hoverIndex - chartOffset) {
-                    let hover = hoverIndex - chartOffset
-                    let hx = x(hover)
+                if let hoverIndex, history.indices.contains(hoverIndex) {
                     var guideline = Path()
-                    guideline.move(to: CGPoint(x: hx, y: 0))
-                    guideline.addLine(to: CGPoint(x: hx, y: size.height))
+                    guideline.move(to: CGPoint(x: x(hoverIndex), y: 0))
+                    guideline.addLine(to: CGPoint(x: x(hoverIndex), y: size.height))
                     context.stroke(
                         guideline,
                         with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)),
                         lineWidth: model.pinned ? 1.2 : 0.7
                     )
-
-                    // In dieser einen Ansicht liegen drei Kurven übereinander. Ein
-                    // Balken allein sagt dann nicht, welcher Wert wo lag, und der Kopf
-                    // hat nur für zwei Zahlen Platz. Also an jedem Schnittpunkt ein
-                    // Punkt und die Zahl daneben — in der Farbe ihrer eigenen Kurve.
-                    if metric == .thermal {
-                        let sample = history[hover]
-                        let ceilings = model.clusterCeilings
-                        var marks: [(text: String, color: Color, y: CGFloat, label: CGFloat)] = []
-                        if let value = sample.cpuTemperature {
-                            let y = size.height * (1 - (CGFloat(value) - floor) / span)
-                            marks.append((String(format: "%.0f°", value), .white, y, y))
-                        }
-                        if ceilings.e > 0, let value = sample.eClusterGHz {
-                            let y = size.height * (1 - CGFloat(min(value / ceilings.e, 1)))
-                            marks.append((String(format: "%.2f GHz", value), Nebula.eClusterCurve, y, y))
-                        }
-                        if ceilings.p > 0, let value = sample.pClusterGHz {
-                            let y = size.height * (1 - CGFloat(min(value / ceilings.p, 1)))
-                            marks.append((String(format: "%.2f GHz", value), Nebula.pClusterCurve, y, y))
-                        }
-
-                        // Kreuzen sich zwei Kurven, lägen ihre Zahlen aufeinander.
-                        // Deshalb von oben durchgeschoben und vom unteren Rand wieder
-                        // zurück: die Punkte bleiben, wo sie hingehören, nur die
-                        // Beschriftung weicht aus.
-                        let lineHeight: CGFloat = 13
-                        marks.sort { $0.y < $1.y }
-                        for index in marks.indices {
-                            let lowest = index == 0 ? lineHeight / 2 : marks[index - 1].label + lineHeight
-                            marks[index].label = max(marks[index].label, lowest)
-                        }
-                        for index in marks.indices.reversed() {
-                            let highest = index == marks.count - 1
-                                ? size.height - lineHeight / 2
-                                : marks[index + 1].label - lineHeight
-                            marks[index].label = min(marks[index].label, highest)
-                        }
-
-                        let resolved = marks.map { mark in
-                            context.resolve(
-                                Text(mark.text)
-                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(mark.color)
-                            )
-                        }
-                        let sizes = resolved.map { $0.measure(in: CGSize(width: 120, height: 20)) }
-                        // Am rechten Rand steht „jetzt" — dort würde die Zahl
-                        // abgeschnitten, also klappt sie auf die andere Seite. Die Seite
-                        // gilt für **alle** Zahlen zugleich: nach Breite einzeln
-                        // entschieden, stand die kurze rechts und die lange links vom
-                        // selben Balken, und das las sich wie zwei Zeitpunkte.
-                        let widest = sizes.map(\.width).max() ?? 0
-                        let toRight = hx + 7 + widest <= size.width
-
-                        for (index, mark) in marks.enumerated() {
-                            let text = resolved[index]
-                            let textSize = sizes[index]
-                            context.fill(
-                                Path(ellipseIn: CGRect(x: hx - 2.5, y: mark.y - 2.5, width: 5, height: 5)),
-                                with: .color(mark.color)
-                            )
-                            let left = toRight ? hx + 7 : hx - 7 - textSize.width
-                            context.fill(
-                                Path(
-                                    roundedRect: CGRect(
-                                        x: left - 3,
-                                        y: mark.label - textSize.height / 2 - 1,
-                                        width: textSize.width + 6,
-                                        height: textSize.height + 2
-                                    ),
-                                    cornerRadius: 3
-                                ),
-                                // Ohne Unterlage verschwimmt eine Zahl über der eigenen
-                                // Kurve.
-                                with: .color(Nebula.void.opacity(0.82))
-                            )
-                            context.draw(text, at: CGPoint(x: left, y: mark.label), anchor: .leading)
-                        }
-                    }
                 }
             }
             .contentShape(Rectangle())
@@ -841,6 +751,221 @@ private struct Trace: View {
                 }
             }
             .onTapGesture { model.togglePin(at: hoverIndex) }
+        }
+    }
+}
+
+/// Das Diagramm der Temperatur-Ansicht.
+///
+/// ## Warum es ein eigenes ist
+///
+/// Es zeichnet eine **andere Aufzeichnung**: `model.thermalTrace` läuft im halben
+/// Sekundentakt, beginnt bei jedem Öffnen von vorn und endet mit dem Fenster. Dazu
+/// kommen eine Skala, die nicht bei null anfängt, und zwei Kurven, die es sonst
+/// nirgends gibt. In den gemeinsamen `Trace` gefaltet, trug dort am Ende jede zweite
+/// Zeile eine Ausnahme für diese eine Ansicht — mitsamt einer Verschiebung zwischen
+/// zwei Zählweisen, an der der Balken beim Überfahren unsichtbar wurde.
+///
+/// ## Warum die Takte an ihrem eigenen Anschlag hängen
+///
+/// Gigahertz und Grad auf **eine** Achse zu legen wäre eine Behauptung. „Wie nah am
+/// Anschlag" ist dagegen eine Größe, die sich neben einer Temperatur ehrlich ansehen
+/// lässt — jeder Cluster gegen sein eigenes Maximum.
+private struct ThermalTrace: View {
+    @ObservedObject var model: MonitorModel
+    @Binding var hoverIndex: Int?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let points = model.thermalTrace
+            // Solange der Puffer sich füllt, verteilen sich die Punkte über die ganze
+            // Breite, statt sich am rechten Rand zu drängen. Nach drei Minuten ist es
+            // derselbe Abstand wie zuvor.
+            let capacity = Int(Tuning.thermalTraceWindow / Tuning.thermalTraceInterval)
+            let step = geometry.size.width / CGFloat(max(min(points.count, capacity) - 1, 1))
+            let floor = model.traceFloor
+            let span = max(model.traceTop - floor, 1)
+            let ceilings = model.clusterCeilings
+
+            Canvas(opaque: false) { context, size in
+                for fraction in [0.0, 0.5, 1.0] {
+                    var grid = Path()
+                    let y = size.height * fraction
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                    context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
+                }
+                guard points.count >= 2 else { return }
+
+                func x(_ index: Int) -> CGFloat {
+                    size.width - CGFloat(points.count - 1 - index) * step
+                }
+                func degreeY(_ value: Double) -> CGFloat {
+                    size.height * (1 - (CGFloat(value) - floor) / span)
+                }
+                func clockY(_ value: Double, _ ceiling: Double) -> CGFloat {
+                    size.height * (1 - CGFloat(min(value / ceiling, 1)))
+                }
+
+                // Wo der Mac warm war oder drosselte, liegt eine zarte Ampelfläche
+                // hinter den Kurven — Menge ist weiß, Zustand ist Fläche.
+                var bandStart = 0
+                while bandStart < points.count {
+                    let level = points[bandStart].thermal
+                    var bandEnd = bandStart + 1
+                    while bandEnd < points.count, points[bandEnd].thermal == level { bandEnd += 1 }
+                    if level != .normal {
+                        let from = x(bandStart)
+                        let to = x(min(bandEnd, points.count - 1))
+                        context.fill(
+                            Path(CGRect(x: from, y: 0, width: max(to - from, 2), height: size.height)),
+                            with: .color(Nebula.accent(level).opacity(0.10))
+                        )
+                    }
+                    bandStart = bandEnd
+                }
+
+                /// Ein `nil` **unterbricht** die Kurve, statt sie auf den Boden zu
+                /// ziehen: der erste Takt einer Sitzung fehlt, weil er aus einer
+                /// Differenz entsteht, und eine Linie dorthin behauptete Stillstand.
+                func line(_ pick: (ThermalPoint) -> Double?, _ y: (Double) -> CGFloat) -> Path {
+                    var path = Path()
+                    var pending = true
+                    for (index, point) in points.enumerated() {
+                        guard let value = pick(point) else { pending = true; continue }
+                        let spot = CGPoint(x: x(index), y: y(value))
+                        if pending { path.move(to: spot); pending = false } else { path.addLine(to: spot) }
+                    }
+                    return path
+                }
+
+                // Die Fläche je zusammenhängendem Lauf, nicht aus dem Kurvenpfad
+                // abgeleitet — der ist bei Lücken unterbrochen, und eine Fläche daraus
+                // schlösse quer darüber hinweg.
+                var area = Path()
+                var run: [CGPoint] = []
+                func closeRun() {
+                    guard run.count >= 2 else { run.removeAll(); return }
+                    area.move(to: CGPoint(x: run[0].x, y: size.height))
+                    for spot in run { area.addLine(to: spot) }
+                    area.addLine(to: CGPoint(x: run[run.count - 1].x, y: size.height))
+                    area.closeSubpath()
+                    run.removeAll()
+                }
+                for (index, point) in points.enumerated() {
+                    guard let value = point.cpu else { closeRun(); continue }
+                    run.append(CGPoint(x: x(index), y: degreeY(value)))
+                }
+                closeRun()
+                context.fill(area, with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.01)]),
+                    startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
+                ))
+
+                if ceilings.e > 0 {
+                    context.stroke(
+                        line({ $0.eGHz }, { clockY($0, ceilings.e) }),
+                        with: .color(Nebula.eClusterCurve.opacity(0.85)), lineWidth: 1
+                    )
+                }
+                if ceilings.p > 0 {
+                    context.stroke(
+                        line({ $0.pGHz }, { clockY($0, ceilings.p) }),
+                        with: .color(Nebula.pClusterCurve.opacity(0.85)), lineWidth: 1
+                    )
+                }
+                context.stroke(line({ $0.cpu }, degreeY), with: .color(.white.opacity(0.85)), lineWidth: 1.4)
+
+                guard let hoverIndex, points.indices.contains(hoverIndex) else { return }
+                let hx = x(hoverIndex)
+                var guideline = Path()
+                guideline.move(to: CGPoint(x: hx, y: 0))
+                guideline.addLine(to: CGPoint(x: hx, y: size.height))
+                context.stroke(guideline, with: .color(.white.opacity(0.40)), lineWidth: 0.7)
+
+                // Drei Kurven übereinander: ein Balken allein sagt nicht, welcher Wert
+                // wo lag, und der Kopf hat nur für zwei Zahlen Platz. Also an jedem
+                // Schnittpunkt ein Punkt und die Zahl daneben, in der Farbe ihrer Kurve.
+                let point = points[hoverIndex]
+                var marks: [(text: String, color: Color, y: CGFloat, label: CGFloat)] = []
+                if let value = point.cpu {
+                    marks.append((String(format: "%.0f°", value), .white, degreeY(value), degreeY(value)))
+                }
+                if ceilings.e > 0, let value = point.eGHz {
+                    let y = clockY(value, ceilings.e)
+                    marks.append((String(format: "%.2f GHz", value), Nebula.eClusterCurve, y, y))
+                }
+                if ceilings.p > 0, let value = point.pGHz {
+                    let y = clockY(value, ceilings.p)
+                    marks.append((String(format: "%.2f GHz", value), Nebula.pClusterCurve, y, y))
+                }
+
+                // Kreuzen sich zwei Kurven, lägen ihre Zahlen aufeinander. Deshalb von
+                // oben durchgeschoben und vom unteren Rand wieder zurück: die Punkte
+                // bleiben, wo sie hingehören, nur die Beschriftung weicht aus.
+                let lineHeight: CGFloat = 13
+                marks.sort { $0.y < $1.y }
+                for index in marks.indices {
+                    let lowest = index == 0 ? lineHeight / 2 : marks[index - 1].label + lineHeight
+                    marks[index].label = max(marks[index].label, lowest)
+                }
+                for index in marks.indices.reversed() {
+                    let highest = index == marks.count - 1
+                        ? size.height - lineHeight / 2
+                        : marks[index + 1].label - lineHeight
+                    marks[index].label = min(marks[index].label, highest)
+                }
+
+                let resolved = marks.map { mark in
+                    context.resolve(
+                        Text(mark.text)
+                            .font(.system(size: 10, weight: .medium).monospacedDigit())
+                            .foregroundStyle(mark.color)
+                    )
+                }
+                let sizes = resolved.map { $0.measure(in: CGSize(width: 120, height: 20)) }
+                // Am rechten Rand steht „jetzt" — dort würde die Zahl abgeschnitten,
+                // also klappt sie auf die andere Seite. Die Seite gilt für **alle**
+                // Zahlen zugleich: nach Breite einzeln entschieden, stand die kurze
+                // rechts und die lange links vom selben Balken, und das las sich wie
+                // zwei Zeitpunkte.
+                let widest = sizes.map(\.width).max() ?? 0
+                let toRight = hx + 7 + widest <= size.width
+
+                for (index, mark) in marks.enumerated() {
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: hx - 2.5, y: mark.y - 2.5, width: 5, height: 5)),
+                        with: .color(mark.color)
+                    )
+                    let textSize = sizes[index]
+                    let left = toRight ? hx + 7 : hx - 7 - textSize.width
+                    context.fill(
+                        Path(
+                            roundedRect: CGRect(
+                                x: left - 3,
+                                y: mark.label - textSize.height / 2 - 1,
+                                width: textSize.width + 6,
+                                height: textSize.height + 2
+                            ),
+                            cornerRadius: 3
+                        ),
+                        // Ohne Unterlage verschwimmt eine Zahl über der eigenen Kurve.
+                        with: .color(Nebula.void.opacity(0.82))
+                    )
+                    context.draw(resolved[index], at: CGPoint(x: left, y: mark.label), anchor: .leading)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    let fromRight = (geometry.size.width - location.x) / step
+                    let index = points.count - 1 - Int(fromRight.rounded())
+                    hoverIndex = points.indices.contains(index) ? index : nil
+                case .ended:
+                    hoverIndex = nil
+                }
+            }
         }
     }
 }
@@ -1026,7 +1151,7 @@ private struct ProgramList: View {
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
-        case .thermal: return "Last 3 minutes · white is temperature, blue the E-cluster clock, cyan the P-cluster, each against its own ceiling"
+        case .thermal: return "Recorded twice a second since you opened this view · white is temperature, blue the E-cluster clock, cyan the P-cluster, each against its own ceiling"
         }
     }
 }
@@ -1886,7 +2011,7 @@ private struct ThermalPanel: View {
                     .foregroundStyle(Nebula.mute)
             }
 
-            Text("Temperatures come from the management controller, clock speeds from IOReport — the same undocumented source powermetrics uses. Package power is in neither. Both are read every three seconds; they do not move faster than that.")
+            Text("Temperatures come from the management controller, clock speeds from IOReport — the same undocumented source powermetrics uses. Package power is in neither. While this view is open both are read twice a second and the chart above records them; close it and only the two temperatures in the menu bar are read, once a second.")
                 .font(.system(size: 10))
                 .foregroundStyle(Nebula.mute)
                 .fixedSize(horizontal: false, vertical: true)
