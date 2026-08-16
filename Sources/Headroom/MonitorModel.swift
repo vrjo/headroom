@@ -117,6 +117,9 @@ final class MonitorModel: ObservableObject {
     /// Wärmezustand des Systems, auf die Ampelskala abgebildet. Für Prozessor und
     /// Grafik das, was der Speicherdruck für den Arbeitsspeicher ist.
     @Published private(set) var thermal: PressureLevel = .normal
+    /// Leistungsaufnahme aus dem SMC. Auf Rechnern ohne die Schlüssel bleibt
+    /// `available` falsch, und die Anzeigen dazu entfallen.
+    @Published private(set) var power = PowerSampler.Reading()
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -222,6 +225,7 @@ final class MonitorModel: ObservableObject {
     private let sampler = MemorySampler()
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
+    private let powerSampler = PowerSampler()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
     private let recorder = TimelineRecorder()
@@ -353,6 +357,7 @@ final class MonitorModel: ObservableObject {
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
+        power = powerSampler.sample()
         fresh.thermal = thermal
 
         sample = fresh
