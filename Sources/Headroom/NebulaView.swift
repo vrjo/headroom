@@ -424,6 +424,10 @@ private struct Trace: View {
     var body: some View {
         GeometryReader { geometry in
             let history = model.chartHistory
+            /// Der Zeiger zählt im **vollen** Verlauf, das Diagramm zeichnet bei der
+            /// Temperatur nur dessen letzte drei Minuten. Das ist die Verschiebung
+            /// zwischen beiden Zählweisen — ohne sie zeigte der Balken ins Leere.
+            let chartOffset = model.history.count - history.count
             // While the buffer is still filling, the points are spread across the full
             // width instead of huddling at the right edge. Once full, this is the same
             // spacing as before.
@@ -611,15 +615,97 @@ private struct Trace: View {
                     context.stroke(pressure, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                 }
 
-                if let hoverIndex, history.indices.contains(hoverIndex) {
+                if let hoverIndex, history.indices.contains(hoverIndex - chartOffset) {
+                    let hover = hoverIndex - chartOffset
+                    let hx = x(hover)
                     var guideline = Path()
-                    guideline.move(to: CGPoint(x: x(hoverIndex), y: 0))
-                    guideline.addLine(to: CGPoint(x: x(hoverIndex), y: size.height))
+                    guideline.move(to: CGPoint(x: hx, y: 0))
+                    guideline.addLine(to: CGPoint(x: hx, y: size.height))
                     context.stroke(
                         guideline,
                         with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)),
                         lineWidth: model.pinned ? 1.2 : 0.7
                     )
+
+                    // In dieser einen Ansicht liegen drei Kurven übereinander. Ein
+                    // Balken allein sagt dann nicht, welcher Wert wo lag, und der Kopf
+                    // hat nur für zwei Zahlen Platz. Also an jedem Schnittpunkt ein
+                    // Punkt und die Zahl daneben — in der Farbe ihrer eigenen Kurve.
+                    if metric == .thermal {
+                        let sample = history[hover]
+                        let ceilings = model.clusterCeilings
+                        var marks: [(text: String, color: Color, y: CGFloat, label: CGFloat)] = []
+                        if let value = sample.cpuTemperature {
+                            let y = size.height * (1 - (CGFloat(value) - floor) / span)
+                            marks.append((String(format: "%.0f°", value), .white, y, y))
+                        }
+                        if ceilings.e > 0, let value = sample.eClusterGHz {
+                            let y = size.height * (1 - CGFloat(min(value / ceilings.e, 1)))
+                            marks.append((String(format: "%.2f GHz", value), Nebula.eClusterCurve, y, y))
+                        }
+                        if ceilings.p > 0, let value = sample.pClusterGHz {
+                            let y = size.height * (1 - CGFloat(min(value / ceilings.p, 1)))
+                            marks.append((String(format: "%.2f GHz", value), Nebula.pClusterCurve, y, y))
+                        }
+
+                        // Kreuzen sich zwei Kurven, lägen ihre Zahlen aufeinander.
+                        // Deshalb von oben durchgeschoben und vom unteren Rand wieder
+                        // zurück: die Punkte bleiben, wo sie hingehören, nur die
+                        // Beschriftung weicht aus.
+                        let lineHeight: CGFloat = 13
+                        marks.sort { $0.y < $1.y }
+                        for index in marks.indices {
+                            let lowest = index == 0 ? lineHeight / 2 : marks[index - 1].label + lineHeight
+                            marks[index].label = max(marks[index].label, lowest)
+                        }
+                        for index in marks.indices.reversed() {
+                            let highest = index == marks.count - 1
+                                ? size.height - lineHeight / 2
+                                : marks[index + 1].label - lineHeight
+                            marks[index].label = min(marks[index].label, highest)
+                        }
+
+                        let resolved = marks.map { mark in
+                            context.resolve(
+                                Text(mark.text)
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(mark.color)
+                            )
+                        }
+                        let sizes = resolved.map { $0.measure(in: CGSize(width: 120, height: 20)) }
+                        // Am rechten Rand steht „jetzt" — dort würde die Zahl
+                        // abgeschnitten, also klappt sie auf die andere Seite. Die Seite
+                        // gilt für **alle** Zahlen zugleich: nach Breite einzeln
+                        // entschieden, stand die kurze rechts und die lange links vom
+                        // selben Balken, und das las sich wie zwei Zeitpunkte.
+                        let widest = sizes.map(\.width).max() ?? 0
+                        let toRight = hx + 7 + widest <= size.width
+
+                        for (index, mark) in marks.enumerated() {
+                            let text = resolved[index]
+                            let textSize = sizes[index]
+                            context.fill(
+                                Path(ellipseIn: CGRect(x: hx - 2.5, y: mark.y - 2.5, width: 5, height: 5)),
+                                with: .color(mark.color)
+                            )
+                            let left = toRight ? hx + 7 : hx - 7 - textSize.width
+                            context.fill(
+                                Path(
+                                    roundedRect: CGRect(
+                                        x: left - 3,
+                                        y: mark.label - textSize.height / 2 - 1,
+                                        width: textSize.width + 6,
+                                        height: textSize.height + 2
+                                    ),
+                                    cornerRadius: 3
+                                ),
+                                // Ohne Unterlage verschwimmt eine Zahl über der eigenen
+                                // Kurve.
+                                with: .color(Nebula.void.opacity(0.82))
+                            )
+                            context.draw(text, at: CGPoint(x: left, y: mark.label), anchor: .leading)
+                        }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -757,9 +843,14 @@ private struct ProgramList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Die Zeile bricht um, statt zu kürzen. Alle bisherigen Hinweise passten
+            // in eine Zeile; die Temperaturlegende nicht — und sie endete mit
+            // „cyan t…", also genau dort, wo sie die Farbe erklären sollte.
             Text(hint)
                 .font(.system(size: 10))
                 .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(1)
 
             ScrollView {
                 // Die GPU-Tafel ist Inhalt der Liste, nicht ihr Ersatz. Als eigener
