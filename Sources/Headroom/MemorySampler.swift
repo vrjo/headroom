@@ -31,6 +31,7 @@ struct MemorySample: Identifiable, Codable {
         case fileBacked, swapTotal, swapUsed, swapRate, level
         case cpuPercent, gpuPercent, thermal
         case watts, dcInWatts, batteryPercent, cpuTemperature, gpuTemperature
+        case eClusterGHz, pClusterGHz
     }
 
     let id = UUID()
@@ -67,6 +68,9 @@ struct MemorySample: Identifiable, Codable {
     /// Nachzügler — ältere Aufzeichnungen laden unverändert.
     var cpuTemperature: Double?
     var gpuTemperature: Double?
+    /// Mittlerer Takt beider Cluster, in GHz.
+    var eClusterGHz: Double?
+    var pClusterGHz: Double?
     /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
     /// so wie `level` die Speicherkurve.
     var thermal: PressureLevel = .normal

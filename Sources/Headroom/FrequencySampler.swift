@@ -73,6 +73,11 @@ final class FrequencySampler {
 
     private(set) var available = false
 
+    /// Die höchste Stufe je Cluster. Bezugsgröße für die Kurven im Diagramm: dort
+    /// steht nicht der absolute Takt, sondern wie nah er an seinem Anschlag liegt.
+    var eMaximum: Double { eFrequencies.last ?? 0 }
+    var pMaximum: Double { pFrequencies.last ?? 0 }
+
     init() {
         guard let handle = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY) else { return }
         self.handle = handle

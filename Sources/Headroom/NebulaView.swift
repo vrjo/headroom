@@ -159,6 +159,16 @@ enum Nebula {
     /// The only warning colour in the entire program.
     static let alert = Color(red: 1.00, green: 0.72, blue: 0.38)
 
+    /// **Die eine dokumentierte Ausnahme von „Mengen sind weiß".**
+    ///
+    /// Im Temperatur-Diagramm liegen drei Kurven übereinander: Temperatur und die
+    /// beiden Cluster-Takte. Drei weiße Linien sind nicht auseinanderzuhalten, und
+    /// gestrichelt wären sie es auch kaum — die Kurven zappeln zu stark. Also bekommen
+    /// die beiden Takte eigene Töne, kühl gewählt, damit sie sich von der Ampelskala
+    /// unterscheiden und nicht wie ein Zustand aussehen.
+    static let eClusterCurve = Color(red: 0.42, green: 0.62, blue: 0.98)
+    static let pClusterCurve = Color(red: 0.55, green: 0.85, blue: 0.98)
+
     /// State — and only state — is coloured.
     static func accent(_ level: PressureLevel) -> Color {
         switch level {
@@ -510,6 +520,35 @@ private struct Trace: View {
                 }
                 closeRun()
 
+                // Die beiden Taktkurven, jeweils auf den Anschlag ihres Clusters
+                // bezogen. Gigahertz und Grad auf **eine** Achse zu legen wäre eine
+                // Behauptung; „wie nah am Anschlag" ist dagegen eine Größe, die sich
+                // mit der Temperatur daneben sinnvoll ansehen lässt.
+                if metric == .thermal {
+                    let ceilings = model.clusterCeilings
+                    func clockLine(_ pick: @escaping (MemorySample) -> Double?, _ ceiling: Double) -> Path {
+                        var path = Path()
+                        var pending = true
+                        for (index, sample) in history.enumerated() {
+                            guard ceiling > 0, let value = pick(sample) else { pending = true; continue }
+                            let point = CGPoint(
+                                x: x(index),
+                                y: size.height * (1 - CGFloat(min(value / ceiling, 1)))
+                            )
+                            if pending { path.move(to: point); pending = false } else { path.addLine(to: point) }
+                        }
+                        return path
+                    }
+                    context.stroke(
+                        clockLine({ $0.eClusterGHz }, ceilings.e),
+                        with: .color(Nebula.eClusterCurve.opacity(0.85)), lineWidth: 1
+                    )
+                    context.stroke(
+                        clockLine({ $0.pClusterGHz }, ceilings.p),
+                        with: .color(Nebula.pClusterCurve.opacity(0.85)), lineWidth: 1
+                    )
+                }
+
                 if metric == .ram {
                     // Beim Speicher sind Kurvenhöhe und Zustand dieselbe Dimension —
                     // der Druck. Hier darf die Linie selbst den Zustand ihres
@@ -778,7 +817,7 @@ private struct ProgramList: View {
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
-        case .thermal: return "Hottest sensor of each · last 3 minutes"
+        case .thermal: return "Last 3 minutes · white is temperature, blue the E-cluster clock, cyan the P-cluster, each against its own ceiling"
         }
     }
 }
@@ -1169,20 +1208,23 @@ private struct Footer: View {
                 Spacer()
 
                 Button {
-                    confirming = .programs   // ohne Animation: ändert die Fensterhöhe
+                    // „Quit all" heißt jetzt, was der Name sagt: **alles**. Vorher
+                    // traf es nur die Programmliste und war dadurch in Ansichten ohne
+                    // Liste — Grafik, Energie, Batterie, Temperatur — abgeschaltet und
+                    // tot. Der Rundumschlag hing daneben an einem eigenen Symbol; zwei
+                    // Griffe für eine Absicht, von denen einer meist nicht ging.
+                    confirming = .everything   // ohne Animation: ändert die Fensterhöhe
                 } label: {
                     Text("Quit all")
                         .font(.system(size: 11))
                         .foregroundStyle(Nebula.body)
+                        // Die Schrift selbst ist die Klickfläche, mit etwas Luft
+                        // darum — ein 11-Punkt-Wort ohne Rand trifft man nur mit Glück.
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(model.terminableCount == 0)
-
-                // Der Rundumschlag. Bewusst als Symbol und ohne Beschriftung: er ist
-                // nicht der Normalweg, und wer ihn sucht, findet ihn.
-                icon("rectangle.stack.badge.minus", tint: Nebula.mute) {
-                    confirming = .everything
-                }
 
                 icon("power", tint: Nebula.mute) { model.quit() }
             }

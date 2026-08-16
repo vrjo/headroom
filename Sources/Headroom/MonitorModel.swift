@@ -471,6 +471,8 @@ final class MonitorModel: ObservableObject {
         fresh.batteryPercent = battery.available ? battery.charge : nil
         fresh.cpuTemperature = thermalReading.cpuMax
         fresh.gpuTemperature = thermalReading.gpuMax
+        fresh.eClusterGHz = frequency.eCluster
+        fresh.pClusterGHz = frequency.pCluster
         fresh.thermal = thermal
 
         sample = fresh
@@ -833,6 +835,11 @@ final class MonitorModel: ObservableObject {
         guard let window = chartWindow, let last = history.last else { return history }
         let cutoff = last.time.addingTimeInterval(-window)
         return history.filter { $0.time >= cutoff }
+    }
+
+    /// Anschlag je Cluster — die Kurven im Temperatur-Diagramm werden darauf bezogen.
+    var clusterCeilings: (e: Double, p: Double) {
+        (frequencySampler.eMaximum, frequencySampler.pMaximum)
     }
 
     /// Wo die Skala **beginnt**. Bei Prozentwerten null, bei Temperatur nicht.
