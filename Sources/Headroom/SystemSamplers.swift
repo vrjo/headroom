@@ -15,6 +15,10 @@ final class CPUSampler {
         /// Leistungs- und Effizienzkerne, auf Intel bleibt `efficiencyCores` 0.
         var performanceCores: Int = 0
         var efficiencyCores: Int = 0
+        /// Auslastung je Cluster. Auf Intel bleiben beide 0 und die Ansicht lässt die
+        /// Zeilen weg — ein Rechner ohne zwei Cluster soll nicht so tun, als hätte er sie.
+        var pCoreUsagePercent: Double = 0
+        var eCoreUsagePercent: Double = 0
     }
 
     private var previousTicks: [UInt32] = []
@@ -28,6 +32,19 @@ final class CPUSampler {
 
     private let performanceCores = CPUSampler.sysctlInt("hw.perflevel0.logicalcpu")
     private let efficiencyCores = CPUSampler.sysctlInt("hw.perflevel1.logicalcpu")
+    private var hasTwoClusters: Bool { efficiencyCores > 0 && performanceCores > 0 }
+
+    /// **Gemessen, nicht angenommen** (16. August 2026, M4, 4 P- + 6 E-Kerne):
+    /// Im Array von `host_processor_info` stehen die **E-Kerne vorn** — Indizes
+    /// 0 … `efficiencyCores - 1` —, die P-Kerne dahinter.
+    ///
+    /// Belegt in beide Richtungen, jede Messung in einem eigenen Prozess: sechs
+    /// Threads mit `.background` lasteten ausschließlich die Kerne 0–5 aus, vier
+    /// Threads mit `.userInteractive` ausschließlich die Kerne 6–9. Kein Überlapp.
+    ///
+    /// Die Namen der sysctl-Schlüssel führen dabei in die Irre: `hw.perflevel0` ist
+    /// die *schnellste* Ebene, also die P-Kerne — im Array liegen sie trotzdem hinten.
+    /// Wer die Reihenfolge aus den Schlüsselnamen ableitet, vertauscht die Cluster.
 
     func sample() -> Reading {
         var reading = Reading()
@@ -60,6 +77,11 @@ final class CPUSampler {
         if previousTicks.count == ticks.count {
             var busy: UInt64 = 0
             var total: UInt64 = 0
+            // Je Cluster getrennt mitgezählt — dieselben Deltas, nur zweimal summiert.
+            // Ein zweiter `host_processor_info`-Aufruf käme nicht in Frage: er würde
+            // die Deltas beider Aufrufer halbieren.
+            var clusterBusy = (p: UInt64(0), e: UInt64(0))
+            var clusterTotal = (p: UInt64(0), e: UInt64(0))
             let states = Int(CPU_STATE_MAX)
             for core in 0..<Int(coreCount) {
                 for state in 0..<states {
@@ -67,9 +89,25 @@ final class CPUSampler {
                     let delta = UInt64(ticks[index] &- previousTicks[index])
                     total &+= delta
                     if state != Int(CPU_STATE_IDLE) { busy &+= delta }
+
+                    if core < efficiencyCores {
+                        clusterTotal.e &+= delta
+                        if state != Int(CPU_STATE_IDLE) { clusterBusy.e &+= delta }
+                    } else {
+                        clusterTotal.p &+= delta
+                        if state != Int(CPU_STATE_IDLE) { clusterBusy.p &+= delta }
+                    }
                 }
             }
             if total > 0 { reading.usagePercent = Double(busy) / Double(total) * 100 }
+            if hasTwoClusters {
+                if clusterTotal.e > 0 {
+                    reading.eCoreUsagePercent = Double(clusterBusy.e) / Double(clusterTotal.e) * 100
+                }
+                if clusterTotal.p > 0 {
+                    reading.pCoreUsagePercent = Double(clusterBusy.p) / Double(clusterTotal.p) * 100
+                }
+            }
         }
         previousTicks = ticks
         return reading

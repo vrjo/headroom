@@ -54,7 +54,7 @@ struct NebulaSurface: View {
             if model.showDetails {
                 // In allen drei Ansichten, nicht nur im RAM-Modus: die Tafel wegzu-
                 // klappen, sobald man umschaltet, hieße wieder Größenwechsel.
-                Metrics(sample: model.sample).padding(.top, 14)
+                Metrics(sample: model.sample, cpu: model.cpu).padding(.top, 14)
             }
 
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
@@ -503,6 +503,7 @@ private struct SectionHeader: View {
 
 private struct Metrics: View {
     let sample: MemorySample
+    let cpu: CPUSampler.Reading
 
     private var rows: [[(String, String, Bool)]] {
         [
@@ -517,6 +518,10 @@ private struct Metrics: View {
         ]
     }
 
+    /// Nur auf Rechnern mit zwei Clustern. Intel hat einen — dort fehlt die Zeile
+    /// ganz, statt zwei gleiche Zahlen nebeneinanderzustellen.
+    private var showsClusters: Bool { cpu.efficiencyCores > 0 && cpu.performanceCores > 0 }
+
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, pair in
@@ -525,6 +530,15 @@ private struct Metrics: View {
                     ForEach(Array(pair.enumerated()), id: \.offset) { _, item in
                         cell(item.0, item.1, item.2)
                     }
+                }
+                .padding(.vertical, 8)
+            }
+
+            if showsClusters {
+                Rectangle().fill(Nebula.hair).frame(height: 1)
+                HStack(spacing: 0) {
+                    coreCell("P-cores", count: cpu.performanceCores, usage: cpu.pCoreUsagePercent)
+                    coreCell("E-cores", count: cpu.efficiencyCores, usage: cpu.eCoreUsagePercent)
                 }
                 .padding(.vertical, 8)
             }
@@ -537,6 +551,29 @@ private struct Metrics: View {
             Text(value)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
                 .foregroundStyle(warn ? Nebula.alert : Nebula.ink)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Wie die übrigen Zellen, nur mit einem Balken darunter. Der Balken ist eine
+    /// Menge, also neutralweiß — keine Ampelfarbe. Die Kernzahl steht im Titel, damit
+    /// „62 %" eine Bezugsgröße hat.
+    private func coreCell(_ title: String, count: Int, usage: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(title) · \(count)").font(.system(size: 10)).foregroundStyle(Nebula.mute)
+            Text("\(Int(usage.rounded())) %")
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                .foregroundStyle(Nebula.ink)
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(Color.white.opacity(0.55))
+                        .frame(width: max(0, min(1, usage / 100)) * (geometry.size.width - 10))
+                }
+            }
+            .frame(height: 3)
+            .padding(.trailing, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
