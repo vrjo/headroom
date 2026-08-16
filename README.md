@@ -16,7 +16,7 @@ A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**3.2 MB download · 26 MB resident · 0.3 % CPU · no daemon · no network code.**
+**3.2 MB download · 26 MB resident · 0.31 % CPU · no daemon · no network code.**
 
 </div>
 
@@ -34,8 +34,8 @@ where your RAM went: grouped by program, sorted by size, ready to quit.
 
 ## Features
 
-**🎛 Memory, processor, graphics and power in one window**
-A four-way switch at the top. Every view shares the same time axis, the same chart
+**🎛 Memory, processor, graphics, power and battery in one window**
+A five-way switch at the top. Every view shares the same time axis, the same chart
 and the same design — switching never loses your place, and the window does not
 resize. CPU per program rides on the scan the app already does for memory, so it
 costs nothing extra.
@@ -107,7 +107,7 @@ adjectives:
 |---|---|---|
 | Download | **3.2 MB** | 20–60 MB |
 | Memory, idle | **26 MB** | 80–200 MB |
-| CPU, window closed | **0.3 %** | 1–5 % |
+| CPU, window closed | **0.31 %** | 1–5 % |
 | Background processes | **0** | 1–2 helpers |
 | Third-party dependencies | **0** | Many |
 | Continuous animation | **none** | Common |

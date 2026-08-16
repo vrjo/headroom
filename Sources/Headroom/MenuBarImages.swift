@@ -113,7 +113,13 @@ enum StatusDot {
 /// Bild statt als Titel, weil `NSStatusItem` einen Titel nur einzeilig setzt.
 enum WattsImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
+    /// Anders als bei den Punkten ist die Zahl der Kombinationen hier groß: ein
+    /// Netzteil liefert bis 140 W, das System zieht bis über 60 — mehrere tausend
+    /// mögliche Bilder. Ungebremst gesammelt wären das am Ende Megabytes in einem
+    /// Programm, dessen Zweck das Sparen ist. Bei tausend Einträgen wird geleert;
+    /// im Alltag pendeln die Werte um eine Handvoll Zahlen und der Fall tritt nie ein.
     private static var cache: [String: NSImage] = [:]
+    private static let cacheLimit = 1000
 
     static func image(for watts: WattsReadout) -> NSImage {
         let key = "\(watts.dcIn)-\(watts.systemTotal)"
@@ -151,6 +157,7 @@ enum WattsImage {
             return true
         }
         image.isTemplate = false
+        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image
     }

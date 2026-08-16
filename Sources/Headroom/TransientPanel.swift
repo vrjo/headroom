@@ -51,14 +51,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     /// Fehlen fiele sofort auf.
     private weak var highlightedButton: NSStatusBarButton?
 
-    /// Woher der Pfeil erfährt, wo seine Zielzelle gerade steht. Als Abschluss statt
-    /// als Bezug auf den Controller, damit das Panel die Menüleiste nicht kennen muss.
-    private var anchorProvider: ((Metric) -> CGFloat?)?
     private var metricWatcher: AnyCancellable?
 
     /// Lässt den Pfeil `model.metric` folgen — der einzige Weg, auf dem er sich bewegt.
     func followMetric(of model: MonitorModel, anchor: @escaping (Metric) -> CGFloat?) {
-        anchorProvider = anchor
         metricWatcher = model.$metric
             .dropFirst()
             .sink { [weak self] metric in
@@ -196,7 +192,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         // Erst nach dem Durchlauf: `@Published` meldet **vor** der Zuweisung, und die
         // neue Größe entsteht erst, wenn SwiftUI den neuen Zustand gezeichnet hat.
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] in self?.fitToContent() }
+        .sink { [weak self] in
+            guard let self, !self.fitScheduled else { return }
+            self.fitToContent()
+        }
     }
 
     /// Misst den Inhalt und passt das Fenster an — und zwar **mehrfach**.
@@ -210,7 +209,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     /// Also ein paar Anläufe, jeder einen Durchlauf später, und Schluss, sobald die
     /// Größe steht. Das ist billig — es passiert nur, wenn sich am Inhalt etwas ändert,
     /// nicht im Messtakt.
+    private var fitScheduled = false
+
     private func fitToContent(remaining: Int = 4) {
+        fitScheduled = false
         guard let panel, let controller, let anchor else { return }
         controller.view.layoutSubtreeIfNeeded()
         let size = controller.view.intrinsicContentSize
@@ -224,7 +226,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         } else if remaining <= 0 {
             return
         }
-        guard remaining > 0 else { return }
+        guard remaining > 0, !fitScheduled else { return }
+        fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
     }
 
@@ -325,10 +328,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         guard size != lastSize else { return }
         lastSize = size
 
-        // Synchron, wie im angehefteten Fenster. Verzögert korrigiert hinkt die
-        // Position der Größe ein Bild hinterher — und weil die Zieh-Geste am
-        // Größengriff in Fensterkoordinaten misst, wandert ihr Bezugsraum unter ihr
-        // weg. Daraus wurde beim Ziehen eine Rückkopplung, die das Programm zerlegte.
+        // Rückfallebene: die eigenen Größenänderungen laufen über `fitToContent`, das
+        // die Position gleich mitzieht. Hier landen nur die fremden — ein Bildschirm
+        // wechselt die Auflösung, AppKit passt das Fenster ein. Auch dann bleibt die
+        // Oberkante, wo sie war.
         reposition(panel, to: anchor)
     }
 

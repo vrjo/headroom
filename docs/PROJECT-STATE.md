@@ -138,8 +138,8 @@ Measured, not estimated. Regressions here matter.
 
 | | |
 |---|---|
-| CPU, window closed | 0.287 % (one-second tick) |
-| Memory | 26.1 MB physical footprint |
+| CPU, window closed | 0.309 % (one-second tick) |
+| Memory | 25.9 MB physical footprint |
 | Process scan | 4 ms, every 30 s closed / 3 s open |
 | Graphics query | 0.28 ms (was 6.8 ms before the lean read) |
 | SMC, three keys | 0.91 ms |

@@ -118,20 +118,24 @@ final class PowerSampler {
     /// 0,09 % eines Kerns, und das Programm braucht im Leerlauf insgesamt 0,18 %.
     /// Der Rest sind die drei Lesevorgänge selbst; billiger geht es über diesen
     /// Treiber nicht.
-    private var usable: [String: Bool] = [:]
+    ///
+    /// Gemerkt wird **nur der Erfolg**. Ein Schlüssel, der gerade nicht antwortet, darf
+    /// nicht für immer als untauglich gelten: das Konzept nennt in §6.6 genau den Fall,
+    /// dass Schlüssel im Akkubetrieb verschwinden und beim Anstecken zurückkommen. Als
+    /// Fehlschlag zwischengespeichert bliebe die Anzeige dann für immer leer.
+    private var usable: Set<String> = []
 
     /// Die Typen sind gemessen, nicht angenommen: alle drei tragen `flt ` und vier
     /// Byte. Andere Typen werden gar nicht erst gedeutet.
     private func value(for key: String) -> Double? {
-        if usable[key] == nil {
-            let info = call(key: fourCC(key), selector: Selector.keyInfo)
-            usable[key] = info.map {
-                read32($0, Offset.keyInfoSize) == 4
-                    && fourCCString(read32($0, Offset.keyInfoType)) == "flt "
-            } ?? false
+        if !usable.contains(key) {
+            guard let info = call(key: fourCC(key), selector: Selector.keyInfo),
+                  read32(info, Offset.keyInfoSize) == 4,
+                  fourCCString(read32(info, Offset.keyInfoType)) == "flt "
+            else { return nil }
+            usable.insert(key)
         }
-        guard usable[key] == true,
-              let output = call(key: fourCC(key), selector: Selector.readKey, size: 4)
+        guard let output = call(key: fourCC(key), selector: Selector.readKey, size: 4)
         else { return nil }
 
         let bytes = Array(output[Offset.bytes..<(Offset.bytes + 4)])
