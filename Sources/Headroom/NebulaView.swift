@@ -198,7 +198,7 @@ private struct Header: View {
                     // sofort kommt: *wer* ist es gerade? Die Lastwarteschlange stand
                     // hier zuerst — eine Zahl ohne Bezugsgröße erklärt niemandem
                     // etwas.
-                    value("\(Int(shown.cpuPercent.rounded()))", "%", "CPU", accent)
+                    value("\(Int(liveCPU.rounded()))", "%", "CPU", accent)
                     if let top = model.visibleGroups.first {
                         value("\(Int(top.cpu.rounded()))", "%", String(top.name.prefix(12)).uppercased(), usedTone)
                     } else {
@@ -207,7 +207,7 @@ private struct Header: View {
                 case .gpu:
                     // Beide Zahlen im selben Format; die absoluten Größen stehen
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
-                    value("\(Int(shown.gpuPercent.rounded()))", "%", "GPU", accent)
+                    value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
                     value("\(Int(memoryShare.rounded()))", "%", "MEMORY", usedTone)
                 }
 
@@ -258,6 +258,18 @@ private struct Header: View {
     private var shown: MemorySample {
         guard let hoverIndex, model.history.indices.contains(hoverIndex) else { return model.sample }
         return model.history[hoverIndex]
+    }
+
+    /// Prozessor- und Grafikzahl im Kopf: **live** das Zwei-Tick-Mittel, damit die
+    /// Ziffern im Sekundentakt nicht zappeln; **beim Zurückblättern** der aufgezeichnete
+    /// Wert dieses Moments, denn dort wäre eine Glättung eine Fälschung. Die Kurve
+    /// darunter zeichnet in beiden Fällen ungeglättet.
+    private var liveCPU: Double {
+        hoverIndex == nil ? model.displayCPU : shown.cpuPercent
+    }
+
+    private var liveGPU: Double {
+        hoverIndex == nil ? model.displayGPU : shown.gpuPercent
     }
 
     /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.

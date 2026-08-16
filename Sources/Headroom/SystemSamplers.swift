@@ -96,23 +96,45 @@ final class GPUSampler {
         var memoryAllocated: UInt64 = 0
     }
 
-    func sample() -> Reading {
-        var reading = Reading()
+    /// Die Beschleuniger werden **einmal** gesucht und behalten. Die Suche liefert bei
+    /// jedem Aufruf dasselbe Ergebnis, und im Sekundentakt ist sie der teurere Teil.
+    private var accelerators: [io_registry_entry_t] = []
+    private var searched = false
+
+    deinit {
+        for entry in accelerators { IOObjectRelease(entry) }
+    }
+
+    private func entries() -> [io_registry_entry_t] {
+        if searched { return accelerators }
+        searched = true
 
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(
             kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator
-        ) == KERN_SUCCESS else { return reading }
+        ) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(iterator) }
 
         var entry = IOIteratorNext(iterator)
         while entry != 0 {
-            defer { IOObjectRelease(entry); entry = IOIteratorNext(iterator) }
+            accelerators.append(entry)   // bewusst gehalten, nicht freigegeben
+            entry = IOIteratorNext(iterator)
+        }
+        return accelerators
+    }
 
-            var properties: Unmanaged<CFMutableDictionary>?
-            guard IORegistryEntryCreateCFProperties(entry, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-                  let dictionary = properties?.takeRetainedValue() as? [String: Any],
-                  let statistics = dictionary["PerformanceStatistics"] as? [String: Any]
+    func sample() -> Reading {
+        var reading = Reading()
+
+        for entry in entries() {
+            // Nur der eine gebrauchte Schlüssel. `IORegistryEntryCreateCFProperties`
+            // baut den vollständigen Eigenschaftsbaum des Treibers auf — Hunderte
+            // Einträge, von denen fünf gelesen werden. Das war der mit Abstand teuerste
+            // Posten des Ticks.
+            guard let raw = IORegistryEntryCreateCFProperty(
+                    entry, "PerformanceStatistics" as CFString, kCFAllocatorDefault, 0
+                  ),
+                  let statistics = raw.takeRetainedValue() as? [String: Any]
             else { continue }
 
             func number(_ key: String) -> Double {
@@ -128,6 +150,15 @@ final class GPUSampler {
             reading.tilerUtilization = max(reading.tilerUtilization, number("Tiler Utilization %"))
             reading.memoryUsed &+= UInt64(max(number("In use system memory"), 0))
             reading.memoryAllocated &+= UInt64(max(number("Alloc system memory"), 0))
+        }
+
+        // War nichts lesbar, sind die gemerkten Einträge veraltet — etwa weil ein
+        // externer Beschleuniger abgezogen wurde. Dann beim nächsten Mal neu suchen,
+        // statt dauerhaft blind zu bleiben.
+        if !reading.available && searched {
+            for entry in accelerators { IOObjectRelease(entry) }
+            accelerators = []
+            searched = false
         }
         return reading
     }

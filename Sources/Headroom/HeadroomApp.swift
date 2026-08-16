@@ -27,13 +27,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = MonitorModel.shared
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = StatusDot.image(for: model.indicator.level)
+        item.button?.image = StatusDot.image(for: model.menuBar.dots.ram)
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked)
         self.statusItem = item
 
-        levelWatcher = model.indicator.$level.sink { [weak self] level in
-            self?.statusItem?.button?.image = StatusDot.image(for: level)
+        // Bis das Punkte-Item kommt, zeigt das Symbol den Speicherdruck allein — der
+        // Wärmezustand ist bewusst nicht mehr eingemischt (siehe `updateMenuBar`).
+        levelWatcher = model.menuBar.$dots.sink { [weak self] dots in
+            self?.statusItem?.button?.image = StatusDot.image(for: dots.ram)
         }
     }
 

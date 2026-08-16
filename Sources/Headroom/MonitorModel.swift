@@ -3,28 +3,6 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
-/// Sämtliche Stellschrauben des Konzepts v1.2 an einer Stelle — Justieren nach dem
-/// ersten Anschauen soll ein Ein-Zeilen-Edit sein, keine Suche über Dateien.
-enum Tuning {
-    /// Owner-Entscheidung: alle Werte im Sekundentakt. Siehe die Begründung am
-    /// Timer in `MonitorModel.start()`.
-    static let tickInterval: TimeInterval = 1.0
-    /// Erlaubt macOS, den Wakeup mit anderen zu bündeln — nimmt dem höheren Takt
-    /// einen Teil der Energiekosten.
-    static let tickTolerance: TimeInterval = 0.2
-    /// Mittel für Punktfarben und Kopfzahlen. Das Diagramm zeichnet ungeglättet.
-    static let smoothingTicks = 2
-    /// Auslastungsbänder für CPU und GPU in der Menüleiste.
-    static let bandYellow = 60.0
-    static let bandRed = 85.0
-    /// Abstieg erst so viele Punkte unter der Schwelle — gegen Flackern am Rand.
-    static let bandHysteresis = 5.0
-    /// Totzone der Watt-Anzeige gegen Pendeln am Rundungsrand.
-    static let wattsDeadband = 0.75
-    /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
-    static let arrowSlide: TimeInterval = 0.16
-}
-
 /// Die drei Seiten des Fensters.
 enum Page { case main, settings, explanation }
 
@@ -84,12 +62,22 @@ enum SectionStart: String, CaseIterable, Identifiable {
     }
 }
 
-/// Trägt allein die Ampelfarbe. Bewusst ein eigenes Objekt: die Menüleiste beobachtet
-/// nur dieses, nicht das gesamte Modell. Sonst würde SwiftUI das Menüleisten-Symbol
-/// bei jeder Messung neu zeichnen — alle zwei Sekunden, rund um die Uhr, obwohl sich
-/// die Farbe fast nie ändert.
-final class PressureIndicator: ObservableObject {
-    @Published fileprivate(set) var level: PressureLevel = .normal
+/// Die Farben der Menüleisten-Punkte, alle drei in einem Wert.
+///
+/// `Equatable`, damit die Zuweisung im Tick vergleichen kann: gemessen wird jede
+/// Sekunde, zugewiesen nur bei echter Änderung. Sonst zeichnete die Menüleiste rund um
+/// die Uhr im Sekundentakt neu, obwohl sich die Farben fast nie ändern.
+struct DotColors: Equatable {
+    var ram: PressureLevel = .normal
+    var cpu: PressureLevel = .normal
+    var gpu: PressureLevel = .normal
+}
+
+/// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
+/// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
+/// einen Neuaufbau des Symbols nach sich.
+final class MenuBarState: ObservableObject {
+    @Published fileprivate(set) var dots = DotColors()
 }
 
 @MainActor
@@ -98,7 +86,7 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Messwerte
 
-    let indicator = PressureIndicator()
+    let menuBar = MenuBarState()
 
     @Published private(set) var sample: MemorySample
     @Published private(set) var history: [MemorySample] = []
@@ -222,13 +210,19 @@ final class MonitorModel: ObservableObject {
     private var isPopoverOpen = false
     private var lastPersist = Date.distantPast
 
-    /// Das Diagramm deckt eine halbe Stunde ab: 450 Messpunkte im Abstand von
-    /// vier Sekunden. Der längere Takt halbiert zugleich die Timer-Aufwachvorgänge —
-    /// die Ampelfarbe alle vier statt alle zwei Sekunden zu prüfen, merkt niemand.
+    /// So viele Punkte hat das Diagramm, unabhängig vom eingestellten Rückblick.
     static let historyLength = 450
-    /// Der Messtakt für die Ampelfarbe. Unabhängig vom Diagramm-Fenster, damit die
-    /// Farbe auch bei vier Stunden Rückblick zügig reagiert.
-    private let pressureInterval: TimeInterval = 4
+    /// Der Messtakt für alles, was in der Menüleiste steht.
+    ///
+    /// Bis v1.1 waren das vier Sekunden, ausdrücklich um Aufwachvorgänge zu sparen.
+    /// Diese Abwägung hat der Owner umgedreht: gemessen wird jede Sekunde, weil die
+    /// Punkte eine *aktuelle* Auslastung zeigen sollen und nicht einen bis zu vier
+    /// Sekunden alten Stand. Den Preis dämpfen zwei Dinge — die Timer-Toleranz, mit
+    /// der macOS den Wakeup an andere anhängen darf, und die Regel, dass ein Tick nur
+    /// dann etwas zeichnen lässt, wenn sich eine Farbe wirklich geändert hat.
+    /// Den Takt später „zur Optimierung" wieder zu verlängern, wäre das stille
+    /// Zurückdrehen dieser Entscheidung.
+    private let pressureInterval = Tuning.tickInterval
     /// Abstand der Diagrammpunkte: das Fenster auf 450 Punkte verteilt, aber nie
     /// dichter als gemessen wird. So bleiben Zeichenaufwand und Speicher gleich,
     /// egal ob 15 Minuten oder 4 Stunden eingestellt sind.
@@ -298,6 +292,10 @@ final class MonitorModel: ObservableObject {
             guard let self else { return }
             Task { @MainActor in self.tickPressure() }
         }
+        // Der Sekundentakt braucht keine Sekundengenauigkeit. Mit der Toleranz darf
+        // macOS den Wakeup an einen ohnehin fälligen anhängen, was den Großteil der
+        // Energiekosten des kürzeren Takts wieder einspart.
+        pressureTimer?.tolerance = Tuning.tickTolerance
         // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
         // keinen Verlauf und könnte gar nichts erkennen.
         scheduleProcessTimer(interval: backgroundScanInterval)
@@ -335,19 +333,56 @@ final class MonitorModel: ObservableObject {
             history.append(fresh)
             trimHistory()
         }
-        // Der Punkt in der Menüleiste meldet den schlechteren der beiden Zustände —
-        // ein thermisch gedrosselter Mac ist genauso ein Grund hinzusehen wie ein
-        // voller Speicher. Nur bei echtem Wechsel zuweisen, sonst zeichnet die
-        // Menüleiste umsonst.
-        let combined = max(fresh.level, thermal)
-        if indicator.level != combined {
-            indicator.level = combined
-        }
+
+        updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
+        updateMenuBar(ram: fresh.level)
         notifier.evaluate(
             level: fresh.level,
             topGroup: groups.first { $0.killable },
             enabled: notifyOnPressure
         )
+    }
+
+    // MARK: Glättung und Bänder
+
+    /// Die letzten Sekundenwerte, aus denen das Mittel entsteht. Bewusst klein: zwei
+    /// Ticks sind ein Zwei-Sekunden-Fenster — ruhig genug gegen einzelne Ausreißer,
+    /// schnell genug, dass ein echter Lastwechsel binnen ein bis zwei Sekunden ankommt.
+    private var recentCPU: [Double] = []
+    private var recentGPU: [Double] = []
+
+    /// Was Kopfzahlen und Punktfarben zeigen: das Mittel der letzten beiden Ticks.
+    /// Das **Diagramm** greift weiter auf `sample` zu und zeichnet die ungeglätteten
+    /// Sekundenwerte — die Kurve soll die Wahrheit zeigen; nur die Anzeigen, die man
+    /// abliest, sollen nicht zittern.
+    @Published private(set) var displayCPU: Double = 0
+    @Published private(set) var displayGPU: Double = 0
+
+    private func updateSmoothedReadings(cpu: Double, gpu: Double) {
+        func push(_ value: Double, into buffer: inout [Double]) -> Double {
+            buffer.append(value)
+            if buffer.count > Tuning.smoothingTicks { buffer.removeFirst() }
+            return buffer.reduce(0, +) / Double(buffer.count)
+        }
+        displayCPU = push(cpu, into: &recentCPU)
+        displayGPU = push(gpu, into: &recentGPU)
+    }
+
+    /// Der Wärmezustand fließt bewusst **nicht** mehr in die Menüleiste ein. Bis v1.1
+    /// zeigte der eine Punkt `max(Druck, Wärme)`; jetzt sagen die Punkte „wie
+    /// ausgelastet", und wie es dem Mac dabei geht, sagen die Thermal-Bänder hinter
+    /// den Kurven im Fenster.
+    private func updateMenuBar(ram: PressureLevel) {
+        let next = DotColors(
+            ram: ram,
+            cpu: Band.level(for: displayCPU, current: menuBar.dots.cpu),
+            gpu: Band.level(for: displayGPU, current: menuBar.dots.gpu)
+        )
+        // Nur bei echter Änderung zuweisen: im Leerlauf zeichnet die Menüleiste damit
+        // gar nichts, obwohl jede Sekunde gemessen wird.
+        if menuBar.dots != next {
+            menuBar.dots = next
+        }
     }
 
     func refreshProcesses() {
