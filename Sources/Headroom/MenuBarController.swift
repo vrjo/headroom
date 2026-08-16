@@ -12,6 +12,7 @@ import SwiftUI
 final class MenuBarController: NSObject {
     private let model: MonitorModel
     private var dotsItem: NSStatusItem?
+    private var wattsItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
 
     init(model: MonitorModel) {
@@ -29,6 +30,11 @@ final class MenuBarController: NSObject {
     // MARK: Aufbau
 
     func install() {
+        // Reihenfolge zählt: macOS reiht ein neues Item **links** vom vorhandenen ein.
+        // Damit die Punkte links und die Watt rechts stehen — wie im Konzept skizziert —
+        // muss das Watt-Item zuerst entstehen. Umgekehrt ausprobiert stand es links.
+        // Wo beide am Ende landen, entscheidet ohnehin der Benutzer per Cmd-Ziehen.
+        rebuildWattsItem()
         rebuildItem()
 
         // Farben: nur der Zustand der Menüleiste, nicht das Modell.
@@ -44,6 +50,15 @@ final class MenuBarController: NSObject {
                 // Stand — die Veröffentlichung läuft `willSet`, nicht `didSet`.
                 DispatchQueue.main.async { self?.rebuildItem() }
             }
+            .store(in: &watchers)
+
+        model.menuBar.$watts
+            .sink { [weak self] watts in self?.redrawWatts(watts) }
+            .store(in: &watchers)
+
+        model.$showWatts
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildWattsItem() } }
             .store(in: &watchers)
     }
 
@@ -97,6 +112,47 @@ final class MenuBarController: NSObject {
         return "Headroom — " + parts.joined(separator: ", ")
     }
 
+    // MARK: Watt-Item
+
+    private func rebuildWattsItem() {
+        guard model.showWatts else {
+            if let item = wattsItem { NSStatusBar.system.removeStatusItem(item) }
+            wattsItem = nil
+            return
+        }
+        guard wattsItem == nil else { return }
+
+        let item = NSStatusBar.system.statusItem(withLength: WattsImage.width)
+        item.button?.target = self
+        item.button?.action = #selector(wattsClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        wattsItem = item
+        redrawWatts(model.menuBar.watts)
+    }
+
+    private func redrawWatts(_ watts: WattsReadout?) {
+        guard let button = wattsItem?.button else { return }
+        guard let watts else {
+            // Kein Messwert: das Item verschwindet, statt „0W" zu behaupten.
+            if let item = wattsItem { NSStatusBar.system.removeStatusItem(item) }
+            wattsItem = nil
+            return
+        }
+        button.image = WattsImage.image(for: watts)
+        button.setAccessibilityLabel(
+            "Headroom — \(watts.dcIn) watt in, \(watts.systemTotal) watt system"
+        )
+    }
+
+    @objc private func wattsClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu(on: wattsItem)
+            return
+        }
+        select(metric: .energy)
+    }
+
     // MARK: Klicks
 
     @objc private func itemClicked() {
@@ -140,13 +196,13 @@ final class MenuBarController: NSObject {
         model.metric = metric
         TransientPanel.shared.open(
             model: model,
-            from: dotsItem?.button,
+            from: metric == .energy ? wattsItem?.button : dotsItem?.button,
             anchorScreenX: anchorScreenX(for: metric)
         )
     }
 
     /// Rückfallebene: erreichbar, auch wenn das Fenster einmal nicht aufgeht.
-    private func showMenu() {
+    private func showMenu(on item: NSStatusItem? = nil) {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: "")
             .target = self
@@ -156,9 +212,10 @@ final class MenuBarController: NSObject {
 
         // Das Menü nur für diesen Klick anhängen: dauerhaft gesetzt würde es auch den
         // Linksklick abfangen, und dann käme man nie ans Fenster.
-        dotsItem?.menu = menu
-        dotsItem?.button?.performClick(nil)
-        dotsItem?.menu = nil
+        let target = item ?? dotsItem
+        target?.menu = menu
+        target?.button?.performClick(nil)
+        target?.menu = nil
     }
 
     @objc private func openSettings() {
@@ -184,6 +241,10 @@ final class MenuBarController: NSObject {
     /// `nil`, wenn dieser Punkt ausgeblendet ist: dann bleibt der Pfeil, wo er ist,
     /// statt auf etwas zu deuten, das es nicht gibt.
     func anchorScreenX(for metric: Metric) -> CGFloat? {
+        if metric == .energy {
+            guard let button = wattsItem?.button, let window = button.window else { return nil }
+            return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
+        }
         guard let button = dotsItem?.button, let window = button.window,
               let index = activeMetrics.firstIndex(of: metric)
         else { return nil }

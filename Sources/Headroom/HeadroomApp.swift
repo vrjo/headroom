@@ -96,3 +96,47 @@ extension PressureLevel {
         }
     }
 }
+
+// MARK: - Watt-Anzeige
+
+/// Zwei Zeilen Text als Bild: oben, was das Netzteil liefert, darunter, was das System
+/// zieht. Als Bild statt als Titel, weil `NSStatusItem` einen Titel nur einzeilig setzt.
+enum WattsImage {
+    /// Fest auf die Breite von „000W". Aus der Zahl gerechnet zappelte das Item bei
+    /// jedem Wechsel von 9 auf 10 Watt, und mit ihm alles links davon. Netzteile gehen
+    /// bis 140 Watt, drei Stellen reichen also.
+    static let width: CGFloat = 26
+
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular)
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(for watts: WattsReadout) -> NSImage {
+        let key = "\(watts.dcIn)-\(watts.systemTotal)"
+        if let cached = cache[key] { return cached }
+
+        let lines = ["\(watts.dcIn)W", "\(watts.systemTotal)W"]
+        // Oben kräftiger als unten: die gelieferte Leistung ist die Hauptzahl, der
+        // Systemverbrauch die Ergänzung. Beide neutralweiß — eine Menge, keine Wertung.
+        let opacities: [CGFloat] = [0.95, 0.65]
+
+        let image = NSImage(size: NSSize(width: width, height: 16), flipped: false) { rect in
+            for (index, line) in lines.enumerated() {
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: font,
+                    .foregroundColor: NSColor.white.withAlphaComponent(opacities[index])
+                ]
+                let size = (line as NSString).size(withAttributes: attributes)
+                // Rechtsbündig: so stehen die Einheiten untereinander, auch wenn oben
+                // zwei und unten drei Ziffern stehen.
+                (line as NSString).draw(
+                    at: NSPoint(x: rect.width - size.width, y: index == 0 ? 8 : 0),
+                    withAttributes: attributes
+                )
+            }
+            return true
+        }
+        image.isTemplate = false
+        cache[key] = image
+        return image
+    }
+}

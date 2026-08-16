@@ -79,11 +79,21 @@ struct DotColors: Equatable {
     var gpu: PressureLevel = .normal
 }
 
+/// Die zwei Zahlen des Watt-Items, gerundet wie sie dort stehen.
+struct WattsReadout: Equatable {
+    /// Was das Netzteil liefert. Ohne Netzteil 0 — das ist die Antwort und kein Grund,
+    /// die Zeile auszublenden.
+    var dcIn: Int
+    var systemTotal: Int
+}
+
 /// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
 /// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
-/// einen Neuaufbau des Symbols nach sich.
+/// einen Neuaufbau der Symbole nach sich.
 final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var dots = DotColors()
+    /// `nil`, wenn die Anzeige abgeschaltet ist oder der Mac keine Leistung meldet.
+    @Published fileprivate(set) var watts: WattsReadout?
 }
 
 @MainActor
@@ -188,6 +198,11 @@ final class MonitorModel: ObservableObject {
     /// „wie viele sind noch an" eine Frage an einen Wert ist und nicht an drei.
     @Published var visibleDots: Set<Metric> {
         didSet { defaults.set(visibleDots.map(\.rawValue), forKey: "visibleDots") }
+    }
+
+    /// Die Watt-Anzeige in der Menüleiste.
+    @Published var showWatts: Bool {
+        didSet { defaults.set(showWatts, forKey: "showWatts") }
     }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
@@ -309,7 +324,8 @@ final class MonitorModel: ObservableObject {
         // wird deshalb wie „nichts gespeichert" behandelt.
         let storedDots = (defaults.array(forKey: "visibleDots") as? [String] ?? [])
             .compactMap(Metric.init(rawValue:))
-        visibleDots = storedDots.isEmpty ? Set(Metric.allCases) : Set(storedDots)
+        visibleDots = storedDots.isEmpty ? Set(Metric.dotMetrics) : Set(storedDots)
+        showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
         // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
@@ -396,6 +412,7 @@ final class MonitorModel: ObservableObject {
 
         updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
         updateMenuBar(ram: fresh.level)
+        updateWatts()
         notifier.evaluate(
             level: fresh.level,
             topGroup: groups.first { $0.killable },
@@ -443,6 +460,22 @@ final class MonitorModel: ObservableObject {
         if menuBar.dots != next {
             menuBar.dots = next
         }
+    }
+
+    /// Die zwei Zahlen des Watt-Items. Gerundet wird in `Watts.settle`.
+    private func updateWatts() {
+        guard showWatts, power.available,
+              let system = power.systemTotal else {
+            if menuBar.watts != nil { menuBar.watts = nil }
+            return
+        }
+        let dcIn = power.dcIn ?? 0
+        let current = menuBar.watts
+        let next = WattsReadout(
+            dcIn: Watts.settle(dcIn, shown: current?.dcIn),
+            systemTotal: Watts.settle(system, shown: current?.systemTotal)
+        )
+        if current != next { menuBar.watts = next }
     }
 
     func refreshProcesses() {

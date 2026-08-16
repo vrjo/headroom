@@ -55,7 +55,7 @@ struct SettingsView: View {
                             SettingRow(
                                 title: "\(metric.label) dot",
                                 note: dotNote(for: metric),
-                                divider: metric != Metric.dotMetrics.last
+                                divider: true
                             ) {
                                 Switch(
                                     isOn: Binding(
@@ -71,6 +71,12 @@ struct SettingsView: View {
                                         : true
                                 )
                             }
+                        }
+                        SettingRow(
+                            title: "Power readout",
+                            note: "Two lines of watts: what the adapter delivers, and what the system draws. Only on Macs whose controller reports it."
+                        ) {
+                            Switch(isOn: $model.showWatts, accent: accent)
                         }
                     }
 

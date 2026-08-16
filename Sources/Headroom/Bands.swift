@@ -50,3 +50,17 @@ enum Band {
         }
     }
 }
+
+/// Die Ganzzahl der Watt-Anzeige, mit Totzone.
+enum Watts {
+    /// Gewechselt wird erst, wenn der Messwert mehr als `wattsDeadband` von der
+    /// stehenden Zahl abweicht. Ohne das pendelt eine Leistung um 9,5 W im Sekundentakt
+    /// zwischen „9W" und „10W" und die Menüleiste zeichnet dauernd neu — das Gegenstück
+    /// zur Hysterese der Punkte.
+    static func settle(_ value: Double, shown: Int?) -> Int {
+        guard let shown, abs(value - Double(shown)) <= Tuning.wattsDeadband else {
+            return Int(value.rounded())
+        }
+        return shown
+    }
+}
