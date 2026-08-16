@@ -89,6 +89,11 @@ Charge as plain text beside the watts — green while it holds or rises, amber o
 battery is paying for the load, red below 20 %. Health, cycles, temperature and the
 adapter's own figures sit in the power view.
 
+**↗ One click to Activity Monitor**
+Opens it on the matching tab — memory, processor or energy — for when you want the
+full tree. Not in the graphics view: Activity Monitor has no GPU tab, so there is
+nothing honest to link to.
+
 **🔒 Zero data collection**
 The app contains no networking code at all — not disabled, absent. Verify it yourself:
 `grep -r URLSession Sources/` returns nothing.

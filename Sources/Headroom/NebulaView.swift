@@ -39,9 +39,26 @@ struct NebulaSurface: View {
         VStack(alignment: .leading, spacing: 0) {
             // Ansichtswahl mittig; im schwebenden Fenster liegt der Schließen-Knopf
             // rechts darüber, ohne die Mitte zu verschieben.
-            ZStack(alignment: .trailing) {
+            ZStack {
                 MetricSwitcher(model: model)
                     .frame(maxWidth: .infinity, alignment: .center)
+
+                // Verweis auf die Aktivitätsanzeige, links neben dem Schalter. Er
+                // erscheint nur, wo es dort auch etwas Passendes gibt — für die Grafik
+                // hat sie keinen Tab, und ein Knopf, der woandershin führt, wäre
+                // schlechter als keiner.
+                if ActivityMonitorLink.canOpen(model.metric) {
+                    Button { ActivityMonitorLink.open(model.metric) } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(Nebula.body)
+                            .frame(width: 19, height: 19)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 if floating {
                     Button { FloatingWindow.shared.close() } label: {
                         Image(systemName: "xmark")
@@ -55,6 +72,7 @@ struct NebulaSurface: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .padding(.bottom, 12)

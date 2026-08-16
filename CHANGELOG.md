@@ -34,6 +34,10 @@
 - **Everything is measured once a second** now, not every four. It costs less than
   the old four-second tick did: the graphics query was rebuilt to read one key
   instead of the driver's entire property tree, which took 6.8 ms per call.
+- **A link to Activity Monitor** in the corner of the window, opening it on the tab
+  that matches the view: memory, processor or energy. There is none in the graphics
+  view — Activity Monitor has no GPU tab, and a button that quietly went somewhere
+  else would be worse than no button.
 - No power figure per program, and none per processor or graphics unit on Apple
   silicon — macOS publishes neither. The window says so instead of guessing.
 - Fixed: *Quit all* counted and terminated every process group rather than the ones

@@ -225,6 +225,23 @@ nothing to wait for.
 **Item creation order is layout.** macOS inserts each new status item to the *left* of
 the existing ones, so the items are created right-to-left: battery, watts, dots.
 
+### Opening Activity Monitor on a tab
+
+Activity Monitor ships no scripting interface at all, but it stores its tab in its own
+`SelectedTab` preference and reads it **at launch**. Writing the value and launching
+therefore works; writing it while the app runs does nothing, and a second `open` does
+not switch the tab either — tested both ways. A running instance is asked to quit
+first and relaunched, which is safe here because Activity Monitor holds no unsaved
+state.
+
+Measured mapping (macOS 26): 0 CPU, 1 Memory, 2 Energy, 3 Disk, 4 Network. Foreign
+preference domains are written through `CFPreferencesSetAppValue`, not
+`UserDefaults(suiteName:)`, which the preferences daemon does not reliably honour.
+
+There is no GPU tab — graphics data lives as extra columns in the CPU tab and in a
+window reachable only from Activity Monitor's own menu — so the graphics view offers
+no link.
+
 ## Known limits
 
 - **Group totals are upper bounds.** Helper processes share memory; summing counts it
