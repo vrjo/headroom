@@ -18,6 +18,12 @@ enum Tuning {
     static let bandHysteresis = 5.0
     /// Totzone der Watt-Anzeige gegen Pendeln am Rundungsrand.
     static let wattsDeadband = 0.75
+    /// Dieselbe Idee für Grad. Etwas enger, weil ein Grad hier mehr bedeutet als
+    /// ein Watt dort.
+    static let temperatureDeadband = 0.6
+    /// Temperatur ändert sich langsam, ihre Erhebung ist teuer — nur jeder fünfte
+    /// Tick liest die Sensoren. Siehe `ThermalSampler`.
+    static let thermalEveryNTicks = 5
     /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
     static let arrowSlide: TimeInterval = 0.16
 }
@@ -51,14 +57,22 @@ enum Band {
     }
 }
 
-/// Die Ganzzahl der Watt-Anzeige, mit Totzone.
+/// Ganzzahlige Anzeigen in der Menüleiste, mit Totzone.
+///
+/// Watt und Grad teilen sich die Regel: gewechselt wird erst, wenn der Messwert weit
+/// genug von der stehenden Zahl entfernt ist. Zwei Kopien derselben drei Zeilen wären
+/// zwei Gelegenheiten, sie unterschiedlich zu justieren.
 enum Watts {
     /// Gewechselt wird erst, wenn der Messwert mehr als `wattsDeadband` von der
     /// stehenden Zahl abweicht. Ohne das pendelt eine Leistung um 9,5 W im Sekundentakt
     /// zwischen „9W" und „10W" und die Menüleiste zeichnet dauernd neu — das Gegenstück
     /// zur Hysterese der Punkte.
     static func settle(_ value: Double, shown: Int?) -> Int {
-        guard let shown, abs(value - Double(shown)) <= Tuning.wattsDeadband else {
+        settle(value, shown: shown, deadband: Tuning.wattsDeadband)
+    }
+
+    static func settle(_ value: Double, shown: Int?, deadband: Double) -> Int {
+        guard let shown, abs(value - Double(shown)) <= deadband else {
             return Int(value.rounded())
         }
         return shown

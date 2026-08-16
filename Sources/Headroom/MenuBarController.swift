@@ -14,6 +14,7 @@ final class MenuBarController: NSObject {
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
     private var batteryItem: NSStatusItem?
+    private var temperatureItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
 
     init(model: MonitorModel) {
@@ -35,7 +36,10 @@ final class MenuBarController: NSObject {
         // Damit die Punkte links und die Watt rechts stehen — wie im Konzept skizziert —
         // muss das Watt-Item zuerst entstehen. Umgekehrt ausprobiert stand es links.
         // Wo beide am Ende landen, entscheidet ohnehin der Benutzer per Cmd-Ziehen.
+        // Rechts nach links anlegen: macOS reiht jedes neue Item **links** vom
+        // vorhandenen ein. Gewünscht ist Punkte · Watt · Temperatur · Batterie.
         rebuildBatteryItem()
+        rebuildTemperatureItem()
         rebuildWattsItem()
         rebuildItem()
 
@@ -65,6 +69,15 @@ final class MenuBarController: NSObject {
 
         model.menuBar.$battery
             .sink { [weak self] battery in self?.redrawBattery(battery) }
+            .store(in: &watchers)
+
+        model.menuBar.$temperature
+            .sink { [weak self] temperature in self?.redrawTemperature(temperature) }
+            .store(in: &watchers)
+
+        model.$showTemperature
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildTemperatureItem() } }
             .store(in: &watchers)
     }
 
@@ -102,7 +115,7 @@ final class MenuBarController: NSObject {
         case .ram: return dots.ram
         case .cpu: return dots.cpu
         case .gpu: return dots.gpu
-        case .energy, .battery: return .normal   // haben keinen Punkt, siehe `Metric.dotMetrics`
+        case .energy, .battery, .thermal: return .normal   // haben keinen Punkt, siehe `Metric.dotMetrics`
         }
     }
 
@@ -112,7 +125,7 @@ final class MenuBarController: NSObject {
             case .ram: return "RAM \(dots.ram.label.lowercased())"
             case .cpu: return "CPU \(Int(model.displayCPU.rounded())) %"
             case .gpu: return "GPU \(Int(model.displayGPU.rounded())) %"
-            case .energy, .battery: return ""
+            case .energy, .battery, .thermal: return ""
             }
         }
         return "Headroom — " + parts.joined(separator: ", ")
@@ -162,6 +175,49 @@ final class MenuBarController: NSObject {
             return
         }
         select(metric: .energy)
+    }
+
+    // MARK: Temperatur-Item
+
+    private func rebuildTemperatureItem() {
+        guard model.menuBar.temperature != nil else {
+            if let item = temperatureItem { NSStatusBar.system.removeStatusItem(item) }
+            temperatureItem = nil
+            return
+        }
+        guard temperatureItem == nil else { return }
+
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        item.button?.target = self
+        item.button?.action = #selector(temperatureClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        temperatureItem = item
+    }
+
+    private func redrawTemperature(_ temperature: TemperatureReadout?) {
+        guard let temperature else {
+            if let item = temperatureItem { NSStatusBar.system.removeStatusItem(item) }
+            temperatureItem = nil
+            return
+        }
+        if temperatureItem == nil { rebuildTemperatureItem() }
+        guard let item = temperatureItem, let button = item.button else { return }
+
+        let image = TemperatureImage.image(for: temperature)
+        button.image = image
+        item.length = image.size.width
+        button.setAccessibilityLabel(
+            "Headroom — processor \(temperature.cpu) degrees, graphics \(temperature.gpu) degrees"
+        )
+    }
+
+    @objc private func temperatureClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu(on: temperatureItem)
+            return
+        }
+        select(metric: .thermal)
     }
 
     // MARK: Batterie-Item
@@ -315,6 +371,7 @@ final class MenuBarController: NSObject {
         switch metric {
         case .energy: return wattsItem
         case .battery: return batteryItem
+        case .thermal: return temperatureItem
         case .ram, .cpu, .gpu: return nil
         }
     }

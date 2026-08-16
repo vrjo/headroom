@@ -107,12 +107,53 @@ enum StatusDot {
     }
 }
 
+// MARK: - Zweizeilige Anzeigen
+
+/// Zwei Zahlen übereinander, rechtsbündig — die Bauform, die sich Watt und Temperatur
+/// teilen. Als Bild statt als Titel, weil `NSStatusItem` einen Titel nur einzeilig
+/// setzt.
+///
+/// Eine Zeichnung für beide: zwei Kopien liefen bei der nächsten Größenkorrektur
+/// auseinander, und genau die gab es hier schon zweimal.
+enum TwoLineImage {
+    private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
+
+    static func make(top: String, bottom: String) -> NSImage {
+        let lines = [top, bottom]
+        // Beide Zeilen gleich weiß. Zahlen sind eine Menge, und Mengen tragen in
+        // diesem Programm keine Farbe.
+        let attributes = lines.map { _ in
+            [NSAttributedString.Key.font: font,
+             .foregroundColor: NSColor.white.withAlphaComponent(0.95)]
+        }
+        let width = ceil(zip(lines, attributes).map { MenuBarImages.width(of: $0, attributes: $1) }.max() ?? 0)
+        let cap = font.capHeight
+        let gap = MenuBarImages.lineGap
+        let block = cap * 2 + gap
+
+        let image = NSImage(
+            size: NSSize(width: width, height: MenuBarImages.height), flipped: false
+        ) { rect in
+            let bottomBaseline = (rect.height - block) / 2
+            let baselines = [bottomBaseline + cap + gap, bottomBaseline]
+            for (index, line) in lines.enumerated() {
+                // Rechtsbündig, damit die Einheiten untereinander stehen, auch wenn
+                // oben zwei und unten drei Ziffern stehen.
+                let x = rect.width - MenuBarImages.width(of: line, attributes: attributes[index])
+                MenuBarImages.draw(
+                    line, at: NSPoint(x: x, y: baselines[index]), attributes: attributes[index]
+                )
+            }
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
 // MARK: - Watt
 
-/// Zwei Zeilen: oben, was das Netzteil liefert, darunter, was das System zieht. Als
-/// Bild statt als Titel, weil `NSStatusItem` einen Titel nur einzeilig setzt.
 enum WattsImage {
-    private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
     /// Anders als bei den Punkten ist die Zahl der Kombinationen hier groß: ein
     /// Netzteil liefert bis 140 W, das System zieht bis über 60 — mehrere tausend
     /// mögliche Bilder. Ungebremst gesammelt wären das am Ende Megabytes in einem
@@ -125,38 +166,30 @@ enum WattsImage {
         let key = "\(watts.dcIn)-\(watts.systemTotal)"
         if let cached = cache[key] { return cached }
 
-        let lines = ["\(watts.dcIn)W", "\(watts.systemTotal)W"]
-        // Beide Zeilen gleich weiß. Watt sind eine Menge, und Mengen tragen in diesem
-        // Programm keine Farbe — den Zustand meldet die Zahl daneben, an einer Stelle
-        // statt an zweien. Die untere Zeile war zwischenzeitlich abgedunkelt, um eine
-        // Rangfolge anzudeuten; sie las sich schlicht als grau.
-        let attributes = lines.map { _ in
-            [NSAttributedString.Key.font: font,
-             .foregroundColor: NSColor.white.withAlphaComponent(0.95)]
-        }
+        let image = TwoLineImage.make(top: "\(watts.dcIn)W", bottom: "\(watts.systemTotal)W")
+        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
+        cache[key] = image
+        return image
+    }
+}
 
-        // Genau so breit wie die längere Zeile — bei gleicher Stellenzahl sind beide
-        // gleich breit, weil die Ziffern dieselbe Laufweite haben.
-        let width = ceil(zip(lines, attributes).map { MenuBarImages.width(of: $0, attributes: $1) }.max() ?? 0)
-        let cap = font.capHeight
-        let gap = MenuBarImages.lineGap
-        let block = cap * 2 + gap
-        let height = MenuBarImages.height
+// MARK: - Temperatur
 
-        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
-            let bottomBaseline = (rect.height - block) / 2
-            let baselines = [bottomBaseline + cap + gap, bottomBaseline]
-            for (index, line) in lines.enumerated() {
-                // Rechtsbündig: so stehen die Einheiten untereinander, auch wenn oben
-                // zwei und unten drei Ziffern stehen.
-                let x = rect.width - MenuBarImages.width(of: line, attributes: attributes[index])
-                MenuBarImages.draw(
-                    line, at: NSPoint(x: x, y: baselines[index]), attributes: attributes[index]
-                )
-            }
-            return true
-        }
-        image.isTemplate = false
+/// Oben der heißeste Kern, darunter die heißeste Stelle der Grafikeinheit.
+///
+/// Das Gradzeichen statt „C": in einer Menüleiste zählt jeder Punkt Breite, und
+/// „85°" liest sich so eindeutig wie „85 °C", ohne zwei Zeichen dafür zu verbrauchen.
+enum TemperatureImage {
+    private static var cache: [String: NSImage] = [:]
+    /// Zwei Temperaturen zwischen 0 und 120 ergeben höchstens ein paar tausend
+    /// Kombinationen; im Alltag sind es eine Handvoll. Dieselbe Schranke wie bei Watt.
+    private static let cacheLimit = 1000
+
+    static func image(for temperature: TemperatureReadout) -> NSImage {
+        let key = "\(temperature.cpu)-\(temperature.gpu)"
+        if let cached = cache[key] { return cached }
+
+        let image = TwoLineImage.make(top: "\(temperature.cpu)°", bottom: "\(temperature.gpu)°")
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image

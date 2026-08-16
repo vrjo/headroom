@@ -31,7 +31,9 @@ enum ActivityMonitorLink {
         // Energie und Batterie führen beide zum Energie-Tab: dort zeigt die
         // Aktivitätsanzeige den Verbrauch **und** den Akkuverlauf.
         case .energy, .battery: return 2
-        case .gpu: return nil
+        // Für Grafik und Temperatur hat die Aktivitätsanzeige keinen Tab — die
+        // Grafikwerte stehen dort als Spalten, Temperatur führt sie gar nicht.
+        case .gpu, .thermal: return nil
         }
     }
 

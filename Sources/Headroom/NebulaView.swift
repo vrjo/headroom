@@ -32,6 +32,7 @@ struct NebulaSurface: View {
         case .gpu: return "Graphics"
         case .energy: return "Power"
         case .battery: return "Battery"
+        case .thermal: return "Temperature"
         case .ram, .cpu: return "Programs"
         }
     }
@@ -250,6 +251,10 @@ private struct Header: View {
                     if let dcIn = model.power.dcIn {
                         value(watts(dcIn), "W", "DC IN", usedTone)
                     }
+                case .thermal:
+                    // Beide Male das Maximum — der heißeste Kern ist der, der drosselt.
+                    value(degrees(liveCPUTemperature), "°", "CPU", accent)
+                    value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
                 case .battery:
                     value("\(Int(model.battery.charge.rounded()))", "%", "CHARGE", accent)
                     if let health = model.battery.health {
@@ -283,7 +288,12 @@ private struct Header: View {
                 // 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
                 // genug, um die Kurve nicht zu stören.
                 .overlay(alignment: .topLeading) {
-                    if model.metric == .energy {
+                    if model.metric == .thermal {
+                        Text(String(Int(model.chartTop)) + "°")
+                            .font(.system(size: 9).monospacedDigit())
+                            .foregroundStyle(Nebula.mute)
+                            .padding(.leading, 2)
+                    } else if model.metric == .energy {
                         Text(String(Int(model.chartTop)) + " W")
                             .font(.system(size: 9).monospacedDigit())
                             .foregroundStyle(Nebula.mute)
@@ -331,6 +341,18 @@ private struct Header: View {
 
     /// Leistung: live der Messwert, beim Zurückblättern der aufgezeichnete. Punkte aus
     /// der Zeit vor dieser Fassung tragen keinen — dann bleibt es bei 0.
+    private var liveCPUTemperature: Double? {
+        hoverIndex == nil ? model.thermalReading.cpuMax : shown.cpuTemperature
+    }
+
+    private var liveGPUTemperature: Double? {
+        hoverIndex == nil ? model.thermalReading.gpuMax : shown.gpuTemperature
+    }
+
+    private func degrees(_ value: Double?) -> String {
+        value.map { String(Int($0.rounded())) } ?? "—"
+    }
+
     private var liveWatts: Double {
         hoverIndex == nil ? (model.power.systemTotal ?? 0) : (shown.watts ?? 0)
     }
@@ -362,6 +384,8 @@ private struct Header: View {
         case .energy:
             guard let adapter = model.battery.adapterMaxWatts else { return "on battery" }
             return "\(Int(adapter.rounded())) W adapter"
+        case .thermal:
+            return model.thermal == .normal ? "Nominal" : model.thermal.label
         case .battery:
             guard let minutes = model.battery.minutesRemaining else { return model.battery.state }
             return "\(model.battery.state) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
@@ -400,6 +424,8 @@ private struct Trace: View {
             // Watt haben keine — die Skala wächst mit dem Fenstermaximum, aufgerundet
             // auf fünf, damit sie nicht bei jedem Ausschlag springt.
             let top = model.chartTop
+            let floor = model.chartFloor
+            let span = max(top - floor, 1)
 
             Canvas(opaque: false) { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
@@ -422,7 +448,7 @@ private struct Trace: View {
                     var pendingMove = true
                     for (index, sample) in history.enumerated() {
                         guard let raw = value(sample) else { pendingMove = true; continue }
-                        let point = CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / top))
+                        let point = CGPoint(x: x(index), y: size.height * (1 - (CGFloat(raw) - floor) / span))
                         if pendingMove { path.move(to: point); pendingMove = false }
                         else { path.addLine(to: point) }
                     }
@@ -455,16 +481,34 @@ private struct Trace: View {
                 case .battery:
                     mainValue = { $0.batteryPercent }
                     levelOf = { $0.thermal }
+                case .thermal:
+                    mainValue = { $0.cpuTemperature }
+                    levelOf = { $0.thermal }
                 }
 
                 let pressure = line(mainValue)
-                // Die Fläche darunter beginnt beim ersten Punkt, der wirklich einen
-                // Wert hat — sonst spannte sie sich über den leeren Anfang.
-                let firstMeasured = history.firstIndex { mainValue($0) != nil } ?? 0
-                var area = pressure
-                area.addLine(to: CGPoint(x: x(history.count - 1), y: size.height))
-                area.addLine(to: CGPoint(x: x(firstMeasured), y: size.height))
-                area.closeSubpath()
+
+                /// Die Füllfläche wird **eigenständig** gebaut, nicht aus dem
+                /// Kurvenpfad abgeleitet. Der ist bei fehlenden Werten unterbrochen,
+                /// und eine Fläche daraus schloss quer über die Lücke — sichtbar als
+                /// graues Rechteck im leeren Teil der Temperatur- und Energie-Kurve.
+                /// Jeder zusammenhängende Lauf bekommt seine eigene, geschlossene
+                /// Fläche.
+                var area = Path()
+                var run: [CGPoint] = []
+                func closeRun() {
+                    guard run.count >= 2 else { run.removeAll(); return }
+                    area.move(to: CGPoint(x: run[0].x, y: size.height))
+                    for point in run { area.addLine(to: point) }
+                    area.addLine(to: CGPoint(x: run[run.count - 1].x, y: size.height))
+                    area.closeSubpath()
+                    run.removeAll()
+                }
+                for (index, sample) in history.enumerated() {
+                    guard let raw = mainValue(sample) else { closeRun(); continue }
+                    run.append(CGPoint(x: x(index), y: size.height * (1 - (CGFloat(raw) - floor) / span)))
+                }
+                closeRun()
 
                 if metric == .ram {
                     // Beim Speicher sind Kurvenhöhe und Zustand dieselbe Dimension —
@@ -481,13 +525,13 @@ private struct Trace: View {
                         var segment = Path()
                         segment.move(to: CGPoint(
                             x: x(runStart),
-                            y: size.height * (1 - CGFloat(mainValue(history[runStart]) ?? 0) / top)
+                            y: size.height * (1 - (CGFloat(mainValue(history[runStart]) ?? 0) - floor) / span)
                         ))
                         var runEnd = runStart + 1
                         while runEnd < history.count {
                             segment.addLine(to: CGPoint(
                                 x: x(runEnd),
-                                y: size.height * (1 - CGFloat(mainValue(history[runEnd]) ?? 0) / top)
+                                y: size.height * (1 - (CGFloat(mainValue(history[runEnd]) ?? 0) - floor) / span)
                             ))
                             if levelOf(history[runEnd]) != level { break }
                             runEnd += 1
@@ -685,6 +729,8 @@ private struct ProgramList: View {
                 // RAM und CPU längst denselben Aufbau teilten.
                 if model.metric == .gpu {
                     GPUPanel(model: model)
+                } else if model.metric == .thermal {
+                    ThermalPanel(model: model)
                 } else if model.metric == .energy || model.metric == .battery {
                     EnergyPanel(model: model)
                 } else {
@@ -732,6 +778,7 @@ private struct ProgramList: View {
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
+        case .thermal: return "Hottest sensor of each, read every five seconds"
         }
     }
 }
@@ -1551,6 +1598,57 @@ private struct ChargeLimitSection: View {
                 .foregroundStyle(Nebula.mute)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 7)
+        }
+    }
+}
+
+
+// MARK: - Temperatur
+
+/// Die Aufschlüsselung hinter den beiden Kopfzahlen.
+///
+/// Nur Maxima, keine Mittel: über 55 Kernsensoren gemittelt wirkt ein Chip immer ruhig,
+/// während ein einzelner Kern längst drosselt. Für die Grafik steht das Mittel daneben,
+/// weil dort 18 Sensoren dieselbe Fläche beschreiben und der Abstand zwischen Mittel
+/// und Maximum etwas aussagt.
+private struct ThermalPanel: View {
+    @ObservedObject var model: MonitorModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if model.thermalReading.available {
+                row("Hottest core", model.thermalReading.cpuMax, first: true)
+                row("P-cores", model.thermalReading.pCoreMax)
+                row("E-cores", model.thermalReading.eCoreMax)
+                row("Graphics, hottest", model.thermalReading.gpuMax)
+                row("Graphics, average", model.thermalReading.gpuMean)
+                PanelRow(title: "System state", value: model.thermal.label)
+            } else {
+                Text("This Mac does not publish chip temperatures.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+            }
+
+            Text("Read from the management controller. Package power and clock speeds are not in there — those come from a different, undocumented interface and are not wired up.")
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(1)
+                .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ title: String, _ value: Double?, first: Bool = false) -> some View {
+        if let value {
+            PanelRow(
+                title: title,
+                value: String(format: "%.1f °C", value),
+                first: first,
+                // Die eine Warnfarbe des Programms, und nur hier: ab 95 Grad drosselt
+                // ein Apple-Chip. Darunter ist warm kein Zustand, sondern Betrieb.
+                tint: value >= 95 ? Nebula.alert : Nebula.ink
+            )
         }
     }
 }

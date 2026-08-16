@@ -9,14 +9,14 @@
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
 [![Size](https://img.shields.io/badge/Download-3.2%20MB-blue?style=for-the-badge)](../../releases/latest)
-[![Memory](https://img.shields.io/badge/Uses-26%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
+[![Memory](https://img.shields.io/badge/Uses-29%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**3.2 MB download · 26 MB resident · 0.31 % CPU · no daemon · no network code.**
+**3.2 MB download · 29 MB resident · 0.36 % CPU · no daemon · no network code.**
 
 </div>
 
@@ -84,6 +84,12 @@ Quit a whole app group or a single helper. Apps are asked politely and can still
 save dialogs; hold ⌥ to force quit. Mark apps as protected so you never hit them by
 accident.
 
+**🌡 Chip temperature**
+The hottest core over the hottest spot of the graphics unit, in the menu bar and in a
+view of its own with the breakdown by cluster. Read from the management controller —
+73 sensors, so it is sampled every five seconds rather than every second, because
+reading them all costs 20–40 ms and temperature does not move that fast.
+
 **🔋 Battery, in one glance**
 Charge as plain text beside the watts — green while it holds or rises, amber once the
 battery is paying for the load, red below 20 %. Health, cycles, temperature and the
@@ -106,8 +112,8 @@ adjectives:
 | | Headroom | Typical menu bar monitor |
 |---|---|---|
 | Download | **3.2 MB** | 20–60 MB |
-| Memory, idle | **26 MB** | 80–200 MB |
-| CPU, window closed | **0.31 %** | 1–5 % |
+| Memory, idle | **29 MB** | 80–200 MB |
+| CPU, window closed | **0.36 %** | 1–5 % |
 | Background processes | **0** | 1–2 helpers |
 | Third-party dependencies | **0** | Many |
 | Continuous animation | **none** | Common |

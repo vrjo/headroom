@@ -1,0 +1,104 @@
+import Foundation
+
+/// Die Chiptemperatur — Kerne und Grafik, jeweils das **Maximum**.
+///
+/// ## Warum das Maximum und nicht das Mittel
+///
+/// Über 55 Kernsensoren gemittelt wirkt ein Chip immer ruhig: ein einzelner Kern kann
+/// bei 95 °C drosseln, während der Durchschnitt bei 60 steht. Das Maximum ist die
+/// Zahl, die erklärt, warum der Rechner langsamer wird — Owner-Entscheidung, und die
+/// richtige.
+///
+/// ## Was gemessen wurde, bevor hier etwas stand (16. August 2026, M4)
+///
+/// - **`TCMz` ist exakt das Kernmaximum.** Über drei Proben auf die Stelle genau
+///   deckungsgleich mit dem Maximum aller 39 `Tp*`- und 16 `Te*`-Sensoren:
+///   85,48/85,48 · 83,39/83,39 · 86,42/86,42. Ein Schlüssel statt 55.
+/// - **Für die Grafik gibt es kein Gegenstück.** `TCMz`/`TCMb` sind das einzige
+///   Sammelpaar im ganzen Schlüsselsatz; die 18 `Tg*`-Sensoren müssen einzeln gelesen
+///   werden.
+///
+/// ## Warum nicht jede Sekunde
+///
+/// Alle 73 Sensoren zu lesen kostet **20 bis 42 ms** — sekündlich wären das bis zu 4 %
+/// eines Kerns, gegenüber 0,31 % für das ganze Programm heute. Selbst die 18
+/// Grafiksensoren allein kosten rund 6 ms.
+///
+/// Temperatur ändert sich langsam. Deshalb wird sie nur bei **jedem fünften Tick**
+/// erhoben — kein zweiter Timer, nur ein Zähler. Aus 6 ms alle fünf Sekunden wird gut
+/// eine Millisekunde je Sekunde.
+final class ThermalSampler {
+    struct Reading {
+        var available = false
+        /// Heißester Kern, aus `TCMz`.
+        var cpuMax: Double?
+        /// Heißester Grafiksensor.
+        var gpuMax: Double?
+        /// Für die Aufschlüsselung im Fenster — nur gefüllt, wenn dort jemand hinsieht.
+        var pCoreMax: Double?
+        var eCoreMax: Double?
+        var gpuMean: Double?
+    }
+
+    private let smc = SMCReader()
+    /// Einmal beim Start ermittelt: die Namen sind auf einem Gerät fest, und ein
+    /// vollständiger Durchlauf über 2158 Schlüssel gehört in keinen Messtakt.
+    private let gpuSensors: [String]
+    private let pCoreSensors: [String]
+    private let eCoreSensors: [String]
+
+    init() {
+        guard smc.available else {
+            gpuSensors = []; pCoreSensors = []; eCoreSensors = []
+            return
+        }
+        let names = smc.allKeyNames()
+        gpuSensors = names.filter { $0.hasPrefix("Tg") }
+        pCoreSensors = names.filter { $0.hasPrefix("Tp") }
+        eCoreSensors = names.filter { $0.hasPrefix("Te") }
+    }
+
+    var available: Bool { smc.available && !gpuSensors.isEmpty }
+
+    /// `detailed` liest zusätzlich die Kerngruppen einzeln auf — nur für die
+    /// Aufschlüsselung im Fenster, und nur solange sie offen ist.
+    func sample(detailed: Bool = false) -> Reading {
+        var reading = Reading()
+        guard available else { return reading }
+        reading.available = true
+
+        reading.cpuMax = plausible(smc.float("TCMz"))
+        reading.gpuMax = maximum(of: gpuSensors)
+
+        if detailed {
+            reading.pCoreMax = maximum(of: pCoreSensors)
+            reading.eCoreMax = maximum(of: eCoreSensors)
+            reading.gpuMean = mean(of: gpuSensors)
+        }
+        return reading
+    }
+
+    // MARK: Hilfsmittel
+
+    /// Ein Sensor, der 0 oder 200 meldet, misst nichts — er ist abgeschaltet oder
+    /// gehört zu einem Teil, den es auf diesem Gerät nicht gibt. Solche Werte fließen
+    /// nicht in ein Maximum ein, sonst führte ein einziger Ausreißer die Anzeige.
+    private func plausible(_ value: Double?) -> Double? {
+        guard let value, value > 10, value < 120 else { return nil }
+        return value
+    }
+
+    private func values(of keys: [String]) -> [Double] {
+        keys.compactMap { plausible(smc.float($0)) }
+    }
+
+    private func maximum(of keys: [String]) -> Double? {
+        values(of: keys).max()
+    }
+
+    private func mean(of keys: [String]) -> Double? {
+        let list = values(of: keys)
+        guard !list.isEmpty else { return nil }
+        return list.reduce(0, +) / Double(list.count)
+    }
+}

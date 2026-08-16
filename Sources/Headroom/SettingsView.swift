@@ -80,6 +80,13 @@ struct SettingsView: View {
                             Switch(isOn: $model.showWatts, accent: accent)
                         }
                         SettingRow(
+                            title: "Chip temperature",
+                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit.",
+                            divider: true
+                        ) {
+                            Switch(isOn: $model.showTemperature, accent: accent)
+                        }
+                        SettingRow(
                             title: "Battery percentage",
                             note: "A battery of its own, with the figure inside it. Clicking it opens the power view."
                         ) {
@@ -157,7 +164,7 @@ struct SettingsView: View {
         case .ram: return "Memory pressure — the value macOS itself uses to decide whether it must reclaim memory."
         case .cpu: return "Processor load across all cores. Green below 60 %, amber to 85 %, then red."
         case .gpu: return "Graphics load, on the same scale as the processor dot."
-        case .energy, .battery: return ""
+        case .energy, .battery, .thermal: return ""
         }
     }
 

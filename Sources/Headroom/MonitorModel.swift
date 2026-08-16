@@ -9,10 +9,17 @@ enum Page { case main, settings, explanation }
 /// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
 /// Gestaltung und — wo es sie gibt — die Programmliste.
 enum Metric: String, CaseIterable, Identifiable {
-    case ram, cpu, gpu, energy, battery
+    case ram, cpu, gpu, energy, battery, thermal
     var id: String { rawValue }
-    /// „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
-    var label: String { self == .energy ? "POWER" : rawValue.uppercased() }
+    var label: String {
+        switch self {
+        // „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
+        case .energy: return "POWER"
+        // Kurz, weil sechs Segmente in 384 Punkte müssen.
+        case .thermal: return "TEMP"
+        default: return rawValue.uppercased()
+        }
+    }
 
     /// Die Metriken mit einem Punkt in der Menüleiste. Die Energie hat dort kein
     /// Ampelband — sie bekommt ein eigenes Item mit Zahlen, weil „viel Watt" für sich
@@ -87,9 +94,12 @@ struct WattsReadout: Equatable {
     var systemTotal: Int
 }
 
-/// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
-/// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
-/// einen Neuaufbau der Symbole nach sich.
+/// Die zwei Zahlen des Temperatur-Items, gerundet wie sie dort stehen.
+struct TemperatureReadout: Equatable {
+    var cpu: Int
+    var gpu: Int
+}
+
 /// Der Ladestand, wie er in der Menüleiste steht.
 struct BatteryReadout: Equatable {
     var charge: Int
@@ -106,12 +116,17 @@ struct BatteryReadout: Equatable {
     }
 }
 
+/// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
+/// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
+/// einen Neuaufbau der Symbole nach sich.
 final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var dots = DotColors()
     /// `nil`, wenn die Anzeige abgeschaltet ist oder der Mac keine Leistung meldet.
     @Published fileprivate(set) var watts: WattsReadout?
     /// `nil` ohne Akku oder bei abgeschalteter Anzeige.
     @Published fileprivate(set) var battery: BatteryReadout?
+    /// `nil`, wenn die Anzeige aus ist oder der Mac keine Sensoren meldet.
+    @Published fileprivate(set) var temperature: TemperatureReadout?
 }
 
 @MainActor
@@ -157,6 +172,9 @@ final class MonitorModel: ObservableObject {
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
     @Published private(set) var battery = BatterySampler.Reading()
+    /// Chiptemperatur. Wird nur bei jedem fünften Tick erhoben — die Sensoren sind
+    /// teuer, die Werte träge.
+    @Published private(set) var thermalReading = ThermalSampler.Reading()
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -222,6 +240,13 @@ final class MonitorModel: ObservableObject {
     @Published var showWatts: Bool {
         didSet { defaults.set(showWatts, forKey: "showWatts") }
     }
+    /// Die Temperatur in der Menüleiste.
+    @Published var showTemperature: Bool {
+        didSet {
+            defaults.set(showTemperature, forKey: "showTemperature")
+            updateTemperatureReadout()
+        }
+    }
     /// Der Ladestand in der Menüleiste.
     @Published var showBattery: Bool {
         didSet {
@@ -276,6 +301,8 @@ final class MonitorModel: ObservableObject {
     private let gpuSampler = GPUSampler()
     private let powerSampler = PowerSampler()
     private let batterySampler = BatterySampler()
+    private let thermalSampler = ThermalSampler()
+    private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
@@ -353,6 +380,7 @@ final class MonitorModel: ObservableObject {
         visibleDots = storedDots.isEmpty ? Set(Metric.dotMetrics) : Set(storedDots)
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
+        showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? true
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
         // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
@@ -438,6 +466,8 @@ final class MonitorModel: ObservableObject {
         // Der Ladestand kommt aus den Meldungen des Systems und steht deshalb auch bei
         // geschlossenem Fenster bereit — die Kurve hat damit keine Löcher.
         fresh.batteryPercent = battery.available ? battery.charge : nil
+        fresh.cpuTemperature = thermalReading.cpuMax
+        fresh.gpuTemperature = thermalReading.gpuMax
         fresh.thermal = thermal
 
         sample = fresh
@@ -446,6 +476,14 @@ final class MonitorModel: ObservableObject {
         if history.last.map({ fresh.time.timeIntervalSince($0.time) >= historyPointInterval }) ?? true {
             history.append(fresh)
             trimHistory()
+        }
+
+        // Temperatur nur bei jedem fünften Tick: 18 Grafiksensoren kosten rund 6 ms,
+        // sekündlich wäre das ein Vielfaches des gesamten Ruhebudgets.
+        tickCount += 1
+        if tickCount % Tuning.thermalEveryNTicks == 0 || !thermalReading.available {
+            thermalReading = thermalSampler.sample(detailed: isPopoverOpen && metric == .thermal)
+            updateTemperatureReadout()
         }
 
         updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
@@ -520,6 +558,20 @@ final class MonitorModel: ObservableObject {
             )
         )
         if menuBar.battery != next { menuBar.battery = next }
+    }
+
+    private func updateTemperatureReadout() {
+        guard showTemperature, thermalReading.available,
+              let cpu = thermalReading.cpuMax, let gpu = thermalReading.gpuMax else {
+            if menuBar.temperature != nil { menuBar.temperature = nil }
+            return
+        }
+        let current = menuBar.temperature
+        let next = TemperatureReadout(
+            cpu: Watts.settle(cpu, shown: current?.cpu, deadband: Tuning.temperatureDeadband),
+            gpu: Watts.settle(gpu, shown: current?.gpu, deadband: Tuning.temperatureDeadband)
+        )
+        if current != next { menuBar.temperature = next }
     }
 
     /// Die zwei Zahlen des Watt-Items. Gerundet wird in `Watts.settle`.
@@ -746,7 +798,7 @@ final class MonitorModel: ObservableObject {
             // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
             // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
             return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
-        case .gpu, .energy, .battery:
+        case .gpu, .energy, .battery, .thermal:
             // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
             // preis — es gäbe keine ehrliche Liste, also gibt es keine.
             return []
@@ -756,10 +808,22 @@ final class MonitorModel: ObservableObject {
     /// Der obere Rand des Diagramms. Prozentwerte enden bei 100; Leistung hat keine
     /// solche Decke und bekommt das auf fünf Watt aufgerundete Fenstermaximum.
     var chartTop: Double {
+        if metric == .thermal {
+            let peak = history.compactMap(\.cpuTemperature).max() ?? 0
+            return max(80, (peak / 10).rounded(.up) * 10)
+        }
         guard metric == .energy else { return 100 }
         let peak = history.compactMap(\.watts).max() ?? 0
         return max(5, (peak / 5).rounded(.up) * 5)
     }
+
+    /// Wo die Skala **beginnt**. Bei Prozentwerten null, bei Temperatur nicht.
+    ///
+    /// Ein Chip fällt nie unter Raumtemperatur. Eine Achse ab null verbraucht die
+    /// unteren zwei Drittel für einen Bereich, den es nicht gibt, und drückt den
+    /// interessanten Teil in einen Streifen am oberen Rand — die Kurve wurde dadurch
+    /// zu einem Block. Ab 30 Grad benutzt sie die ganze Fläche.
+    var chartFloor: Double { metric == .thermal ? 30 : 0 }
 
     /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
     /// leere Fläche unter dem letzten Programm erzeugt.
