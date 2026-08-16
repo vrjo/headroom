@@ -83,6 +83,11 @@ after a restart while the fine tier was empty, and time travel silently did noth
 All three are saved every 60 seconds, not only on quit: a crash or a logout would
 otherwise leave a gap.
 
+New fields are added as optionals, and older files load unchanged. Verified by
+stripping `watts`, `dcInWatts` and `batteryPercent` from a 392-point `pressure.json`
+and starting on it: the app came up, and the power and battery curves began where the
+measurements begin instead of drawing a floor of zeros nobody recorded.
+
 ### Leak radar
 
 A least-squares regression over each group's history. A group is flagged when the
