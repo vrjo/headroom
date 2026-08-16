@@ -131,8 +131,11 @@ mouse-down monitor, Esc, a space change, and losing key status. The monitors are
 installed on open and removed on close — a forgotten global monitor keeps firing for
 every click on the machine.
 
-**The bubble sizes itself; SwiftUI does not size it.** `sizingOptions` is empty, and
-`watchContentSize` measures the content after the few states that affect height — list
+**The bubble sizes itself; SwiftUI does not size it.** `sizingOptions` is
+`[.intrinsicContentSize]` — SwiftUI *measures* the content and reports it, but never
+touches the window. Emptying `sizingOptions` altogether stops the measuring too:
+`fittingSize` then returns nonsense, and the bubble appeared too tall and half a window
+width beside its own item. `watchContentSize` measures the content after the few states that affect height — list
 height, section, page, metric, details panel, the group list — and sets the window
 size once, outside any layout pass.
 

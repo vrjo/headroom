@@ -86,9 +86,15 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         // gingen alle auf diesen einen Mechanismus zurück, und jeder Versuch, ihn zu
         // zähmen — verzögern, entkoppeln, entanimieren — hat ihn nur verschoben.
         //
-        // Stattdessen misst dieses Panel selbst: eine Größenänderung je Auslöser,
+        // `.intrinsicContentSize` ist die passende Zwischenstufe: SwiftUI **misst**
+        // den Inhalt und meldet die Größe an die Ansicht, rührt aber das Fenster nicht
+        // an. Mit leeren `sizingOptions` misst es gar nicht mehr — `fittingSize` lieferte
+        // dann Fantasiewerte, und die Blase erschien zu groß und um eine halbe Breite
+        // neben ihrem Item.
+        //
+        // Das Fenster stellt dieses Panel selbst ein: eine Änderung je Auslöser,
         // außerhalb jedes Layout-Durchgangs. Siehe `watchContentSize`.
-        controller.sizingOptions = []
+        controller.sizingOptions = [.intrinsicContentSize]
         self.controller = controller
         let size = controller.view.fittingSize
         controller.view.setFrameSize(size)
@@ -122,8 +128,14 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 
         // SwiftUI vermisst den Inhalt erst endgültig, wenn er in einem Fenster hängt.
         controller.view.layoutSubtreeIfNeeded()
-        panel.setContentSize(controller.view.fittingSize)
-        if let anchor { reposition(panel, to: anchor) }
+        panel.setContentSize(controller.view.intrinsicContentSize)
+
+        // **Und jetzt erst den Anker setzen.** Er hängt an der halben Fensterbreite,
+        // und die stand vor dem Layout noch nicht fest — seit das Panel seine Größe
+        // selbst misst, lieferte `fittingSize` davor eine ganz andere Breite. Die
+        // Blase erschien dadurch um eine halbe Fensterbreite neben ihrem Item.
+        place(panel, size: panel.frame.size, anchorScreenX: anchorScreenX,
+              buttonFrame: buttonFrame, screen: screen)
 
         self.panel = panel
         lastSize = panel.frame.size
@@ -201,7 +213,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func fitToContent(remaining: Int = 4) {
         guard let panel, let controller, let anchor else { return }
         controller.view.layoutSubtreeIfNeeded()
-        let size = controller.view.fittingSize
+        let size = controller.view.intrinsicContentSize
 
         if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
             repositioning = true

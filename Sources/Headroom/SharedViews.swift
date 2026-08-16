@@ -220,9 +220,7 @@ struct ResizeGrabber: View {
     @State private var startHeight: Double?
     /// Die Mausposition auf dem **Bildschirm** beim Anfassen.
     @State private var startPointerY: CGFloat?
-    /// Wie weit der Griff der Maus schon gefolgt ist. Rein sichtbar — `offset`
-    /// verschiebt, ohne die Größe zu verändern.
-    @State private var pendingDelta: CGFloat = 0
+
     /// Einmal beim Anfassen bestimmt. Würde sie währenddessen neu berechnet, spränge
     /// die Grenze mit jedem Scan, sobald ein Programm auftaucht oder verschwindet.
     @State private var ceiling = MonitorModel.maximumListHeight
@@ -232,7 +230,6 @@ struct ResizeGrabber: View {
         Capsule()
             .fill(tint.opacity(hovering || startHeight != nil ? 0.55 : 0.25))
             .frame(width: 46, height: 4)
-            .offset(y: pendingDelta)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -246,16 +243,11 @@ struct ResizeGrabber: View {
                 // Bildschirmkoordinaten: SwiftUIs `.global` ist auf macOS der
                 // **Fenster**raum, und der wandert, während das Fenster wächst.
                 //
-                // Und die neue Höhe wird **erst beim Loslassen** gesetzt. Solange
-                // gezogen wird, verschiebt sich nur der Griff selbst; `offset`
-                // verändert kein Layout. Das ist keine Bequemlichkeit, sondern die
-                // Lehre aus sieben Abstürzen mit identischer Signatur: dieses Fenster
-                // bezieht seine Größe aus dem Inhalt, und SwiftUI zieht sie über
-                // mehrere Bilder nach (`updateAnimatedWindowSize`). Ändert sich die
-                // Höhe währenddessen erneut — und beim Ziehen tut sie das vierzigmal
-                // je Sekunde —, überlappen sich die Durchgänge, bis der Stapel voll
-                // ist. Eine Änderung je Zug verhält sich dagegen wie das Aufklappen
-                // eines Abschnitts, und das ist seit jeher stabil.
+                // Die Höhe folgt der Maus unmittelbar. Das ging zwischenzeitlich
+                // nicht: solange SwiftUI die Fenstergröße selbst nachzog, brachten
+                // vierzig Änderungen je Sekunde den Layout-Durchgang zum Überlaufen.
+                // Seit das Panel seine Größe selbst misst, gibt es diesen Mechanismus
+                // nicht mehr — und damit auch keinen Grund, das Ziehen zu verzögern.
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { _ in
                         if startHeight == nil {
@@ -273,26 +265,20 @@ struct ResizeGrabber: View {
                         let travelled = (startPointerY ?? NSEvent.mouseLocation.y) - NSEvent.mouseLocation.y
                         let start = startHeight ?? model.listHeight
                         let target = min(max(start + Double(travelled), MonitorModel.minimumListHeight), ceiling)
-                        pendingDelta = CGFloat(target - start)
+
+                        // Live, wie es sein soll. Ohne Animation: eine animierte
+                        // Höhenänderung ist in einem selbstmessenden Fenster genau das,
+                        // was hier nie passieren darf.
+                        var instant = Transaction()
+                        instant.disablesAnimations = true
+                        withTransaction(instant) { model.listHeight = target }
                     }
                     .onEnded { _ in
-                        let target = (startHeight ?? model.listHeight) + Double(pendingDelta)
-                        pendingDelta = 0
                         startHeight = nil
                         startPointerY = nil
                         FloatingWindow.shared.endContentResize()
-
-                        // Einen Durchlauf später, und ohne Animation. `onEnded` läuft
-                        // noch **innerhalb** der Mausverfolgung von AppKit; die
-                        // Fenstergröße von dort aus zu ändern ist derselbe Griff in ein
-                        // laufendes Layout, an dem dieses Fenster schon mehrfach
-                        // zerbrochen ist.
-                        DispatchQueue.main.async {
-                            var instant = Transaction()
-                            instant.disablesAnimations = true
-                            withTransaction(instant) { model.listHeight = target }
-                            model.persistListHeight()
-                        }
+                        // Erst am Ende sichern statt bei jedem Bild der Bewegung.
+                        model.persistListHeight()
                     }
             )
     }
