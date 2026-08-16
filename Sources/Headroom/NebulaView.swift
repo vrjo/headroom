@@ -413,7 +413,7 @@ private struct Trace: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let history = model.history
+            let history = model.chartHistory
             // While the buffer is still filling, the points are spread across the full
             // width instead of huddling at the right edge. Once full, this is the same
             // spacing as before.
@@ -778,7 +778,7 @@ private struct ProgramList: View {
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
-        case .thermal: return "Hottest sensor of each, read every five seconds"
+        case .thermal: return "Hottest sensor of each · last 3 minutes"
         }
     }
 }
@@ -1622,6 +1622,12 @@ private struct ThermalPanel: View {
                 row("E-cores", model.thermalReading.eCoreMax)
                 row("Graphics, hottest", model.thermalReading.gpuMax)
                 row("Graphics, average", model.thermalReading.gpuMean)
+                if let e = model.frequency.eCluster {
+                    PanelRow(title: "E-cluster clock", value: String(format: "%.2f GHz", e))
+                }
+                if let p = model.frequency.pCluster {
+                    PanelRow(title: "P-cluster clock", value: String(format: "%.2f GHz", p))
+                }
                 PanelRow(title: "System state", value: model.thermal.label)
             } else {
                 Text("This Mac does not publish chip temperatures.")
@@ -1629,7 +1635,7 @@ private struct ThermalPanel: View {
                     .foregroundStyle(Nebula.mute)
             }
 
-            Text("Read from the management controller. Package power and clock speeds are not in there — those come from a different, undocumented interface and are not wired up.")
+            Text("Temperatures come from the management controller, clock speeds from IOReport — the same undocumented source powermetrics uses. Package power is in neither. Both are read every three seconds; they do not move faster than that.")
                 .font(.system(size: 10))
                 .foregroundStyle(Nebula.mute)
                 .fixedSize(horizontal: false, vertical: true)

@@ -21,9 +21,12 @@ enum Tuning {
     /// Dieselbe Idee für Grad. Etwas enger, weil ein Grad hier mehr bedeutet als
     /// ein Watt dort.
     static let temperatureDeadband = 0.6
-    /// Temperatur ändert sich langsam, ihre Erhebung ist teuer — nur jeder fünfte
-    /// Tick liest die Sensoren. Siehe `ThermalSampler`.
-    static let thermalEveryNTicks = 5
+    /// Temperatur und Taktfrequenz sind die teuersten Messungen des Programms — 19
+    /// SMC-Schlüssel und ein IOReport-Durchlauf, zusammen gut zehn Millisekunden.
+    /// Beide ändern sich langsam, also laufen sie auf einem eigenen, gröberen Takt:
+    /// jeder dritte Tick. Die Zahl ist am Ruheverbrauch ausgerichtet — der Owner hat
+    /// ein Prozent als Obergrenze gesetzt, und dabei bleibt Luft.
+    static let slowSensorsEveryNTicks = 3
     /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
     static let arrowSlide: TimeInterval = 0.16
 }

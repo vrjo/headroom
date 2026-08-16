@@ -266,6 +266,26 @@ There is no GPU tab — graphics data lives as extra columns in the CPU tab and 
 window reachable only from Activity Monitor's own menu — so the graphics view offers
 no link.
 
+### Clock speeds, and the one private interface
+
+The management controller carries no frequencies — nothing in the gigahertz range among
+its 2158 keys — and no package power either. Clocks therefore come from `IOReport`,
+which is undocumented: no headers, no guarantees, and a macOS update may change it. That
+is a deliberate exception to this project's rule, made by the owner after the SMC was
+shown not to have the data.
+
+It is contained: everything is resolved through `dlsym`, and if the library, a symbol,
+a channel or the state table is missing, `available` stays false and the rows disappear
+rather than showing zeros.
+
+Average clock comes from residency counters. IOReport counts how long a cluster spent in
+each DVFS state; the delta between two samples, weighted by each state's frequency and
+divided by total time, is the average — the same method `powermetrics` uses. The state
+table lives in the device tree under `pmgr`: `voltage-states1-sram` for the E-cluster,
+`voltage-states5-sram` for the P-cluster, eight bytes per entry. **The first field is
+kilohertz, not hertz** — read as hertz every entry comes out zero. Entry counts match
+the reported state counts exactly: 8 and 20.
+
 ## Known limits
 
 - **Group totals are upper bounds.** Helper processes share memory; summing counts it

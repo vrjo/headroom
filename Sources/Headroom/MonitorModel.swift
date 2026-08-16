@@ -175,6 +175,8 @@ final class MonitorModel: ObservableObject {
     /// Chiptemperatur. Wird nur bei jedem fünften Tick erhoben — die Sensoren sind
     /// teuer, die Werte träge.
     @Published private(set) var thermalReading = ThermalSampler.Reading()
+    /// Mittlerer Takt beider Cluster. Aus IOReport, siehe `FrequencySampler`.
+    @Published private(set) var frequency = FrequencySampler.Reading()
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -302,6 +304,7 @@ final class MonitorModel: ObservableObject {
     private let powerSampler = PowerSampler()
     private let batterySampler = BatterySampler()
     private let thermalSampler = ThermalSampler()
+    private let frequencySampler = FrequencySampler()
     private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
@@ -478,11 +481,11 @@ final class MonitorModel: ObservableObject {
             trimHistory()
         }
 
-        // Temperatur nur bei jedem fünften Tick: 18 Grafiksensoren kosten rund 6 ms,
-        // sekündlich wäre das ein Vielfaches des gesamten Ruhebudgets.
+        // Die beiden teuren Messungen laufen zusammen auf dem gröberen Takt.
         tickCount += 1
-        if tickCount % Tuning.thermalEveryNTicks == 0 || !thermalReading.available {
+        if tickCount % Tuning.slowSensorsEveryNTicks == 0 || !thermalReading.available {
             thermalReading = thermalSampler.sample(detailed: isPopoverOpen && metric == .thermal)
+            frequency = frequencySampler.sample()
             updateTemperatureReadout()
         }
 
@@ -809,12 +812,27 @@ final class MonitorModel: ObservableObject {
     /// solche Decke und bekommt das auf fünf Watt aufgerundete Fenstermaximum.
     var chartTop: Double {
         if metric == .thermal {
-            let peak = history.compactMap(\.cpuTemperature).max() ?? 0
+            let peak = chartHistory.compactMap(\.cpuTemperature).max() ?? 0
             return max(80, (peak / 10).rounded(.up) * 10)
         }
         guard metric == .energy else { return 100 }
         let peak = history.compactMap(\.watts).max() ?? 0
         return max(5, (peak / 5).rounded(.up) * 5)
+    }
+
+    /// Wie weit das Diagramm dieser Ansicht zurückreicht.
+    ///
+    /// Temperatur und Takt sind kurzatmig: was vor zwei Stunden war, sagt nichts über
+    /// das, was der Lüfter gerade tut. Drei Minuten zeigen den Verlauf einer Last, statt
+    /// ihn in einem Vierstundenfenster zu einem Strich zu drücken. Owner-Vorgabe.
+    var chartWindow: TimeInterval? { metric == .thermal ? 180 : nil }
+
+    /// Die Punkte, die das Diagramm zeigt — bei den kurzatmigen Ansichten nur die
+    /// letzten Minuten.
+    var chartHistory: [MemorySample] {
+        guard let window = chartWindow, let last = history.last else { return history }
+        let cutoff = last.time.addingTimeInterval(-window)
+        return history.filter { $0.time >= cutoff }
     }
 
     /// Wo die Skala **beginnt**. Bei Prozentwerten null, bei Temperatur nicht.

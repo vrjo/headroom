@@ -1,0 +1,206 @@
+import Foundation
+import IOKit
+
+/// Die mittlere Taktfrequenz beider Kern-Cluster.
+///
+/// ## Warum das eine Ausnahme ist
+///
+/// Dieses Programm benutzt sonst nur dokumentierte Schnittstellen — deshalb gibt es
+/// keine Grafiklast je Prozess und keine getrennte CPU-/GPU-Leistung. `IOReport` ist
+/// **undokumentiert**: keine Header, keine Zusicherung, ein macOS-Update kann sie
+/// jederzeit ändern. Der Owner hat die Ausnahme ausdrücklich entschieden, nachdem der
+/// SMC nachweislich keine Frequenzen führt (kein Schlüssel im GHz-Bereich unter 2158).
+///
+/// Abgesichert ist sie so weit es geht: schlägt irgendein Schritt fehl — Bibliothek,
+/// Symbol, Kanal, Tabelle —, bleibt `available` falsch und die Zeilen verschwinden,
+/// statt Nullen zu zeigen.
+///
+/// ## Wie aus Verweildauern eine Frequenz wird
+///
+/// `IOReport` zählt je Taktstufe, wie lange der Cluster dort verbracht hat. Die
+/// Differenz zweier Messungen ergibt die Verteilung im Zeitraum dazwischen; gewichtet
+/// mit der Frequenz jeder Stufe und durch die Gesamtzeit geteilt, ergibt das den
+/// mittleren Takt. Genau das Verfahren, das auch `powermetrics` benutzt.
+///
+/// ## Die Stufentabelle — gemessen, nicht geraten (16. August 2026, M4)
+///
+/// Sie steht im Device Tree unter `pmgr`: `voltage-states1-sram` für die E-Kerne,
+/// `voltage-states5-sram` für die P-Kerne. Je Eintrag acht Byte, und das erste Feld
+/// ist **Kilohertz**, nicht Hertz — als Hertz gelesen kam überall null heraus.
+/// `A0 BB 0D 00` sind 900 000 kHz, also 0,90 GHz, gefolgt von `16 03` = 790 mV.
+/// Die Zahl der Einträge deckt sich exakt mit der Zahl der gemeldeten Zustände:
+/// 8 für ECPU, 20 für PCPU.
+final class FrequencySampler {
+    struct Reading {
+        var available = false
+        /// Mittlerer Takt der Effizienzkerne, in GHz.
+        var eCluster: Double?
+        /// Mittlerer Takt der Leistungskerne, in GHz.
+        var pCluster: Double?
+    }
+
+    // MARK: Symbole der Bibliothek
+
+    private typealias CopyChannels = @convention(c)
+        (CFString?, CFString?, UInt64, UInt64, UInt64) -> Unmanaged<CFMutableDictionary>?
+    private typealias CreateSubscription = @convention(c)
+        (UnsafeMutableRawPointer?, CFMutableDictionary,
+         UnsafeMutablePointer<Unmanaged<CFMutableDictionary>?>, UInt64, CFTypeRef?)
+        -> UnsafeMutableRawPointer?
+    private typealias CreateSamples = @convention(c)
+        (UnsafeMutableRawPointer?, CFMutableDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
+    private typealias CreateDelta = @convention(c)
+        (CFDictionary, CFDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
+    private typealias ChannelName = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
+    private typealias StateCount = @convention(c) (CFDictionary) -> Int32
+    private typealias StateResidency = @convention(c) (CFDictionary, Int32) -> Int64
+
+    private var handle: UnsafeMutableRawPointer?
+    private var createSamples: CreateSamples?
+    private var createDelta: CreateDelta?
+    private var channelName: ChannelName?
+    private var subGroupName: ChannelName?
+    private var stateCount: StateCount?
+    private var stateResidency: StateResidency?
+
+    private var subscription: UnsafeMutableRawPointer?
+    private var subscribedChannels: CFMutableDictionary?
+    private var previousSample: CFDictionary?
+
+    /// Stufe → GHz, je Cluster.
+    private var eFrequencies: [Double] = []
+    private var pFrequencies: [Double] = []
+
+    private(set) var available = false
+
+    init() {
+        guard let handle = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY) else { return }
+        self.handle = handle
+
+        func symbol<T>(_ name: String, _ type: T.Type) -> T? {
+            guard let pointer = dlsym(handle, name) else { return nil }
+            return unsafeBitCast(pointer, to: type)
+        }
+
+        guard let copyChannels = symbol("IOReportCopyChannelsInGroup", CopyChannels.self),
+              let createSubscription = symbol("IOReportCreateSubscription", CreateSubscription.self),
+              let createSamples = symbol("IOReportCreateSamples", CreateSamples.self),
+              let createDelta = symbol("IOReportCreateSamplesDelta", CreateDelta.self),
+              let channelName = symbol("IOReportChannelGetChannelName", ChannelName.self),
+              let subGroupName = symbol("IOReportChannelGetSubGroup", ChannelName.self),
+              let stateCount = symbol("IOReportStateGetCount", StateCount.self),
+              let stateResidency = symbol("IOReportStateGetResidency", StateResidency.self)
+        else { return }
+
+        self.createSamples = createSamples
+        self.createDelta = createDelta
+        self.channelName = channelName
+        self.subGroupName = subGroupName
+        self.stateCount = stateCount
+        self.stateResidency = stateResidency
+
+        eFrequencies = Self.frequencies(property: "voltage-states1-sram")
+        pFrequencies = Self.frequencies(property: "voltage-states5-sram")
+        guard !eFrequencies.isEmpty, !pFrequencies.isEmpty else { return }
+
+        // Ein Abonnement für die ganze Laufzeit — es einmal je Messung anzulegen wäre
+        // der teuerste Teil des Ganzen.
+        guard let raw = copyChannels("CPU Stats" as CFString, nil, 0, 0, 0) else { return }
+        let channels = raw.takeRetainedValue()
+        var subscribed: Unmanaged<CFMutableDictionary>?
+        guard let subscription = createSubscription(nil, channels, &subscribed, 0, nil),
+              let subscribedChannels = subscribed?.takeRetainedValue()
+        else { return }
+
+        self.subscription = subscription
+        self.subscribedChannels = subscribedChannels
+        available = true
+    }
+
+    deinit { if let handle { dlclose(handle) } }
+
+    /// Der Takt seit der vorigen Messung. Beim ersten Aufruf gibt es noch keine
+    /// Differenz — dann bleibt das Ergebnis leer, und ab dem zweiten steht es.
+    func sample() -> Reading {
+        var reading = Reading()
+        guard available,
+              let createSamples, let createDelta,
+              let subscribedChannels,
+              let current = createSamples(subscription, subscribedChannels, nil)?.takeRetainedValue()
+        else { return reading }
+
+        defer { previousSample = current }
+        guard let previous = previousSample,
+              let delta = createDelta(previous, current, nil)?.takeRetainedValue()
+        else { return reading }
+
+        reading.available = true
+        guard let items = (delta as NSDictionary)["IOReportChannels"] as? [Any] else { return reading }
+
+        for item in items {
+            guard let dictionary = item as? NSDictionary else { continue }
+            let channel = dictionary as CFDictionary
+            guard subGroupName?(channel)?.takeUnretainedValue() as String? == "CPU Complex Voltage States"
+            else { continue }
+
+            switch channelName?(channel)?.takeUnretainedValue() as String? {
+            case "ECPU": reading.eCluster = average(channel, over: eFrequencies)
+            case "PCPU": reading.pCluster = average(channel, over: pFrequencies)
+            default: continue
+            }
+        }
+        return reading
+    }
+
+    /// Mit der Verweildauer gewichtetes Mittel über die Stufen.
+    private func average(_ channel: CFDictionary, over frequencies: [Double]) -> Double? {
+        guard let stateCount, let stateResidency else { return nil }
+        let count = Int(stateCount(channel))
+        guard count > 0, count <= frequencies.count else { return nil }
+
+        var weighted = 0.0
+        var total = 0.0
+        for index in 0..<count {
+            let residency = Double(stateResidency(channel, Int32(index)))
+            guard residency > 0 else { continue }
+            weighted += residency * frequencies[index]
+            total += residency
+        }
+        guard total > 0 else { return nil }
+        return weighted / total
+    }
+
+    /// Liest eine Stufentabelle aus dem Device Tree.
+    private static func frequencies(property: String) -> [Double] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(
+            kIOMainPortDefault, IOServiceMatching("AppleARMIODevice"), &iterator
+        ) == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+
+        var entry = IOIteratorNext(iterator)
+        while entry != 0 {
+            defer { IOObjectRelease(entry); entry = IOIteratorNext(iterator) }
+            var name = [CChar](repeating: 0, count: 128)
+            IORegistryEntryGetName(entry, &name)
+            guard String(cString: name) == "pmgr" else { continue }
+
+            guard let data = IORegistryEntryCreateCFProperty(
+                entry, property as CFString, kCFAllocatorDefault, 0
+            )?.takeRetainedValue() as? Data else { return [] }
+
+            var result: [Double] = []
+            var offset = 0
+            while offset + 8 <= data.count {
+                let kilohertz = data.withUnsafeBytes {
+                    $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                }
+                // Kilohertz zu Gigahertz.
+                result.append(Double(kilohertz) / 1_000_000)
+                offset += 8
+            }
+            return result
+        }
+        return []
+    }
+}

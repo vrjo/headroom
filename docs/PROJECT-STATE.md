@@ -47,6 +47,7 @@ scrub back through history.
 | `SMCReading.swift` | Read-only SMC access, shared by the power and thermal samplers |
 | `PowerSampler.swift` | SMC: system, adapter and battery watts, voltage, current |
 | `ThermalSampler.swift` | SMC: hottest core (`TCMz`) and hottest of 18 graphics sensors |
+| `FrequencySampler.swift` | IOReport: average clock per cluster — the one private interface |
 | `BatterySampler.swift` | IOPS notifications plus `AppleSmartBattery` |
 | `MenuBarController.swift` | Both status items, click zones, fallback menu, arrow anchors |
 | `Bands.swift` | `Tuning` constants, load bands, watt deadband — no dependencies, testable alone |
@@ -140,8 +141,8 @@ Measured, not estimated. Regressions here matter.
 
 | | |
 |---|---|
-| CPU, window closed | 0.362 % (one-second tick, temperature every fifth) |
-| Memory | 28.7 MB physical footprint |
+| CPU, window closed | 0.427 % (one-second tick; temperature and clocks every third) |
+| Memory | 27.9 MB physical footprint |
 | Process scan | 4 ms, every 30 s closed / 3 s open |
 | Graphics query | 0.28 ms (was 6.8 ms before the lean read) |
 | SMC, three keys | 0.91 ms |
