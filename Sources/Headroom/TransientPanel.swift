@@ -31,6 +31,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     let arrow = ArrowPosition()
 
     private var panel: NSPanel?
+    private weak var controller: NSHostingController<BubbleRoot>?
+    private var contentWatcher: AnyCancellable?
     private var anchor: NSPoint?
     private var repositioning = false
     /// Letzte gesehene Fenstergröße. Ohne diesen Vergleich rief jede Neupositionierung
@@ -76,9 +78,18 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         guard !isOpen else { return }
 
         let controller = NSHostingController(rootView: BubbleRoot(model: model, arrow: arrow))
-        // Pflicht, siehe PROJECT-STATE: ohne dies behält das Fenster die Größe seines
-        // ersten Aufbaus und über geschrumpftem Inhalt klafft eine leere Fläche.
-        controller.sizingOptions = [.preferredContentSize]
+        // **Bewusst leer.** Mit `.preferredContentSize` verändert SwiftUI die
+        // Fenstergröße selbst — aus `NSHostingView.windowDidLayout` heraus, mitten im
+        // Layout, und über mehrere Bilder hinweg (`updateAnimatedWindowSize`). Ändert
+        // sich die Höhe währenddessen erneut, überlappen sich die Durchgänge und der
+        // Stapel läuft voll. Sieben Abstürze mit identischer Signatur in Auto Layout
+        // gingen alle auf diesen einen Mechanismus zurück, und jeder Versuch, ihn zu
+        // zähmen — verzögern, entkoppeln, entanimieren — hat ihn nur verschoben.
+        //
+        // Stattdessen misst dieses Panel selbst: eine Größenänderung je Auslöser,
+        // außerhalb jedes Layout-Durchgangs. Siehe `watchContentSize`.
+        controller.sizingOptions = []
+        self.controller = controller
         let size = controller.view.fittingSize
         controller.view.setFrameSize(size)
 
@@ -118,6 +129,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         lastSize = panel.frame.size
         isOpen = true
 
+        watchContentSize(of: model)
         updateArrow(anchorScreenX: anchorScreenX, animated: false)
         installMonitors()
 
@@ -126,6 +138,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func close() {
+        contentWatcher = nil
+        controller = nil
         removeMonitors()
         highlightedButton?.highlight(false)
         highlightedButton = nil
@@ -138,11 +152,68 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     /// Die Bildschirmfläche der Blase **ohne** Pfeilstreifen — genau das Rechteck, das
     /// das angeheftete Fenster übernimmt, damit der Inhalt beim Anheften stehen bleibt.
+    /// Das Fenster, in dem der Inhalt gerade steckt — für den Größengriff, der wissen
+    /// muss, wie viel Platz der Bildschirm noch hergibt.
+    var window: NSWindow? { panel }
+
     var contentFrame: NSRect? {
         guard isOpen, let panel else { return nil }
         var frame = panel.frame
         frame.size.height -= BubbleShape.arrowHeight
         return frame
+    }
+
+    /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
+    /// betrifft — und **nur** dann.
+    ///
+    /// Beobachtet werden die wenigen Zustände, an denen die Höhe wirklich hängt, nicht
+    /// das Modell als Ganzes: das meldet jede Sekunde einen neuen Messwert, und daraus
+    /// würde ein Größenabgleich im Sekundentakt.
+    private func watchContentSize(of model: MonitorModel) {
+        contentWatcher = Publishers.MergeMany(
+            model.$listHeight.map { _ in () }.eraseToAnyPublisher(),
+            model.$programsExpanded.map { _ in () }.eraseToAnyPublisher(),
+            model.$page.map { _ in () }.eraseToAnyPublisher(),
+            model.$metric.map { _ in () }.eraseToAnyPublisher(),
+            model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
+            model.$expanded.map { _ in () }.eraseToAnyPublisher(),
+            // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
+            // die natürliche Höhe und damit womöglich die gezeigte.
+            model.$groups.map { _ in () }.eraseToAnyPublisher()
+        )
+        // Erst nach dem Durchlauf: `@Published` meldet **vor** der Zuweisung, und die
+        // neue Größe entsteht erst, wenn SwiftUI den neuen Zustand gezeichnet hat.
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in self?.fitToContent() }
+    }
+
+    /// Misst den Inhalt und passt das Fenster an — und zwar **mehrfach**.
+    ///
+    /// Ein Durchlauf reicht nicht: `@Published` meldet vor der Zuweisung, und SwiftUI
+    /// baut den neuen Inhalt erst im nächsten Zeichendurchgang auf. Beim ersten Messen
+    /// steht deshalb noch die alte Größe da — die Einstellungsseite öffnete sich in
+    /// einem Fenster alter Höhe, mit genau der leeren Fläche darunter, gegen die
+    /// `sizingOptions` einmal eingeführt wurde.
+    ///
+    /// Also ein paar Anläufe, jeder einen Durchlauf später, und Schluss, sobald die
+    /// Größe steht. Das ist billig — es passiert nur, wenn sich am Inhalt etwas ändert,
+    /// nicht im Messtakt.
+    private func fitToContent(remaining: Int = 4) {
+        guard let panel, let controller, let anchor else { return }
+        controller.view.layoutSubtreeIfNeeded()
+        let size = controller.view.fittingSize
+
+        if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
+            repositioning = true
+            panel.setContentSize(size)
+            panel.setFrameTopLeftPoint(anchor)
+            repositioning = false
+            lastSize = panel.frame.size
+        } else if remaining <= 0 {
+            return
+        }
+        guard remaining > 0 else { return }
+        DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
     }
 
     // MARK: Position und Pfeil
@@ -242,15 +313,11 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         guard size != lastSize else { return }
         lastSize = size
 
-        // Entscheidend: **nicht** synchron. Diese Rückmeldung kommt mitten aus einem
-        // SwiftUI-Layout-Durchgang; die Fensterposition dort zu setzen startet
-        // denselben Durchgang erneut — eine Rekursion, die als Stack Overflow in
-        // Auto Layout endet (zwei Abstürze, bevor das klar war). Ein Durchlauf später
-        // ist das Layout abgeschlossen und die Korrektur harmlos.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let panel = self.panel, let anchor = self.anchor else { return }
-            self.reposition(panel, to: anchor)
-        }
+        // Synchron, wie im angehefteten Fenster. Verzögert korrigiert hinkt die
+        // Position der Größe ein Bild hinterher — und weil die Zieh-Geste am
+        // Größengriff in Fensterkoordinaten misst, wandert ihr Bezugsraum unter ihr
+        // weg. Daraus wurde beim Ziehen eine Rückkopplung, die das Programm zerlegte.
+        reposition(panel, to: anchor)
     }
 
     func windowDidResignKey(_ notification: Notification) {

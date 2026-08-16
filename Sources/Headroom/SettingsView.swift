@@ -157,7 +157,7 @@ struct SettingsView: View {
         case .ram: return "Memory pressure — the value macOS itself uses to decide whether it must reclaim memory."
         case .cpu: return "Processor load across all cores. Green below 60 %, amber to 85 %, then red."
         case .gpu: return "Graphics load, on the same scale as the processor dot."
-        case .energy: return ""
+        case .energy, .battery: return ""
         }
     }
 

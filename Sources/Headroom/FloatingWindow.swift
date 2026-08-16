@@ -35,6 +35,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// Positionskorrektur schaltete sich mitten in der Bewegung ab.
     private var resizingContent = false
 
+    var window: NSWindow? { panel }
+
     func beginContentResize() { resizingContent = true }
     func endContentResize() { resizingContent = false }
 

@@ -30,7 +30,7 @@ struct MemorySample: Identifiable, Codable {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
         case cpuPercent, gpuPercent, thermal
-        case watts, dcInWatts
+        case watts, dcInWatts, batteryPercent
     }
 
     let id = UUID()
@@ -62,6 +62,7 @@ struct MemorySample: Identifiable, Codable {
     /// zeigen, die nie gemessen wurden.
     var watts: Double?
     var dcInWatts: Double?
+    var batteryPercent: Double?
     /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
     /// so wie `level` die Speicherkurve.
     var thermal: PressureLevel = .normal

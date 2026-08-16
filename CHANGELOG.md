@@ -38,6 +38,14 @@
   that matches the view: memory, processor or energy. There is none in the graphics
   view — Activity Monitor has no GPU tab, and a button that quietly went somewhere
   else would be worse than no button.
+- **Battery is its own view now**, separate from power: the percentage in the menu bar
+  opens charge, capacity, health, cycles and the adapter, the watt readout opens draw,
+  voltage and current. Clicking from one to the other switches between them instead of
+  closing the window.
+- Fixed a crash when dragging the window taller. The window took its size from SwiftUI,
+  which resizes it from inside its own layout pass and across several frames; a drag
+  changes the height far faster than that settles, and the passes piled up until the
+  stack gave out. The window now measures itself, once per change.
 - No power figure per program, and none per processor or graphics unit on Apple
   silicon — macOS publishes neither. The window says so instead of guessing.
 - Fixed: *Quit all* counted and terminated every process group rather than the ones

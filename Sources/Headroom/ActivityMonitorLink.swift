@@ -28,7 +28,9 @@ enum ActivityMonitorLink {
         switch metric {
         case .cpu: return 0
         case .ram: return 1
-        case .energy: return 2
+        // Energie und Batterie führen beide zum Energie-Tab: dort zeigt die
+        // Aktivitätsanzeige den Verbrauch **und** den Akkuverlauf.
+        case .energy, .battery: return 2
         case .gpu: return nil
         }
     }

@@ -9,7 +9,7 @@ enum Page { case main, settings, explanation }
 /// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
 /// Gestaltung und — wo es sie gibt — die Programmliste.
 enum Metric: String, CaseIterable, Identifiable {
-    case ram, cpu, gpu, energy
+    case ram, cpu, gpu, energy, battery
     var id: String { rawValue }
     /// „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
     var label: String { self == .energy ? "POWER" : rawValue.uppercased() }
@@ -427,7 +427,7 @@ final class MonitorModel: ObservableObject {
         // Spannung, Strom und die Registry des Akkus nur, solange jemand hinsieht:
         // sie stehen ausschließlich in der Energie-Ansicht. Die drei Leistungswerte
         // laufen immer mit, weil sie in die Menüleiste gehören.
-        let showingEnergy = isPopoverOpen && metric == .energy
+        let showingEnergy = isPopoverOpen && (metric == .energy || metric == .battery)
         power = powerSampler.sample(detailed: showingEnergy)
         if showingEnergy {
             batterySampler.refresh()
@@ -435,6 +435,9 @@ final class MonitorModel: ObservableObject {
         }
         fresh.watts = power.systemTotal
         fresh.dcInWatts = power.dcIn
+        // Der Ladestand kommt aus den Meldungen des Systems und steht deshalb auch bei
+        // geschlossenem Fenster bereit — die Kurve hat damit keine Löcher.
+        fresh.batteryPercent = battery.available ? battery.charge : nil
         fresh.thermal = thermal
 
         sample = fresh
@@ -743,7 +746,7 @@ final class MonitorModel: ObservableObject {
             // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
             // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
             return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
-        case .gpu, .energy:
+        case .gpu, .energy, .battery:
             // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
             // preis — es gäbe keine ehrliche Liste, also gibt es keine.
             return []

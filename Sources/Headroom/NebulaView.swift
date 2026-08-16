@@ -31,6 +31,7 @@ struct NebulaSurface: View {
         switch model.metric {
         case .gpu: return "Graphics"
         case .energy: return "Power"
+        case .battery: return "Battery"
         case .ram, .cpu: return "Programs"
         }
     }
@@ -103,7 +104,12 @@ struct NebulaSurface: View {
                 ResizeGrabber(model: model, tint: .white)
             }
         }
-        .padding(18)
+        .padding(.horizontal, 18)
+        .padding(.top, 18)
+        // Ist der Griff da, rückt er bis dicht an die Unterkante. Mit dem vollen
+        // Rand darunter stand ein Streifen ungenutzter Fläche, durch den man den
+        // Griff nicht fassen konnte und der das Fenster nur höher machte.
+        .padding(.bottom, model.programsExpanded ? 6 : 18)
     }
 }
 
@@ -238,13 +244,16 @@ private struct Header: View {
                     value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
                     value("\(Int(memoryShare.rounded()))", "%", "MEMORY", usedTone)
                 case .energy:
-                    // Was das System zieht, und daneben der Ladestand — die zwei
-                    // Zahlen, wegen derer man diese Ansicht aufmacht.
+                    // Was hereinkommt und was hinausgeht — die beiden Zahlen, wegen
+                    // derer man diese Ansicht aufmacht.
                     value(watts(liveWatts), "W", "SYSTEM", accent)
-                    if model.battery.available {
-                        value("\(Int(model.battery.charge.rounded()))", "%", "BATTERY", usedTone)
-                    } else if let dcIn = model.power.dcIn {
-                        value(watts(dcIn), "W", "ADAPTER", usedTone)
+                    if let dcIn = model.power.dcIn {
+                        value(watts(dcIn), "W", "DC IN", usedTone)
+                    }
+                case .battery:
+                    value("\(Int(model.battery.charge.rounded()))", "%", "CHARGE", accent)
+                    if let health = model.battery.health {
+                        value("\(Int(health.rounded()))", "%", "HEALTH", usedTone)
                     }
                 }
 
@@ -353,6 +362,9 @@ private struct Header: View {
         case .energy:
             guard let adapter = model.battery.adapterMaxWatts else { return "on battery" }
             return "\(Int(adapter.rounded())) W adapter"
+        case .battery:
+            guard let minutes = model.battery.minutesRemaining else { return model.battery.state }
+            return "\(model.battery.state) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
         case .cpu:
             // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
             // mit Zusammenhang, nicht als große Zahl ohne Bezugsgröße.
@@ -439,6 +451,9 @@ private struct Trace: View {
                     levelOf = { $0.thermal }
                 case .energy:
                     mainValue = { $0.watts }
+                    levelOf = { $0.thermal }
+                case .battery:
+                    mainValue = { $0.batteryPercent }
                     levelOf = { $0.thermal }
                 }
 
@@ -641,16 +656,12 @@ private struct Metrics: View {
             Text("\(Int(usage.rounded())) %")
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
                 .foregroundStyle(Nebula.ink)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
-                    Capsule()
-                        .fill(Color.white.opacity(0.55))
-                        .frame(width: max(0, min(1, usage / 100)) * (geometry.size.width - 10))
-                }
-            }
-            .frame(height: 3)
-            .padding(.trailing, 10)
+            // Gezeichnet statt vermessen: ein `GeometryReader` meldet seine Größe nach
+            // oben zurück, und in einem Fenster, das seine Größe aus dem Inhalt bezieht,
+            // schaukelt sich das beim Ziehen zu einer Endlosschleife auf. Genau daran
+            // ist die Energie-Ansicht abgestürzt.
+            Bar(fraction: usage / 100, color: Color.white.opacity(0.55))
+                .padding(.trailing, 10)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -674,7 +685,7 @@ private struct ProgramList: View {
                 // RAM und CPU längst denselben Aufbau teilten.
                 if model.metric == .gpu {
                     GPUPanel(model: model)
-                } else if model.metric == .energy {
+                } else if model.metric == .energy || model.metric == .battery {
                     EnergyPanel(model: model)
                 } else {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -720,6 +731,7 @@ private struct ProgramList: View {
         case .gpu: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
         case .energy: return "As reported by the system management controller"
+        case .battery: return "As reported by the battery itself"
         }
     }
 }
@@ -1023,6 +1035,36 @@ private struct GPUPanel: View {
     }
 }
 
+/// Ein schmaler Anteilsbalken, in einem Zug gezeichnet.
+///
+/// Bewusst ein `Canvas` und kein `GeometryReader`: der nimmt die angebotene Größe und
+/// zeichnet, statt sie zu melden. Ein meldender Reader in einem Fenster, dessen Größe
+/// aus dem Inhalt kommt, hat die Energie-Ansicht beim Ziehen in eine Layout-Rekursion
+/// getrieben — dieselbe Sorte Absturz wie beim Aufklappen der Programmliste.
+private struct Bar: View {
+    let fraction: Double
+    let color: Color
+
+    var body: some View {
+        Canvas(opaque: false) { context, size in
+            let radius = size.height / 2
+            context.fill(
+                Path(roundedRect: CGRect(origin: .zero, size: size),
+                     cornerRadius: radius),
+                with: .color(.white.opacity(0.08))
+            )
+            let width = max(0, min(1, fraction)) * size.width
+            guard width > 0 else { return }
+            context.fill(
+                Path(roundedRect: CGRect(x: 0, y: 0, width: max(width, size.height), height: size.height),
+                     cornerRadius: radius),
+                with: .color(color)
+            )
+        }
+        .frame(height: 3)
+    }
+}
+
 /// Eine Beschriftung links, ein Wert rechts. Von der Grafik- und der Energie-Tafel
 /// geteilt — zwei Kopien derselben zwölf Zeilen wären zwei Gelegenheiten, sie
 /// auseinanderlaufen zu lassen.
@@ -1173,9 +1215,14 @@ private struct EnergyPanel: View {
         return values.reduce(0, +) / Double(values.count)
     }
 
+    /// Dieselbe Tafel trägt zwei Ansichten. Die Trennung ist eine Bitte des Owners und
+    /// die richtige: wer auf die Watt klickt, will Leistung sehen, und wer auf den
+    /// Ladestand klickt, den Akku — nicht jeweils beides und dann scrollen.
+    private var showsPower: Bool { model.metric == .energy }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.power.available {
+            if showsPower, model.power.available {
                 section("POWER", first: true) {
                     watts("Battery", model.power.battery)
                     watts("DC In", model.power.dcIn)
@@ -1195,20 +1242,30 @@ private struct EnergyPanel: View {
                         PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
                     }
                 }
-            } else {
+            } else if showsPower {
                 Text("This Mac's management controller does not publish power readings.")
                     .font(.system(size: 11))
                     .foregroundStyle(Nebula.mute)
             }
 
-            if model.battery.available { batterySection }
+            if !showsPower {
+                if model.battery.available {
+                    batterySection
+                } else {
+                    Text("This Mac has no battery.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                }
+            }
 
-            Text("macOS does not expose power draw per process through public interfaces, so there is no program list here — a guessed one would be worse than none.")
-                .font(.system(size: 10))
-                .foregroundStyle(Nebula.mute)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(1)
-                .padding(.top, 12)
+            if showsPower {
+                Text("macOS does not expose power draw per process through public interfaces, so there is no program list here — a guessed one would be worse than none.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1)
+                    .padding(.top, 12)
+            }
         }
     }
 
@@ -1217,11 +1274,9 @@ private struct EnergyPanel: View {
     private var batterySection: some View {
         let battery = model.battery
         return VStack(alignment: .leading, spacing: 0) {
-            section("BATTERY") {
-                PanelRow(title: battery.state, value: chargeLine, first: true)
-
+            section(nil, first: true) {
                 if let maximum = battery.maxCapacity, let design = battery.designCapacity {
-                    capacityBar(maximum: maximum, design: design, health: battery.health)
+                    capacityBar(maximum: maximum, design: design, health: battery.health, first: true)
                 }
                 if let health = battery.health {
                     // Eine der genau zwei Ausnahmen von „Mengen sind weiß": unter 80 %
@@ -1268,12 +1323,6 @@ private struct EnergyPanel: View {
         }
     }
 
-    private var chargeLine: String {
-        let charge = "\(Int(model.battery.charge.rounded())) %"
-        guard let minutes = model.battery.minutesRemaining else { return charge }
-        return "\(charge) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
-    }
-
     /// Was jetzt fließt gegen das, was das Netzteil könnte. Die linke Zahl kommt aus
     /// dem SMC, die rechte aus dem Typenschild des Netzteils — die Registry kennt nur
     /// den ausgehandelten Vertrag, nicht den Fluss.
@@ -1283,9 +1332,9 @@ private struct EnergyPanel: View {
         return String(format: "%.1f W / %@", now, maximum)
     }
 
-    private func capacityBar(maximum: Int, design: Int, health: Double?) -> some View {
+    private func capacityBar(maximum: Int, design: Int, health: Double?, first: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Rectangle().fill(Nebula.hair).frame(height: 1)
+            if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
             HStack {
                 Text("Capacity").font(.system(size: 11)).foregroundStyle(Nebula.mute)
                 Spacer()
@@ -1298,31 +1347,30 @@ private struct EnergyPanel: View {
                     .foregroundStyle(Nebula.ink)
             }
             .padding(.top, 7)
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.08))
-                    Capsule()
-                        // Die zweite erlaubte Ausnahme: ein gesunder Akku darf grün sein.
-                        .fill(Nebula.accent(health.map { $0 < 80 ? .warning : .normal } ?? .normal))
-                        .frame(width: min(1, Double(maximum) / Double(max(design, 1))) * geometry.size.width)
-                }
-            }
-            .frame(height: 3)
+            // Die zweite erlaubte Ausnahme von „Mengen sind weiß": ein gesunder Akku
+            // darf grün sein.
+            Bar(
+                fraction: Double(maximum) / Double(max(design, 1)),
+                color: Nebula.accent(health.map { $0 < 80 ? .warning : .normal } ?? .normal)
+            )
             .padding(.bottom, 7)
         }
     }
 
     // MARK: Bausteine
 
+    /// Ohne Titel, wenn der Abschnittskopf des Fensters schon dasselbe sagt.
     private func section<Content: View>(
-        _ title: String, first: Bool = false, @ViewBuilder content: () -> Content
+        _ title: String?, first: Bool = false, @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(1.6)
-                .foregroundStyle(Nebula.mute)
-                .padding(.top, first ? 0 : 14)
+            if let title {
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(1.6)
+                    .foregroundStyle(Nebula.mute)
+                    .padding(.top, first ? 0 : 14)
+            }
             VStack(spacing: 0) { content() }
         }
     }

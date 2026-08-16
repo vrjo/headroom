@@ -131,19 +131,33 @@ mouse-down monitor, Esc, a space change, and losing key status. The monitors are
 installed on open and removed on close — a forgotten global monitor keeps firing for
 every click on the machine.
 
-**In a self-sizing window, never animate a change that alters the content height.**
-The panel uses `sizingOptions = [.preferredContentSize]`, so SwiftUI resizes the
-*window* to fit. With an animation running it does that per frame from inside
-`NSHostingView.windowDidLayout`, and `_setFrameCommon(display:)` re-enters the same
-layout pass — an unbounded recursion that ends as a stack overflow in Auto Layout.
-Collapsing the program list and opening the *Quit all* confirmation both change the
-height and are therefore not animated. Animations that stay inside a fixed-size
-control (the settings toggles, the metric switch) are fine, and the three metric views
-share one height by design, so switching never resizes the window.
+**The bubble sizes itself; SwiftUI does not size it.** `sizingOptions` is empty, and
+`watchContentSize` measures the content after the few states that affect height — list
+height, section, page, metric, details panel, the group list — and sets the window
+size once, outside any layout pass.
 
-Repositioning after a resize is deferred by one run loop hop for the same reason:
-setting the window frame synchronously from `windowDidResize` runs inside the layout
-pass that caused it.
+This was not the first attempt. With `sizingOptions = [.preferredContentSize]` SwiftUI
+resizes the window itself, from inside `NSHostingView.windowDidLayout`, spread over
+several frames (`updateAnimatedWindowSize`). If the height changes again while that
+runs — and dragging the resize grabber changes it forty times a second — the passes
+overlap until the stack is gone. Seven crashes, all the same signature in Auto Layout.
+Deferring the reposition, measuring the drag in screen coordinates, disabling the
+animation, clamping to the screen: each helped and none cured it, because each treated
+a link in the loop rather than the loop.
+
+Two rules survive from those attempts and still hold:
+
+- **Never animate a change that alters the content height.** Collapsing the program
+  list and opening the *Quit all* confirmation are therefore not animated. Animations
+  inside a fixed-size control are fine.
+- **Never change the window size from inside an event or layout pass.** The grabber
+  commits its new height on mouse-up, one run loop hop later, in a transaction with
+  animations disabled.
+
+The content measurement retries a few times: `@Published` fires *before* the value is
+assigned, and SwiftUI rebuilds on its next pass, so the first measurement still returns
+the old size. It stops as soon as the size settles, and only runs when something
+actually changed — not on the one-second tick.
 
 ## Power
 

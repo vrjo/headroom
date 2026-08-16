@@ -187,6 +187,29 @@ struct DetailChart: View {
 
 // MARK: - Griff zum Verlängern
 
+/// Wie hoch die Liste höchstens werden darf, ohne dass das Fenster den Bildschirm
+/// verlässt.
+///
+/// **Der Grund für diese Rechnung ist ein Absturz.** Bis 720 Punkte Liste durfte der
+/// Griff ziehen, ohne zu fragen, ob das Fenster so hoch überhaupt Platz hat. Passte es
+/// nicht, blieb die gewünschte Größe dauerhaft unerreichbar — und weil das Fenster
+/// sich nach seinem Inhalt richtet, versuchte SwiftUI es in einem fort: Layout,
+/// Fenstergröße, Layout, bis der Stapel voll war. Vier Abstürze mit derselben
+/// Signatur in Auto Layout, bevor die Ursache am richtigen Ende gesucht wurde.
+@MainActor
+enum ContentWindow {
+    static var current: NSWindow? { FloatingWindow.shared.window ?? TransientPanel.shared.window }
+
+    static func listCeiling(currentListHeight: Double) -> Double? {
+        guard let window = current, let screen = window.screen else { return nil }
+        // Alles außer der Liste — Kopf, Diagramm, Fußzeile, Ränder.
+        let chrome = window.frame.height - currentListHeight
+        // Von der Oberkante des Fensters bis zum unteren Rand des nutzbaren Bereichs.
+        let available = window.frame.maxY - screen.visibleFrame.minY
+        return max(MonitorModel.minimumListHeight, available - chrome - 8)
+    }
+}
+
 /// Ein Menüleisten-Fenster lässt sich von macOS aus nicht am Rand anfassen. Also ein
 /// eigener Griff am unteren Ende: er verstellt die Höhe der Programmliste, und da das
 /// Fenster sich nach seinem Inhalt richtet, wächst es dadurch mit.
@@ -195,6 +218,11 @@ struct ResizeGrabber: View {
     var tint: Color = .secondary
 
     @State private var startHeight: Double?
+    /// Die Mausposition auf dem **Bildschirm** beim Anfassen.
+    @State private var startPointerY: CGFloat?
+    /// Wie weit der Griff der Maus schon gefolgt ist. Rein sichtbar — `offset`
+    /// verschiebt, ohne die Größe zu verändern.
+    @State private var pendingDelta: CGFloat = 0
     /// Einmal beim Anfassen bestimmt. Würde sie währenddessen neu berechnet, spränge
     /// die Grenze mit jedem Scan, sobald ein Programm auftaucht oder verschwindet.
     @State private var ceiling = MonitorModel.maximumListHeight
@@ -204,6 +232,7 @@ struct ResizeGrabber: View {
         Capsule()
             .fill(tint.opacity(hovering || startHeight != nil ? 0.55 : 0.25))
             .frame(width: 46, height: 4)
+            .offset(y: pendingDelta)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -212,26 +241,58 @@ struct ResizeGrabber: View {
                 if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
             }
             .gesture(
-                // `.global` ist der Kern der Sache: der Griff sitzt unter der Liste
-                // und wandert mit, sobald sie wächst. Im eigenen Koordinatenraum
-                // gemessen verändert die Bewegung also ihren eigenen Bezugspunkt —
-                // eine Rückkopplung, die als Zittern sichtbar wird. Der Bildschirm
-                // steht still.
+                // Die Geste liefert nur „Taste gedrückt und bewegt". **Wie weit**
+                // bewegt wurde, kommt aus `NSEvent.mouseLocation`, also aus
+                // Bildschirmkoordinaten: SwiftUIs `.global` ist auf macOS der
+                // **Fenster**raum, und der wandert, während das Fenster wächst.
+                //
+                // Und die neue Höhe wird **erst beim Loslassen** gesetzt. Solange
+                // gezogen wird, verschiebt sich nur der Griff selbst; `offset`
+                // verändert kein Layout. Das ist keine Bequemlichkeit, sondern die
+                // Lehre aus sieben Abstürzen mit identischer Signatur: dieses Fenster
+                // bezieht seine Größe aus dem Inhalt, und SwiftUI zieht sie über
+                // mehrere Bilder nach (`updateAnimatedWindowSize`). Ändert sich die
+                // Höhe währenddessen erneut — und beim Ziehen tut sie das vierzigmal
+                // je Sekunde —, überlappen sich die Durchgänge, bis der Stapel voll
+                // ist. Eine Änderung je Zug verhält sich dagegen wie das Aufklappen
+                // eines Abschnitts, und das ist seit jeher stabil.
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
+                    .onChanged { _ in
                         if startHeight == nil {
                             startHeight = model.listHeight
-                            ceiling = min(MonitorModel.maximumListHeight, model.naturalListHeight)
+                            startPointerY = NSEvent.mouseLocation.y
+                            ceiling = min(
+                                MonitorModel.maximumListHeight,
+                                model.naturalListHeight,
+                                ContentWindow.listCeiling(currentListHeight: model.effectiveListHeight)
+                                    ?? MonitorModel.maximumListHeight
+                            )
                             FloatingWindow.shared.beginContentResize()
                         }
-                        let target = (startHeight ?? model.listHeight) + value.translation.height
-                        model.listHeight = min(max(target, MonitorModel.minimumListHeight), ceiling)
+                        // Der Bildschirm zählt nach oben, die Liste wächst nach unten.
+                        let travelled = (startPointerY ?? NSEvent.mouseLocation.y) - NSEvent.mouseLocation.y
+                        let start = startHeight ?? model.listHeight
+                        let target = min(max(start + Double(travelled), MonitorModel.minimumListHeight), ceiling)
+                        pendingDelta = CGFloat(target - start)
                     }
                     .onEnded { _ in
+                        let target = (startHeight ?? model.listHeight) + Double(pendingDelta)
+                        pendingDelta = 0
                         startHeight = nil
+                        startPointerY = nil
                         FloatingWindow.shared.endContentResize()
-                        // Erst am Ende sichern statt bei jedem Bild der Bewegung.
-                        model.persistListHeight()
+
+                        // Einen Durchlauf später, und ohne Animation. `onEnded` läuft
+                        // noch **innerhalb** der Mausverfolgung von AppKit; die
+                        // Fenstergröße von dort aus zu ändern ist derselbe Griff in ein
+                        // laufendes Layout, an dem dieses Fenster schon mehrfach
+                        // zerbrochen ist.
+                        DispatchQueue.main.async {
+                            var instant = Transaction()
+                            instant.disablesAnimations = true
+                            withTransaction(instant) { model.listHeight = target }
+                            model.persistListHeight()
+                        }
                     }
             )
     }

@@ -14,10 +14,6 @@ final class MenuBarController: NSObject {
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
     private var batteryItem: NSStatusItem?
-    /// Zur Energie-Ansicht führen zwei Items. Der Pfeil soll auf das zeigen, das
-    /// zuletzt benutzt wurde — sonst deutet er nach einem Klick auf die Batterie
-    /// neben sie, auf das Watt-Item.
-    private weak var energySource: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
 
     init(model: MonitorModel) {
@@ -106,7 +102,7 @@ final class MenuBarController: NSObject {
         case .ram: return dots.ram
         case .cpu: return dots.cpu
         case .gpu: return dots.gpu
-        case .energy: return .normal   // hat keinen Punkt, siehe `Metric.dotMetrics`
+        case .energy, .battery: return .normal   // haben keinen Punkt, siehe `Metric.dotMetrics`
         }
     }
 
@@ -116,7 +112,7 @@ final class MenuBarController: NSObject {
             case .ram: return "RAM \(dots.ram.label.lowercased())"
             case .cpu: return "CPU \(Int(model.displayCPU.rounded())) %"
             case .gpu: return "GPU \(Int(model.displayGPU.rounded())) %"
-            case .energy: return ""
+            case .energy, .battery: return ""
             }
         }
         return "Headroom — " + parts.joined(separator: ", ")
@@ -165,7 +161,6 @@ final class MenuBarController: NSObject {
             showMenu(on: wattsItem)
             return
         }
-        energySource = wattsItem
         select(metric: .energy)
     }
 
@@ -211,8 +206,7 @@ final class MenuBarController: NSObject {
             showMenu(on: batteryItem)
             return
         }
-        energySource = batteryItem
-        select(metric: .energy)
+        select(metric: .battery)
     }
 
     // MARK: Klicks
@@ -258,9 +252,7 @@ final class MenuBarController: NSObject {
         model.metric = metric
         TransientPanel.shared.open(
             model: model,
-            from: metric == .energy
-                ? (energySource ?? wattsItem ?? batteryItem)?.button
-                : dotsItem?.button,
+            from: (itemFor(metric) ?? dotsItem)?.button,
             anchorScreenX: anchorScreenX(for: metric)
         )
     }
@@ -305,9 +297,10 @@ final class MenuBarController: NSObject {
     /// `nil`, wenn dieser Punkt ausgeblendet ist: dann bleibt der Pfeil, wo er ist,
     /// statt auf etwas zu deuten, das es nicht gibt.
     func anchorScreenX(for metric: Metric) -> CGFloat? {
-        if metric == .energy {
-            guard let button = (energySource ?? wattsItem ?? batteryItem)?.button,
-                  let window = button.window else { return nil }
+        // Jede der beiden Energie-Ansichten hat ihr eigenes Item — deshalb weiß der
+        // Pfeil ohne Zutun, wohin er zeigt.
+        if let item = itemFor(metric) {
+            guard let button = item.button, let window = button.window else { return nil }
             return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
         }
         guard let button = dotsItem?.button, let window = button.window,
@@ -316,6 +309,14 @@ final class MenuBarController: NSObject {
 
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         return frame.minX + StatusDot.cellWidth * (CGFloat(index) + 0.5)
+    }
+
+    private func itemFor(_ metric: Metric) -> NSStatusItem? {
+        switch metric {
+        case .energy: return wattsItem
+        case .battery: return batteryItem
+        case .ram, .cpu, .gpu: return nil
+        }
     }
 
     /// Ausweichanker für das angeheftete Fenster: der ganze Knopf.
