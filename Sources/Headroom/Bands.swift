@@ -80,26 +80,49 @@ enum PowerFlow {
     case losing
 }
 
-/// In welche Richtung die Energie fließt — die Farbe der oberen Zeile im Watt-Item.
+/// In welche Richtung die Energie fließt — die Farbe der Ladestandszahl.
+///
+/// Zwei Bedingungen müssen zusammenkommen, bevor aus Grün Gelb wird: der Fehlbetrag
+/// muss groß genug **und** lang genug sein. Nur mit der Schwelle gemessen sprang die
+/// Farbe schon bei einem einzelnen Ausschlag um — am Netz kreuzen sich Zufluss und
+/// Verbrauch ständig, und eine halbe Sekunde Fehlbetrag ist kein Zustand, sondern
+/// Rauschen.
+///
+/// Ohne Netzteil entfällt beides: dort trägt der Akku alles, ab der ersten Sekunde.
 enum PowerDirection {
-    /// Ab diesem Fehlbetrag gilt der Akku als zuzahlend. Erst darüber wechselt die
-    /// Farbe; zurück geht es, sobald das Netzteil wieder mindestens deckt. Ohne diese
-    /// Spanne kreuzen sich die beiden Wattzahlen am Netz sekündlich und die Farbe
-    /// flackert im Takt der Messung.
+    /// Ab diesem Fehlbetrag zählt die Zeit überhaupt erst mit.
     static let deficitThreshold = 1.0
+    /// So viele Ticks — also Sekunden — muss er ununterbrochen anliegen.
+    static let deficitDwell = 10
 
-    static func flow(
-        charging: Bool, onAC: Bool, dcIn: Double, systemTotal: Double, previous: PowerFlow?
-    ) -> PowerFlow {
-        // Lädt der Akku, kommt sicher mehr herein als heraus.
-        if charging { return .gaining }
-        // Kein Netzteil: der Akku trägt alles, ganz gleich wie viel das ist.
-        if !onAC { return .losing }
+    /// Führt die Zeit mit. Ein Wert je Programmlauf; die Prüfung kommt ohne Uhr aus,
+    /// weil ein Tick eine Sekunde ist.
+    struct Tracker {
+        private var deficitTicks = 0
 
-        // Am Netz, ohne zu laden. Jetzt entscheidet der Vergleich: ein 35-W-Netzteil
-        // deckt eine schwere Last nicht, und die Differenz kommt aus dem Akku, obwohl
-        // das Kabel steckt.
-        let deficit = systemTotal - dcIn
-        return deficit > (previous == .losing ? 0 : deficitThreshold) ? .losing : .gaining
+        mutating func flow(
+            charging: Bool, onAC: Bool, dcIn: Double, systemTotal: Double
+        ) -> PowerFlow {
+            // Lädt der Akku, kommt sicher mehr herein als heraus.
+            if charging {
+                deficitTicks = 0
+                return .gaining
+            }
+            // Kein Netzteil: der Akku trägt alles, ganz gleich wie viel das ist.
+            if !onAC {
+                deficitTicks = deficitDwell
+                return .losing
+            }
+
+            // Am Netz, ohne zu laden. Ein 35-W-Netzteil deckt eine schwere Last nicht,
+            // und die Differenz kommt aus dem Akku, obwohl das Kabel steckt — aber nur,
+            // wenn das anhält.
+            if systemTotal - dcIn > deficitThreshold {
+                deficitTicks = min(deficitTicks + 1, deficitDwell)
+            } else {
+                deficitTicks = 0
+            }
+            return deficitTicks >= deficitDwell ? .losing : .gaining
+        }
     }
 }

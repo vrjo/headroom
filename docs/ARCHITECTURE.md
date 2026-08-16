@@ -215,6 +215,13 @@ same reading. Ask `NSStatusBar.system.thickness` for the height instead of assum
 `NSString.draw(at:)` takes the bottom-left of the text box *including* the descender,
 so a baseline has to be offset by `font.descender` to land where it is meant to.
 
+**One place carries the state.** Watt figures are quantities and stay white; the
+battery percentage beside them takes the traffic-light colour. Amber needs a deficit
+that is both large enough (1 W) and long enough (ten consecutive seconds) — on mains
+the two figures cross each other constantly, and half a second of deficit is noise,
+not a state. Without an adapter it is amber from the first second, since there is
+nothing to wait for.
+
 **Item creation order is layout.** macOS inserts each new status item to the *left* of
 the existing ones, so the items are created right-to-left: battery, watts, dots.
 

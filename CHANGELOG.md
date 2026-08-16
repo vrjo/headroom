@@ -16,13 +16,16 @@
   rights and nothing estimated. Which key means what was verified against voltage
   times current before anything was wired up.
 - **A watt readout in the menu bar**: what the adapter delivers on top, what the
-  system draws below. The upper line is green while at least as much comes in as goes
-  out, and amber the moment the battery starts paying the difference — which happens
-  on mains too, whenever the load exceeds what the adapter can supply. The figure only
-  changes once the reading is more than 0.75 W away from it, so it does not flicker.
-- **A battery percentage**, as plain text rather than a second battery symbol beside
-  the system's own. Green while charge is holding or rising, amber once the battery is
-  covering the load, red below 20 %.
+  system draws below, both in plain white. The figure only changes once the reading is
+  more than 0.75 W away from it, so it does not flicker.
+- **A battery percentage** beside it, as plain text rather than a second battery
+  symbol next to the system's own. It carries the colour, so the state is stated in one
+  place: green while charge holds or rises, amber once the battery has been covering
+  the load for ten seconds straight — which happens on mains too, whenever the draw
+  exceeds what the adapter can supply — and red below 20 %.
+- Menu bar type is the system's own interface font, the one the clock uses, sized
+  against it: the percentage matches the system's battery figure exactly, and the watt
+  lines sit slightly larger than the equivalent readout in Stats.
 - Menu bar items are exactly as wide as what they draw. Nothing is padded out to a
   worst-case width, so there is no empty click area beside a figure, and both readouts
   sit on the same optical centre as the system's own items.

@@ -20,6 +20,39 @@ enum MenuBarImages {
     /// eingetragenen 16 Punkte, und genau die fehlten oben.
     static var height: CGFloat { NSStatusBar.system.thickness }
 
+    /// Dieselbe Schrift, die macOS für Uhr und Datum rechts in der Leiste setzt:
+    /// `.AppleSystemUIFont` — nachgeprüft, beide melden dieselbe Familie.
+    ///
+    /// Ein Unterschied ist Absicht: die Uhr setzt ihre Ziffern **proportional** („1"
+    /// misst 5,95, „8" misst 8,23), hier haben sie feste Laufweite. Sonst änderte das
+    /// Item bei jedem Prozentschritt seine Breite, und alles links davon rutschte mit.
+    /// Die Uhr kann sich das leisten, weil sie ohnehin nur einmal je Minute wechselt.
+    ///
+    /// Die Leiste ist **22 pt** hoch — gemessen, nicht angenommen.
+    ///
+    /// Eine Zeile darf deshalb 14 pt haben; die Prozentzahl steht damit genauso hoch
+    /// wie die des Systems daneben (10,5 pt gemessen an beiden).
+    ///
+    /// Zwei Zeilen sind der enge Fall. Bei 12 pt blieb zwischen ihnen kein Abstand
+    /// mehr, den man Abstand nennen könnte — die Ziffern berührten sich fast. Elf
+    /// Punkt mit zweieinhalb Punkt Luft ergibt 18,5 pt Satz in 22 pt Leiste und liegt
+    /// mit 8 pt Ziffernhöhe immer noch über den 7,5 pt, die Stats nebenan setzt.
+    static let singleLineSize: CGFloat = 14
+    static let doubleLineSize: CGFloat = 11
+    /// Abstand zwischen zwei Versalhöhen.
+    static let lineGap: CGFloat = 2.5
+
+    static func font(ofSize size: CGFloat) -> NSFont {
+        let base = NSFont.menuBarFont(ofSize: size)
+        let descriptor = base.fontDescriptor.addingAttributes([
+            .featureSettings: [[
+                NSFontDescriptor.FeatureKey.typeIdentifier: kNumberSpacingType,
+                NSFontDescriptor.FeatureKey.selectorIdentifier: kMonospacedNumbersSelector
+            ]]
+        ])
+        return NSFont(descriptor: descriptor, size: size) ?? base
+    }
+
     /// Setzt Text auf einer Grundlinie ab. `draw(at:)` erwartet die untere linke Ecke
     /// des Textkastens **einschließlich** Unterlänge — ohne diese Korrektur sitzt die
     /// Zeile um den Betrag der Unterlänge zu hoch.
@@ -79,33 +112,28 @@ enum StatusDot {
 /// Zwei Zeilen: oben, was das Netzteil liefert, darunter, was das System zieht. Als
 /// Bild statt als Titel, weil `NSStatusItem` einen Titel nur einzeilig setzt.
 enum WattsImage {
-    /// Elf Punkt, nicht neun. Die Menüleiste ist auf diesem Gerät 24 Punkt hoch; zwei
-    /// Versalhöhen à 7,8 plus zwei Punkt Abstand brauchen davon 17,6 — der Platz war
-    /// da, die erste Fassung hat ihn nur nicht genutzt.
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
     private static var cache: [String: NSImage] = [:]
 
     static func image(for watts: WattsReadout) -> NSImage {
-        let key = "\(watts.dcIn)-\(watts.systemTotal)-\(watts.flow)"
+        let key = "\(watts.dcIn)-\(watts.systemTotal)"
         if let cached = cache[key] { return cached }
 
         let lines = ["\(watts.dcIn)W", "\(watts.systemTotal)W"]
-        // Die obere Zeile ist die zufließende Leistung und trägt deshalb den Zustand
-        // als Farbe: grün, solange mindestens so viel hereinkommt wie hinausgeht, gelb,
-        // sobald der Akku zuzahlt. Die untere Zeile ist reine Menge und bleibt weiß.
-        let inflow = watts.flow == .gaining
-            ? PressureLevel.normal.nsColor
-            : PressureLevel.warning.nsColor
-        let colours = [inflow.withAlphaComponent(0.95), NSColor.white.withAlphaComponent(0.65)]
-        let attributes = colours.map {
-            [NSAttributedString.Key.font: font, .foregroundColor: $0]
+        // Beide Zeilen gleich weiß. Watt sind eine Menge, und Mengen tragen in diesem
+        // Programm keine Farbe — den Zustand meldet die Zahl daneben, an einer Stelle
+        // statt an zweien. Die untere Zeile war zwischenzeitlich abgedunkelt, um eine
+        // Rangfolge anzudeuten; sie las sich schlicht als grau.
+        let attributes = lines.map { _ in
+            [NSAttributedString.Key.font: font,
+             .foregroundColor: NSColor.white.withAlphaComponent(0.95)]
         }
 
         // Genau so breit wie die längere Zeile — bei gleicher Stellenzahl sind beide
         // gleich breit, weil die Ziffern dieselbe Laufweite haben.
         let width = ceil(zip(lines, attributes).map { MenuBarImages.width(of: $0, attributes: $1) }.max() ?? 0)
         let cap = font.capHeight
-        let gap: CGFloat = 2
+        let gap = MenuBarImages.lineGap
         let block = cap * 2 + gap
         let height = MenuBarImages.height
 
@@ -139,7 +167,9 @@ enum WattsImage {
 /// Die Farbe trägt den Zustand — die einzige Stelle in der Menüleiste neben den
 /// Punkten, an der Farbe etwas bedeutet.
 enum BatteryImage {
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    /// So groß wie die Uhr daneben — mehr passt in eine 22 Punkt hohe Leiste nicht,
+    /// und weniger verschenkte den Platz, der hier frei war.
+    private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
     private static var cache: [String: NSImage] = [:]
 
     static func image(for charge: Int, level: PressureLevel) -> NSImage {

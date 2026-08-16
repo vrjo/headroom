@@ -85,7 +85,6 @@ struct WattsReadout: Equatable {
     /// die Zeile auszublenden.
     var dcIn: Int
     var systemTotal: Int
-    var flow: PowerFlow = .gaining
 }
 
 /// Trägt allein, was in der Menüleiste steht. Bewusst ein eigenes Objekt: die
@@ -277,6 +276,7 @@ final class MonitorModel: ObservableObject {
     private let gpuSampler = GPUSampler()
     private let powerSampler = PowerSampler()
     private let batterySampler = BatterySampler()
+    private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
     private let recorder = TimelineRecorder()
@@ -509,12 +509,11 @@ final class MonitorModel: ObservableObject {
         }
         let next = BatteryReadout(
             charge: Int(battery.charge.rounded()),
-            flow: PowerDirection.flow(
+            flow: powerDirection.flow(
                 charging: battery.isCharging,
                 onAC: battery.onAC,
                 dcIn: power.dcIn ?? 0,
-                systemTotal: power.systemTotal ?? 0,
-                previous: menuBar.battery?.flow
+                systemTotal: power.systemTotal ?? 0
             )
         )
         if menuBar.battery != next { menuBar.battery = next }
@@ -529,18 +528,9 @@ final class MonitorModel: ObservableObject {
         }
         let dcIn = power.dcIn ?? 0
         let current = menuBar.watts
-        let flow = PowerDirection.flow(
-            charging: battery.isCharging,
-            onAC: battery.onAC || !battery.available,
-            dcIn: power.dcIn ?? 0,
-            systemTotal: system,
-            previous: current?.flow
-        )
-
         let next = WattsReadout(
             dcIn: Watts.settle(dcIn, shown: current?.dcIn),
-            systemTotal: Watts.settle(system, shown: current?.systemTotal),
-            flow: flow
+            systemTotal: Watts.settle(system, shown: current?.systemTotal)
         )
         if current != next { menuBar.watts = next }
     }
