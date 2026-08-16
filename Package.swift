@@ -5,9 +5,23 @@ let package = Package(
     name: "Headroom",
     platforms: [.macOS(.v14)],
     targets: [
+        // Das XPC-Protokoll teilen sich Programm und Daemon. Ein eigenes Ziel, weil
+        // SwiftPM dieselbe Datei nicht in zwei Zielen erlaubt — und zwei Kopien einer
+        // Schnittstelle laufen früher oder später auseinander.
+        .target(
+            name: "ChargeLimitShared",
+            path: "Sources/ChargeLimitShared"
+        ),
         .executableTarget(
             name: "Headroom",
+            dependencies: ["ChargeLimitShared"],
             path: "Sources/Headroom"
+        ),
+        // Der privilegierte Helfer. Läuft als Root, kennt nur SMC und XPC.
+        .executableTarget(
+            name: "HeadroomChargeDaemon",
+            dependencies: ["ChargeLimitShared"],
+            path: "Sources/HeadroomChargeDaemon"
         )
     ]
 )

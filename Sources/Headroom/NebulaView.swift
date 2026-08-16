@@ -1251,6 +1251,7 @@ private struct EnergyPanel: View {
             if !showsPower {
                 if model.battery.available {
                     batterySection
+                    ChargeLimitSection()
                 } else {
                     Text("This Mac has no battery.")
                         .font(.system(size: 11))
@@ -1386,6 +1387,99 @@ private struct EnergyPanel: View {
     private func unit(_ title: String, _ value: Double?, _ suffix: String) -> some View {
         if let value {
             PanelRow(title: title, value: String(format: "%.2f %@", value, suffix))
+        }
+    }
+}
+
+
+// MARK: - Ladelimit
+
+/// Der Installationsfluss des Ladelimits.
+///
+/// **Stand Schritt 1: nur der Weg zum Helfer, kein Regler.** Ein Schieberegler, der
+/// nichts bewirkt, wäre genau die Sorte Behauptung, die dieses Programm meidet — er
+/// kommt, wenn die SMC-Schicht dahinter steht.
+private struct ChargeLimitSection: View {
+    @ObservedObject private var client = ChargeLimitClient.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("CHARGE LIMIT")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.6)
+                .foregroundStyle(Nebula.mute)
+                .padding(.top, 14)
+
+            VStack(spacing: 0) {
+                switch client.installation {
+                case .notInstalled:
+                    action(
+                        title: "Limit charging",
+                        note: "Needs a small helper that runs with system rights — charging cannot be limited without one.",
+                        button: "Set up",
+                        first: true
+                    ) { client.install() }
+
+                case .requiresApproval:
+                    action(
+                        title: "Waiting for your approval",
+                        note: "macOS asks you to allow the helper once, under Login Items & Extensions.",
+                        button: "Open settings",
+                        first: true
+                    ) { client.openLoginItemsSettings() }
+
+                case .active:
+                    PanelRow(
+                        title: "Helper",
+                        value: client.connected ? "Active" : "Starting…",
+                        first: true
+                    )
+                    // Ehrlich, solange die Engine fehlt: der Helfer läuft, aber er
+                    // fasst die Hardware noch nicht an.
+                    Text(client.state.supported
+                         ? "Ready."
+                         : "Running. Charge limiting itself is not wired up yet.")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Nebula.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+
+                case .failed(let message):
+                    PanelRow(title: "Helper", value: "Error", first: true, tint: Nebula.alert)
+                    Text(message)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Nebula.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
+                }
+            }
+        }
+        .onAppear { client.refreshInstallation() }
+    }
+
+    private func action(
+        title: String, note: String, button: String, first: Bool, perform: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
+            HStack {
+                Text(title).font(.system(size: 11)).foregroundStyle(Nebula.mute)
+                Spacer()
+                Button(action: perform) {
+                    Text(button)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Nebula.ink)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.top, 7)
+            Text(note)
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 7)
         }
     }
 }

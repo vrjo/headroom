@@ -28,6 +28,31 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
 
+# Der Ladelimit-Daemon liegt im Bundle, nicht in /Library: SMAppService startet ihn
+# über `BundleProgram`, und der Benutzer gibt ihn einmalig in den Systemeinstellungen
+# frei. Ohne Bundle-Lage gäbe es keinen Weg ohne Administrator-Passwort.
+mkdir -p "$APP/Contents/Library/LaunchDaemons" "$APP/Contents/MacOS"
+cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"
+
+cat > "$APP/Contents/Library/LaunchDaemons/com.headroom.chargedaemon.plist" <<DAEMON
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>          <string>com.headroom.chargedaemon</string>
+    <!-- Pfad relativ zum Bundle. -->
+    <key>BundleProgram</key>  <string>Contents/MacOS/HeadroomChargeDaemon</string>
+    <!-- Auf Anfrage starten: launchd weckt den Daemon, wenn das Programm den Dienst
+         anspricht. Ab Schritt 3 kommt RunAtLoad dazu, damit das Limit schon vor der
+         Anmeldung steht. -->
+    <key>MachServices</key>
+    <dict><key>com.headroom.chargedaemon</key><true/></dict>
+    <key>KeepAlive</key>
+    <dict><key>SuccessfulExit</key><false/></dict>
+</dict>
+</plist>
+DAEMON
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -55,7 +80,12 @@ PLIST
 
 # Ad-hoc-Signatur. Reicht für den Eigengebrauch und ist Voraussetzung dafür,
 # dass Mitteilungen und das Anmeldeobjekt funktionieren.
+# Von innen nach außen signieren: der Daemon zuerst, dann das Bundle. Andersherum
+# wird die äußere Signatur durch den nachträglich geänderten Inhalt ungültig, und
+# SMAppService verweigert die Registrierung. `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
-codesign --force --deep --sign - "$APP"
+codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
+codesign --force --sign - "$APP/Contents/MacOS/Headroom"
+codesign --force --sign - "$APP"
 
 echo "==> Fertig: $(pwd)/$APP  (Version $VERSION)"
