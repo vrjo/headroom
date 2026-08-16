@@ -39,7 +39,8 @@ scrub back through history.
 
 | File | Responsibility |
 |---|---|
-| `HeadroomApp.swift` | `NSStatusItem` + `NSPopover`, menu bar dot, popover chrome tint |
+| `HeadroomApp.swift` | `NSStatusItem`, menu bar dot, click routing |
+| `TransientPanel.swift` | The bubble window that replaced `NSPopover`: own shape, own close conditions |
 | `MonitorModel.swift` | The single `@MainActor` model. Timers, settings, persistence, metric switching |
 | `MemorySampler.swift` | `host_statistics64`, `MemorySample` (also carries CPU/GPU/thermal), `ByteFormat` |
 | `SystemSamplers.swift` | `CPUSampler` (host_processor_info), `GPUSampler` (IORegistry) |
@@ -98,6 +99,10 @@ the RAM curve is stroked in traffic-light colours, because there height *is* the
   Killing helpers in parallel can destroy a save dialog in progress.
 - **Group totals are upper bounds** — shared memory is counted more than once. The app
   says so rather than pretending otherwise.
+- **"Quit all" acts only on the rows that are visible.** It used to run over the full
+  group set; once system processes entered the model that meant 307 background agents
+  behind a confirmation that said 22. Nothing foreign was ever at risk — `killable` is
+  true only for one's own processes — but a button must not touch what nobody sees.
 
 ### Honesty as a feature
 

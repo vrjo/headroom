@@ -3,6 +3,28 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
+/// Sämtliche Stellschrauben des Konzepts v1.2 an einer Stelle — Justieren nach dem
+/// ersten Anschauen soll ein Ein-Zeilen-Edit sein, keine Suche über Dateien.
+enum Tuning {
+    /// Owner-Entscheidung: alle Werte im Sekundentakt. Siehe die Begründung am
+    /// Timer in `MonitorModel.start()`.
+    static let tickInterval: TimeInterval = 1.0
+    /// Erlaubt macOS, den Wakeup mit anderen zu bündeln — nimmt dem höheren Takt
+    /// einen Teil der Energiekosten.
+    static let tickTolerance: TimeInterval = 0.2
+    /// Mittel für Punktfarben und Kopfzahlen. Das Diagramm zeichnet ungeglättet.
+    static let smoothingTicks = 2
+    /// Auslastungsbänder für CPU und GPU in der Menüleiste.
+    static let bandYellow = 60.0
+    static let bandRed = 85.0
+    /// Abstieg erst so viele Punkte unter der Schwelle — gegen Flackern am Rand.
+    static let bandHysteresis = 5.0
+    /// Totzone der Watt-Anzeige gegen Pendeln am Rundungsrand.
+    static let wattsDeadband = 0.75
+    /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
+    static let arrowSlide: TimeInterval = 0.16
+}
+
 /// Die drei Seiten des Fensters.
 enum Page { case main, settings, explanation }
 
@@ -590,14 +612,23 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Beenden
 
-    /// Wie viele Programme ein „alle beenden“ tatsächlich träfe — Geschützte und
-    /// nicht Beendbare zählen nicht mit.
-    var terminableCount: Int { groups.filter { canTerminate($0) }.count }
+    /// Was „alle beenden“ trifft: genau die Zeilen, die in der Liste stehen.
+    ///
+    /// Vorher lief das über `groups`, also über den vollen Satz. Seit die
+    /// Systemprozesse ins Modell kamen, sind darin auch die eigenen
+    /// Hintergrunddienste — die Bestätigung sprach von 307 Programmen, während die
+    /// Liste 22 zeigte. Fremde Prozesse waren nie in Gefahr (`killable` ist nur
+    /// wahr für eigene), aber ein Knopf darf nichts anfassen, was niemand sieht.
+    private var terminableGroups: [AppGroup] {
+        visibleGroups.filter { canTerminate($0) }
+    }
 
-    /// Beendet alle beendbaren, ungeschützten Programme der Reihe nach — regulär,
-    /// also mit der Möglichkeit für Sicherungsdialoge.
+    var terminableCount: Int { terminableGroups.count }
+
+    /// Beendet sie der Reihe nach — regulär, also mit der Möglichkeit für
+    /// Sicherungsdialoge.
     func terminateAll() {
-        for group in groups where canTerminate(group) {
+        for group in terminableGroups {
             scanner.terminate(group, style: .graceful)
         }
         scheduleRefresh()

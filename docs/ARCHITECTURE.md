@@ -114,9 +114,35 @@ Performance decisions worth keeping:
 - Icons are redrawn once at 20 pt; `NSWorkspace` hands them out at up to 1024² and
   setting `size` only changes how they draw. Worth 20 MB.
 - The menu bar dot observes only the pressure level, not the whole model.
-- The status item is an `NSStatusItem` with an `NSPopover` rather than `MenuBarExtra`,
-  which does not expose click handling — needed so a click closes the pinned window
-  instead of opening a second copy.
+- The status item is an `NSStatusItem` rather than `MenuBarExtra`, which does not
+  expose click handling — needed so a click closes the pinned window instead of
+  opening a second copy.
+
+### The bubble is a window, not a popover
+
+`TransientPanel` is a borderless `NSPanel` that draws its own bubble and arrow
+(`BubbleShape` — one path for both, so the 1 pt border runs continuously). It replaced
+`NSPopover` because a popover ties its arrow to its frame: when the status item moves,
+the whole panel has to jump after it. Here the arrow slides and the window stays put.
+
+Everything `NSPopover.behavior = .transient` did for free is now explicit: a global
+mouse-down monitor, Esc, a space change, and losing key status. The monitors are
+installed on open and removed on close — a forgotten global monitor keeps firing for
+every click on the machine.
+
+**In a self-sizing window, never animate a change that alters the content height.**
+The panel uses `sizingOptions = [.preferredContentSize]`, so SwiftUI resizes the
+*window* to fit. With an animation running it does that per frame from inside
+`NSHostingView.windowDidLayout`, and `_setFrameCommon(display:)` re-enters the same
+layout pass — an unbounded recursion that ends as a stack overflow in Auto Layout.
+Collapsing the program list and opening the *Quit all* confirmation both change the
+height and are therefore not animated. Animations that stay inside a fixed-size
+control (the settings toggles, the metric switch) are fine, and the three metric views
+share one height by design, so switching never resizes the window.
+
+Repositioning after a resize is deferred by one run loop hop for the same reason:
+setting the window frame synchronously from `windowDidResize` runs inside the layout
+pass that caused it.
 
 ## Known limits
 

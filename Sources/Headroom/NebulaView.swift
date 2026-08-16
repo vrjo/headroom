@@ -479,7 +479,13 @@ private struct SectionHeader: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .onTapGesture { withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() } }
+        // Bewusst **ohne** `withAnimation`: Das Fenster bemisst sich selbst
+        // (`sizingOptions = [.preferredContentSize]`). Eine animierte Höhenänderung
+        // lässt SwiftUI die Fenstergröße pro Bild nachziehen — aus dem Layout heraus,
+        // was dasselbe Layout erneut auslöst. Das endet im Stack Overflow, sobald der
+        // Inhalt in einem eigenen Fenster statt im Popover steckt. Siehe die Regel in
+        // docs/ARCHITECTURE.md.
+        .onTapGesture { expanded.toggle() }
     }
 }
 
@@ -926,7 +932,7 @@ private struct Footer: View {
                 Spacer()
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) { confirming = true }
+                    confirming = true   // ohne Animation: ändert die Fensterhöhe
                 } label: {
                     Text("Quit all")
                         .font(.system(size: 11))
@@ -961,7 +967,7 @@ private struct Footer: View {
             Spacer(minLength: 8)
 
             Button {
-                withAnimation(.easeOut(duration: 0.16)) { confirming = false }
+                confirming = false
             } label: {
                 Text("Cancel")
                     .font(.system(size: 11))
@@ -973,7 +979,7 @@ private struct Footer: View {
 
             Button {
                 model.terminateAll()
-                withAnimation(.easeOut(duration: 0.16)) { confirming = false }
+                confirming = false
             } label: {
                 Text("Quit all")
                     .font(.system(size: 11, weight: .semibold))

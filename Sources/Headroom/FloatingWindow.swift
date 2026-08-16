@@ -43,9 +43,9 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     private func open(model: MonitorModel) {
-        // Lage merken, solange das Popup noch steht.
+        // Lage merken, solange das transiente Fenster noch steht.
         let delegate = NSApp.delegate as? AppDelegate
-        let popoverFrame = delegate?.popoverContentFrame
+        let popoverFrame = TransientPanel.shared.contentFrame
         let buttonFrame = delegate?.statusItemFrame
 
         let controller = NSHostingController(rootView: FloatingRoot(model: model))
@@ -72,14 +72,14 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         panel.isReleasedWhenClosed = false
         panel.delegate = self
 
-        // Obere linke Ecke deckungsgleich mit dem Popup. Oben bündig und nicht unten:
+        // Obere linke Ecke deckungsgleich mit der Blase. Oben bündig und nicht unten:
         // das schwebende Fenster hat den Schließen-Streifen zusätzlich, unten bündig
         // würde der Inhalt sichtbar nach oben springen.
         if let popoverFrame {
             anchor = NSPoint(x: popoverFrame.minX, y: popoverFrame.maxY)
         } else if let buttonFrame {
-            // Kein offenes Popup: mittig unter die Menüleisten-Schaltfläche, also
-            // dorthin, wo das Popup erschienen wäre.
+            // Kein offenes Fenster: mittig unter die Menüleisten-Schaltfläche, also
+            // dorthin, wo es erschienen wäre.
             anchor = NSPoint(x: buttonFrame.midX - size.width / 2, y: buttonFrame.minY - 6)
         } else {
             anchor = nil
@@ -105,8 +105,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         self.panel = panel
         isOpen = true
 
-        // Das Popup daneben stehen zu lassen, wäre derselbe Inhalt zweimal.
-        delegate?.closePopover()
+        // Das transiente Fenster daneben stehen zu lassen, wäre derselbe Inhalt zweimal.
+        TransientPanel.shared.close()
     }
 
     func close() {
@@ -153,23 +153,16 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
 }
 
-/// Ein randloses Fenster wird normalerweise nie Tastaturfenster — dann nähme kein
-/// Bedienelement darin Eingaben an.
-private final class KeyablePanel: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
 /// Inhalt des schwebenden Fensters: dieselbe Oberfläche, gerundet beschnitten und mit
 /// einem eigenen Schließen-Knopf statt einer Titelleiste.
 private struct FloatingRoot: View {
     @ObservedObject var model: MonitorModel
 
     var body: some View {
+        // Dieselbe Form wie die transiente Blase, nur ohne Pfeil: so sehen die beiden
+        // Fenster nicht zufällig gleich aus, sondern per Konstruktion.
         PopoverView(model: model, floating: true)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-            )
+            .clipShape(BubbleShape(arrowX: nil))
+            .overlay(BubbleShape(arrowX: nil).stroke(Color.white.opacity(0.10), lineWidth: 1))
     }
 }

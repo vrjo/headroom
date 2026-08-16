@@ -1,0 +1,348 @@
+import SwiftUI
+import AppKit
+
+/// Das transiente Fenster an der Menüleiste — der Ersatz für `NSPopover`.
+///
+/// Warum überhaupt ersetzt: Der Pfeil eines `NSPopover` zeigt immer auf die Mitte
+/// seines `positioningRect`. Ein anderes Rechteck verschiebt das **ganze** Fenster.
+/// Der wandernde Pfeil bei stehendem Fenster ist damit nicht zu haben, und den
+/// Systempfeil zu übermalen hieße, in private Rahmenansichten zu greifen — genau die
+/// Sorte Eingriff, die dieses Projekt meidet.
+///
+/// `FloatingWindow` beweist seit dem angehefteten Fenster, dass ein randloses
+/// `KeyablePanel` alles kann, was gebraucht wird. Diese Datei baut dieselbe Bauform
+/// ein zweites Mal — mit einer Sprechblase, die ihren Pfeil selbst zeichnet und ihn
+/// deshalb gleiten lassen kann.
+///
+/// Nebeneffekt im Sinne von „lieber entfernen als hinzufügen": der Hack, der bisher
+/// den grauen Systempfeil übermalte, entfällt ersatzlos.
+@MainActor
+final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
+    static let shared = TransientPanel()
+
+    @Published private(set) var isOpen = false
+
+    /// Die Pfeilposition sitzt in einem **eigenen** kleinen Objekt. Hinge der
+    /// Fensterinhalt am ganzen Controller, löste jede Zustandsänderung hier — auch
+    /// `isOpen` — einen SwiftUI-Durchlauf aus, und der traf auf die Fenster-Callbacks.
+    /// Genau dieselbe Trennung wie beim Menüleisten-Punkt, der nur die Ampelfarbe
+    /// beobachtet und nicht das Modell.
+    let arrow = ArrowPosition()
+
+    private var panel: NSPanel?
+    private var anchor: NSPoint?
+    private var repositioning = false
+    /// Letzte gesehene Fenstergröße. Ohne diesen Vergleich rief jede Neupositionierung
+    /// ein weiteres Layout hervor, das erneut eine Größe meldete — eine Rekursion, die
+    /// als Stack Overflow in Auto Layout endete. `FloatingWindow` prüft den
+    /// Wiedereintritt nur in `windowDidMove`; hier wird auch beim Ändern der Größe
+    /// geprüft, weil `sizingOptions` die Größe aus dem Inhalt zurückspielt.
+    private var lastSize: NSSize = .zero
+
+    private var globalClickMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+
+    /// Wird beim Öffnen gesetzt, damit der Menüleisten-Knopf hervorgehoben bleibt,
+    /// solange das Fenster steht — `NSPopover` erledigte das von selbst, und sein
+    /// Fehlen fiele sofort auf.
+    private weak var highlightedButton: NSStatusBarButton?
+
+    // MARK: Öffnen und Schließen
+
+    func toggle(model: MonitorModel, from button: NSStatusBarButton?, anchorScreenX: CGFloat?) {
+        if isOpen { close() } else { open(model: model, from: button, anchorScreenX: anchorScreenX) }
+    }
+
+    func open(model: MonitorModel, from button: NSStatusBarButton?, anchorScreenX: CGFloat?) {
+        guard !isOpen else { return }
+
+        let controller = NSHostingController(rootView: BubbleRoot(model: model, arrow: arrow))
+        // Pflicht, siehe PROJECT-STATE: ohne dies behält das Fenster die Größe seines
+        // ersten Aufbaus und über geschrumpftem Inhalt klafft eine leere Fläche.
+        controller.sizingOptions = [.preferredContentSize]
+        let size = controller.view.fittingSize
+        controller.view.setFrameSize(size)
+
+        let panel = KeyablePanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        panel.contentViewController = controller
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        // Den Schatten rechnet AppKit aus der gezeichneten Form — inklusive Pfeil.
+        panel.hasShadow = true
+        panel.level = .statusBar
+        // Anders als das angeheftete Fenster begleitet dieses nicht alle Schreibtische:
+        // es ist transient und gehört auf den, auf dem es geöffnet wurde.
+        panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+        panel.isReleasedWhenClosed = false
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.delegate = self
+        // Bewusst **nicht** verschiebbar — Fenster bewegen ist Sache des angehefteten.
+
+        let buttonFrame = button?.window.map { $0.convertToScreen(button!.convert(button!.bounds, to: nil)) }
+        let screen = button?.window?.screen ?? NSScreen.main
+        place(panel, size: size, anchorScreenX: anchorScreenX, buttonFrame: buttonFrame, screen: screen)
+
+        panel.orderFrontRegardless()
+        panel.makeKey()
+
+        // SwiftUI vermisst den Inhalt erst endgültig, wenn er in einem Fenster hängt.
+        controller.view.layoutSubtreeIfNeeded()
+        panel.setContentSize(controller.view.fittingSize)
+        if let anchor { reposition(panel, to: anchor) }
+
+        self.panel = panel
+        lastSize = panel.frame.size
+        isOpen = true
+
+        updateArrow(anchorScreenX: anchorScreenX, animated: false)
+        installMonitors()
+
+        highlightedButton = button
+        button?.highlight(true)
+    }
+
+    func close() {
+        removeMonitors()
+        highlightedButton?.highlight(false)
+        highlightedButton = nil
+        panel?.close()
+        panel = nil
+        anchor = nil
+        lastSize = .zero
+        isOpen = false
+    }
+
+    /// Die Bildschirmfläche der Blase **ohne** Pfeilstreifen — genau das Rechteck, das
+    /// das angeheftete Fenster übernimmt, damit der Inhalt beim Anheften stehen bleibt.
+    var contentFrame: NSRect? {
+        guard isOpen, let panel else { return nil }
+        var frame = panel.frame
+        frame.size.height -= BubbleShape.arrowHeight
+        return frame
+    }
+
+    // MARK: Position und Pfeil
+
+    private func place(
+        _ panel: NSPanel,
+        size: NSSize,
+        anchorScreenX: CGFloat?,
+        buttonFrame: NSRect?,
+        screen: NSScreen?
+    ) {
+        // Oberkante so, dass die Pfeilspitze zwei Punkte unter der Menüleiste endet.
+        let top = buttonFrame.map { $0.minY - 2 } ?? (screen?.visibleFrame.maxY ?? 0)
+        let centre = anchorScreenX ?? buttonFrame?.midX ?? (screen?.frame.midX ?? 0)
+
+        var left = centre - size.width / 2
+        if let visible = screen?.visibleFrame {
+            let margin: CGFloat = 8
+            left = min(max(left, visible.minX + margin), visible.maxX - size.width - margin)
+        }
+
+        anchor = NSPoint(x: left, y: top)
+        reposition(panel, to: anchor!)
+    }
+
+    private func reposition(_ panel: NSPanel, to point: NSPoint) {
+        repositioning = true
+        panel.setFrameTopLeftPoint(point)
+        repositioning = false
+    }
+
+    /// Rechnet die Bildschirmposition des Ankers in Fensterkoordinaten um und klemmt
+    /// sie so, dass die Spitze nie in eine Ecke der Blase läuft. Liegt der Anker
+    /// außerhalb des Fensters — etwa weil die Items per Cmd-Ziehen getrennt wurden —,
+    /// bleibt der Pfeil am nächstliegenden Rand stehen. Das Fenster bewegt sich nicht.
+    func updateArrow(anchorScreenX: CGFloat?, animated: Bool = true) {
+        guard let panel, let anchorScreenX else { return }
+        let inset = BubbleShape.cornerRadius + BubbleShape.arrowWidth / 2
+        let target = min(max(anchorScreenX - panel.frame.minX, inset), panel.frame.width - inset)
+        guard abs(target - arrow.x) > 0.5 else { return }
+
+        if animated {
+            withAnimation(.easeOut(duration: Tuning.arrowSlide)) { arrow.x = target }
+        } else {
+            arrow.x = target
+        }
+    }
+
+    // MARK: Schließbedingungen
+    //
+    // Ersetzt `NSPopover.behavior = .transient`, das all das von selbst tat. Die
+    // Monitore werden beim Schließen **immer** abgeräumt — ein Leck ausgerechnet in
+    // diesem Programm wäre peinlich.
+
+    private func installMonitors() {
+        // Globale Monitore sehen nur fremde Prozesse; Klicks auf unsere eigenen
+        // Status-Items laufen über deren Action und sind dort geregelt.
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }   // Esc
+            Task { @MainActor in self?.close() }
+            return nil
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.close() }
+        }
+    }
+
+    private func removeMonitors() {
+        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
+        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+        globalClickMonitor = nil
+        localKeyMonitor = nil
+        spaceObserver = nil
+    }
+
+    // MARK: NSWindowDelegate
+
+    /// Wie beim angehefteten Fenster: AppKit hält bei Größenänderungen die **untere**
+    /// Kante fest, also wandert die Oberkante. Hier wird die obere festgehalten und
+    /// nach unten gewachsen.
+    func windowDidResize(_ notification: Notification) {
+        guard !repositioning, let panel, let anchor else { return }
+        let size = panel.frame.size
+        guard size != lastSize else { return }
+        lastSize = size
+
+        // Entscheidend: **nicht** synchron. Diese Rückmeldung kommt mitten aus einem
+        // SwiftUI-Layout-Durchgang; die Fensterposition dort zu setzen startet
+        // denselben Durchgang erneut — eine Rekursion, die als Stack Overflow in
+        // Auto Layout endet (zwei Abstürze, bevor das klar war). Ein Durchlauf später
+        // ist das Layout abgeschlossen und die Korrektur harmlos.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let panel = self.panel, let anchor = self.anchor else { return }
+            self.reposition(panel, to: anchor)
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        removeMonitors()
+        highlightedButton?.highlight(false)
+        highlightedButton = nil
+        panel = nil
+        anchor = nil
+        lastSize = .zero
+        isOpen = false
+    }
+}
+
+// MARK: - Fenster
+
+/// Ein randloses Fenster wird normalerweise nie Tastaturfenster — dann nähme kein
+/// Bedienelement darin Eingaben an. Von beiden Fensterarten benutzt.
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+// MARK: - Sprechblase
+
+/// Blase und Pfeil als **ein einziger Pfad**. Zwei Teilpfade würden beim Füllen zwar
+/// gleich aussehen, beim Umranden aber je eine Linie quer durch die Nahtstelle
+/// ziehen. Ein Pfad heißt: der Rand läuft durchgehend um beides.
+///
+/// Dieselbe Form trägt auch das angeheftete Fenster (dort ohne Pfeil) — damit sehen
+/// transient und angeheftet nicht zufällig gleich aus, sondern per Konstruktion.
+struct BubbleShape: Shape {
+    /// Fensterkoordinate der Pfeilspitze. `nil` heißt: keine Spitze, reine Blase.
+    var arrowX: CGFloat?
+
+    static let arrowHeight: CGFloat = 8
+    static let arrowWidth: CGFloat = 14
+    static let cornerRadius: CGFloat = 14
+
+    /// Macht die Wanderung des Pfeils animierbar. SwiftUI interpoliert nur
+    /// animierbare Größen — dieselbe Lektion wie beim Lichtband im Balken.
+    var animatableData: CGFloat {
+        get { arrowX ?? 0 }
+        set { if arrowX != nil { arrowX = newValue } }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let strip = arrowX == nil ? 0 : Self.arrowHeight
+        let body = CGRect(
+            x: rect.minX, y: rect.minY + strip,
+            width: rect.width, height: rect.height - strip
+        )
+        let r = Self.cornerRadius
+
+        var path = Path()
+        path.move(to: CGPoint(x: body.minX + r, y: body.minY))
+
+        if let arrowX {
+            let half = Self.arrowWidth / 2
+            let tip = min(max(arrowX, body.minX + r + half), body.maxX - r - half)
+            path.addLine(to: CGPoint(x: tip - half, y: body.minY))
+            path.addLine(to: CGPoint(x: tip, y: rect.minY))
+            path.addLine(to: CGPoint(x: tip + half, y: body.minY))
+        }
+
+        path.addLine(to: CGPoint(x: body.maxX - r, y: body.minY))
+        path.addArc(
+            center: CGPoint(x: body.maxX - r, y: body.minY + r), radius: r,
+            startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false
+        )
+        path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - r))
+        path.addArc(
+            center: CGPoint(x: body.maxX - r, y: body.maxY - r), radius: r,
+            startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false
+        )
+        path.addLine(to: CGPoint(x: body.minX + r, y: body.maxY))
+        path.addArc(
+            center: CGPoint(x: body.minX + r, y: body.maxY - r), radius: r,
+            startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false
+        )
+        path.addLine(to: CGPoint(x: body.minX, y: body.minY + r))
+        path.addArc(
+            center: CGPoint(x: body.minX + r, y: body.minY + r), radius: r,
+            startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Der Fensterinhalt: Pfeilstreifen, darunter die Blase mit der unveränderten
+/// Oberfläche. Füllung und Rand exakt wie beim angehefteten Fenster.
+private struct BubbleRoot: View {
+    @ObservedObject var model: MonitorModel
+    @ObservedObject var arrow: ArrowPosition
+
+    var body: some View {
+        PopoverView(model: model)
+            .padding(.top, BubbleShape.arrowHeight)
+            .background(BubbleShape(arrowX: arrow.x).fill(Nebula.void))
+            .overlay(
+                BubbleShape(arrowX: arrow.x)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            )
+    }
+}
+
+/// Trägt allein die Pfeilposition — mehr beobachtet der Fensterinhalt nicht.
+final class ArrowPosition: ObservableObject {
+    @Published var x: CGFloat = 0
+}

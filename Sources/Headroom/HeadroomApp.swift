@@ -18,8 +18,6 @@ struct HeadroomApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private var popover: NSPopover?
-    private var popoverTinted = false
     private var levelWatcher: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,19 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let model = MonitorModel.shared
-
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = false
-        popover.appearance = NSAppearance(named: .darkAqua)
-        let controller = NSHostingController(rootView: PopoverView(model: model))
-        // Ohne dies bleibt `preferredContentSize` auf dem Wert des ersten Aufbaus
-        // stehen. Schrumpft der Inhalt — Abschnitt zugeklappt, Liste kleiner gezogen —,
-        // behält das Popup seine alte Höhe und über dem Inhalt klafft eine leere
-        // Fläche. Mit dieser Option meldet der Controller jede Größenänderung weiter.
-        controller.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = controller
-        self.popover = popover
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = StatusDot.image(for: model.indicator.level)
@@ -59,55 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FloatingWindow.shared.close()
             return
         }
-
-        guard let popover, let button = statusItem?.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
-            popover.contentViewController?.view.window?.makeKey()
-            tintPopoverChrome()
-        }
+        TransientPanel.shared.toggle(
+            model: MonitorModel.shared,
+            from: statusItem?.button,
+            anchorScreenX: statusItemFrame?.midX
+        )
     }
 
-    /// Färbt den Rahmen des Popovers — einschließlich des Pfeils zur Menüleiste — im
-    /// Grundton des Programms. macOS zeichnet beides im Systemgrau, und dieser eine
-    /// graue Zipfel über einem durchgehend dunkelblauen Fenster fiel sofort auf.
-    /// Der Weg: eine eigene Ansicht zuunterst in die Rahmenansicht des Popover-
-    /// Fensters legen; Unteransichten zeichnen über deren eigener Füllung, der
-    /// Inhalt liegt weiterhin darüber.
-    private func tintPopoverChrome() {
-        guard !popoverTinted,
-              let frameView = popover?.contentViewController?.view.window?.contentView?.superview
-        else { return }
-        popoverTinted = true
-
-        let backdrop = NSView(frame: frameView.bounds)
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.wantsLayer = true
-        backdrop.layer?.backgroundColor = NSColor(
-            red: 0.043, green: 0.043, blue: 0.067, alpha: 1
-        ).cgColor
-        frameView.addSubview(backdrop, positioned: .below, relativeTo: frameView.subviews.first)
-    }
-
-    /// Vom schwebenden Fenster benutzt, um das Popup zu schließen, wenn es dorthin
-    /// wechselt.
-    func closePopover() {
-        popover?.performClose(nil)
-    }
-
-    /// Die Lage des Popup-Inhalts auf dem Bildschirm — ohne Pfeil und Rahmen, also
-    /// genau die Fläche, die das schwebende Fenster übernehmen soll.
-    var popoverContentFrame: NSRect? {
-        guard let view = popover?.contentViewController?.view,
-              let window = view.window, popover?.isShown == true else { return nil }
-        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        return frame
-    }
-
-    /// Ausweichanker, falls das Popup nicht offen ist: die Schaltfläche in der
-    /// Menüleiste. Darunter erscheint das Popup ohnehin.
+    /// Ausweichanker für das angeheftete Fenster, falls nichts offen ist: die
+    /// Schaltfläche in der Menüleiste. Darunter erscheint das Fenster ohnehin.
     var statusItemFrame: NSRect? {
         guard let button = statusItem?.button, let window = button.window else { return nil }
         return window.convertToScreen(button.convert(button.bounds, to: nil))
