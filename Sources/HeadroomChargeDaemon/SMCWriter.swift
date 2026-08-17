@@ -83,10 +83,24 @@ final class SMCWriter {
         }
     }
 
+    /// Ob sich der Netzteil-Eingang auf diesem Gerät **schreiben** lässt.
+    ///
+    /// Dass ein Schlüssel existiert, heißt nicht, dass man ihn setzen darf. `CHIE` steht
+    /// auf diesem M4 in der Liste, mit der erwarteten Größe — und jeder Schreibversuch
+    /// wird abgewiesen (gemessen am 17. August 2026). Ein Schalter, der darauf baut,
+    /// springt beim Drücken zurück und sieht aus wie ein kaputtes Programm.
+    ///
+    /// Geprüft wird mit dem **eigenen aktuellen Wert**: der Schlüssel wird auf das
+    /// gesetzt, was ohnehin schon dasteht. Geht das durch, ist er beschreibbar; geht es
+    /// nicht, ist er es nicht. Nichts verändert sich dabei — die einzige Art, das ohne
+    /// Nebenwirkung zu beantworten.
     func supportsDischarging() -> Bool {
         access.sync {
-            guard let input = info(.adapterInput) else { return false }
-            return input.size == SMCKey.adapterInput.expectedSize
+            guard let input = info(.adapterInput),
+                  input.size == SMCKey.adapterInput.expectedSize,
+                  let current = unsafeRead(.adapterInput)
+            else { return false }
+            return unsafeWrite(.adapterInput, current)
         }
     }
 

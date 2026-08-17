@@ -1973,8 +1973,10 @@ private struct ChargeLimitSection: View {
                                 .padding(.bottom, 7)
                         }
 
-                        // Der zweite Griff, und der einzige mit sichtbarer Folge bei
-                        // vollem Akku: das Netzteil aussetzen.
+                        // Nur wo der Schlüssel sich auch schreiben lässt. Auf diesem M4
+                        // tut er das nicht, und dann steht hier nichts, statt eines
+                        // Schalters, der bei jedem Druck zurückspringt.
+                        if client.state.canSuspendAdapter {
                         VStack(alignment: .leading, spacing: 4) {
                             Rectangle().fill(Nebula.hair).frame(height: 1)
                             HStack {
@@ -1996,6 +1998,7 @@ private struct ChargeLimitSection: View {
                                 .foregroundStyle(Nebula.mute)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.bottom, 7)
+                        }
                         }
                     }
 

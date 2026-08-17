@@ -53,6 +53,10 @@ public struct ChargeLimitState: Equatable {
     /// Werkszustand her — ein Mac, der nach einem Neustart nicht mehr lädt und niemanden
     /// mehr hat, der es zurücknimmt, wäre die schlimmere Möglichkeit von beiden.
     public var paused = false
+    /// Ob sich der Netzteil-Eingang schreiben lässt. Auf diesem M4: nein — der
+    /// Schlüssel existiert, jeder Schreibversuch wird abgewiesen. Ohne dieses Feld
+    /// stünde in der Ansicht ein Schalter, der bei jedem Druck zurückspringt.
+    public var canSuspendAdapter = false
     /// Ob die Hardware dieses Geräts das Gatter überhaupt kennt. Fehlt der Schlüssel,
     /// sagt die Oberfläche das, statt einen wirkungslosen Regler zu zeigen.
     public var supported = false
@@ -80,6 +84,7 @@ public struct ChargeLimitState: Equatable {
         fullChargeOverride = dictionary["fullChargeOverride"]?.boolValue ?? false
         paused = dictionary["paused"]?.boolValue ?? false
         adapterSuspended = dictionary["adapterSuspended"]?.boolValue ?? false
+        canSuspendAdapter = dictionary["canSuspendAdapter"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
         proven = dictionary["proven"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
@@ -93,6 +98,7 @@ public struct ChargeLimitState: Equatable {
             "fullChargeOverride": NSNumber(value: fullChargeOverride),
             "paused": NSNumber(value: paused),
             "adapterSuspended": NSNumber(value: adapterSuspended),
+            "canSuspendAdapter": NSNumber(value: canSuspendAdapter),
             "supported": NSNumber(value: supported),
             "proven": NSNumber(value: proven),
             "faultCode": NSNumber(value: faultCode),
@@ -118,7 +124,7 @@ public enum ChargeLimit {
     /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
-    public static let protocolVersion = 2
+    public static let protocolVersion = 3
 
     /// Unter diesem Ladestand wird der Netzteil-Eingang bedingungslos wieder
     /// eingeschaltet. Ein vergessener Schalter darf keinen Mac leerlaufen lassen.
