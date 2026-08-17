@@ -1934,7 +1934,7 @@ private struct ChargeLimitSection: View {
                     // hergibt. Bewusst ein Schalter und keine Regel: „jetzt nicht laden"
                     // ist etwas anderes als „bis 80 % laden", und die Regel kommt erst
                     // mit der Engine.
-                    if client.state.supported {
+                    if client.state.supported, !client.needsUpdate {
                         VStack(alignment: .leading, spacing: 4) {
                             Rectangle().fill(Nebula.hair).frame(height: 1)
                             HStack {
@@ -1959,10 +1959,10 @@ private struct ChargeLimitSection: View {
                         }
                     }
 
-                    if ChargeLimitInstaller.updateAvailable {
+                    if client.needsUpdate {
                         action(
                             title: "Helper is older than this app",
-                            note: "The helper lives outside the app and can only be replaced with your password.",
+                            note: "It does not know the newer commands yet, so they stay hidden until it is replaced. The helper lives outside the app and can only be replaced with your password.",
                             button: "Update",
                             first: false
                         ) { client.install() }
@@ -1990,11 +1990,21 @@ private struct ChargeLimitSection: View {
                     // zurück gehört zum Fehler dazu, und zwar in denselben Zustand,
                     // aus dem man ihn erreicht hat.
                     PanelRow(title: "Helper", value: "Error", first: true, tint: Nebula.alert)
+                    if client.needsUpdate {
+                        // Der wahrscheinlichste Grund zuerst, und der billigste: ein
+                        // Passwort statt zweier.
+                        action(
+                            title: "Helper is older than this app",
+                            note: message,
+                            button: "Update",
+                            first: true
+                        ) { client.install() }
+                    }
                     action(
                         title: client.isRegistered ? "Remove and start over" : "Set up again",
-                        note: message,
+                        note: client.needsUpdate ? "If updating does not help." : message,
                         button: client.isRegistered ? "Remove" : "Set up",
-                        first: true
+                        first: !client.needsUpdate
                     ) {
                         if client.isRegistered { client.removeHelper() } else { client.install() }
                     }

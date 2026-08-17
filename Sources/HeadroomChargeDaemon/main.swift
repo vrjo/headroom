@@ -34,6 +34,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     override init() {
         super.init()
         loadConfiguration()
+        state.version = ChargeLimit.protocolVersion
         state.supported = smc.available && smc.supportsChargeLimiting()
 
         // **Fail-safe 1 des Konzepts:** beim Start zuerst in den Werkszustand. Ein

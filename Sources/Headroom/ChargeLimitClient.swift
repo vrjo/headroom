@@ -67,6 +67,13 @@ final class ChargeLimitClient: ObservableObject {
         }
     }
 
+    /// Ob der laufende Helfer hinter diesem Programm zurückliegt — entweder weil er
+    /// eine ältere Protokollfassung spricht oder weil im Bündel ein neueres Binär liegt.
+    var needsUpdate: Bool {
+        guard ChargeLimitInstaller.isInstalled else { return false }
+        return state.version < ChargeLimit.protocolVersion || ChargeLimitInstaller.updateAvailable
+    }
+
     /// Ob überhaupt etwas installiert ist. Im Fehlerfall entscheidet das, ob der Ausweg
     /// „entfernen" heißt oder „neu einrichten" — beides gibt es dort, seit ein Fehler
     /// ohne Knopf einmal in eine Sackgasse geführt hat.
@@ -130,8 +137,19 @@ final class ChargeLimitClient: ObservableObject {
         guard let connection else { return }
         let remote = connection.remoteObjectProxyWithErrorHandler { [weak self] error in
             Task { @MainActor in
-                self?.connected = false
-                self?.installation = .failed(error.localizedDescription)
+                guard let self else { return }
+                self.connected = false
+                // **Ein Befehl, der scheitert, ist keine kaputte Installation.** Die
+                // erste Fassung warf beides in denselben Zustand — und weil der
+                // Fehlerzustand nur „entfernen" anbietet, verlor man dabei genau den
+                // Ausweg, der geholfen hätte: aktualisieren. Kennt der Helfer den Befehl
+                // nicht, ist er schlicht älter als dieses Programm, und das ist eine
+                // Aufforderung, keine Störung.
+                if self.needsUpdate {
+                    self.installation = .active
+                } else {
+                    self.installation = .failed(error.localizedDescription)
+                }
             }
         }
         guard let daemon = remote as? ChargeLimitDaemonProtocol else { return }

@@ -52,6 +52,14 @@ public struct ChargeLimitState: Equatable {
     public var proven = false
     /// Letzter Fehler beim Schreiben oder Zurücklesen. 0 heißt in Ordnung.
     public var faultCode = 0
+    /// Welche Fassung des Protokolls der laufende Helfer spricht.
+    ///
+    /// **Null heißt „älter als diese Zählung".** Ein Helfer, der das Feld noch nicht
+    /// kennt, sendet es nicht, und genau daran erkennt ihn das Programm. Ohne diese Zahl
+    /// merkt es den Unterschied erst, wenn es einen Befehl schickt, den der Helfer nicht
+    /// kennt — und dann steht ein Fehler da, wo eine Aufforderung zum Aktualisieren
+    /// stehen müsste.
+    public var version = 0
 
     public init() {}
 
@@ -63,6 +71,7 @@ public struct ChargeLimitState: Equatable {
         supported = dictionary["supported"]?.boolValue ?? false
         proven = dictionary["proven"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
+        version = dictionary["version"]?.intValue ?? 0
     }
 
     public var dictionary: [String: NSNumber] {
@@ -73,7 +82,8 @@ public struct ChargeLimitState: Equatable {
             "paused": NSNumber(value: paused),
             "supported": NSNumber(value: supported),
             "proven": NSNumber(value: proven),
-            "faultCode": NSNumber(value: faultCode)
+            "faultCode": NSNumber(value: faultCode),
+            "version": NSNumber(value: version)
         ]
     }
 }
@@ -83,6 +93,9 @@ public enum ChargeLimit {
     public static let machServiceName = "com.headroom.chargedaemon"
     /// Dateiname der Plist im Bundle unter `Contents/Library/LaunchDaemons/`.
     public static let plistName = "com.headroom.chargedaemon.plist"
+
+    /// Wird erhöht, sobald der Daemon einen Befehl bekommt, den ältere nicht kennen.
+    public static let protocolVersion = 1
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100
