@@ -47,8 +47,12 @@ cat > "$APP/Contents/Library/LaunchDaemons/com.headroom.chargedaemon.plist" <<DA
          Anmeldung steht. -->
     <key>MachServices</key>
     <dict><key>com.headroom.chargedaemon</key><true/></dict>
-    <key>KeepAlive</key>
-    <dict><key>SuccessfulExit</key><false/></dict>
+    <!-- **Kein KeepAlive.** Gedacht war es als „nach einem Absturz wieder hoch";
+         tatsächlich hat es einen Startfehler in eine Endlosschleife verwandelt:
+         launchd hat den Daemon 1231-mal gestartet, jedes Mal mit EX_CONFIG, und
+         sofort wieder. Ein Dienst auf Anfrage braucht das nicht — launchd weckt
+         ihn, wenn das Programm ihn anspricht, und ein Fehler soll auffallen,
+         statt sich selbst zu verdecken. -->
 </dict>
 </plist>
 DAEMON

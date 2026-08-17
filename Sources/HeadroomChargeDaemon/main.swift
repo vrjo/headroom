@@ -21,7 +21,12 @@ let configurationURL = URL(fileURLWithPath: "/Library/Application Support/Headro
 final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private var state = ChargeLimitState()
     private let queue = DispatchQueue(label: "com.headroom.chargedaemon.state")
+    /// Die Prüfung dauert Sekunden — sie darf die XPC-Antworten nicht aufhalten.
+    private let verification = DispatchQueue(label: "com.headroom.chargedaemon.verify")
     private let smc = SMCWriter()
+    private let battery = BatteryProbe()
+    /// `nil`, solange das Gatter nie am Ladestrom bestätigt wurde.
+    private var gateVerified: Bool?
 
     override init() {
         super.init()
@@ -33,42 +38,78 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         // Entlade-Zustand ist flüchtig — er überlebt bewusst keinen Neustart.
         if state.supported {
             smc.restoreDefaults()
-            verifyGateSemantics()
+            if gateVerified == false { state.supported = false; state.faultCode = 2 }
+            verification.async { [weak self] in self?.verifyGateSemantics() }
         }
 
         log.notice("""
             Daemon gestartet, uid \(getuid(), privacy: .public), Limit \(self.state.limit, privacy: .public), \
-            Gatter \(self.state.supported ? "vorhanden" : "fehlt", privacy: .public)
+            Gatter \(self.state.supported ? "vorhanden" : "fehlt", privacy: .public), \
+            geprüft \(self.gateVerified.map(String.init) ?? "nie", privacy: .public)
             """)
     }
 
-    /// **Einmalige Selbstprüfung des Gatters, mit sofortigem Zurücksetzen.**
+    /// **Die einmalige Prüfung des Gatters — am Ladestrom, nicht am Register.**
     ///
-    /// Der Daemon verlässt sich nicht darauf, dass ein Schlüssel tut, was sein Name
-    /// sagt: er sperrt das Laden für den Bruchteil einer Sekunde, liest zurück, und
-    /// gibt es sofort wieder frei. Erst wenn beides gelingt, gilt das Gatter als
-    /// benutzbar. Schlägt es fehl, bleibt `supported` falsch und die Oberfläche sagt
-    /// das — lieber keine Funktion als eine, die halb wirkt.
+    /// Dass der SMC einen Wert annimmt und zurückgibt, beweist nur, dass er ihn
+    /// entgegennimmt. Ob `CHTE` das Laden wirklich anhält, sagt allein der Strom aus
+    /// dem Netzteil. Deshalb wird gemessen, statt geschlossen zu werden: Strom lesen,
+    /// Gatter zu, drei Sekunden warten, wieder lesen, Gatter auf, noch einmal lesen.
+    /// Bestätigt ist es erst, wenn der Strom dazwischen wirklich verschwunden **und**
+    /// danach wiedergekommen ist.
     ///
-    /// Der Revert steht dabei nicht nur hier: `atexit` und die Signal-Handler stellen
-    /// den Werkszustand ohnehin her, falls der Daemon zwischen den beiden Writes
-    /// stirbt.
+    /// **Ohne Netzteil wird nichts geschrieben und nichts behauptet.** Auf Akku gäbe es
+    /// keinen Strom, dessen Ausbleiben etwas bedeuten könnte; die Prüfung wartet dann
+    /// auf die nächste Gelegenheit, statt ein Ergebnis zu erfinden. Dasselbe gilt, wenn
+    /// jemand mitten in der Prüfung das Kabel zieht.
+    ///
+    /// Das Ergebnis wird gesichert: einmal je Gerät, nicht bei jedem Start. Eine
+    /// Ladeunterbrechung von drei Sekunden ist harmlos, aber sie ist auch nichts, was
+    /// man ohne Grund wiederholt.
     private func verifyGateSemantics() {
-        let closed = smc.write(.chargeGate, 1)
-        let readBack = smc.read(.chargeGate)
-        let reopened = smc.write(.chargeGate, 0)
-
-        let ok = closed && readBack == 1 && reopened
-        if !ok {
-            state.supported = false
-            state.faultCode = 2
-            smc.restoreDefaults()
+        guard gateVerified == nil else { return }
+        guard let before = battery.read(), before.externalConnected, before.charging,
+              before.amperage > 200
+        else {
+            log.notice("Gatterprüfung vertagt: es wird gerade nicht geladen")
+            return
         }
+
+        let closed = smc.write(.chargeGate, 1)
+        sleep(3)
+        let during = battery.read()
+        let reopened = smc.write(.chargeGate, 0)
+        sleep(3)
+        let after = battery.read()
+
         log.notice("""
-            Selbstprüfung des Gatters: sperren \(closed, privacy: .public), \
-            zurückgelesen \(readBack.map(String.init) ?? "?", privacy: .public), \
-            freigeben \(reopened, privacy: .public) → \(ok ? "benutzbar" : "unbrauchbar", privacy: .public)
+            Gatterprüfung: \(before.amperage, privacy: .public) mA → gesperrt \
+            \(during?.amperage ?? -1, privacy: .public) mA → freigegeben \
+            \(after?.amperage ?? -1, privacy: .public) mA \
+            (schreiben \(closed, privacy: .public)/\(reopened, privacy: .public))
             """)
+
+        // Wurde das Kabel während der Prüfung gezogen, ist gar nichts bewiesen — dann
+        // bleibt es ungeprüft, statt das Gatter fälschlich für kaputt zu erklären.
+        guard let after, after.externalConnected else {
+            smc.restoreDefaults()
+            log.notice("Gatterprüfung ungültig: das Netzteil ging während der Messung ab")
+            return
+        }
+
+        let stopped = (during?.amperage ?? 0) < 200
+        let resumed = after.amperage > 200
+        let verified = closed && reopened && stopped && resumed
+        queue.sync {
+            gateVerified = verified
+            if !verified {
+                state.supported = false
+                state.faultCode = 2
+                smc.restoreDefaults()
+            }
+            saveConfiguration()
+        }
+        log.notice("Gatter \(verified ? "bestätigt" : "unbrauchbar", privacy: .public)")
     }
 
     // MARK: Zustand
@@ -79,12 +120,15 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         else { return }
         state.enabled = stored.enabled
         state.limit = ChargeLimit.clamp(stored.limit)
+        gateVerified = stored.gateVerified
         // `fullChargeOverride` wird bewusst **nicht** geladen: ein Neustart soll immer
         // auf das Limit zurückfallen, nie auf eine vergessene Ausnahme.
     }
 
     private func saveConfiguration() {
-        let stored = StoredConfiguration(enabled: state.enabled, limit: state.limit)
+        let stored = StoredConfiguration(
+            enabled: state.enabled, limit: state.limit, gateVerified: gateVerified
+        )
         do {
             try FileManager.default.createDirectory(
                 at: configurationURL.deletingLastPathComponent(),
@@ -99,6 +143,8 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private struct StoredConfiguration: Codable {
         var enabled: Bool
         var limit: Int
+        /// `nil` bedeutet „nie am Ladestrom geprüft" — nicht „geprüft und in Ordnung".
+        var gateVerified: Bool?
     }
 
     // MARK: Protokoll
