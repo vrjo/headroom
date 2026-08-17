@@ -3,10 +3,14 @@ import ServiceManagement
 import ChargeLimitShared
 
 /// Die Programmseite des Ladelimits: hält die Verbindung zum Daemon, spiegelt seinen
-/// Zustand ins Modell und führt durch die einmalige Freigabe.
+/// Zustand ins Modell und führt durch die einmalige Einrichtung.
 ///
 /// Warum überhaupt ein Daemon: SMC-Schreibzugriffe brauchen Root. Ohne Helfer gibt es
 /// kein Ladelimit — das gilt für jedes Werkzeug dieser Art.
+///
+/// Eingerichtet wird er über `ChargeLimitInstaller`, nicht über `SMAppService`; dort
+/// steht auch, warum. Von `SMAppService` bleibt genau eine Aufgabe: die alte, nie
+/// gestartete Registrierung wieder loszuwerden.
 @MainActor
 final class ChargeLimitClient: ObservableObject {
     static let shared = ChargeLimitClient()
@@ -15,8 +19,6 @@ final class ChargeLimitClient: ObservableObject {
     /// ohne Dialogkaskade — Fehler stehen als Text da, wo sie entstehen.
     enum Installation: Equatable {
         case notInstalled
-        /// Registriert, aber der Benutzer hat noch nicht freigegeben.
-        case requiresApproval
         case active
         case failed(String)
     }
@@ -36,47 +38,39 @@ final class ChargeLimitClient: ObservableObject {
     // MARK: Installation
 
     func refreshInstallation() {
-        switch service.status {
-        case .enabled:
+        // Die Datei auf der Platte ist die Wahrheit: liegt die Plist, kennt launchd den
+        // Dienst. Was der Daemon dann sagt, entscheidet sich an der Verbindung.
+        if ChargeLimitInstaller.isInstalled {
+            if installation != .active { installation = .active }
+            connectIfNeeded()
+        } else if case .failed = installation {
+            // Eine Fehlermeldung bleibt stehen, bis jemand handelt — sonst verschwände
+            // sie beim nächsten Blick auf die Ansicht, ohne dass sich etwas geändert hat.
+        } else {
+            installation = .notInstalled
+        }
+    }
+
+    /// Richtet den Helfer ein: einmal Administrator-Passwort, dann läuft er.
+    func install() {
+        // Die alte, nie gestartete `SMAppService`-Registrierung zuerst wegräumen. Sonst
+        // bliebe ein Auftrag zurück, den launchd im Sekundentakt zu starten versucht und
+        // der denselben Mach-Dienst beansprucht wie der neue.
+        try? legacyService.unregister()
+
+        do {
+            try ChargeLimitInstaller.install()
             installation = .active
             connectIfNeeded()
-        case .requiresApproval:
-            installation = .requiresApproval
-        case .notRegistered, .notFound:
-            installation = .notInstalled
-        @unknown default:
-            installation = .notInstalled
-        }
-    }
-
-    /// Erster Einschaltversuch. `register` meldet auf einem frischen System einen
-    /// Fehler **und** setzt den Status auf `requiresApproval` — das ist kein
-    /// Widerspruch, sondern der normale Weg: der Eintrag liegt an, der Benutzer muss
-    /// ihn noch freigeben. Deshalb wird nach dem Aufruf der Status gelesen, nicht der
-    /// Rückgabewert bewertet.
-    func install() {
-        do {
-            try service.register()
         } catch {
-            // Bewusst nur protokolliert: der Status darunter sagt die Wahrheit.
-            NSLog("Headroom: register() meldete \(error.localizedDescription)")
-        }
-        refreshInstallation()
-        if installation == .notInstalled {
-            installation = .failed("Registration did not take effect.")
+            installation = .failed(error.localizedDescription)
         }
     }
 
-    func openLoginItemsSettings() {
-        SMAppService.openSystemSettingsLoginItems()
-    }
-
-    /// Ob der Eintrag noch beim System liegt. Im Fehlerfall entscheidet das, ob der
-    /// Ausweg „entfernen" heißt oder „neu einrichten" — beides gibt es dort, seit ein
-    /// Fehler ohne Knopf einmal in eine Sackgasse geführt hat.
-    var isRegistered: Bool {
-        service.status == .enabled || service.status == .requiresApproval
-    }
+    /// Ob überhaupt etwas installiert ist. Im Fehlerfall entscheidet das, ob der Ausweg
+    /// „entfernen" heißt oder „neu einrichten" — beides gibt es dort, seit ein Fehler
+    /// ohne Knopf einmal in eine Sackgasse geführt hat.
+    var isRegistered: Bool { ChargeLimitInstaller.isInstalled }
 
     /// Entfernt den Helfer wieder. Vorher wird der Werkszustand hergestellt — ein
     /// Daemon, der mit gesetztem Limit verschwindet, hinterließe eine Hardware, die
@@ -95,8 +89,9 @@ final class ChargeLimitClient: ObservableObject {
         func finish() {
             guard !done else { return }
             done = true
+            try? legacyService.unregister()
             do {
-                try service.unregister()
+                try ChargeLimitInstaller.remove()
             } catch {
                 installation = .failed(error.localizedDescription)
                 return
@@ -110,6 +105,8 @@ final class ChargeLimitClient: ObservableObject {
         restoreDefaults { finish() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish() }
     }
+
+    private var legacyService: SMAppService { SMAppService.daemon(plistName: ChargeLimit.plistName) }
 
     // MARK: Verbindung
 

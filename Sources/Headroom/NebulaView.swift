@@ -1912,18 +1912,10 @@ private struct ChargeLimitSection: View {
                 case .notInstalled:
                     action(
                         title: "Limit charging",
-                        note: "Needs a small helper that runs with system rights — charging cannot be limited without one.",
+                        note: "Needs a small helper that runs with system rights — charging cannot be limited without one. macOS asks for your administrator password once.",
                         button: "Set up",
                         first: true
                     ) { client.install() }
-
-                case .requiresApproval:
-                    action(
-                        title: "Waiting for your approval",
-                        note: "macOS asks you to allow the helper once, under Login Items & Extensions.",
-                        button: "Open settings",
-                        first: true
-                    ) { client.openLoginItemsSettings() }
 
                 case .active:
                     // Der Weg zurück gehört zum Weg hin: erst Werkszustand, dann
@@ -1933,7 +1925,7 @@ private struct ChargeLimitSection: View {
                         title: "Helper",
                         note: client.state.supported
                             ? "Running with system rights. Removing it restores default charging first."
-                            : "Running. Charge limiting itself is not wired up yet.",
+                            : "Installed. Charge limiting itself is not wired up yet.",
                         button: "Remove",
                         first: true
                     ) { client.removeHelper() }
