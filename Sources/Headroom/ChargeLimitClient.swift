@@ -201,6 +201,12 @@ final class ChargeLimitClient: ObservableObject {
         }
     }
 
+    /// Der Regler. **Während des Ziehens** wird der Wert nur angezeigt, geschickt wird
+    /// er beim Loslassen — sonst ginge bei jedem Bildaufbau ein XPC-Befehl und ein
+    /// SMC-Write hinaus, und die Hardware bekäme fünfzig Entscheidungen für eine
+    /// Handbewegung.
+    @Published var draggedLimit: Int?
+
     /// Setzt den Netzteil-Eingang aus oder gibt ihn frei.
     func setAdapterSuspended(_ suspended: Bool) {
         proxy { daemon in
@@ -243,7 +249,10 @@ final class ChargeLimitClient: ObservableObject {
     func setLimit(_ limit: Int) {
         proxy { daemon in
             daemon.setLimit(limit) { dictionary in
-                Task { @MainActor in self.apply(dictionary) }
+                Task { @MainActor in
+                    self.draggedLimit = nil
+                    self.apply(dictionary)
+                }
             }
         }
     }

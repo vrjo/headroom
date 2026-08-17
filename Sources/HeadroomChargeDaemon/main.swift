@@ -32,6 +32,10 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private var lastCheck: GateCheck?
     /// Läuft nur, solange der Netzteil-Eingang aus ist.
     private var floorWatch: DispatchSourceTimer?
+    private let power = PowerWatch()
+    /// Ob die letzte einmalige Vollladung ihr Ziel erreicht hat. Erreichte sie es nicht,
+    /// hat jemand vorher abgesteckt — dann soll das Fenster es sagen können.
+    private var fullChargeReachedFull = true
 
     override init() {
         super.init()
@@ -50,6 +54,12 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                 verification.async { [weak self] in self?.verifyGateSemantics() }
             }
         }
+
+        power.onChange = { [weak self] in self?.applyLimit(reason: "Meldung") }
+        power.onWillSleep = { [weak self] in self?.closeForSleep() }
+        power.onDidWake = { [weak self] in self?.applyLimit(reason: "Aufwachen") }
+        power.start()
+        applyLimit(reason: "Start")
 
         log.notice("""
             Daemon gestartet, uid \(getuid(), privacy: .public), Limit \(self.state.limit, privacy: .public), \
@@ -191,6 +201,88 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         saveConfiguration()
     }
 
+    // MARK: Die Regel
+
+    /// **Die eine Stelle, die entscheidet, ob geladen werden darf.**
+    ///
+    /// Jeder Auslöser — Regler bewegt, Netzteil an- oder abgesteckt, Ladestand einen
+    /// Punkt weiter, Aufwachen, Rückfall-Timer — endet hier. Eine Entscheidung an einem
+    /// Ort statt fünf verstreuter Sonderfälle, die irgendwann auseinanderlaufen.
+    ///
+    /// ## Die Regel in Worten
+    ///
+    /// Ist das Limit aus, bleibt das Gatter offen — dann verhält sich der Mac wie ohne
+    /// dieses Programm. Ist die einmalige Vollladung angefordert, ebenso, bis 100 %
+    /// erreicht sind oder das Kabel gezogen wird; danach hebt sie sich selbst auf.
+    /// Sonst gilt: **ab dem Limit zu, darunter auf** — mit zwei Punkten Abstand nach
+    /// unten, damit ein Akku, der zwischen 79 und 80 pendelt, nicht das Gatter im
+    /// Sekundentakt klappern lässt.
+    ///
+    /// ## Was oberhalb des Limits **nicht** passiert
+    ///
+    /// Das Konzept sah vor, oberhalb des Limits aktiv zu entladen. Dafür müsste der
+    /// Netzteil-Eingang abschaltbar sein — auf diesem M4 ist er es nicht, jeder Write
+    /// auf `CHIE` wird abgewiesen (gemessen). Oberhalb des Limits wird deshalb nur nicht
+    /// geladen; der Ladestand sinkt durch Benutzung. Ehrlicher als ein Schalter, der
+    /// nichts bewirkt.
+    private func applyLimit(reason: String) {
+        queue.sync {
+            guard state.supported, let reading = battery.read() else { return }
+
+            // Die einmalige Vollladung hebt sich selbst auf: erreicht oder abgesteckt.
+            if state.fullChargeOverride {
+                if reading.percent >= 100 || !reading.externalConnected {
+                    state.fullChargeOverride = false
+                    fullChargeReachedFull = reading.percent >= 100
+                }
+            }
+
+            let wanted: Bool
+            if !state.enabled || state.fullChargeOverride {
+                wanted = false
+            } else if reading.percent >= state.limit {
+                wanted = true
+            } else if reading.percent <= state.limit - Self.limitHysteresis {
+                wanted = false
+            } else {
+                // Im Zwischenband bleibt es, wie es ist.
+                wanted = state.paused
+            }
+
+            guard wanted != state.paused || wanted != (smc.read(.chargeGate) == 1) else { return }
+            if smc.write(.chargeGate, wanted ? 1 : 0) {
+                state.paused = wanted
+                state.faultCode = 0
+            } else {
+                state.faultCode = 1
+                smc.restoreDefaults()
+                state.paused = false
+            }
+            log.notice("""
+                Regel (\(reason, privacy: .public)): \(reading.percent, privacy: .public) %                 von \(self.state.limit, privacy: .public) → Gatter \(wanted ? "zu" : "offen", privacy: .public)
+                """)
+        }
+    }
+
+    /// Zwei Punkte Abstand nach unten. Ohne sie klappert das Gatter an der Schwelle.
+    private static let limitHysteresis = 2
+
+    /// **Vor dem Einschlafen zumachen.** Im Schlaf sieht niemand nach, und ein offenes
+    /// Gatter lädt stundenlang weiter — die Anforderung, die nicht verletzt werden darf,
+    /// ist „im Schlaf nicht über die Schwelle". Also wird geschlossen, solange der Daemon
+    /// noch handeln kann; beim Aufwachen entscheidet die Regel neu.
+    ///
+    /// Der Preis ist ehrlich: im Schlaf wird auch **unterhalb** des Limits nicht geladen.
+    /// Die Alternative wäre, den Schlaf zu verhindern, solange geladen wird — das kann
+    /// ein zugeklappter Mac nicht, und ein Limit, das beim Zuklappen versagt, wäre keins.
+    private func closeForSleep() {
+        queue.sync {
+            guard state.supported, state.enabled, !state.fullChargeOverride else { return }
+            if smc.write(.chargeGate, 1) { state.paused = true }
+            log.notice("Schlaf: Gatter geschlossen")
+        }
+    }
+
     // MARK: Zustand
 
     private func loadConfiguration() {
@@ -241,8 +333,10 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             if !enabled { state.fullChargeOverride = false }
             saveConfiguration()
             log.notice("enabled = \(enabled, privacy: .public)")
-            reply(state.dictionary)
         }
+        // Außerhalb der Sperre: `applyLimit` nimmt sie selbst.
+        applyLimit(reason: "Ein/Aus")
+        queue.sync { reply(state.dictionary) }
     }
 
     func setLimit(_ limit: Int, reply: @escaping ([String: NSNumber]) -> Void) {
@@ -251,16 +345,21 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             state.limit = ChargeLimit.clamp(limit)
             saveConfiguration()
             log.notice("limit = \(self.state.limit, privacy: .public)")
-            reply(state.dictionary)
         }
+        // **Sofort wirksam.** Wer den Regler bewegt, will das Ergebnis sehen, nicht die
+        // nächste Meldung abwarten.
+        applyLimit(reason: "Regler")
+        queue.sync { reply(state.dictionary) }
     }
 
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.fullChargeOverride = active
+            if active { fullChargeReachedFull = true }
             log.notice("fullChargeOverride = \(active, privacy: .public)")
-            reply(state.dictionary)
         }
+        applyLimit(reason: "Einmalig voll")
+        queue.sync { reply(state.dictionary) }
     }
 
     func verifyGate(reply: @escaping ([String: NSNumber]) -> Void) {

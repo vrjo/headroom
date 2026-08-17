@@ -943,6 +943,27 @@ final class MonitorModel: ObservableObject {
         return max(5, (peak / 5).rounded(.up) * 5)
     }
 
+    /// Wann der Akku beim jetzigen Ladestrom das Limit erreicht — in Minuten.
+    ///
+    /// `nil`, wenn die Frage sich nicht stellt: kein Akku, schon über dem Limit, oder es
+    /// fließt gerade kein Ladestrom. Eine Vorhersage ohne Strom wäre geraten, und geraten
+    /// wird hier nicht.
+    ///
+    /// Gerechnet wird über die **Kapazität**, nicht über Prozente je Minute: fehlende
+    /// Prozent × Kapazität ergibt die fehlenden Milliamperestunden, geteilt durch den
+    /// Strom ergibt das Stunden. Der Ladestrom fällt zum Ende hin ab, deshalb ist es
+    /// eher zu optimistisch als zu genau — und deshalb steht „about" davor.
+    func minutesToLimit(_ limit: Int) -> Int? {
+        guard battery.available, battery.isCharging,
+              let capacity = battery.maxCapacity, capacity > 0,
+              let current = battery.amperage, current > 50
+        else { return nil }
+        let missing = Double(limit) - battery.charge
+        guard missing > 0 else { return nil }
+        let hours = (missing / 100 * Double(capacity)) / Double(current)
+        return Int((hours * 60).rounded())
+    }
+
     /// Anschlag je Cluster — die Taktkurven werden darauf bezogen.
     var clusterCeilings: (e: Double, p: Double) {
         (frequencySampler.eMaximum, frequencySampler.pMaximum)

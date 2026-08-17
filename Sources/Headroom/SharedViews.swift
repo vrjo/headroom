@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ChargeLimitShared
 
 // MARK: - Verlaufskurve in der Zeile
 
@@ -350,5 +351,57 @@ struct Switch: View {
                 guard enabled else { return }
                 withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() }
             }
+    }
+}
+
+/// Der Regler für das Ladelimit.
+///
+/// **Ziehen zeigt, Loslassen schickt.** Ein Regler, der bei jedem Bildaufbau meldet,
+/// jagt für eine Handbewegung fünfzig Befehle durch XPC und fünfzig Writes in den SMC.
+/// Die Zahl über dem Regler folgt der Hand sofort; die Hardware erfährt es einmal.
+///
+/// Unter 50 % geht es nicht: darunter ist ein Limit kein Schonprogramm mehr, sondern
+/// eine Fessel — und die Grenze steht ohnehin im Daemon, der klemmt statt abzulehnen.
+struct LimitSlider: View {
+    let value: Int
+    var enabled = true
+    let onDrag: (Int) -> Void
+    let onCommit: (Int) -> Void
+
+    private let range = ChargeLimit.minimumLimit...ChargeLimit.maximumLimit
+
+    var body: some View {
+        GeometryReader { geometry in
+            let span = CGFloat(range.upperBound - range.lowerBound)
+            let fraction = CGFloat(value - range.lowerBound) / span
+            let knob: CGFloat = 12
+            let travel = max(geometry.size.width - knob, 1)
+
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.10)).frame(height: 4)
+                Capsule()
+                    .fill(enabled ? Nebula.accent(.normal).opacity(0.85) : Color.white.opacity(0.16))
+                    .frame(width: knob / 2 + travel * fraction, height: 4)
+                Circle()
+                    .fill(enabled ? Nebula.ink : Color.white.opacity(0.45))
+                    .frame(width: knob, height: knob)
+                    .offset(x: travel * fraction)
+            }
+            .frame(height: knob)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in onDrag(step(at: drag.location.x, travel: travel, knob: knob)) }
+                    .onEnded { drag in onCommit(step(at: drag.location.x, travel: travel, knob: knob)) }
+            )
+            .opacity(enabled ? 1 : 0.5)
+        }
+        .frame(height: 12)
+    }
+
+    private func step(at x: CGFloat, travel: CGFloat, knob: CGFloat) -> Int {
+        let fraction = min(max((x - knob / 2) / travel, 0), 1)
+        let span = Double(range.upperBound - range.lowerBound)
+        return range.lowerBound + Int((Double(fraction) * span).rounded())
     }
 }

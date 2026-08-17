@@ -1749,7 +1749,7 @@ private struct EnergyPanel: View {
             if !showsPower {
                 if model.battery.available {
                     batterySection
-                    ChargeLimitSection()
+                    ChargeLimitSection(model: model)
                 } else {
                     Text("This Mac has no battery.")
                         .font(.system(size: 11))
@@ -1898,7 +1898,9 @@ private struct EnergyPanel: View {
 /// nichts bewirkt, wäre genau die Sorte Behauptung, die dieses Programm meidet — er
 /// kommt, wenn die SMC-Schicht dahinter steht.
 private struct ChargeLimitSection: View {
+    @ObservedObject var model: MonitorModel
     @ObservedObject private var client = ChargeLimitClient.shared
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1945,11 +1947,60 @@ private struct ChargeLimitSection: View {
                         ) { client.install() }
                     }
 
-                    // Der Griff am Ladegatter — das Erste, was der bewiesene Schlüssel
-                    // hergibt. Bewusst ein Schalter und keine Regel: „jetzt nicht laden"
-                    // ist etwas anderes als „bis 80 % laden", und die Regel kommt erst
-                    // mit der Engine.
+                    // **Die Regel.** Ein Schalter, ein Regler, eine Zeile Vorhersage.
                     if client.connected, client.state.supported, !client.needsUpdate {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Rectangle().fill(Nebula.hair).frame(height: 1)
+                            HStack {
+                                Text("Stop charging at")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Nebula.mute)
+                                Spacer()
+                                Text("\(client.draggedLimit ?? client.state.limit) %")
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(client.state.enabled ? Nebula.ink : Nebula.mute)
+                                Switch(
+                                    isOn: Binding(
+                                        get: { client.state.enabled },
+                                        set: { client.setEnabled($0) }
+                                    ),
+                                    accent: Nebula.accent(.normal)
+                                )
+                            }
+                            .padding(.top, 7)
+
+                            LimitSlider(
+                                value: client.draggedLimit ?? client.state.limit,
+                                enabled: client.state.enabled,
+                                onDrag: { client.draggedLimit = $0 },
+                                onCommit: { client.setLimit($0) }
+                            )
+                            .padding(.vertical, 2)
+
+                            Text(limitNote)
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 7)
+                        }
+
+                        // Die Ausnahme: einmal voll, danach wieder wie eingestellt.
+                        if client.state.enabled {
+                            action(
+                                title: client.state.fullChargeOverride
+                                    ? "Charging to full once" : "Charge to full once",
+                                note: client.state.fullChargeOverride
+                                    ? "The limit is set aside until the battery is full or you unplug. Then it comes back on its own."
+                                    : "Ignores the limit for this one charge — for a day out. It ends by itself at 100 % or when you unplug.",
+                                button: client.state.fullChargeOverride ? "Cancel" : "Charge full",
+                                first: false
+                            ) { client.setFullChargeOverride(!client.state.fullChargeOverride) }
+                        }
+                    }
+
+                    // Der Griff am Ladegatter, unabhängig von der Regel — „jetzt nicht
+                    // laden" ist etwas anderes als „bis 80 % laden".
+                    if client.connected, client.state.supported, !client.needsUpdate, !client.state.enabled {
                         VStack(alignment: .leading, spacing: 4) {
                             Rectangle().fill(Nebula.hair).frame(height: 1)
                             HStack {
@@ -2055,6 +2106,23 @@ private struct ChargeLimitSection: View {
             }
         }
         .onAppear { client.refreshInstallation() }
+    }
+
+    /// Was unter dem Regler steht: die Regel in einem Satz, und — solange der Akku
+    /// darunter liegt und lädt — wann er dort ankommt.
+    private var limitNote: String {
+        let limit = client.draggedLimit ?? client.state.limit
+        guard client.state.enabled else {
+            return "Off — the Mac charges to 100 % as it normally would."
+        }
+        var text = "Charging stops at \(limit) %. Above it the Mac simply does not charge; "
+            + "this Mac cannot be made to discharge on mains, so the level falls through use."
+        if let minutes = model.minutesToLimit(limit), minutes > 0 {
+            text += minutes < 60
+                ? " Reaches \(limit) % in about \(minutes) min."
+                : " Reaches \(limit) % in about \(minutes / 60):\(String(format: "%02d", minutes % 60)) h."
+        }
+        return text
     }
 
     private func action(
