@@ -16,6 +16,20 @@ DMG="dist/Headroom-$VERSION.dmg"
 
 VERSION="$VERSION" ./build.sh
 
+# **Signieren, bevor kopiert wird.** Vorher lief es andersherum: die App wanderte
+# unsigniert ins Abbild, und erst danach wurde die zurückgebliebene Arbeitskopie
+# signiert. Das Abbild selbst zu signieren macht die App darin nicht gültig — die
+# ausgelieferte DMG enthielt also eine App ohne die vorgesehene Signatur.
+if [ -n "${SIGN_IDENTITY:-}" ]; then
+    echo "==> Signiere die App mit Entwickler-ID…"
+    # Von innen nach außen: `--deep` ist für verschachtelte Helfer unzuverlässig.
+    codesign --force --options runtime --timestamp \
+        --sign "$SIGN_IDENTITY" "$APP/Contents/MacOS/HeadroomChargeDaemon"
+    codesign --force --options runtime --timestamp \
+        --sign "$SIGN_IDENTITY" "$APP"
+    codesign --verify --strict --verbose=2 "$APP"
+fi
+
 echo "==> Bereite Abbild vor…"
 rm -rf "$STAGE" "$DMG"
 mkdir -p "$STAGE" dist
@@ -91,10 +105,6 @@ rm -rf "$STAGE"
 #   SIGN_IDENTITY  Name des Zertifikats, z. B. "Developer ID Application: Name (TEAMID)"
 #   NOTARY_PROFILE Name eines mit `xcrun notarytool store-credentials` abgelegten Profils
 if [ -n "${SIGN_IDENTITY:-}" ]; then
-    echo "==> Signiere mit Entwickler-ID…"
-    # Hardened Runtime und Zeitstempel sind Voraussetzung für die Beglaubigung.
-    codesign --force --deep --options runtime --timestamp \
-        --sign "$SIGN_IDENTITY" "$APP"
     codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
 
     if [ -n "${NOTARY_PROFILE:-}" ]; then

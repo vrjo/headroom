@@ -10,6 +10,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private static let categoryID = "de.rammonitor.pressure"
     private static let terminateAction = "de.rammonitor.terminate"
 
+    /// Startzeit eines Prozesses in Sekunden seit 1970. Null, wenn es ihn nicht mehr
+    /// gibt — dann stimmt sie mit keiner gemerkten überein, und das ist richtig so.
+    private static func startTime(of pid: pid_t) -> Double {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return 0 }
+        let started = info.kp_proc.p_starttime
+        return Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000
+    }
+
     private var authorized = false
     private var lastNotified = Date.distantPast
     private var lastLevel: PressureLevel = .normal
@@ -53,7 +64,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.body = "Largest consumer: \(topGroup.name) at \(ByteFormat.string(topGroup.total))."
             if topGroup.killable {
                 content.categoryIdentifier = Self.categoryID
+                // **Kennung plus Startzeit.** Eine Prozesskennung wird wiederverwendet,
+                // und eine Meldung kann Stunden liegenbleiben. Ohne den zweiten Wert
+                // beendet ein später Klick unter Umständen ein völlig fremdes Programm,
+                // das inzwischen dieselbe Nummer bekommen hat.
                 content.userInfo = ["pids": topGroup.processes.filter(\.killable).map(\.pid),
+                                    "born": topGroup.processes.filter(\.killable).map { Self.startTime(of: $0.pid) },
                                     "name": topGroup.name]
             }
         } else {
@@ -79,8 +95,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         defer { completionHandler() }
         guard response.actionIdentifier == Self.terminateAction else { return }
         guard let pids = response.notification.request.content.userInfo["pids"] as? [pid_t] else { return }
+        let born = response.notification.request.content.userInfo["born"] as? [Double] ?? []
 
-        for pid in pids {
+        for (index, pid) in pids.enumerated() {
+            // Läuft dort noch derselbe Prozess wie beim Verfassen der Meldung? Weicht die
+            // Startzeit ab, ist die Nummer neu vergeben worden — dann passiert nichts.
+            if index < born.count, abs(Self.startTime(of: pid) - born[index]) > 1 { continue }
             if let app = NSRunningApplication(processIdentifier: pid) {
                 app.terminate()
             } else {

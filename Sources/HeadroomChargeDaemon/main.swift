@@ -1,5 +1,6 @@
 import Foundation
 import ChargeLimitShared
+import Security
 import os
 
 /// Der Ladelimit-Daemon. Läuft als Root, damit er in den SMC schreiben darf — das
@@ -34,6 +35,9 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// Ob die letzte einmalige Vollladung ihr Ziel erreicht hat. Erreichte sie es nicht,
     /// hat jemand vorher abgesteckt — dann soll das Fenster es sagen können.
     private var fullChargeReachedFull = true
+    /// Ob die laufende Vollladung schon einmal ein Netzteil gesehen hat. Ohne diese
+    /// Unterscheidung ist „noch nie angesteckt" nicht von „abgesteckt worden" zu trennen.
+    private var fullChargeSawAdapter = false
 
     override init() {
         super.init()
@@ -93,7 +97,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         guard let before = battery.read(), before.externalConnected, before.charging,
               before.amperage > Self.chargingThreshold
         else {
-            record(GateCheck(reason: "not charging"))
+            queue.sync { record(GateCheck(reason: "not charging")) }
             return false
         }
 
@@ -114,7 +118,8 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         guard let after, after.externalConnected else {
             smc.restoreDefaults()
             check.reason = "adapter left during the check"
-            record(check)
+            queue.sync { record(check) }
+            applyLimit(reason: "Prüfung abgebrochen")
             return false
         }
 
@@ -152,6 +157,11 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             state.faultCode = refuted ? 2 : 0
             record(check)
         }
+        // **Die Prüfung hinterlässt das Gatter offen — das darf sie nicht.** Sie endet
+        // mit `CHTE = 0`, weil sie prüfen muss, ob die Ladung wiederkommt. Steht der
+        // Akku dabei über dem Limit, wäre danach das Laden freigegeben, obwohl die Regel
+        // es verbietet. Deshalb entscheidet die Regel unmittelbar danach neu.
+        applyLimit(reason: "nach der Prüfung")
         return verified
     }
 
@@ -193,7 +203,12 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         }
     }
 
+    /// **Nur aus der Zustands-Warteschlange aufzurufen.** Die Konfiguration trägt den
+    /// vollständigen Zustand; wird sie von zwei Warteschlangen aus geschrieben, kann die
+    /// langsamere Prüfung eine Einstellung überschreiben, die inzwischen jemand gesetzt
+    /// hat. Die Datei wäre trotzdem heil — und trotzdem falsch.
     private func record(_ check: GateCheck) {
+        dispatchPrecondition(condition: .onQueue(queue))
         lastCheck = check
         saveConfiguration()
     }
@@ -226,11 +241,23 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         queue.sync {
             guard state.supported, let reading = battery.read() else { return }
 
-            // Die einmalige Vollladung hebt sich selbst auf: erreicht oder abgesteckt.
+            // **Die einmalige Vollladung ist eine Absicht, kein Zustand.** Wer sie auf
+            // Akku einschaltet, meint „beim nächsten Anstecken bitte ganz voll" — die
+            // erste Fassung löschte sie in derselben Sekunde wieder, weil kein Netzteil
+            // dranhing. Sie endet deshalb erst, wenn sie erfüllt ist (100 %) oder wenn
+            // ein Ladevorgang, den sie begleitet hat, abgebrochen wird.
             if state.fullChargeOverride {
-                if reading.percent >= 100 || !reading.externalConnected {
+                if reading.externalConnected { fullChargeSawAdapter = true }
+                if reading.percent >= 100 {
                     state.fullChargeOverride = false
-                    fullChargeReachedFull = reading.percent >= 100
+                    fullChargeReachedFull = true
+                    fullChargeSawAdapter = false
+                    saveConfiguration()
+                } else if fullChargeSawAdapter, !reading.externalConnected {
+                    state.fullChargeOverride = false
+                    fullChargeReachedFull = false
+                    fullChargeSawAdapter = false
+                    saveConfiguration()
                 }
             }
 
@@ -352,7 +379,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.fullChargeOverride = active
-            if active { fullChargeReachedFull = true }
+            if active { fullChargeReachedFull = true; fullChargeSawAdapter = false }
             log.notice("fullChargeOverride = \(active, privacy: .public)")
         }
         applyLimit(reason: "Einmalig voll")
@@ -404,7 +431,13 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                 self.queue.sync { reply(self.state.dictionary) }
             }
 
-            guard let before = self.battery.read() else { return }
+            // **Ohne Netzteil ist die Suche sinnlos.** Trefferbedingung ist „das Netzteil
+            // verschwindet"; läuft der Mac schon auf Akku, wäre der erste Kandidat
+            // automatisch ein Treffer, ohne irgendetwas bewirkt zu haben.
+            guard let before = self.battery.read(), before.externalConnected else {
+                findings.append(["key": "—", "result": "nicht testbar: kein Netzteil angeschlossen"])
+                return
+            }
             findings.append([
                 "key": "—", "note": "vorher",
                 "percent": String(before.percent), "amperage": String(before.amperage),
@@ -464,29 +497,83 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
 final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     private let service = ChargeLimitService()
 
+    /// **Wer darf mit einem Root-Daemon sprechen?**
+    ///
+    /// Vorher: jeder. Der Listener nahm jede Verbindung an und exportierte sofort das
+    /// Dienstobjekt — jeder lokale Prozess konnte damit das Ladeverhalten verstellen.
+    /// Der enge Zuschnitt des Protokolls begrenzt zwar den Schaden, aber „begrenzt" ist
+    /// keine Zugangskontrolle.
+    ///
+    /// Jetzt muss der Gegenüber als **Headroom** ausweisbar sein: sein Code wird über
+    /// die Prozesskennung nachgeschlagen und gegen die Anforderung
+    /// `identifier "com.headroom.app"` geprüft, bevor irgendetwas exportiert wird.
+    ///
+    /// **Was das leistet und was nicht** — beides gehört hierher, weil eine überschätzte
+    /// Prüfung schlimmer ist als eine ehrliche: Mit einer Entwickler-ID würde die
+    /// Anforderung zusätzlich das Team binden und wäre eine echte Mauer. Mit einer
+    /// Ad-hoc-Signatur bleibt sie eine Hürde — wer selbst signiert, kann sich denselben
+    /// Bezeichner geben. Und die Kennung eines Prozesses ist nicht fälschungssicher,
+    /// solange sie nach dem Verbindungsaufbau nachgeschlagen wird; das Audit-Token wäre
+    /// dafür der richtige Weg, ist an `NSXPCConnection` aber nicht öffentlich.
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        // Prüfung nach bestem verfügbarem Mittel: ohne stabile Signaturidentität ist
-        // mehr nicht ehrlich zu versprechen. Der enge Befehlsumfang des Protokolls ist
-        // die eigentliche Grenze — mehr als „Ladeverhalten verstellen“ ist über diese
-        // Leitung nicht erreichbar.
+        guard Self.isHeadroom(pid: connection.processIdentifier) else {
+            log.error("Verbindung abgewiesen, pid \(connection.processIdentifier, privacy: .public)")
+            return false
+        }
         connection.exportedInterface = NSXPCInterface(with: ChargeLimitDaemonProtocol.self)
         connection.exportedObject = service
         connection.resume()
         log.notice("Verbindung angenommen, pid \(connection.processIdentifier, privacy: .public)")
         return true
     }
+
+    private static func isHeadroom(pid: pid_t) -> Bool {
+        let attributes = [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary
+        var code: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess,
+              let code
+        else { return false }
+
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(
+            "identifier \"com.headroom.app\"" as CFString, [], &requirement
+        ) == errSecSuccess, let requirement else { return false }
+
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
 }
 
 /// **Fail-safe 2:** endet der Daemon — regulär oder durch Signal —, wird der
-/// Werkszustand hergestellt. Ein Helfer, der mit abgeschaltetem Netzteil-Eingang
-/// verschwindet, ließe den Mac auf Akku laufen, ohne dass jemand es zurückstellt.
+/// Werkszustand hergestellt. Ein Helfer, der mit gesperrtem Laden verschwindet, ließe
+/// einen Mac zurück, der nicht mehr lädt und niemanden mehr hat, der es zurücknimmt.
+///
+/// **Im Signal-Handler selbst passiert nichts davon.** Ein POSIX-Handler darf nur eine
+/// Handvoll Funktionen aufrufen; IOKit, Swift-Objekte und Dispatch gehören nicht dazu.
+/// Die erste Fassung legte dort einen `SMCWriter` an und schrieb in den SMC — das kann
+/// blockieren, abstürzen oder gar nichts tun, und zwar genau dann, wenn es darauf
+/// ankommt. `DispatchSourceSignal` nimmt das Signal stattdessen auf einer Warteschlange
+/// entgegen: normaler Code, normale Regeln.
+///
+/// Was bleibt, wird benannt statt versprochen: gegen `SIGKILL` und einen harten
+/// Absturz hilft nichts davon. Dagegen hilft nur, dass der Daemon bei **jedem Start**
+/// zuerst den Werkszustand herstellt — der Mac lädt dann spätestens beim nächsten
+/// Hochfahren wieder.
 let safety = SMCWriter()
 atexit { _ = safety.restoreDefaults() }
-for signalNumber in [SIGTERM, SIGINT, SIGHUP] {
-    signal(signalNumber) { _ in
-        _ = SMCWriter().restoreDefaults()
+
+let signalQueue = DispatchQueue(label: "com.headroom.chargedaemon.signals")
+var signalSources: [DispatchSourceSignal] = []
+for number in [SIGTERM, SIGINT, SIGHUP] {
+    // Die Vorgabe abschalten, sonst beendet sie den Prozess, bevor die Quelle zum Zug
+    // kommt.
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: signalQueue)
+    source.setEventHandler {
+        _ = safety.restoreDefaults()
         exit(0)
     }
+    source.resume()
+    signalSources.append(source)
 }
 
 let delegate = ServiceDelegate()

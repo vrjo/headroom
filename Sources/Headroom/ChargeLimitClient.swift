@@ -74,10 +74,19 @@ final class ChargeLimitClient: ObservableObject {
     /// gar nicht geändert hatte. Ein Neubau schreibt das Binär neu und signiert es neu;
     /// beides sagt nichts darüber, ob der Helfer kann, was von ihm verlangt wird. Die
     /// Protokollfassung sagt genau das, und nur sie hat Folgen.
+    /// **Nicht an `connected` gekoppelt.** Die erste Fassung verlangte eine stehende
+    /// Verbindung — und der Fehlerpfad setzte `connected` auf falsch, *bevor* er hier
+    /// nachfragte. Genau im Fehlerfall, für den die Frage gestellt wird, lautete die
+    /// Antwort damit immer „nein". Maßgeblich ist die zuletzt gehörte Fassung: hat der
+    /// Helfer je geantwortet, wissen wir, was er spricht; hat er nie geantwortet, ist
+    /// `version` null und das heißt „älter als diese Zählung".
     var needsUpdate: Bool {
-        guard ChargeLimitInstaller.isInstalled, connected else { return false }
+        guard ChargeLimitInstaller.isInstalled, everAnswered else { return false }
         return state.version < ChargeLimit.protocolVersion
     }
+
+    /// Ob der Helfer in dieser Sitzung schon einmal geantwortet hat.
+    @Published private(set) var everAnswered = false
 
     /// Ob überhaupt etwas installiert ist. Im Fehlerfall entscheidet das, ob der Ausweg
     /// „entfernen" heißt oder „neu einrichten" — beides gibt es dort, seit ein Fehler
@@ -183,6 +192,7 @@ final class ChargeLimitClient: ObservableObject {
     private func apply(_ dictionary: [String: NSNumber]) {
         state = ChargeLimitState(dictionary: dictionary)
         connected = true
+        everAnswered = true
         if installation != .active { installation = .active }
     }
 
@@ -199,17 +209,27 @@ final class ChargeLimitClient: ObservableObject {
     @Published var draggedLimit: Int?
 
     /// Prüft das Gatter noch einmal — braucht kein Passwort, der Helfer läuft ja schon.
+    /// Die Prüfung dauert bis zu zwanzig Sekunden — und wenn die Antwort nie kommt,
+    /// weil die Verbindung abbricht, stünde dort für immer „Checking…". Deshalb hat sie
+    /// eine Frist: was bis dahin nicht geantwortet hat, gilt als nicht geantwortet.
     func verifyGate() {
         guard !checking else { return }
         checking = true
+        var settled = false
+        func finish() {
+            guard !settled else { return }
+            settled = true
+            checking = false
+        }
         proxy { daemon in
             daemon.verifyGate { dictionary in
                 Task { @MainActor in
-                    self.checking = false
+                    finish()
                     self.apply(dictionary)
                 }
             }
         }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 40) { finish() }
     }
 
     func refreshState() {

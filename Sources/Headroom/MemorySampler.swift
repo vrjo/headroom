@@ -139,11 +139,19 @@ struct MemorySample: Identifiable, Codable {
 
 // MARK: - sysctl-Hilfen
 
-private func sysctlValue<T>(_ name: String, _ fallback: T) -> T {
-    var value = fallback
+/// Liest einen `sysctl`-Wert über einen **Byte-Puffer**, nicht über einen Zeiger auf
+/// eine generische Variable.
+///
+/// Der Compiler beanstandet den generischen Weg zu Recht: `T` könnte eine Referenz
+/// enthalten, und dann zeigt der Zeiger nicht auf das, was `sysctl` zu füllen glaubt.
+/// Hier kommen ausschließlich Ganzzahlen fester Größe an; der Umweg über Bytes macht
+/// genau das explizit — und der Release-Build ist wieder warnungsfrei.
+private func sysctlValue<T: FixedWidthInteger>(_ name: String, _ fallback: T) -> T {
     var size = MemoryLayout<T>.size
-    guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return fallback }
-    return value
+    var buffer = [UInt8](repeating: 0, count: size)
+    guard sysctlbyname(name, &buffer, &size, nil, 0) == 0, size == MemoryLayout<T>.size
+    else { return fallback }
+    return buffer.withUnsafeBytes { $0.loadUnaligned(as: T.self) }
 }
 
 // MARK: - Sampler

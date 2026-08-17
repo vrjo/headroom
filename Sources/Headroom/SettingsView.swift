@@ -110,7 +110,7 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "System and background services",
-                            note: "Apple's own daemons and agents. They cannot be quit, so they are hidden by default.",
+                            note: "Apple's own daemons and agents. Most run as root and cannot be quit at all; the ones that belong to your login can, and \u{201C}Quit all\u{201D} includes them on purpose. Hidden by default because the list is long.",
                             divider: true
                         ) {
                             Switch(isOn: $model.showEverything, accent: accent)

@@ -91,7 +91,12 @@ enum CloseEverything {
             // Kurz Luft lassen, damit die letzten wirklich weg sind, bevor Headroom
             // geht — sonst stünde das Skript vor einem halb geräumten Feld.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                NSApp.terminate(nil)
+                // **Über den regulären Weg beenden.** `NSApp.terminate` sprang am
+                // Sicherungspfad vorbei: Verlauf, Aufzeichnung und Leak-Radar wurden
+                // nicht mehr geschrieben, und die Messdaten der letzten Minuten waren
+                // weg — ausgerechnet bei der Aktion, nach der man sie am ehesten
+                // nachsehen will.
+                MonitorModel.shared.quit()
             }
         }
     }

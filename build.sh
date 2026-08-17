@@ -13,7 +13,11 @@ echo "==> Übersetze…"
 swift build -c release --disable-sandbox
 
 echo "==> Symbol…"
-if [ ! -f assets/Headroom.icns ] || [ assets/MakeIcon.swift -nt assets/Headroom.icns ]; then
+# Auch die Vorlage zählt als Eingabe: wer `assets/icon.png` austauscht und nur den
+# Generator unverändert lässt, sah seine Änderung sonst nie im Bündel.
+if [ ! -f assets/Headroom.icns ] \
+   || [ assets/MakeIcon.swift -nt assets/Headroom.icns ] \
+   || { [ -f assets/icon.png ] && [ assets/icon.png -nt assets/Headroom.icns ]; }; then
     ( cd assets
       swiftc -O MakeIcon.swift -o makeicon
       rm -rf Headroom.iconset && mkdir -p Headroom.iconset

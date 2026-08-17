@@ -45,10 +45,13 @@ enum ChargeLimitInstaller {
 
     /// Die Plist des klassischen Daemons.
     ///
-    /// Bewusst ohne `RunAtLoad` und ohne `KeepAlive`: der Dienst startet auf Anfrage.
-    /// `KeepAlive` hat schon einmal aus einem Startfehler eine Endlosschleife gemacht,
-    /// und `RunAtLoad` kommt erst mit Schritt 3, wenn das Limit schon vor der Anmeldung
-    /// stehen muss.
+    /// **Mit `RunAtLoad`, ohne `KeepAlive`.** Der Helfer muss beim Hochfahren von selbst
+    /// starten: ein Ladelimit, das erst gilt, wenn sich jemand anmeldet und das Fenster
+    /// öffnet, ist über Nacht am Netzteil genau dann nicht da, wenn es gebraucht wird.
+    ///
+    /// `KeepAlive` bleibt draußen. Es hat aus einem Startfehler schon einmal eine
+    /// Endlosschleife gemacht — 1296 Starts, jeder mit `EX_CONFIG` —, und der Daemon
+    /// beendet sich im Betrieb ohnehin nie von selbst.
     private static var plist: String {
         """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -57,6 +60,7 @@ enum ChargeLimitInstaller {
         <dict>
             <key>Label</key>    <string>\(ChargeLimit.machServiceName)</string>
             <key>Program</key>  <string>\(installedBinary)</string>
+            <key>RunAtLoad</key> <true/>
             <key>MachServices</key>
             <dict><key>\(ChargeLimit.machServiceName)</key><true/></dict>
         </dict>

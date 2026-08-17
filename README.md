@@ -16,7 +16,11 @@ A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**3.2 MB download · 28 MB resident · 0.43 % CPU · no daemon · no network code.**
+**3.2 MB download · 28 MB resident · 0.55 % CPU · no network code.**
+
+The app itself runs without any helper. Only the optional charge limit installs one — a
+root daemon, because writing to the system management controller needs root and there
+is no other way to stop charging at a threshold.
 
 </div>
 
@@ -34,10 +38,10 @@ where your RAM went: grouped by program, sorted by size, ready to quit.
 
 ## Features
 
-**🎛 Memory, processor, graphics, power and battery in one window**
-A five-way switch at the top. Every view shares the same time axis, the same chart
-and the same design — switching never loses your place, and the window does not
-resize. CPU per program rides on the scan the app already does for memory, so it
+**🎛 Memory, processor, graphics, power, battery and temperature in one window**
+A six-way switch at the top, and you can drag the tabs into your own order —
+rearranging the icons in the menu bar moves them to match. Every view shares the same
+design; switching never loses your place, and the window does not resize. CPU per program rides on the scan the app already does for memory, so it
 costs nothing extra.
 
 **🔵 Three dots in the menu bar, one per metric**
@@ -90,9 +94,11 @@ view of its own — with the breakdown by cluster and the average clock of both.
 chart there covers three minutes, not four hours: a thermal curve stretched over an
 afternoon is a straight line.
 
-Temperatures come from the management controller, clocks from IOReport. Both are read
-every three seconds, because reading all 73 sensors costs 20–40 ms and neither moves
-faster than that.
+Temperatures come from the management controller, clocks from IOReport. While the
+temperature view is open both are read **twice a second** into a recording that starts
+when you open it; close it and only the two menu-bar temperatures are read, once a
+second. Reading all 73 sensors costs 20–40 ms, so what nobody is looking at is not
+measured.
 
 **🔋 Battery, in one glance**
 Charge as plain text beside the watts — green while it holds or rises, amber once the

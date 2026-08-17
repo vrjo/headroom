@@ -497,13 +497,17 @@ private struct Header: View {
         value.map { String(Int($0.rounded())) } ?? "—"
     }
 
-    private var liveWatts: Double {
-        hoverIndex == nil ? (model.power.systemTotal ?? 0) : (shown.watts ?? 0)
+    /// `nil`, wenn dieser Mac keine Leistung meldet oder der überfahrene Punkt aus der
+    /// Zeit davor stammt. Eine gezeigte Null wäre ein Messwert, den es nie gab.
+    private var liveWatts: Double? {
+        hoverIndex == nil ? model.power.systemTotal : shown.watts
     }
 
     /// Eine Nachkommastelle: bei zweistelligen Watt ist alles Weitere Rauschen, und
     /// ganzzahlig zu runden verschluckt genau die Bewegung, die man sehen will.
-    private func watts(_ value: Double) -> String { String(format: "%.1f", value) }
+    private func watts(_ value: Double?) -> String {
+        value.map { String(format: "%.1f", $0) } ?? "—"
+    }
 
     /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.
     private var memoryShare: Double {

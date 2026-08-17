@@ -476,7 +476,11 @@ final class ProcessScanner {
     private static func fetchTopStats() -> [pid_t: (memory: UInt64, cpu: Double)]? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/top")
-        process.arguments = ["-l", "2", "-s", "1", "-n", "0", "-stats", "pid,mem,cpu"]
+        // **Ohne `-n 0`.** Die Option bedeutet „zeige null Prozesse", nicht „zeige alle
+        // ohne Begrenzung" — der Aufruf lieferte dadurch ausschließlich Kopfzeilen, und
+        // die Werte für System- und Hintergrundprozesse blieben leer. Ohne sie kommen
+        // auf diesem Mac 1402 Zeilen zurück.
+        process.arguments = ["-l", "2", "-s", "1", "-stats", "pid,mem,cpu"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
