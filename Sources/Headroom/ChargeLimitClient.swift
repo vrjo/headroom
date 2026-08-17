@@ -150,6 +150,15 @@ final class ChargeLimitClient: ObservableObject {
     /// so lange nichts sagt, wirkt kaputt.
     @Published private(set) var checking = false
 
+    /// Hält das Laden an oder gibt es frei.
+    func setChargingPaused(_ paused: Bool) {
+        proxy { daemon in
+            daemon.setChargingPaused(paused) { dictionary in
+                Task { @MainActor in self.apply(dictionary) }
+            }
+        }
+    }
+
     /// Prüft das Gatter noch einmal — braucht kein Passwort, der Helfer läuft ja schon.
     func verifyGate() {
         guard !checking else { return }

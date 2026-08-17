@@ -269,10 +269,33 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         }
     }
 
+    /// Der Griff am Ladegatter.
+    ///
+    /// Schlägt der Write oder das Zurücklesen fehl, bleibt `paused` falsch und der
+    /// Werkszustand wird hergestellt — die Anzeige behauptet dann nicht, das Laden sei
+    /// angehalten, während der Strom weiterfließt. Reihenfolge der Sicherheit: Akku vor
+    /// Funktion.
+    func setChargingPaused(_ paused: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
+        queue.sync {
+            guard state.supported else { reply(state.dictionary); return }
+            if smc.write(.chargeGate, paused ? 1 : 0) {
+                state.paused = paused
+                state.faultCode = 0
+            } else {
+                state.paused = false
+                state.faultCode = 1
+                smc.restoreDefaults()
+            }
+            log.notice("paused = \(self.state.paused, privacy: .public)")
+            reply(state.dictionary)
+        }
+    }
+
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.enabled = false
             state.fullChargeOverride = false
+            state.paused = false
             if state.supported, !smc.restoreDefaults() {
                 state.faultCode = 1
             }

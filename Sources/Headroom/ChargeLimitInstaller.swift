@@ -43,6 +43,22 @@ enum ChargeLimitInstaller {
             && FileManager.default.fileExists(atPath: installedBinary)
     }
 
+    /// Ob im Bündel eine neuere Fassung liegt als die installierte.
+    ///
+    /// Der Helfer liegt als Kopie unter Root und lässt sich nur mit Passwort ersetzen.
+    /// Ohne diesen Vergleich merkt niemand, dass der laufende Daemon älter ist als das
+    /// Programm, das mit ihm spricht — und man sucht den Fehler in der Logik statt in
+    /// der Fassung.
+    static var updateAvailable: Bool {
+        guard isInstalled else { return false }
+        let attributes = try? FileManager.default.attributesOfItem(atPath: installedBinary)
+        guard let installed = attributes?[.modificationDate] as? Date,
+              let bundled = (try? source.resourceValues(forKeys: [.contentModificationDateKey]))?
+                  .contentModificationDate
+        else { return false }
+        return bundled > installed.addingTimeInterval(1)
+    }
+
     /// Die Plist des klassischen Daemons.
     ///
     /// Bewusst ohne `RunAtLoad` und ohne `KeepAlive`: der Dienst startet auf Anfrage.

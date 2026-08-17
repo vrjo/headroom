@@ -234,34 +234,6 @@ private struct Hint: View {
     }
 }
 
-/// Kapselschalter statt Systemschalter — dieselbe Bedienung, passende Farben.
-private struct Switch: View {
-    @Binding var isOn: Bool
-    let accent: Color
-    /// Gesperrte Schalter werden blass gezeichnet und reagieren nicht. Bislang gab es
-    /// keinen — der letzte Menüleisten-Punkt ist der erste Schalter, den man nicht
-    /// umlegen darf.
-    var enabled = true
-
-    var body: some View {
-        Capsule()
-            .fill(isOn ? accent.opacity(0.85) : Color.white.opacity(0.12))
-            .frame(width: 38, height: 22)
-            .overlay(alignment: isOn ? .trailing : .leading) {
-                Circle()
-                    .fill(isOn ? Nebula.void : Color.white.opacity(0.75))
-                    .frame(width: 16, height: 16)
-                    .padding(.horizontal, 3)
-            }
-            .opacity(enabled ? 1 : 0.4)
-            .contentShape(Capsule())
-            .onTapGesture {
-                guard enabled else { return }
-                withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() }
-            }
-    }
-}
-
 /// Segmentwahl für die wenigen Einstellungen mit mehr als zwei Zuständen.
 private struct Segments<Value: Hashable>: View {
     let options: [(String, Value)]

@@ -16,6 +16,12 @@ import Foundation
     /// verrutschter Regler soll nichts kaputt machen und nichts verschlucken.
     func setLimit(_ limit: Int, reply: @escaping ([String: NSNumber]) -> Void)
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void)
+    /// Hält das Laden an oder gibt es wieder frei — der Schlüssel `CHTE`, direkt.
+    ///
+    /// Bewusst getrennt von `setEnabled`: das ist die Regel („bis 80 % laden"), dies
+    /// hier ist der Griff („jetzt nicht laden"). Die Regel kommt mit Schritt 3; der
+    /// Griff ist das, was der bewiesene Schlüssel schon heute hergibt.
+    func setChargingPaused(_ paused: Bool, reply: @escaping ([String: NSNumber]) -> Void)
     /// Zurück in den Werkszustand: Ladegatter offen, Netzteil-Eingang aktiv.
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void)
     /// Prüft das Ladegatter noch einmal am Ladestrom. Antwortet erst, wenn die Messung
@@ -30,6 +36,12 @@ public struct ChargeLimitState: Equatable {
     public var enabled = false
     public var limit = 80
     public var fullChargeOverride = false
+    /// Ob das Laden gerade von Hand angehalten ist.
+    ///
+    /// **Überlebt bewusst keinen Neustart.** Der Daemon stellt bei jedem Start den
+    /// Werkszustand her — ein Mac, der nach einem Neustart nicht mehr lädt und niemanden
+    /// mehr hat, der es zurücknimmt, wäre die schlimmere Möglichkeit von beiden.
+    public var paused = false
     /// Ob die Hardware dieses Geräts das Gatter überhaupt kennt. Fehlt der Schlüssel,
     /// sagt die Oberfläche das, statt einen wirkungslosen Regler zu zeigen.
     public var supported = false
@@ -47,6 +59,7 @@ public struct ChargeLimitState: Equatable {
         enabled = dictionary["enabled"]?.boolValue ?? false
         limit = dictionary["limit"]?.intValue ?? 80
         fullChargeOverride = dictionary["fullChargeOverride"]?.boolValue ?? false
+        paused = dictionary["paused"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
         proven = dictionary["proven"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
@@ -57,6 +70,7 @@ public struct ChargeLimitState: Equatable {
             "enabled": NSNumber(value: enabled),
             "limit": NSNumber(value: limit),
             "fullChargeOverride": NSNumber(value: fullChargeOverride),
+            "paused": NSNumber(value: paused),
             "supported": NSNumber(value: supported),
             "proven": NSNumber(value: proven),
             "faultCode": NSNumber(value: faultCode)

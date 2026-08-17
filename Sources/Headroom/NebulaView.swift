@@ -1930,6 +1930,44 @@ private struct ChargeLimitSection: View {
                         first: true
                     ) { client.removeHelper() }
 
+                    // Der Griff am Ladegatter — das Erste, was der bewiesene Schlüssel
+                    // hergibt. Bewusst ein Schalter und keine Regel: „jetzt nicht laden"
+                    // ist etwas anderes als „bis 80 % laden", und die Regel kommt erst
+                    // mit der Engine.
+                    if client.state.supported {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Rectangle().fill(Nebula.hair).frame(height: 1)
+                            HStack {
+                                Text("Pause charging")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Nebula.mute)
+                                Spacer()
+                                Switch(
+                                    isOn: Binding(
+                                        get: { client.state.paused },
+                                        set: { client.setChargingPaused($0) }
+                                    ),
+                                    accent: Nebula.accent(.normal)
+                                )
+                            }
+                            .padding(.top, 7)
+                            Text("Holds the charge gate shut: the adapter keeps powering the Mac, the battery just stops taking charge. It does not survive a restart — the helper opens the gate again every time it starts, so a Mac can never be left unable to charge.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 7)
+                        }
+                    }
+
+                    if ChargeLimitInstaller.updateAvailable {
+                        action(
+                            title: "Helper is older than this app",
+                            note: "The helper lives outside the app and can only be replaced with your password.",
+                            button: "Update",
+                            first: false
+                        ) { client.install() }
+                    }
+
                     // Solange der Beweis fehlt, steht hier die Prüfung — nicht ein
                     // Urteil über das Gerät. Sie kann nur am Netzteil gelingen, und ein
                     // Fehlschlag von vorhin sagt nichts über jetzt.
