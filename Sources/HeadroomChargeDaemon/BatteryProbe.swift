@@ -11,8 +11,10 @@ struct BatteryProbe {
     struct Reading {
         var charging = false
         var externalConnected = false
-        /// Ladestrom in mA, positiv beim Laden.
+        /// Ladestrom in mA, positiv beim Laden, negativ beim Entladen.
         var amperage = 0
+        /// Ladestand in Prozent.
+        var percent = 100
     }
 
     func read() -> Reading? {
@@ -34,6 +36,7 @@ struct BatteryProbe {
         // Für eine Prüfung, die drei Sekunden dauert, zählt der Momentanwert.
         reading.amperage = properties["InstantAmperage"] as? Int
             ?? properties["Amperage"] as? Int ?? 0
+        reading.percent = properties["CurrentCapacity"] as? Int ?? 100
         return reading
     }
 }

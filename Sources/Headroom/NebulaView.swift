@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ChargeLimitShared
 
 /// The interface.
 ///
@@ -1951,7 +1952,32 @@ private struct ChargeLimitSection: View {
                                 )
                             }
                             .padding(.top, 7)
-                            Text("Holds the charge gate shut: the adapter keeps powering the Mac, the battery just stops taking charge. It does not survive a restart — the helper opens the gate again every time it starts, so a Mac can never be left unable to charge.")
+                            Text("Holds the charge gate shut: the adapter keeps powering the Mac, the battery just stops taking charge. At 100 % there is nothing to hold back, so it shows no effect until the Mac would charge again.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.bottom, 7)
+                        }
+
+                        // Der zweite Griff, und der einzige mit sichtbarer Folge bei
+                        // vollem Akku: das Netzteil aussetzen.
+                        VStack(alignment: .leading, spacing: 4) {
+                            Rectangle().fill(Nebula.hair).frame(height: 1)
+                            HStack {
+                                Text("Run on battery")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Nebula.mute)
+                                Spacer()
+                                Switch(
+                                    isOn: Binding(
+                                        get: { client.state.adapterSuspended },
+                                        set: { client.setAdapterSuspended($0) }
+                                    ),
+                                    accent: Nebula.accent(.normal)
+                                )
+                            }
+                            .padding(.top, 7)
+                            Text("Suspends the adapter input: the cable stays in, the Mac draws from the battery and the charge falls. Switches itself back on below \(ChargeLimit.dischargeFloor) %, and every time the helper starts — a forgotten switch must not run a Mac empty.")
                                 .font(.system(size: 10))
                                 .foregroundStyle(Nebula.mute)
                                 .fixedSize(horizontal: false, vertical: true)

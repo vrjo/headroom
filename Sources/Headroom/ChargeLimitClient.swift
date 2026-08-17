@@ -211,6 +211,15 @@ final class ChargeLimitClient: ObservableObject {
         }
     }
 
+    /// Setzt den Netzteil-Eingang aus oder gibt ihn frei.
+    func setAdapterSuspended(_ suspended: Bool) {
+        proxy { daemon in
+            daemon.setAdapterSuspended(suspended) { dictionary in
+                Task { @MainActor in self.apply(dictionary) }
+            }
+        }
+    }
+
     /// Prüft das Gatter noch einmal — braucht kein Passwort, der Helfer läuft ja schon.
     func verifyGate() {
         guard !checking else { return }
