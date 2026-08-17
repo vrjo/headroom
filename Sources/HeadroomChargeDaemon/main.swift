@@ -107,22 +107,38 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             return false
         }
 
+        // Drei Ausgänge, nicht zwei. Der mittlere ist der, an dem die erste Fassung
+        // gescheitert ist:
+        //
+        //  * **Bewiesen** — der Strom hörte auf Kommando auf und kam nach dem Öffnen
+        //    zurück. Erst das Wiederkommen unterscheidet die Wirkung des Schlüssels von
+        //    einem Zufall: hätte macOS in derselben Sekunde von sich aus aufgehört zu
+        //    laden, sähe der Anfang genauso aus.
+        //  * **Unentschieden** — der Strom hörte auf, kam aber nicht zurück. Genau das
+        //    trat am 17. August bei 85 % ein: der Mac wollte ohnehin nicht mehr laden.
+        //    Das Gatter steht nachweislich wieder offen (der Write wurde zurückgelesen),
+        //    also kann es nicht die Ursache sein — und was keine Ursache ist, darf auch
+        //    kein Urteil begründen. Wird später erneut geprüft.
+        //  * **Widerlegt** — geschrieben, zurückgelesen, und der Strom floss weiter.
+        //    Das ist die einzige Aussage, die den Schlüssel wirklich entlastet oder
+        //    belastet.
         let stopped = (during?.amperage ?? Int.max) <= Self.chargingThreshold
         let resumed = after.amperage > Self.chargingThreshold
         let verified = closed && reopened && stopped && resumed
         check.verified = verified
         if !verified {
             check.reason = !closed || !reopened ? "write refused"
-                : (!stopped ? "current did not stop" : "current did not come back")
+                : (!stopped ? "current did not stop" : "charging did not resume — inconclusive")
             smc.restoreDefaults()
         }
+        let refuted = closed && reopened && !stopped
 
         queue.sync {
-            // Nur ein Ja wird gemerkt. Ein Nein ist ein Messergebnis von jetzt, kein
-            // Urteil über das Gerät.
-            if verified { gateVerified = true }
+            // Gemerkt wird ein Ja — und ein echtes Nein. „Unentschieden" wird nicht
+            // gemerkt: es ist ein Messergebnis von jetzt, kein Urteil über das Gerät.
+            if verified { gateVerified = true } else if refuted { gateVerified = false }
             state.proven = verified
-            state.faultCode = verified ? 0 : 2
+            state.faultCode = refuted ? 2 : 0
             record(check)
         }
         return verified
