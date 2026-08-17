@@ -94,7 +94,10 @@ public enum ChargeLimit {
     /// Dateiname der Plist im Bundle unter `Contents/Library/LaunchDaemons/`.
     public static let plistName = "com.headroom.chargedaemon.plist"
 
-    /// Wird erhöht, sobald der Daemon einen Befehl bekommt, den ältere nicht kennen.
+    /// **Von Hand zu erhöhen**, sobald der Daemon einen Befehl bekommt, den ältere nicht
+    /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld
+    /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
+    /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
     public static let protocolVersion = 1
 
     public static let minimumLimit = 50

@@ -74,11 +74,17 @@ final class ChargeLimitClient: ObservableObject {
         }
     }
 
-    /// Ob der laufende Helfer hinter diesem Programm zurückliegt — entweder weil er
-    /// eine ältere Protokollfassung spricht oder weil im Bündel ein neueres Binär liegt.
+    /// Ob der laufende Helfer hinter diesem Programm zurückliegt.
+    ///
+    /// Gemessen an dem, was er **spricht**, nicht an seinem Zeitstempel. Die erste
+    /// Fassung verglich die Änderungsdaten von Bündel und Installation — und meldete
+    /// nach jedem Neubau des Programms einen Helfer als veraltet, dessen Quelltext sich
+    /// gar nicht geändert hatte. Ein Neubau schreibt das Binär neu und signiert es neu;
+    /// beides sagt nichts darüber, ob der Helfer kann, was von ihm verlangt wird. Die
+    /// Protokollfassung sagt genau das, und nur sie hat Folgen.
     var needsUpdate: Bool {
-        guard ChargeLimitInstaller.isInstalled else { return false }
-        return state.version < ChargeLimit.protocolVersion || ChargeLimitInstaller.updateAvailable
+        guard ChargeLimitInstaller.isInstalled, connected else { return false }
+        return state.version < ChargeLimit.protocolVersion
     }
 
     /// Ob überhaupt etwas installiert ist. Im Fehlerfall entscheidet das, ob der Ausweg
