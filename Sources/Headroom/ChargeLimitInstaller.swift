@@ -79,6 +79,8 @@ enum ChargeLimitInstaller {
             /bin/echo '\(encoded)' | /usr/bin/base64 -D -o '\(plistPath)'
             /usr/sbin/chown root:wheel '\(plistPath)'
             /bin/chmod 644 '\(plistPath)'
+            /bin/launchctl bootout system/\(ChargeLimit.legacyServiceName) 2>/dev/null || true
+            /bin/rm -f '/Library/LaunchDaemons/\(ChargeLimit.legacyServiceName).plist'
             /bin/launchctl bootout system/\(ChargeLimit.machServiceName) 2>/dev/null || true
             /bin/launchctl bootstrap system '\(plistPath)'
             """)

@@ -53,6 +53,12 @@ enum SMCKey: String, CaseIterable {
 final class SMCWriter {
     private let log = Logger(subsystem: "com.headroom.chargedaemon", category: "smc")
     private var connection: io_connect_t = 0
+    /// **Ein Kanal, ein Zugriff nach dem anderen.** Die Prüfung läuft auf einer eigenen
+    /// Warteschlange und schläft dabei sekundenlang; ein Befehl aus dem Fenster kommt
+    /// währenddessen auf einer anderen an. Beide sprächen ohne diese Reihung gleichzeitig
+    /// mit derselben `io_connect_t` — und ein halb geschriebener SMC-Befehl ist nichts,
+    /// worauf man es ankommen lässt.
+    private let access = DispatchQueue(label: "com.headroom.chargedaemon.smc")
 
     var available: Bool { connection != 0 }
 
@@ -71,18 +77,26 @@ final class SMCWriter {
     /// Ob dieses Gerät beide Schlüssel führt. Fehlt einer, gibt es die Funktion nicht —
     /// die Oberfläche sagt das, statt einen wirkungslosen Regler zu zeigen.
     func supportsChargeLimiting() -> Bool {
-        guard let gate = info(.chargeGate) else { return false }
-        return gate.size == SMCKey.chargeGate.expectedSize
+        access.sync {
+            guard let gate = info(.chargeGate) else { return false }
+            return gate.size == SMCKey.chargeGate.expectedSize
+        }
     }
 
     func supportsDischarging() -> Bool {
-        guard let input = info(.adapterInput) else { return false }
-        return input.size == SMCKey.adapterInput.expectedSize
+        access.sync {
+            guard let input = info(.adapterInput) else { return false }
+            return input.size == SMCKey.adapterInput.expectedSize
+        }
     }
 
     // MARK: Lesen und Schreiben
 
     func read(_ key: SMCKey) -> UInt32? {
+        access.sync { unsafeRead(key) }
+    }
+
+    private func unsafeRead(_ key: SMCKey) -> UInt32? {
         guard let info = info(key), info.size == key.expectedSize,
               let output = call(key: fourCC(key.rawValue), selector: Selector.readKey, size: info.size)
         else { return nil }
@@ -94,11 +108,15 @@ final class SMCWriter {
     /// Schreibt und liest zurück. Gibt zurück, ob der Wert danach wirklich dasteht.
     @discardableResult
     func write(_ key: SMCKey, _ value: UInt32) -> Bool {
+        access.sync { unsafeWrite(key, value) }
+    }
+
+    private func unsafeWrite(_ key: SMCKey, _ value: UInt32) -> Bool {
         guard let info = info(key), info.size == key.expectedSize else {
             log.error("\(key.rawValue, privacy: .public): Schlüssel fehlt oder hat unerwartete Größe")
             return false
         }
-        let previous = read(key)
+        let previous = unsafeRead(key)
 
         var payload = [UInt8](repeating: 0, count: Int(info.size))
         payload[0] = UInt8(truncatingIfNeeded: value)
@@ -109,7 +127,7 @@ final class SMCWriter {
             return false
         }
 
-        let readBack = read(key)
+        let readBack = unsafeRead(key)
         let ok = readBack == value
         log.notice("""
             \(key.rawValue, privacy: .public): \(previous.map(String.init) ?? "?", privacy: .public) \
@@ -123,10 +141,16 @@ final class SMCWriter {
     /// bei jedem Fehler hergestellt.
     @discardableResult
     func restoreDefaults() -> Bool {
-        var ok = true
-        if supportsDischarging() { ok = write(.adapterInput, 0) && ok }
-        if supportsChargeLimiting() { ok = write(.chargeGate, 0) && ok }
-        return ok
+        access.sync {
+            var ok = true
+            if info(.adapterInput)?.size == SMCKey.adapterInput.expectedSize {
+                ok = unsafeWrite(.adapterInput, 0) && ok
+            }
+            if info(.chargeGate)?.size == SMCKey.chargeGate.expectedSize {
+                ok = unsafeWrite(.chargeGate, 0) && ok
+            }
+            return ok
+        }
     }
 
     // MARK: SMC-Verkehr

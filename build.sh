@@ -27,42 +27,17 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
-
-# Der Ladelimit-Daemon liegt im Bundle, nicht in /Library: SMAppService startet ihn
-# über `BundleProgram`, und der Benutzer gibt ihn einmalig in den Systemeinstellungen
-# frei. Ohne Bundle-Lage gäbe es keinen Weg ohne Administrator-Passwort.
-mkdir -p "$APP/Contents/Library/LaunchDaemons" "$APP/Contents/MacOS"
+# Das Helfer-Binär reist im Bündel mit — von dort kopiert es der Installationsweg als
+# Root nach /Library/Application Support/Headroom. Ausgeführt wird es nie von hier.
 cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"
 
-cat > "$APP/Contents/Library/LaunchDaemons/com.headroom.chargedaemon.plist" <<DAEMON
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>          <string>com.headroom.chargedaemon</string>
-    <!-- Pfad relativ zum Bundle. -->
-    <key>BundleProgram</key>  <string>Contents/MacOS/HeadroomChargeDaemon</string>
-    <!-- **Ohne diesen Schlüssel startete der Daemon nie.** launchd hat ihn 1255-mal
-         gestartet und jedes Mal mit EX_CONFIG abgebrochen, bevor auch nur eine
-         Zeile Protokoll entstand. Gefunden durch Vergleich mit Stats.app, die auf
-         diesem Mac denselben Weg geht (SMC-Helfer über SMAppService) und läuft:
-         ihre Plist trägt die Zuordnung zur Eltern-App, unsere trug sie nicht. -->
-    <key>AssociatedBundleIdentifiers</key>
-    <array><string>com.headroom.app</string></array>
-    <!-- Auf Anfrage starten: launchd weckt den Daemon, wenn das Programm den Dienst
-         anspricht. Ab Schritt 3 kommt RunAtLoad dazu, damit das Limit schon vor der
-         Anmeldung steht. -->
-    <key>MachServices</key>
-    <dict><key>com.headroom.chargedaemon</key><true/></dict>
-    <!-- **Kein KeepAlive.** Gedacht war es als „nach einem Absturz wieder hoch";
-         tatsächlich hat es einen Startfehler in eine Endlosschleife verwandelt:
-         launchd hat den Daemon 1231-mal gestartet, jedes Mal mit EX_CONFIG, und
-         sofort wieder. Ein Dienst auf Anfrage braucht das nicht — launchd weckt
-         ihn, wenn das Programm ihn anspricht, und ein Fehler soll auffallen,
-         statt sich selbst zu verdecken. -->
-</dict>
-</plist>
-DAEMON
+# **Keine Daemon-Plist im Bündel.** Sie war für `SMAppService` gedacht, und der Weg
+# ist tot. Schlimmer: macOS entdeckt eine solche Plist im Bündel von selbst, meldet
+# sie als Hintergrunddienst an und belegt damit den Namen, unter dem unser eigener
+# Helfer starten soll — der scheiterte daraufhin still, während launchd im
+# Sekundentakt einen Auftrag zu starten versuchte, der es nie konnte. Der Helfer wird
+# heute aus dem Programm heraus nach /Library/LaunchDaemons installiert, siehe
+# ChargeLimitInstaller.
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -92,8 +67,8 @@ PLIST
 # Ad-hoc-Signatur. Reicht für den Eigengebrauch und ist Voraussetzung dafür,
 # dass Mitteilungen und das Anmeldeobjekt funktionieren.
 # Von innen nach außen signieren: der Daemon zuerst, dann das Bundle. Andersherum
-# wird die äußere Signatur durch den nachträglich geänderten Inhalt ungültig, und
-# SMAppService verweigert die Registrierung. `--deep` ist dafür nicht verlässlich.
+# wird die äußere Signatur durch den nachträglich geänderten Inhalt ungültig.
+# `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
 codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
 codesign --force --sign - "$APP/Contents/MacOS/Headroom"

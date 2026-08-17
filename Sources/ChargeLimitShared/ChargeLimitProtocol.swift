@@ -103,9 +103,16 @@ public struct ChargeLimitState: Equatable {
 
 public enum ChargeLimit {
     /// Der Mach-Dienstname. Muss mit `MachServices` in der Daemon-Plist übereinstimmen.
-    public static let machServiceName = "com.headroom.chargedaemon"
-    /// Dateiname der Plist im Bundle unter `Contents/Library/LaunchDaemons/`.
-    public static let plistName = "com.headroom.chargedaemon.plist"
+    ///
+    /// **Bewusst nicht mehr `com.headroom.chargedaemon`.** Diesen Namen beansprucht auf
+    /// diesem System noch eine Anmeldung, die macOS selbst angelegt hat, und solange sie
+    /// dort steht, kann kein zweiter Auftrag denselben Namen belegen. Ein neuer Name ist
+    /// billiger als der Versuch, einen fremden Eintrag zuverlässig loszuwerden.
+    public static let machServiceName = "com.headroom.chargehelper"
+    public static let plistName = "com.headroom.chargehelper.plist"
+    /// Der alte Name. Wird beim Einrichten aufgeräumt, damit nicht ein Auftrag, der nie
+    /// starten kann, für immer im Sekundentakt weiterversucht wird.
+    public static let legacyServiceName = "com.headroom.chargedaemon"
 
     /// **Von Hand zu erhöhen**, sobald der Daemon einen Befehl bekommt, den ältere nicht
     /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld

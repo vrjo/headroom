@@ -1,5 +1,4 @@
 import Foundation
-import ServiceManagement
 import ChargeLimitShared
 
 /// Die Programmseite des Ladelimits: hält die Verbindung zum Daemon, spiegelt seinen
@@ -9,8 +8,7 @@ import ChargeLimitShared
 /// kein Ladelimit — das gilt für jedes Werkzeug dieser Art.
 ///
 /// Eingerichtet wird er über `ChargeLimitInstaller`, nicht über `SMAppService`; dort
-/// steht auch, warum. Von `SMAppService` bleibt genau eine Aufgabe: die alte, nie
-/// gestartete Registrierung wieder loszuwerden.
+/// steht auch, warum.
 @MainActor
 final class ChargeLimitClient: ObservableObject {
     static let shared = ChargeLimitClient()
@@ -29,7 +27,6 @@ final class ChargeLimitClient: ObservableObject {
     @Published private(set) var connected = false
 
     private var connection: NSXPCConnection?
-    private var service: SMAppService { SMAppService.daemon(plistName: ChargeLimit.plistName) }
 
     private init() {
         refreshInstallation()
@@ -57,11 +54,6 @@ final class ChargeLimitClient: ObservableObject {
 
     /// Richtet den Helfer ein: einmal Administrator-Passwort, dann läuft er.
     func install() {
-        // Die alte, nie gestartete `SMAppService`-Registrierung zuerst wegräumen. Sonst
-        // bliebe ein Auftrag zurück, den launchd im Sekundentakt zu starten versucht und
-        // der denselben Mach-Dienst beansprucht wie der neue.
-        try? legacyService.unregister()
-
         do {
             try ChargeLimitInstaller.install()
             installation = .active
@@ -109,7 +101,6 @@ final class ChargeLimitClient: ObservableObject {
         func finish() {
             guard !done else { return }
             done = true
-            try? legacyService.unregister()
             do {
                 try ChargeLimitInstaller.remove()
             } catch {
@@ -126,7 +117,6 @@ final class ChargeLimitClient: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish() }
     }
 
-    private var legacyService: SMAppService { SMAppService.daemon(plistName: ChargeLimit.plistName) }
 
     // MARK: Verbindung
 

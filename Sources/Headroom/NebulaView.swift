@@ -1931,11 +1931,25 @@ private struct ChargeLimitSection: View {
                         first: true
                     ) { client.removeHelper() }
 
+                    // **Kein Schalter ohne Antwort.** Solange der Helfer nicht spricht,
+                    // zeigt die Ansicht seinen letzten bekannten Stand — und der kann
+                    // beliebig alt sein. Genau so stand hier einmal ein grüner Schalter,
+                    // der nichts anhielt und sich nicht umlegen ließ, weil in Wahrheit
+                    // niemand mehr zuhörte. Lieber ehrlich stumm als falsch bunt.
+                    if !client.connected {
+                        action(
+                            title: "Not responding",
+                            note: "The helper is installed but not answering, so nothing here can be switched. Setting it up again reinstalls and restarts it.",
+                            button: "Set up again",
+                            first: false
+                        ) { client.install() }
+                    }
+
                     // Der Griff am Ladegatter — das Erste, was der bewiesene Schlüssel
                     // hergibt. Bewusst ein Schalter und keine Regel: „jetzt nicht laden"
                     // ist etwas anderes als „bis 80 % laden", und die Regel kommt erst
                     // mit der Engine.
-                    if client.state.supported, !client.needsUpdate {
+                    if client.connected, client.state.supported, !client.needsUpdate {
                         VStack(alignment: .leading, spacing: 4) {
                             Rectangle().fill(Nebula.hair).frame(height: 1)
                             HStack {
@@ -1997,7 +2011,7 @@ private struct ChargeLimitSection: View {
                     // Solange der Beweis fehlt, steht hier die Prüfung — nicht ein
                     // Urteil über das Gerät. Sie kann nur am Netzteil gelingen, und ein
                     // Fehlschlag von vorhin sagt nichts über jetzt.
-                    if client.state.supported, !client.state.proven {
+                    if client.connected, client.state.supported, !client.state.proven {
                         action(
                             title: "Charge gate",
                             note: client.checking
