@@ -18,6 +18,14 @@ import Foundation
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void)
     /// Zurück in den Werkszustand: Ladegatter offen, Netzteil-Eingang aktiv.
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void)
+    /// Sucht den Schlüssel, mit dem sich der Netzteil-Eingang aussetzen lässt.
+    ///
+    /// **Gerüst, kein Merkmal.** Es gibt keinen allgemeinen SMC-Zugriff über diese
+    /// Leitung: die Kandidaten stehen fest im Helfer, dieser Befehl nimmt keine
+    /// Parameter, und er verschwindet wieder, sobald die Antwort feststeht. Jeder
+    /// Versuch wird zurückgelesen und bedingungslos zurückgenommen; das Ergebnis landet
+    /// in `/Library/Application Support/Headroom/adapter-probe.json`.
+    func probeAdapterKeys(reply: @escaping ([String: NSNumber]) -> Void)
     /// Prüft das Ladegatter noch einmal am Ladestrom. Antwortet erst, wenn die Messung
     /// durch ist — sie dauert je nach Trägheit der Batterieanzeige bis zu zwanzig
     /// Sekunden. Nötig, weil die Prüfung nur bei laufender Ladung etwas beweisen kann
@@ -100,7 +108,7 @@ public enum ChargeLimit {
     /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
-    public static let protocolVersion = 3
+    public static let protocolVersion = 4
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100

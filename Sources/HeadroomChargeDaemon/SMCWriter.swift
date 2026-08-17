@@ -50,6 +50,23 @@ enum SMCKey: String, CaseIterable {
     }
 }
 
+/// **Gerüst zur Suche, kein Teil des Betriebs.**
+///
+/// Diese Schlüssel stehen nicht in `SMCKey` und werden im Regelbetrieb nie angefasst.
+/// Sie existieren nur, solange die Frage offen ist, welcher Schlüssel den
+/// Netzteil-Eingang aussetzt — ausgewählt nach Namen aus den 2158 Schlüsseln dieses M4:
+/// alles, was nach „Eingang" oder „Sperre" klingt und klein genug für einen Schalter ist.
+/// Sobald die Antwort feststeht, wandert der eine Treffer in `SMCKey` und diese Liste
+/// verschwindet.
+enum ProbeKey: String, CaseIterable {
+    case chie = "CHIE", acie = "ACIE", chil = "CHIL", chio = "CHIO"
+    case chib = "CHIB", chic = "CHIC", chsc = "CHSC"
+
+    var values: [UInt32] {
+        self == .chie ? [1, 2, 3] : [1]
+    }
+}
+
 final class SMCWriter {
     private let log = Logger(subsystem: "com.headroom.chargedaemon", category: "smc")
     private var connection: io_connect_t = 0
@@ -165,6 +182,37 @@ final class SMCWriter {
             }
             return ok
         }
+    }
+
+    // MARK: Suche nach dem Netzteil-Schlüssel
+
+    /// Ein einzelner Versuch: schreiben, zurücklesen, melden. **Ohne** Zurücknahme — die
+    /// besorgt der Aufrufer, weil nur er weiß, wann er gemessen hat.
+    func probeWrite(_ key: ProbeKey, _ value: UInt32) -> (accepted: Bool, readBack: UInt32?) {
+        access.sync {
+            guard let info = rawInfo(key.rawValue), info.size <= 8 else { return (false, nil) }
+            var payload = [UInt8](repeating: 0, count: Int(info.size))
+            payload[0] = UInt8(truncatingIfNeeded: value)
+            let accepted = call(key: fourCC(key.rawValue), selector: Selector.writeKey,
+                                size: info.size, payload: payload) != nil
+            return (accepted, rawRead(key.rawValue))
+        }
+    }
+
+    func probeRead(_ key: ProbeKey) -> UInt32? {
+        access.sync { rawRead(key.rawValue) }
+    }
+
+    private func rawInfo(_ key: String) -> Info? {
+        guard let out = call(key: fourCC(key), selector: Selector.keyInfo) else { return nil }
+        return Info(size: read32(out, Offset.keyInfoSize), type: fourCCString(read32(out, Offset.keyInfoType)))
+    }
+
+    private func rawRead(_ key: String) -> UInt32? {
+        guard let info = rawInfo(key),
+              let out = call(key: fourCC(key), selector: Selector.readKey, size: info.size)
+        else { return nil }
+        return UInt32(out[Offset.bytes])
     }
 
     // MARK: SMC-Verkehr

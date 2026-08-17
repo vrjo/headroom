@@ -369,6 +369,82 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         }
     }
 
+    /// Sucht den Schlüssel, der den Netzteil-Eingang aussetzt.
+    ///
+    /// Verfahren je Kandidat: aktuellen Wert merken, Kandidatwert schreiben,
+    /// zurücklesen. Blieb er nicht stehen, sofort weiter — dann ist nichts passiert.
+    /// Blieb er stehen, vier Sekunden den Ladestrom beobachten und **bedingungslos**
+    /// zurückschreiben. Ein Treffer ist, wenn der Strom negativ wird oder das Netzteil
+    /// verschwindet: dann läuft der Mac am Kabel aus dem Akku.
+    ///
+    /// Am Ende wird jeder angefasste Schlüssel noch einmal auf seinen Ausgangswert
+    /// gesetzt, auch die, bei denen nichts stehen blieb. Das Ergebnis liegt als Datei
+    /// neben der Konfiguration, weil das Protokoll dieses Daemons auf diesem System
+    /// nirgends erscheint.
+    func probeAdapterKeys(reply: @escaping ([String: NSNumber]) -> Void) {
+        verification.async { [weak self] in
+            guard let self else { return }
+            var findings: [[String: String]] = []
+            var originals: [ProbeKey: UInt32] = [:]
+            for key in ProbeKey.allCases {
+                if let value = self.smc.probeRead(key) { originals[key] = value }
+            }
+            defer {
+                for (key, value) in originals { _ = self.smc.probeWrite(key, value) }
+                let payload = try? JSONSerialization.data(
+                    withJSONObject: findings, options: [.prettyPrinted, .sortedKeys]
+                )
+                let url = configurationURL.deletingLastPathComponent()
+                    .appendingPathComponent("adapter-probe.json")
+                try? payload?.write(to: url, options: .atomic)
+                // Lesbar auch ohne Root — sonst kann niemand nachsehen, was gemessen wurde.
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: 0o644], ofItemAtPath: url.path
+                )
+                self.queue.sync { reply(self.state.dictionary) }
+            }
+
+            guard let before = self.battery.read() else { return }
+            findings.append([
+                "key": "—", "note": "vorher",
+                "percent": String(before.percent), "amperage": String(before.amperage),
+                "external": String(before.externalConnected)
+            ])
+
+            for key in ProbeKey.allCases {
+                guard let original = originals[key] else {
+                    findings.append(["key": key.rawValue, "result": "nicht vorhanden"])
+                    continue
+                }
+                for value in key.values {
+                    let attempt = self.smc.probeWrite(key, value)
+                    guard attempt.accepted, attempt.readBack == value else {
+                        findings.append([
+                            "key": key.rawValue, "value": String(value),
+                            "result": attempt.accepted ? "nicht stehengeblieben" : "abgelehnt",
+                            "readBack": attempt.readBack.map(String.init) ?? "?"
+                        ])
+                        _ = self.smc.probeWrite(key, original)
+                        continue
+                    }
+                    sleep(4)
+                    let during = self.battery.read()
+                    let hit = (during?.amperage ?? 0) < 0 || !(during?.externalConnected ?? true)
+                    findings.append([
+                        "key": key.rawValue, "value": String(value),
+                        "result": hit ? "TREFFER" : "wirkungslos",
+                        "percent": String(during?.percent ?? -1),
+                        "amperage": String(during?.amperage ?? 0),
+                        "external": String(during?.externalConnected ?? false)
+                    ])
+                    _ = self.smc.probeWrite(key, original)
+                    if hit { return }
+                    usleep(500_000)
+                }
+            }
+        }
+    }
+
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.enabled = false
