@@ -71,23 +71,44 @@ final class ChargeLimitClient: ObservableObject {
         SMAppService.openSystemSettingsLoginItems()
     }
 
+    /// Ob der Eintrag noch beim System liegt. Im Fehlerfall entscheidet das, ob der
+    /// Ausweg „entfernen" heißt oder „neu einrichten" — beides gibt es dort, seit ein
+    /// Fehler ohne Knopf einmal in eine Sackgasse geführt hat.
+    var isRegistered: Bool {
+        service.status == .enabled || service.status == .requiresApproval
+    }
+
     /// Entfernt den Helfer wieder. Vorher wird der Werkszustand hergestellt — ein
     /// Daemon, der mit gesetztem Limit verschwindet, hinterließe eine Hardware, die
     /// niemand mehr zurückstellt.
+    ///
+    /// **Das Entfernen hängt aber nicht an seiner Antwort.** Die erste Fassung meldete
+    /// den Helfer erst im Abschluss-Block von `restoreDefaults` ab — und wenn der
+    /// Daemon gar nicht erst startet, kommt dieser Block nie. Genau das trat ein:
+    /// launchd wies den Auftrag ab, der Knopf tat nichts, und ausgerechnet in dem Fall,
+    /// in dem man ihn loswerden will, ließ er sich nicht loswerden. Jetzt gibt es eine
+    /// Frist; danach wird abgemeldet, ob geantwortet wurde oder nicht. Sicher ist das,
+    /// weil ein Daemon, der nie lief, auch nichts verstellt haben kann — und einer, der
+    /// lief, seinen Werkszustand beim Beenden selbst herstellt (`atexit`).
     func removeHelper() {
-        restoreDefaults { [weak self] in
-            guard let self else { return }
+        var done = false
+        func finish() {
+            guard !done else { return }
+            done = true
             do {
-                try self.service.unregister()
+                try service.unregister()
             } catch {
-                self.installation = .failed(error.localizedDescription)
+                installation = .failed(error.localizedDescription)
                 return
             }
-            self.connection?.invalidate()
-            self.connection = nil
-            self.connected = false
-            self.refreshInstallation()
+            connection?.invalidate()
+            connection = nil
+            connected = false
+            refreshInstallation()
         }
+
+        restoreDefaults { finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { finish() }
     }
 
     // MARK: Verbindung

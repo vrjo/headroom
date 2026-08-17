@@ -1939,12 +1939,21 @@ private struct ChargeLimitSection: View {
                     ) { client.removeHelper() }
 
                 case .failed(let message):
+                    // **Ein Fehlerzustand ohne Ausweg ist eine Sackgasse.** Die erste
+                    // Fassung zeigte hier nur die rote Zeile und den Text — kein Knopf,
+                    // weder zum Entfernen noch zum Neuversuch. Wer hier landete, kam
+                    // nicht mehr heraus; genau das ist dem Owner passiert. Der Weg
+                    // zurück gehört zum Fehler dazu, und zwar in denselben Zustand,
+                    // aus dem man ihn erreicht hat.
                     PanelRow(title: "Helper", value: "Error", first: true, tint: Nebula.alert)
-                    Text(message)
-                        .font(.system(size: 10))
-                        .foregroundStyle(Nebula.mute)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
+                    action(
+                        title: client.isRegistered ? "Remove and start over" : "Set up again",
+                        note: message,
+                        button: client.isRegistered ? "Remove" : "Set up",
+                        first: true
+                    ) {
+                        if client.isRegistered { client.removeHelper() } else { client.install() }
+                    }
                 }
             }
         }
