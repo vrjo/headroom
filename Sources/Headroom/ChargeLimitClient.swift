@@ -146,6 +146,24 @@ final class ChargeLimitClient: ObservableObject {
 
     // MARK: Befehle
 
+    /// Läuft die Prüfung gerade? Sie dauert bis zu zwanzig Sekunden, und ein Knopf, der
+    /// so lange nichts sagt, wirkt kaputt.
+    @Published private(set) var checking = false
+
+    /// Prüft das Gatter noch einmal — braucht kein Passwort, der Helfer läuft ja schon.
+    func verifyGate() {
+        guard !checking else { return }
+        checking = true
+        proxy { daemon in
+            daemon.verifyGate { dictionary in
+                Task { @MainActor in
+                    self.checking = false
+                    self.apply(dictionary)
+                }
+            }
+        }
+    }
+
     func refreshState() {
         proxy { daemon in
             daemon.getState { dictionary in

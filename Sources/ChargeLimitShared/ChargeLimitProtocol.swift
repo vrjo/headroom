@@ -18,6 +18,11 @@ import Foundation
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void)
     /// Zurück in den Werkszustand: Ladegatter offen, Netzteil-Eingang aktiv.
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void)
+    /// Prüft das Ladegatter noch einmal am Ladestrom. Antwortet erst, wenn die Messung
+    /// durch ist — sie dauert je nach Trägheit der Batterieanzeige bis zu zwanzig
+    /// Sekunden. Nötig, weil die Prüfung nur bei laufender Ladung etwas beweisen kann
+    /// und der Daemon nicht neu gestartet werden soll, bloß um sie zu wiederholen.
+    func verifyGate(reply: @escaping ([String: NSNumber]) -> Void)
 }
 
 /// Was der Daemon meldet. Als Struct auf beiden Seiten, als Wörterbuch auf der Leitung.
@@ -28,6 +33,11 @@ public struct ChargeLimitState: Equatable {
     /// Ob die Hardware dieses Geräts das Gatter überhaupt kennt. Fehlt der Schlüssel,
     /// sagt die Oberfläche das, statt einen wirkungslosen Regler zu zeigen.
     public var supported = false
+    /// Ob das Gatter **am Ladestrom** bewiesen wurde. Getrennt von `supported`, weil es
+    /// zwei verschiedene Aussagen sind: „der Schlüssel ist da" und „er wirkt". Ohne
+    /// Beweis bleibt das Limit aus, aber die Oberfläche bietet die Prüfung an, statt
+    /// das Gerät für untauglich zu erklären — beweisen lässt sie sich nur am Netzteil.
+    public var proven = false
     /// Letzter Fehler beim Schreiben oder Zurücklesen. 0 heißt in Ordnung.
     public var faultCode = 0
 
@@ -38,6 +48,7 @@ public struct ChargeLimitState: Equatable {
         limit = dictionary["limit"]?.intValue ?? 80
         fullChargeOverride = dictionary["fullChargeOverride"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
+        proven = dictionary["proven"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
     }
 
@@ -47,6 +58,7 @@ public struct ChargeLimitState: Equatable {
             "limit": NSNumber(value: limit),
             "fullChargeOverride": NSNumber(value: fullChargeOverride),
             "supported": NSNumber(value: supported),
+            "proven": NSNumber(value: proven),
             "faultCode": NSNumber(value: faultCode)
         ]
     }

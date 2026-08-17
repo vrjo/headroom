@@ -1930,6 +1930,20 @@ private struct ChargeLimitSection: View {
                         first: true
                     ) { client.removeHelper() }
 
+                    // Solange der Beweis fehlt, steht hier die Prüfung — nicht ein
+                    // Urteil über das Gerät. Sie kann nur am Netzteil gelingen, und ein
+                    // Fehlschlag von vorhin sagt nichts über jetzt.
+                    if client.state.supported, !client.state.proven {
+                        action(
+                            title: "Charge gate",
+                            note: client.checking
+                                ? "Measuring — charging pauses for a few seconds."
+                                : "Not proven yet. The check pauses charging briefly and watches whether the current really stops. It only works while the Mac is plugged in and charging.",
+                            button: client.checking ? "Checking…" : "Check",
+                            first: false
+                        ) { client.verifyGate() }
+                    }
+
                 case .failed(let message):
                     // **Ein Fehlerzustand ohne Ausweg ist eine Sackgasse.** Die erste
                     // Fassung zeigte hier nur die rote Zeile und den Text — kein Knopf,

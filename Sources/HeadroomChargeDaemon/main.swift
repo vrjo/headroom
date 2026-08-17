@@ -25,8 +25,11 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private let verification = DispatchQueue(label: "com.headroom.chargedaemon.verify")
     private let smc = SMCWriter()
     private let battery = BatteryProbe()
-    /// `nil`, solange das Gatter nie am Ladestrom bestätigt wurde.
+    /// `nil`, solange das Gatter nie am Ladestrom bestätigt wurde. Gemerkt wird nur ein
+    /// Ja — siehe `verifyGateSemantics`.
     private var gateVerified: Bool?
+    /// Die Zahlen der letzten Prüfung, zum Nachlesen in der Konfiguration.
+    private var lastCheck: GateCheck?
 
     override init() {
         super.init()
@@ -38,8 +41,10 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         // Entlade-Zustand ist flüchtig — er überlebt bewusst keinen Neustart.
         if state.supported {
             smc.restoreDefaults()
-            if gateVerified == false { state.supported = false; state.faultCode = 2 }
-            verification.async { [weak self] in self?.verifyGateSemantics() }
+            state.proven = gateVerified == true
+            if !state.proven {
+                verification.async { [weak self] in self?.verifyGateSemantics() }
+            }
         }
 
         log.notice("""
@@ -49,67 +54,121 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             """)
     }
 
-    /// **Die einmalige Prüfung des Gatters — am Ladestrom, nicht am Register.**
+    /// **Die Prüfung des Gatters — am Ladestrom, nicht am Register.**
     ///
     /// Dass der SMC einen Wert annimmt und zurückgibt, beweist nur, dass er ihn
     /// entgegennimmt. Ob `CHTE` das Laden wirklich anhält, sagt allein der Strom aus
-    /// dem Netzteil. Deshalb wird gemessen, statt geschlossen zu werden: Strom lesen,
-    /// Gatter zu, drei Sekunden warten, wieder lesen, Gatter auf, noch einmal lesen.
-    /// Bestätigt ist es erst, wenn der Strom dazwischen wirklich verschwunden **und**
-    /// danach wiedergekommen ist.
+    /// dem Netzteil.
     ///
-    /// **Ohne Netzteil wird nichts geschrieben und nichts behauptet.** Auf Akku gäbe es
-    /// keinen Strom, dessen Ausbleiben etwas bedeuten könnte; die Prüfung wartet dann
-    /// auf die nächste Gelegenheit, statt ein Ergebnis zu erfinden. Dasselbe gilt, wenn
-    /// jemand mitten in der Prüfung das Kabel zieht.
+    /// ## Warten statt zählen (gelernt am 17. August 2026)
     ///
-    /// Das Ergebnis wird gesichert: einmal je Gerät, nicht bei jedem Start. Eine
-    /// Ladeunterbrechung von drei Sekunden ist harmlos, aber sie ist auch nichts, was
-    /// man ohne Grund wiederholt.
-    private func verifyGateSemantics() {
-        guard gateVerified == nil else { return }
+    /// Die erste Fassung schrieb, schlief drei Sekunden und las ab. Ergebnis:
+    /// „unbrauchbar" — obwohl der Owner mit eigenen Augen gesehen hatte, dass die Ladung
+    /// aufhört. Die Batterieanzeige der Registry ist träge; drei Sekunden sind schlicht
+    /// zu kurz für sie. Jetzt wird **gewartet, bis sich etwas tut**, bis zu zwölf
+    /// Sekunden je Richtung, und beim ersten Anzeichen weitergegangen. Eine feste Frist
+    /// misst die Trägheit der Anzeige, nicht die Wirkung des Schlüssels.
+    ///
+    /// ## Was nicht behauptet wird
+    ///
+    /// Ohne Netzteil wird **nichts geschrieben**: ohne Ladestrom bedeutet dessen
+    /// Ausbleiben nichts. Wird das Kabel mitten in der Messung gezogen, gilt sie als
+    /// ungültig. Und **gemerkt wird nur ein Ja**: ein misslungener Versuch heißt „noch
+    /// nicht bewiesen", nicht „kaputt" — sonst sperrt eine einzige unglückliche Messung
+    /// die Funktion für immer.
+    @discardableResult
+    private func verifyGateSemantics() -> Bool {
+        guard state.supported else { return false }
         guard let before = battery.read(), before.externalConnected, before.charging,
-              before.amperage > 200
+              before.amperage > Self.chargingThreshold
         else {
-            log.notice("Gatterprüfung vertagt: es wird gerade nicht geladen")
-            return
+            record(GateCheck(reason: "not charging"))
+            return false
         }
 
         let closed = smc.write(.chargeGate, 1)
-        sleep(3)
-        let during = battery.read()
+        let during = waitForCurrent(stopped: true)
         let reopened = smc.write(.chargeGate, 0)
-        sleep(3)
-        let after = battery.read()
+        let after = waitForCurrent(stopped: false)
 
-        log.notice("""
-            Gatterprüfung: \(before.amperage, privacy: .public) mA → gesperrt \
-            \(during?.amperage ?? -1, privacy: .public) mA → freigegeben \
-            \(after?.amperage ?? -1, privacy: .public) mA \
-            (schreiben \(closed, privacy: .public)/\(reopened, privacy: .public))
-            """)
+        var check = GateCheck(
+            before: before.amperage,
+            during: during?.amperage,
+            after: after?.amperage,
+            wrote: closed && reopened
+        )
 
         // Wurde das Kabel während der Prüfung gezogen, ist gar nichts bewiesen — dann
         // bleibt es ungeprüft, statt das Gatter fälschlich für kaputt zu erklären.
         guard let after, after.externalConnected else {
             smc.restoreDefaults()
-            log.notice("Gatterprüfung ungültig: das Netzteil ging während der Messung ab")
-            return
+            check.reason = "adapter left during the check"
+            record(check)
+            return false
         }
 
-        let stopped = (during?.amperage ?? 0) < 200
-        let resumed = after.amperage > 200
+        let stopped = (during?.amperage ?? Int.max) <= Self.chargingThreshold
+        let resumed = after.amperage > Self.chargingThreshold
         let verified = closed && reopened && stopped && resumed
-        queue.sync {
-            gateVerified = verified
-            if !verified {
-                state.supported = false
-                state.faultCode = 2
-                smc.restoreDefaults()
-            }
-            saveConfiguration()
+        check.verified = verified
+        if !verified {
+            check.reason = !closed || !reopened ? "write refused"
+                : (!stopped ? "current did not stop" : "current did not come back")
+            smc.restoreDefaults()
         }
-        log.notice("Gatter \(verified ? "bestätigt" : "unbrauchbar", privacy: .public)")
+
+        queue.sync {
+            // Nur ein Ja wird gemerkt. Ein Nein ist ein Messergebnis von jetzt, kein
+            // Urteil über das Gerät.
+            if verified { gateVerified = true }
+            state.proven = verified
+            state.faultCode = verified ? 0 : 2
+            record(check)
+        }
+        return verified
+    }
+
+    /// Unter dieser Stromstärke gilt „lädt nicht" — ein Akku zieht auch im Erhalt ein
+    /// paar Milliampere, und ein Schwellwert von null wäre eine Fangfrage.
+    private static let chargingThreshold = 200
+
+    /// Wartet, bis der Ladestrom verschwunden beziehungsweise wiedergekommen ist.
+    private func waitForCurrent(stopped: Bool) -> BatteryProbe.Reading? {
+        var last: BatteryProbe.Reading?
+        for _ in 0..<24 {
+            usleep(500_000)
+            guard let reading = battery.read() else { continue }
+            last = reading
+            guard reading.externalConnected else { return reading }
+            let low = reading.amperage <= Self.chargingThreshold || !reading.charging
+            if low == stopped { return reading }
+        }
+        return last
+    }
+
+    /// Was die Prüfung gemessen hat — in der Konfiguration, nicht im Protokoll.
+    ///
+    /// Der Daemon ist ad hoc signiert, und seine `os.Logger`-Zeilen erscheinen auf
+    /// diesem System nirgends. Ein Befund, den man nicht nachlesen kann, ist kein
+    /// Befund; deshalb stehen die Zahlen in der Datei, die ohnehin geschrieben wird.
+    struct GateCheck: Codable {
+        var before: Int?
+        var during: Int?
+        var after: Int?
+        var wrote = false
+        var verified = false
+        var reason: String?
+
+        init(before: Int? = nil, during: Int? = nil, after: Int? = nil,
+             wrote: Bool = false, reason: String? = nil) {
+            self.before = before; self.during = during; self.after = after
+            self.wrote = wrote; self.reason = reason
+        }
+    }
+
+    private func record(_ check: GateCheck) {
+        lastCheck = check
+        saveConfiguration()
     }
 
     // MARK: Zustand
@@ -121,13 +180,15 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         state.enabled = stored.enabled
         state.limit = ChargeLimit.clamp(stored.limit)
         gateVerified = stored.gateVerified
+        lastCheck = stored.lastCheck
         // `fullChargeOverride` wird bewusst **nicht** geladen: ein Neustart soll immer
         // auf das Limit zurückfallen, nie auf eine vergessene Ausnahme.
     }
 
     private func saveConfiguration() {
         let stored = StoredConfiguration(
-            enabled: state.enabled, limit: state.limit, gateVerified: gateVerified
+            enabled: state.enabled, limit: state.limit,
+            gateVerified: gateVerified, lastCheck: lastCheck
         )
         do {
             try FileManager.default.createDirectory(
@@ -145,6 +206,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         var limit: Int
         /// `nil` bedeutet „nie am Ladestrom geprüft" — nicht „geprüft und in Ordnung".
         var gateVerified: Bool?
+        var lastCheck: GateCheck?
     }
 
     // MARK: Protokoll
@@ -178,6 +240,16 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             state.fullChargeOverride = active
             log.notice("fullChargeOverride = \(active, privacy: .public)")
             reply(state.dictionary)
+        }
+    }
+
+    func verifyGate(reply: @escaping ([String: NSNumber]) -> Void) {
+        // Läuft auf der Prüf-Warteschlange: die Messung dauert Sekunden, und die
+        // Zustands-Warteschlange bedient währenddessen weiter alle anderen Befehle.
+        verification.async { [weak self] in
+            guard let self else { return }
+            self.verifyGateSemantics()
+            self.queue.sync { reply(self.state.dictionary) }
         }
     }
 
