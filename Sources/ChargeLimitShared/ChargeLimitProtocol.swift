@@ -16,20 +16,6 @@ import Foundation
     /// verrutschter Regler soll nichts kaputt machen und nichts verschlucken.
     func setLimit(_ limit: Int, reply: @escaping ([String: NSNumber]) -> Void)
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void)
-    /// Hält das Laden an oder gibt es wieder frei — der Schlüssel `CHTE`, direkt.
-    ///
-    /// Bewusst getrennt von `setEnabled`: das ist die Regel („bis 80 % laden"), dies
-    /// hier ist der Griff („jetzt nicht laden"). Die Regel kommt mit Schritt 3; der
-    /// Griff ist das, was der bewiesene Schlüssel schon heute hergibt.
-    func setChargingPaused(_ paused: Bool, reply: @escaping ([String: NSNumber]) -> Void)
-    /// Setzt den **Netzteil-Eingang** aus: der Mac hängt am Kabel und läuft trotzdem
-    /// aus dem Akku. Der Schlüssel `CHIE`.
-    ///
-    /// Anders als das Ladegatter ist das bei jedem Ladestand sichtbar — der Ladestand
-    /// fällt. Und anders als jenes ist es gefährlich, wenn es jemand vergisst: deshalb
-    /// hält der Daemon, solange es aktiv ist, ein Auge auf den Ladestand und schaltet
-    /// den Eingang unterhalb der Untergrenze von selbst wieder an.
-    func setAdapterSuspended(_ suspended: Bool, reply: @escaping ([String: NSNumber]) -> Void)
     /// Zurück in den Werkszustand: Ladegatter offen, Netzteil-Eingang aktiv.
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void)
     /// Prüft das Ladegatter noch einmal am Ladestrom. Antwortet erst, wenn die Messung
@@ -44,19 +30,13 @@ public struct ChargeLimitState: Equatable {
     public var enabled = false
     public var limit = 80
     public var fullChargeOverride = false
-    /// Ob der Netzteil-Eingang gerade ausgesetzt ist — der Mac läuft dann am Kabel aus
-    /// dem Akku.
-    public var adapterSuspended = false
-    /// Ob das Laden gerade von Hand angehalten ist.
+    /// Ob das Gatter gerade zu ist — also ob die Regel das Laden anhält.
     ///
+    /// Nur ein Zustand, kein Schalter: gesetzt wird er ausschließlich von der Regel.
     /// **Überlebt bewusst keinen Neustart.** Der Daemon stellt bei jedem Start den
     /// Werkszustand her — ein Mac, der nach einem Neustart nicht mehr lädt und niemanden
     /// mehr hat, der es zurücknimmt, wäre die schlimmere Möglichkeit von beiden.
     public var paused = false
-    /// Ob sich der Netzteil-Eingang schreiben lässt. Auf diesem M4: nein — der
-    /// Schlüssel existiert, jeder Schreibversuch wird abgewiesen. Ohne dieses Feld
-    /// stünde in der Ansicht ein Schalter, der bei jedem Druck zurückspringt.
-    public var canSuspendAdapter = false
     /// Ob die Hardware dieses Geräts das Gatter überhaupt kennt. Fehlt der Schlüssel,
     /// sagt die Oberfläche das, statt einen wirkungslosen Regler zu zeigen.
     public var supported = false
@@ -83,8 +63,6 @@ public struct ChargeLimitState: Equatable {
         limit = dictionary["limit"]?.intValue ?? 80
         fullChargeOverride = dictionary["fullChargeOverride"]?.boolValue ?? false
         paused = dictionary["paused"]?.boolValue ?? false
-        adapterSuspended = dictionary["adapterSuspended"]?.boolValue ?? false
-        canSuspendAdapter = dictionary["canSuspendAdapter"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
         proven = dictionary["proven"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
@@ -97,8 +75,6 @@ public struct ChargeLimitState: Equatable {
             "limit": NSNumber(value: limit),
             "fullChargeOverride": NSNumber(value: fullChargeOverride),
             "paused": NSNumber(value: paused),
-            "adapterSuspended": NSNumber(value: adapterSuspended),
-            "canSuspendAdapter": NSNumber(value: canSuspendAdapter),
             "supported": NSNumber(value: supported),
             "proven": NSNumber(value: proven),
             "faultCode": NSNumber(value: faultCode),
@@ -125,10 +101,6 @@ public enum ChargeLimit {
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
     public static let protocolVersion = 3
-
-    /// Unter diesem Ladestand wird der Netzteil-Eingang bedingungslos wieder
-    /// eingeschaltet. Ein vergessener Schalter darf keinen Mac leerlaufen lassen.
-    public static let dischargeFloor = 20
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100

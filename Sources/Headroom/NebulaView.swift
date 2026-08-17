@@ -1998,61 +1998,6 @@ private struct ChargeLimitSection: View {
                         }
                     }
 
-                    // Der Griff am Ladegatter, unabhängig von der Regel — „jetzt nicht
-                    // laden" ist etwas anderes als „bis 80 % laden".
-                    if client.connected, client.state.supported, !client.needsUpdate, !client.state.enabled {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Rectangle().fill(Nebula.hair).frame(height: 1)
-                            HStack {
-                                Text("Pause charging")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Nebula.mute)
-                                Spacer()
-                                Switch(
-                                    isOn: Binding(
-                                        get: { client.state.paused },
-                                        set: { client.setChargingPaused($0) }
-                                    ),
-                                    accent: Nebula.accent(.normal)
-                                )
-                            }
-                            .padding(.top, 7)
-                            Text("Holds the charge gate shut: the adapter keeps powering the Mac, the battery just stops taking charge. At 100 % there is nothing to hold back, so it shows no effect until the Mac would charge again.")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Nebula.mute)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.bottom, 7)
-                        }
-
-                        // Nur wo der Schlüssel sich auch schreiben lässt. Auf diesem M4
-                        // tut er das nicht, und dann steht hier nichts, statt eines
-                        // Schalters, der bei jedem Druck zurückspringt.
-                        if client.state.canSuspendAdapter {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Rectangle().fill(Nebula.hair).frame(height: 1)
-                            HStack {
-                                Text("Run on battery")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Nebula.mute)
-                                Spacer()
-                                Switch(
-                                    isOn: Binding(
-                                        get: { client.state.adapterSuspended },
-                                        set: { client.setAdapterSuspended($0) }
-                                    ),
-                                    accent: Nebula.accent(.normal)
-                                )
-                            }
-                            .padding(.top, 7)
-                            Text("Suspends the adapter input: the cable stays in, the Mac draws from the battery and the charge falls. Switches itself back on below \(ChargeLimit.dischargeFloor) %, and every time the helper starts — a forgotten switch must not run a Mac empty.")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Nebula.mute)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.bottom, 7)
-                        }
-                        }
-                    }
-
                     if client.needsUpdate {
                         action(
                             title: "Helper is older than this app",
@@ -2115,8 +2060,12 @@ private struct ChargeLimitSection: View {
         guard client.state.enabled else {
             return "Off — the Mac charges to 100 % as it normally would."
         }
-        var text = "Charging stops at \(limit) %. Above it the Mac simply does not charge; "
-            + "this Mac cannot be made to discharge on mains, so the level falls through use."
+        if client.state.paused {
+            return "Holding at \(limit) % — charging is stopped. Above the limit the Mac "
+                + "does not charge at all; the level falls as you use it."
+        }
+        var text = "Charging stops at \(limit) %. Above it the Mac simply does not charge — "
+            + "the level falls through use, it is not drained on purpose."
         if let minutes = model.minutesToLimit(limit), minutes > 0 {
             text += minutes < 60
                 ? " Reaches \(limit) % in about \(minutes) min."

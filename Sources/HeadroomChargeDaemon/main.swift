@@ -30,8 +30,6 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     private var gateVerified: Bool?
     /// Die Zahlen der letzten Prüfung, zum Nachlesen in der Konfiguration.
     private var lastCheck: GateCheck?
-    /// Läuft nur, solange der Netzteil-Eingang aus ist.
-    private var floorWatch: DispatchSourceTimer?
     private let power = PowerWatch()
     /// Ob die letzte einmalige Vollladung ihr Ziel erreicht hat. Erreichte sie es nicht,
     /// hat jemand vorher abgesteckt — dann soll das Fenster es sagen können.
@@ -42,7 +40,6 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         loadConfiguration()
         state.version = ChargeLimit.protocolVersion
         state.supported = smc.available && smc.supportsChargeLimiting()
-        state.canSuspendAdapter = smc.available && smc.supportsDischarging()
 
         // **Fail-safe 1 des Konzepts:** beim Start zuerst in den Werkszustand. Ein
         // Absturz oder Neustart darf nie eine gesperrte Ladung hinterlassen, und der
@@ -372,93 +369,11 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         }
     }
 
-    /// Der Griff am Ladegatter.
-    ///
-    /// Schlägt der Write oder das Zurücklesen fehl, bleibt `paused` falsch und der
-    /// Werkszustand wird hergestellt — die Anzeige behauptet dann nicht, das Laden sei
-    /// angehalten, während der Strom weiterfließt. Reihenfolge der Sicherheit: Akku vor
-    /// Funktion.
-    func setChargingPaused(_ paused: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
-        queue.sync {
-            guard state.supported else { reply(state.dictionary); return }
-            if smc.write(.chargeGate, paused ? 1 : 0) {
-                state.paused = paused
-                state.faultCode = 0
-            } else {
-                state.paused = false
-                state.faultCode = 1
-                smc.restoreDefaults()
-            }
-            log.notice("paused = \(self.state.paused, privacy: .public)")
-            reply(state.dictionary)
-        }
-    }
-
-    /// Setzt den Netzteil-Eingang aus — der Mac läuft am Kabel aus dem Akku.
-    ///
-    /// **Der einzige Schalter dieses Programms mit einem Wächter dahinter.** Das
-    /// Ladegatter kann man vergessen, ohne dass etwas passiert; hier läuft der Akku leer.
-    /// Solange der Eingang aus ist, sieht der Daemon alle dreißig Sekunden nach und
-    /// schaltet ihn unterhalb von `ChargeLimit.dischargeFloor` bedingungslos wieder an —
-    /// auch wenn niemand mehr fragt, auch wenn das Fenster längst zu ist.
-    func setAdapterSuspended(_ suspended: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
-        queue.sync {
-            guard smc.supportsDischarging() else { reply(state.dictionary); return }
-
-            if suspended, let reading = battery.read(), reading.percent <= ChargeLimit.dischargeFloor {
-                // Gar nicht erst anfangen: unterhalb der Grenze wäre der Wächter beim
-                // ersten Blick ohnehin eingeschritten.
-                state.adapterSuspended = false
-                reply(state.dictionary)
-                return
-            }
-
-            if smc.write(.adapterInput, suspended ? 1 : 0) {
-                state.adapterSuspended = suspended
-                state.faultCode = 0
-                suspended ? startFloorWatch() : stopFloorWatch()
-            } else {
-                state.adapterSuspended = false
-                state.faultCode = 1
-                smc.restoreDefaults()
-                stopFloorWatch()
-            }
-            log.notice("adapterSuspended = \(self.state.adapterSuspended, privacy: .public)")
-            reply(state.dictionary)
-        }
-    }
-
-    /// Der Wächter. Kein Dauertimer: er existiert nur, solange der Eingang aus ist.
-    private func startFloorWatch() {
-        stopFloorWatch()
-        let timer = DispatchSource.makeTimerSource(queue: verification)
-        timer.schedule(deadline: .now() + 30, repeating: 30)
-        timer.setEventHandler { [weak self] in
-            guard let self, let reading = self.battery.read() else { return }
-            guard reading.percent <= ChargeLimit.dischargeFloor else { return }
-            self.queue.sync {
-                self.smc.write(.adapterInput, 0)
-                self.state.adapterSuspended = false
-                self.stopFloorWatch()
-                log.notice("Untergrenze erreicht, Netzteil-Eingang wieder an")
-            }
-        }
-        timer.resume()
-        floorWatch = timer
-    }
-
-    private func stopFloorWatch() {
-        floorWatch?.cancel()
-        floorWatch = nil
-    }
-
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.enabled = false
             state.fullChargeOverride = false
             state.paused = false
-            state.adapterSuspended = false
-            stopFloorWatch()
             if state.supported, !smc.restoreDefaults() {
                 state.faultCode = 1
             }
