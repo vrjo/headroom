@@ -18,16 +18,23 @@ import os
 /// in einem halben Zustand weitermachen — die Reihenfolge der Sicherheit ist Akku vor
 /// Funktion.
 ///
-/// ## Polarität von `CHTE` — gemessen, nicht angenommen (16. August 2026, M4)
+/// ## Polarität von `CHTE` — am Gerät bewiesen (17. August 2026, M4)
 ///
 /// `CHTE = 1` **sperrt** das Laden, `CHTE = 0` gibt es frei. Das ist die umgekehrte
-/// Bedeutung dessen, was der Name nahelegt, und sie stammt aus einer Beobachtung an
-/// fremder Software: mit laufendem Battery Toolkit („Charging On Hold") stand der
-/// Schlüssel auf 1 und der Mac lud nicht; nach dessen Ende stand er auf 0 und der Mac
-/// lud. Über mehrere Messungen stabil. Kein eigener Write war dafür nötig.
+/// Bedeutung dessen, was der Name nahelegt.
+///
+/// Zuerst war es nur abgelesen: mit laufendem Battery Toolkit („Charging On Hold")
+/// stand der Schlüssel auf 1 und der Mac lud nicht, danach auf 0 und er lud. Eine
+/// Beobachtung an fremder Software beweist aber nur eine Gleichzeitigkeit.
+///
+/// Der Beweis kam am 17. August 2026 mit dem **ersten überwachten Write**: bei laufender
+/// Ladung `CHTE = 1` geschrieben — die Ladung hörte sichtbar auf —, drei Sekunden später
+/// `CHTE = 0` — sie lief weiter. Danach standen `CHTE` und `CHIE` beide wieder auf 0 und
+/// der Mac lud mit 2648 mA. Damit ist die Wirkung belegt, nicht nur das Register.
 ///
 /// `CHIE = 1` schaltet den Netzteil-Eingang ab, `0` lässt ihn an — die Zahlen folgen
-/// hier dem Namen, geprüft wird es trotzdem beim ersten überwachten Write.
+/// hier dem Namen. **Noch ungeprüft:** dieser Schlüssel ist bis heute nie geschrieben
+/// worden, er gehört zu Schritt 4 (Entladen über dem Limit).
 enum SMCKey: String, CaseIterable {
     /// Ladegatter. 1 = gesperrt, 0 = frei.
     case chargeGate = "CHTE"

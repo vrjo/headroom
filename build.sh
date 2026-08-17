@@ -42,6 +42,13 @@ cat > "$APP/Contents/Library/LaunchDaemons/com.headroom.chargedaemon.plist" <<DA
     <key>Label</key>          <string>com.headroom.chargedaemon</string>
     <!-- Pfad relativ zum Bundle. -->
     <key>BundleProgram</key>  <string>Contents/MacOS/HeadroomChargeDaemon</string>
+    <!-- **Ohne diesen Schlüssel startete der Daemon nie.** launchd hat ihn 1255-mal
+         gestartet und jedes Mal mit EX_CONFIG abgebrochen, bevor auch nur eine
+         Zeile Protokoll entstand. Gefunden durch Vergleich mit Stats.app, die auf
+         diesem Mac denselben Weg geht (SMC-Helfer über SMAppService) und läuft:
+         ihre Plist trägt die Zuordnung zur Eltern-App, unsere trug sie nicht. -->
+    <key>AssociatedBundleIdentifiers</key>
+    <array><string>com.headroom.app</string></array>
     <!-- Auf Anfrage starten: launchd weckt den Daemon, wenn das Programm den Dienst
          anspricht. Ab Schritt 3 kommt RunAtLoad dazu, damit das Limit schon vor der
          Anmeldung steht. -->
