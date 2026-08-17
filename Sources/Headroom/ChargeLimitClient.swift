@@ -43,6 +43,10 @@ final class ChargeLimitClient: ObservableObject {
         if ChargeLimitInstaller.isInstalled {
             if installation != .active { installation = .active }
             connectIfNeeded()
+            // Auch bei bestehender Verbindung: der Zustand kann sich hinter dem Rücken
+            // des Programms geändert haben — ein Neustart des Helfers, ein Austausch,
+            // ein Werkszustand von außen.
+            refreshState()
         } else if case .failed = installation {
             // Eine Fehlermeldung bleibt stehen, bis jemand handelt — sonst verschwände
             // sie beim nächsten Blick auf die Ansicht, ohne dass sich etwas geändert hat.
@@ -61,6 +65,9 @@ final class ChargeLimitClient: ObservableObject {
         do {
             try ChargeLimitInstaller.install()
             installation = .active
+            // Erst weg, dann neu: das Binär hinter der alten Verbindung gibt es nicht
+            // mehr, und ihre Antwort wäre die des Vorgängers.
+            dropConnection()
             connectIfNeeded()
         } catch {
             installation = .failed(error.localizedDescription)
@@ -127,9 +134,30 @@ final class ChargeLimitClient: ObservableObject {
                 self?.connected = false
             }
         }
+        // **Der Helfer stirbt beim Aktualisieren — und die Verbindung überlebt das.**
+        // XPC meldet den Tod des Gegenübers als *Unterbrechung*, nicht als Ungültigkeit:
+        // das Objekt bleibt bestehen und verbindet sich beim nächsten Befehl neu. Ohne
+        // diesen Griff blieb `connection` gesetzt, `connectIfNeeded` kehrte sofort um,
+        // niemand las den Zustand neu — und das Programm hielt den frisch installierten
+        // Helfer weiter für den alten. Genau die Schleife, in der man das Passwort
+        // beliebig oft eingeben konnte, ohne dass sich etwas änderte.
+        connection.interruptionHandler = { [weak self] in
+            Task { @MainActor in
+                self?.connected = false
+                self?.refreshState()
+            }
+        }
         connection.resume()
         self.connection = connection
         refreshState()
+    }
+
+    /// Wirft die Verbindung weg. Nach einem Austausch des Helfers spricht sie sonst
+    /// weiter mit der Vorstellung vom alten.
+    private func dropConnection() {
+        connection?.invalidate()
+        connection = nil
+        connected = false
     }
 
     private func proxy(_ body: @escaping (ChargeLimitDaemonProtocol) -> Void) {
