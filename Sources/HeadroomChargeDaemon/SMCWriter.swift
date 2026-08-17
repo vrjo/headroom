@@ -54,16 +54,36 @@ enum SMCKey: String, CaseIterable {
 ///
 /// Diese Schlüssel stehen nicht in `SMCKey` und werden im Regelbetrieb nie angefasst.
 /// Sie existieren nur, solange die Frage offen ist, welcher Schlüssel den
-/// Netzteil-Eingang aussetzt — ausgewählt nach Namen aus den 2158 Schlüsseln dieses M4:
-/// alles, was nach „Eingang" oder „Sperre" klingt und klein genug für einen Schalter ist.
-/// Sobald die Antwort feststeht, wandert der eine Treffer in `SMCKey` und diese Liste
-/// verschwindet.
+/// Netzteil-Eingang aussetzt. Sobald die Antwort feststeht, wandert der eine Treffer in
+/// `SMCKey` und diese Liste verschwindet.
+///
+/// ## Wie die Liste zustande kam
+///
+/// Aus den 2158 Schlüsseln dieses M4 alle, deren Name nach Netzteil (`AC…`) oder Laden
+/// (`CH…`) klingt und die klein genug für einen Schalter sind. Ausgeschlossen bleibt
+/// alles, was nach Messwert oder Aushandlung aussieht — `ACPW` etwa führt die Wattzahl
+/// des Netzteils, und daran zu drehen hieße, die Versorgung neu zu verhandeln.
+///
+/// ## Beide Richtungen, nicht nur eine
+///
+/// Der erste Anlauf schrieb überall `1`. Das war die halbe Suche: mehrere dieser
+/// Schlüssel stehen im Normalbetrieb bereits auf `1` — bei ihnen ist `0` die Frage, und
+/// `1` bedeutet gar nichts. Getestet wird deshalb immer das **Gegenteil des aktuellen
+/// Werts**; nur bei `CHIE` zusätzlich `2` und `3`, weil dort `1` nachweislich abgelehnt
+/// wird, der Schlüssel selbst aber beschreibbar ist.
 enum ProbeKey: String, CaseIterable {
+    // Stehen normalerweise auf 0.
     case chie = "CHIE", acie = "ACIE", chil = "CHIL", chio = "CHIO"
-    case chib = "CHIB", chic = "CHIC", chsc = "CHSC"
+    case chib = "CHIB", chic = "CHIC", chsc = "CHSC", chse = "CHSE"
+    case chst = "CHST", chrt = "CHRT"
+    // Stehen normalerweise auf 1 — hier ist das Abschalten die Frage.
+    case chce = "CHCE", chcc = "CHCC", chcr = "CHCR"
+    case acfp = "ACFP", acs = "AC-S", acap = "ACAP", accp = "ACCP"
 
-    var values: [UInt32] {
-        self == .chie ? [1, 2, 3] : [1]
+    /// Was probiert wird, gemessen am aktuellen Wert: immer das Gegenteil.
+    func values(current: UInt32) -> [UInt32] {
+        if self == .chie { return current == 0 ? [1, 2, 3] : [0] }
+        return current == 0 ? [1] : [0]
     }
 }
 

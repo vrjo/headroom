@@ -208,6 +208,50 @@ final class ChargeLimitClient: ObservableObject {
     /// Handbewegung.
     @Published var draggedLimit: Int?
 
+    /// Läuft die Schlüsselsuche gerade?
+    @Published private(set) var probing = false
+    /// Was sie zuletzt gefunden hat, in einem Satz.
+    @Published private(set) var probeResult: String?
+
+    /// Sucht den Schlüssel für den Netzteil-Eingang. **Gerüst**, siehe Daemon.
+    func probeAdapterKeys() {
+        guard !probing else { return }
+        probing = true
+        probeResult = nil
+        var settled = false
+        func finish() {
+            guard !settled else { return }
+            settled = true
+            probing = false
+            probeResult = Self.readProbeReport()
+        }
+        proxy { daemon in
+            daemon.probeAdapterKeys { _ in Task { @MainActor in finish() } }
+        }
+        // Rund zwanzig Kandidaten mal sechs Sekunden — plus Luft. Ohne Frist bliebe die
+        // Zeile hängen, wenn die Antwort nie kommt.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 200) { finish() }
+    }
+
+    /// Liest den Bericht, den der Helfer neben seine Konfiguration legt.
+    private static func readProbeReport() -> String {
+        let url = URL(fileURLWithPath: ChargeLimitInstaller.directory)
+            .appendingPathComponent("adapter-probe.json")
+        guard let data = try? Data(contentsOf: url),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
+        else { return "No report was written." }
+
+        if let hit = rows.first(where: { $0["result"] == "TREFFER" }) {
+            return "Found: \(hit["key"] ?? "?") = \(hit["value"] ?? "?") suspends the adapter."
+        }
+        if let blocked = rows.first(where: { ($0["result"] ?? "").hasPrefix("nicht testbar") }) {
+            return blocked["result"] ?? "Not testable."
+        }
+        let tried = rows.filter { $0["value"] != nil }.count
+        let stuck = rows.filter { $0["result"] == "wirkungslos" }.count
+        return "No key worked. \(tried) tried, \(stuck) accepted the value without any effect."
+    }
+
     /// Prüft das Gatter noch einmal — braucht kein Passwort, der Helfer läuft ja schon.
     /// Die Prüfung dauert bis zu zwanzig Sekunden — und wenn die Antwort nie kommt,
     /// weil die Verbindung abbricht, stünde dort für immer „Checking…". Deshalb hat sie

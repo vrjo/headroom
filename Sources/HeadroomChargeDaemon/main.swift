@@ -449,7 +449,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                     findings.append(["key": key.rawValue, "result": "nicht vorhanden"])
                     continue
                 }
-                for value in key.values {
+                for value in key.values(current: original) {
                     let attempt = self.smc.probeWrite(key, value)
                     guard attempt.accepted, attempt.readBack == value else {
                         findings.append([

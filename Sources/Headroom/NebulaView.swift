@@ -2011,6 +2011,22 @@ private struct ChargeLimitSection: View {
                         ) { client.install() }
                     }
 
+                    // **Gerüst, sichtbar solange die Frage offen ist.** Über dem Limit
+                    // soll der Mac aus dem Akku laufen; dafür fehlt der Schlüssel, der
+                    // den Netzteil-Eingang aussetzt. Diese Zeile sucht ihn — und
+                    // verschwindet, sobald er gefunden ist.
+                    if client.state.supported {
+                        action(
+                            title: "Run on battery above the limit",
+                            note: client.probing
+                                ? "Searching — this writes candidate keys one at a time and takes each back straight after. Two minutes or so."
+                                : (client.probeResult
+                                    ?? "Not available yet: this Mac has no known key for suspending the adapter, so above the limit the level only falls through use. The search tries the candidates once, with the adapter plugged in."),
+                            button: client.probing ? "Searching…" : "Search",
+                            first: false
+                        ) { client.probeAdapterKeys() }
+                    }
+
                     // Solange der Beweis fehlt, steht hier die Prüfung — nicht ein
                     // Urteil über das Gerät. Sie kann nur am Netzteil gelingen, und ein
                     // Fehlschlag von vorhin sagt nichts über jetzt.
