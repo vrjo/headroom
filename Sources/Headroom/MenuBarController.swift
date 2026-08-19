@@ -28,9 +28,18 @@ final class MenuBarController: NSObject, ObservableObject {
     private var lastChurn = Date.distantPast
     private var watchdog: Timer?
 
-    private func makeItem() -> NSStatusItem {
+    /// Legt ein Item an und **gibt ihm einen Namen**.
+    ///
+    /// Ohne `autosaveName` merkt sich macOS die Stelle eines Items nicht. Jedes neu
+    /// angelegte landet dann links außen — und weil unsere Anzeigen verschwinden, sobald
+    /// sie keinen Messwert haben, und danach wiederkommen, ordnete sich die Leiste im
+    /// Betrieb immer wieder um. Mit Namen bekommt jedes Item seinen Platz zurück, auch
+    /// über einen Neustart hinweg, und ein Zug mit der Befehlstaste bleibt erhalten.
+    private func makeItem(named name: String) -> NSStatusItem {
         lastChurn = Date()
-        return NSStatusBar.system.statusItem(withLength: 0)
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        item.autosaveName = "Headroom.\(name)"
+        return item
     }
 
     private func removeItem(_ item: NSStatusItem) {
@@ -229,7 +238,7 @@ final class MenuBarController: NSObject, ObservableObject {
             return
         }
 
-        let item = dotsItem ?? makeItem()
+        let item = dotsItem ?? makeItem(named: "dots")
         item.length = StatusDot.cellWidth * CGFloat(metrics.count)
         item.button?.target = self
         item.button?.action = #selector(itemClicked)
@@ -278,7 +287,7 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         guard wattsItem == nil else { return }
 
-        let item = makeItem()
+        let item = makeItem(named: "watts")
         item.button?.target = self
         item.button?.action = #selector(wattsClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -324,7 +333,7 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         guard temperatureItem == nil else { return }
 
-        let item = makeItem()
+        let item = makeItem(named: "temperature")
         item.button?.target = self
         item.button?.action = #selector(temperatureClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -367,7 +376,7 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         guard batteryItem == nil else { return }
 
-        let item = makeItem()
+        let item = makeItem(named: "battery")
         item.button?.target = self
         item.button?.action = #selector(batteryClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
