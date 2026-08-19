@@ -95,6 +95,13 @@ struct SettingsView: View {
                         ) {
                             Switch(isOn: $model.showBattery, accent: accent)
                         }
+                        if model.dotsHidden {
+                            // Sagen, statt raten lassen: die Punkte sind nicht abgestürzt,
+                            // sie haben keinen Platz mehr.
+                            Hint("macOS is hiding the dots right now — the menu bar is full. Close another icon up there, or switch off one of Headroom's readouts to make room.")
+                                .padding(.top, 14)
+                        }
+
                         // Eine Geste ohne sichtbaren Griff findet niemand von selbst.
                         Hint("Drag the tabs at the top of the window to put them in your own order. Rearranging these icons in the menu bar — hold Command and drag — moves the tabs to match, and the arrow keeps pointing at the view you are in.")
                             .padding(.top, 14)

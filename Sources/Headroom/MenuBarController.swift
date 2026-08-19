@@ -9,7 +9,7 @@ import SwiftUI
 /// Controller besitzt die Items. Er beobachtet ausschließlich `MenuBarState`, nie das
 /// Modell — sonst zöge jede Messung ein Neuzeichnen des Symbols nach sich.
 @MainActor
-final class MenuBarController: NSObject {
+final class MenuBarController: NSObject, ObservableObject {
     private let model: MonitorModel
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
@@ -17,6 +17,26 @@ final class MenuBarController: NSObject {
     private var temperatureItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
+    /// Wann zuletzt ein eigenes Item entstand oder verschwand.
+    ///
+    /// **Der Grund, warum sich die Reihenfolge von selbst verstellte.** Verschwindet die
+    /// Watt-Anzeige mangels Messwert und kommt zurück, setzt macOS sie **links** von den
+    /// vorhandenen wieder ein — die Leiste ist danach anders sortiert, ohne dass jemand
+    /// etwas gezogen hätte. Die Übernahme hielt das für eine Absicht des Benutzers und
+    /// schrieb die Segmente um. Nach eigenem Zutun wird deshalb ein paar Sekunden lang
+    /// nichts übernommen.
+    private var lastChurn = Date.distantPast
+    private var watchdog: Timer?
+
+    private func makeItem() -> NSStatusItem {
+        lastChurn = Date()
+        return NSStatusBar.system.statusItem(withLength: 0)
+    }
+
+    private func removeItem(_ item: NSStatusItem) {
+        lastChurn = Date()
+        NSStatusBar.system.removeStatusItem(item)
+    }
     private var pendingAdopt: DispatchWorkItem?
 
     init(model: MonitorModel) {
@@ -113,7 +133,39 @@ final class MenuBarController: NSObject {
         }
         // Einmal beim Start, sobald die Items ihren Platz gefunden haben.
         scheduleAdopt()
+
+        // **Wachhund für das Punkte-Item.** Es ist der einzige Weg ins Programm; ist es
+        // weg, ist Headroom nur noch über einen Neustart erreichbar. Alle dreißig
+        // Sekunden wird nachgesehen: fehlt das Item, wird es neu angelegt. Ist es da,
+        // aber ohne Breite, hat macOS es versteckt — dafür ist in der Leiste kein Platz
+        // mehr, und dann hilft kein Neuanlegen, sondern nur die Wahrheit im Fenster.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkDotsItem() }
+        }
+        watchdog?.tolerance = 5
     }
+
+    private func checkDotsItem() {
+        guard !activeMetrics.isEmpty else { return }
+        guard let item = dotsItem else {
+            // Sollte nicht vorkommen. Wenn doch, ist die Antwort einfach.
+            rebuildItem()
+            return
+        }
+        let width = item.button?.window?.frame.width ?? 0
+        let hidden = width < 1
+        if hidden != model.dotsHidden { model.dotsHidden = hidden }
+        guard hidden else { return }
+        // Einmal neu anlegen — gegen einen Aussetzer hilft das, gegen Platzmangel nicht.
+        if !triedRebuild {
+            triedRebuild = true
+            removeItem(item)
+            dotsItem = nil
+            rebuildItem()
+        }
+    }
+
+    private var triedRebuild = false
 
     private func isStatusWindow(_ window: NSWindow) -> Bool {
         [dotsItem, wattsItem, temperatureItem, batteryItem]
@@ -126,12 +178,12 @@ final class MenuBarController: NSObject {
             // Kann über die Einstellungen nicht eintreten — der letzte Schalter ist
             // dort gesperrt. Hier trotzdem abgefangen: ein Programm, das nur in der
             // Menüleiste lebt, darf sich nicht selbst unerreichbar machen.
-            if let item = dotsItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = dotsItem { removeItem(item) }
             dotsItem = nil
             return
         }
 
-        let item = dotsItem ?? NSStatusBar.system.statusItem(withLength: 0)
+        let item = dotsItem ?? makeItem()
         item.length = StatusDot.cellWidth * CGFloat(metrics.count)
         item.button?.target = self
         item.button?.action = #selector(itemClicked)
@@ -174,13 +226,13 @@ final class MenuBarController: NSObject {
 
     private func rebuildWattsItem() {
         guard model.showWatts else {
-            if let item = wattsItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = wattsItem { removeItem(item) }
             wattsItem = nil
             return
         }
         guard wattsItem == nil else { return }
 
-        let item = NSStatusBar.system.statusItem(withLength: 0)
+        let item = makeItem()
         item.button?.target = self
         item.button?.action = #selector(wattsClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -192,7 +244,7 @@ final class MenuBarController: NSObject {
         guard let button = wattsItem?.button else { return }
         guard let watts else {
             // Kein Messwert: das Item verschwindet, statt „0W" zu behaupten.
-            if let item = wattsItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = wattsItem { removeItem(item) }
             wattsItem = nil
             return
         }
@@ -220,13 +272,13 @@ final class MenuBarController: NSObject {
 
     private func rebuildTemperatureItem() {
         guard model.menuBar.temperature != nil else {
-            if let item = temperatureItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = temperatureItem { removeItem(item) }
             temperatureItem = nil
             return
         }
         guard temperatureItem == nil else { return }
 
-        let item = NSStatusBar.system.statusItem(withLength: 0)
+        let item = makeItem()
         item.button?.target = self
         item.button?.action = #selector(temperatureClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -235,7 +287,7 @@ final class MenuBarController: NSObject {
 
     private func redrawTemperature(_ temperature: TemperatureReadout?) {
         guard let temperature else {
-            if let item = temperatureItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = temperatureItem { removeItem(item) }
             temperatureItem = nil
             return
         }
@@ -263,13 +315,13 @@ final class MenuBarController: NSObject {
 
     private func rebuildBatteryItem() {
         guard model.menuBar.battery != nil else {
-            if let item = batteryItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = batteryItem { removeItem(item) }
             batteryItem = nil
             return
         }
         guard batteryItem == nil else { return }
 
-        let item = NSStatusBar.system.statusItem(withLength: 0)
+        let item = makeItem()
         item.button?.target = self
         item.button?.action = #selector(batteryClicked)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -278,7 +330,7 @@ final class MenuBarController: NSObject {
 
     private func redrawBattery(_ battery: BatteryReadout?) {
         guard let battery else {
-            if let item = batteryItem { NSStatusBar.system.removeStatusItem(item) }
+            if let item = batteryItem { removeItem(item) }
             batteryItem = nil
             return
         }
@@ -447,6 +499,8 @@ final class MenuBarController: NSObject {
     /// abgeschaltet —, wird die neue Aufstellung nur vermerkt. Dann ist nichts
     /// umgezogen, und die übrigen Segmente sollen deshalb auch nicht springen.
     func adoptMenuBarArrangement() {
+        // Erst zur Ruhe kommen lassen: siehe `lastChurn`.
+        guard Date().timeIntervalSince(lastChurn) > 5 else { return }
         let blocks = itemBlocks()
         guard blocks.count > 1 else { return }
         let arrangement = blocks.map(\.representative)

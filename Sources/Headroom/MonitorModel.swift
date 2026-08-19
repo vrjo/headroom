@@ -287,6 +287,11 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(menuBarArrangement, forKey: "menuBarArrangement") }
     }
 
+    /// Wahr, wenn macOS unser Punkte-Item ausblendet, weil in der Menüleiste kein
+    /// Platz mehr ist. Kein Fehler des Programms — aber etwas, das man sagen muss,
+    /// statt den Benutzer rätseln zu lassen, wohin die Punkte verschwunden sind.
+    @Published var dotsHidden = false
+
     /// Welche Punkte in der Menüleiste stehen. Als Menge statt drei Schalter, damit
     /// „wie viele sind noch an" eine Frage an einen Wert ist und nicht an drei.
     @Published var visibleDots: Set<Metric> {
