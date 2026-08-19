@@ -37,6 +37,29 @@ final class MenuBarController: NSObject, ObservableObject {
         lastChurn = Date()
         NSStatusBar.system.removeStatusItem(item)
     }
+
+    /// **Ein Tagebuch für die verschwindenden Punkte.**
+    ///
+    /// Von außen ist der Zustand eines Menüleisten-Items nicht zu messen: die
+    /// Bedienungshilfen melden für alle Items Größe null, und in der Fensterliste
+    /// tauchen sie gar nicht auf. Nur das Programm selbst sieht, ob sein Item noch da
+    /// ist und wie breit. Also schreibt es das mit — eine Zeile je halbe Minute, und
+    /// zusätzlich jedes Mal, wenn es selbst ein Item anlegt oder entfernt.
+    ///
+    /// Die Datei bleibt klein: die letzten 300 Zeilen, mehr nicht. Sie ist ein Werkzeug
+    /// für diesen einen Fehler und verschwindet mit ihm.
+    private func note(_ text: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "\(stamp)  \(text)\n"
+        let url = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/Headroom/menubar.log")
+        var lines = (try? String(contentsOf: url, encoding: .utf8))?.split(
+            separator: "\n", omittingEmptySubsequences: false
+        ).map(String.init) ?? []
+        lines.append(line.trimmingCharacters(in: .newlines))
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
     private var pendingAdopt: DispatchWorkItem?
 
     init(model: MonitorModel) {
@@ -146,26 +169,48 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func checkDotsItem() {
-        guard !activeMetrics.isEmpty else { return }
+        let metrics = activeMetrics
+        guard !metrics.isEmpty else {
+            note("Punkte: keine aktive Metrik — genau hier würde das Item entfernt")
+            return
+        }
         guard let item = dotsItem else {
-            // Sollte nicht vorkommen. Wenn doch, ist die Antwort einfach.
+            note("Punkte: Item war weg, wird neu angelegt")
             rebuildItem()
             return
         }
-        let width = item.button?.window?.frame.width ?? 0
+
+        let window = item.button?.window
+        let width = window?.frame.width ?? 0
+        let x = window?.frame.minX ?? -1
         let hidden = width < 1
         if hidden != model.dotsHidden { model.dotsHidden = hidden }
-        guard hidden else { return }
-        // Einmal neu anlegen — gegen einen Aussetzer hilft das, gegen Platzmangel nicht.
-        if !triedRebuild {
-            triedRebuild = true
-            removeItem(item)
-            dotsItem = nil
-            rebuildItem()
+
+        // Nur bei Auffälligkeit oder alle zehn Runden schreiben — sonst wächst die Datei
+        // um nichts.
+        rounds += 1
+        if hidden || rounds % 10 == 0 {
+            note("""
+                Punkte: Breite \(Int(width)), x \(Int(x)), Länge \(Int(item.length)), \
+                Metriken \(metrics.count), sichtbar \(item.isVisible), \
+                Leistenhöhe \(Int(NSStatusBar.system.thickness)), \
+                Bildschirme \(NSScreen.screens.count)\(hidden ? "  ← VERSTECKT" : "")
+                """)
         }
+        guard hidden else { return }
+
+        // Neu anlegen hilft gegen einen Aussetzer, nicht gegen Platzmangel. Höchstens
+        // alle zwei Minuten, damit daraus kein Flackern wird.
+        guard Date().timeIntervalSince(lastHealing) > 120 else { return }
+        lastHealing = Date()
+        note("Punkte: versteckt — Item wird neu angelegt")
+        removeItem(item)
+        dotsItem = nil
+        rebuildItem()
     }
 
-    private var triedRebuild = false
+    private var rounds = 0
+    private var lastHealing = Date.distantPast
 
     private func isStatusWindow(_ window: NSWindow) -> Bool {
         [dotsItem, wattsItem, temperatureItem, batteryItem]
@@ -174,6 +219,7 @@ final class MenuBarController: NSObject, ObservableObject {
 
     private func rebuildItem() {
         let metrics = activeMetrics
+        note("Punkte neu aufgebaut: \(metrics.map(\.rawValue).joined(separator: ","))")
         guard !metrics.isEmpty else {
             // Kann über die Einstellungen nicht eintreten — der letzte Schalter ist
             // dort gesperrt. Hier trotzdem abgefangen: ein Programm, das nur in der
