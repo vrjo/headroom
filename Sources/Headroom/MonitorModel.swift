@@ -730,6 +730,8 @@ final class MonitorModel: ObservableObject {
         let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
         let scanned = scanner.scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID)
         groups = scanned
+        // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr bockig.
+        if !stubborn.isEmpty { stubborn.formIntersection(Set(scanned.map(\.id))) }
         radar.record(scanned)
         recorder.record(scanned)
         // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
@@ -1057,10 +1059,34 @@ final class MonitorModel: ObservableObject {
         scheduleRefresh()
     }
 
+    /// Programme, die eine freundliche Bitte überhört haben.
+    ///
+    /// Ihr Knopf wird danach zum harten Abschuss — siehe `terminate(_:forced:)`.
+    @Published private(set) var stubborn: Set<String> = []
+
+    /// **Erst bitten, dann nachsehen.**
+    ///
+    /// Ein reguläres Beenden ist eine Bitte: die App darf noch fragen, ob gesichert
+    /// werden soll, und manche fragen ewig oder hören gar nicht zu. Bisher endete es
+    /// dann dort — der Knopf sah aus, als hätte er nichts getan.
+    ///
+    /// Jetzt wird vier Sekunden später nachgesehen, ob die Prozesse noch leben. Tun sie
+    /// es, merkt sich das Programm die Gruppe als bockig, und der Knopf zeigt beim
+    /// nächsten Druck den harten Weg an. **Von selbst abgeschossen wird nichts** — das
+    /// kostet ungesicherte Arbeit, und diese Entscheidung gehört dem Benutzer.
     func terminate(_ group: AppGroup, forced: Bool) {
         guard canTerminate(group) else { return }
+        let targets = group.processes.filter(\.killable).map(\.pid)
         scanner.terminate(group, style: forced ? .forced : .graceful)
         scheduleRefresh()
+
+        guard !forced else { stubborn.remove(group.id); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self else { return }
+            // `kill(pid, 0)` tötet nichts — es fragt nur, ob es den Prozess noch gibt.
+            let alive = targets.contains { kill($0, 0) == 0 }
+            if alive { self.stubborn.insert(group.id) } else { self.stubborn.remove(group.id) }
+        }
     }
 
     func terminate(_ entry: ProcessEntry, in group: AppGroup, forced: Bool) {

@@ -291,6 +291,9 @@ struct TerminateButton: View {
     let visible: Bool
     let enabled: Bool
     let locked: Bool
+    /// Hat dieses Programm eine freundliche Bitte schon überhört? Dann führt derselbe
+    /// Knopf zum harten Abschuss — und sagt das auch, statt es zu verstecken.
+    var stubborn = false
     let action: (Bool) -> Void
 
     var body: some View {
@@ -301,16 +304,18 @@ struct TerminateButton: View {
                     .foregroundStyle(.quaternary)
             } else {
                 Button {
-                    // Mit gedrückter Wahltaste hart abschießen statt freundlich beenden.
-                    action(NSEvent.modifierFlags.contains(.option))
+                    // Hat das Programm die Bitte überhört, ist der nächste Druck der
+                    // harte Weg — ohne dass man eine Sondertaste kennen muss. Die
+                    // Wahltaste tut es weiterhin auch beim ersten Mal.
+                    action(stubborn || NSEvent.modifierFlags.contains(.option))
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                    Image(systemName: stubborn ? "bolt.fill" : "xmark")
+                        .font(.system(size: stubborn ? 10 : 9, weight: .bold))
                         .foregroundStyle(enabled ? Color(red: 1, green: 0.45, blue: 0.48) : Color.white.opacity(0.25))
                         .frame(width: 19, height: 19)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(enabled ? 0.10 : 0.05))
+                                .fill(Color.white.opacity(enabled ? (stubborn ? 0.18 : 0.10) : 0.05))
                         )
                         // Die Trefferfläche ist größer als das Feld, sonst muss man
                         // pixelgenau zielen.
@@ -319,7 +324,12 @@ struct TerminateButton: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
-                .opacity(visible ? 1 : 0.2)
+                // Ein bockiges Programm bleibt sichtbar, auch ohne Mauszeiger darüber —
+                // sonst müsste man erst suchen, was sich gerade weigert.
+                .opacity(visible || stubborn ? 1 : 0.2)
+                .help(stubborn
+                    ? "Did not respond — this quits it immediately and loses unsaved work"
+                    : "Quit. Hold Option to force.")
             }
         }
         .frame(width: 26)

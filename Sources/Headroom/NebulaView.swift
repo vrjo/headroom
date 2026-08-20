@@ -1285,7 +1285,8 @@ private struct ProgramRow: View {
                 TerminateButton(
                     visible: hovering,
                     enabled: model.canTerminate(group),
-                    locked: !group.killable
+                    locked: !group.killable,
+                    stubborn: model.stubborn.contains(group.id)
                 ) { forced in
                     model.terminate(group, forced: forced)
                 }
