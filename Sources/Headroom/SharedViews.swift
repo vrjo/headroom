@@ -294,7 +294,22 @@ struct TerminateButton: View {
     /// Hat dieses Programm eine freundliche Bitte schon überhört? Dann führt derselbe
     /// Knopf zum harten Abschuss — und sagt das auch, statt es zu verstecken.
     var stubborn = false
+    /// Wie viele Teile dieser Gruppe root gehören. Über null heißt: dieser Knopf kann
+    /// den Rest beenden, diese Teile aber nie — und das gehört an den Knopf, nicht in
+    /// eine Enttäuschung nach dem Klick.
+    var rootParts = 0
     let action: (Bool) -> Void
+
+    /// Was am Knopf steht, wenn man darauf zeigt. Die unangenehme Auskunft zuerst.
+    private var helpText: String {
+        if rootParts > 0 {
+            return "\(rootParts) of its processes run as root. macOS will not let Headroom "
+                + "quit those; the rest can be quit, but the program stays in the list."
+        }
+        return stubborn
+            ? "Did not respond — this quits it immediately and loses unsaved work"
+            : "Quit. Hold Option to force."
+    }
 
     var body: some View {
         Group {
@@ -309,7 +324,7 @@ struct TerminateButton: View {
                     // Wahltaste tut es weiterhin auch beim ersten Mal.
                     action(stubborn || NSEvent.modifierFlags.contains(.option))
                 } label: {
-                    Image(systemName: stubborn ? "bolt.fill" : "xmark")
+                    Image(systemName: rootParts > 0 ? "xmark.shield" : (stubborn ? "bolt.fill" : "xmark"))
                         .font(.system(size: stubborn ? 10 : 9, weight: .bold))
                         .foregroundStyle(enabled ? Color(red: 1, green: 0.45, blue: 0.48) : Color.white.opacity(0.25))
                         .frame(width: 19, height: 19)
@@ -327,9 +342,7 @@ struct TerminateButton: View {
                 // Ein bockiges Programm bleibt sichtbar, auch ohne Mauszeiger darüber —
                 // sonst müsste man erst suchen, was sich gerade weigert.
                 .opacity(visible || stubborn ? 1 : 0.2)
-                .help(stubborn
-                    ? "Did not respond — this quits it immediately and loses unsaved work"
-                    : "Quit. Hold Option to force.")
+                .help(helpText)
             }
         }
         .frame(width: 26)

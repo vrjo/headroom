@@ -929,7 +929,10 @@ final class MonitorModel: ObservableObject {
     var visibleGroups: [AppGroup] {
         switch metric {
         case .ram:
-            return showEverything ? groups : groups.filter { !$0.isSystem }
+            // Der Scanner sortiert bereits nach Größe; hier noch einmal, damit die
+            // Reihenfolge nicht davon abhängt, dass jeder Weg dorthin sie beibehält.
+            return (showEverything ? groups : groups.filter { !$0.isSystem })
+                .sorted { $0.total > $1.total }
         case .cpu:
             // Systemprozesse gehören hier dazu — WindowServer und kernel_task sind
             // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem

@@ -1286,7 +1286,8 @@ private struct ProgramRow: View {
                     visible: hovering,
                     enabled: model.canTerminate(group),
                     locked: !group.killable,
-                    stubborn: model.stubborn.contains(group.id)
+                    stubborn: model.stubborn.contains(group.id),
+                    rootParts: group.rootProcessCount
                 ) { forced in
                     model.terminate(group, forced: forced)
                 }

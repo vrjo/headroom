@@ -44,7 +44,18 @@ struct AppGroup: Identifiable {
     /// CPU-Zeit wird nicht geteilt.
     var cpu: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
     var largest: UInt64 { processes.map(\.footprint).max() ?? 0 }
+    /// Ob **irgendein** Teil beendet werden kann.
     var killable: Bool { processes.contains { $0.killable } }
+    /// Ob **alles** beendet werden kann.
+    ///
+    /// Der Unterschied ist der ganze Fehler: Citrix Workspace hat sechs Prozesse, drei
+    /// gehören dem Benutzer und drei gehören root. Die Gruppe galt als beendbar, weil
+    /// eines ihrer Teile es ist — der Knopf versprach also etwas, das er nie einlösen
+    /// konnte. Die drei Prozesse von root überleben jedes Signal, und das Programm blieb
+    /// in der Liste stehen, als hätte der Klick nichts getan.
+    var fullyKillable: Bool { processes.allSatisfy(\.killable) }
+    /// Wie viele Teile sich der Beendigung entziehen.
+    var rootProcessCount: Int { processes.filter { !$0.killable }.count }
 
     /// Der Prozess, der die App repräsentiert — an ihn geht das freundliche Beenden.
     var leadProcess: ProcessEntry? {
