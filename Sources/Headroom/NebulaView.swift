@@ -1990,6 +1990,17 @@ private struct ChargeLimitSection: View {
                                 .padding(.bottom, 7)
                         }
 
+                        // Der Hinweis, den der Owner wollte: abgesteckt, bevor es voll
+                        // war — beim nächsten Mal gilt wieder die Grenze.
+                        if client.state.fullChargeInterrupted {
+                            Text("The one-off full charge ended early — you unplugged before "
+                                + "100 %. The next charge stops at \(client.state.limit) % again.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.alert)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 7)
+                        }
+
                         // Die Ausnahme: einmal voll, danach wieder wie eingestellt.
                         if client.state.enabled {
                             action(

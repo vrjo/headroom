@@ -65,11 +65,16 @@ final class PowerWatch {
             let watch = Unmanaged<PowerWatch>.fromOpaque(context).takeUnretainedValue()
             switch messageType {
             case messageCanSystemSleep:
-                // Nicht widersprechen: der Benutzer klappt zu, das ist seine
-                // Entscheidung. Wir wollen nur vorher noch handeln dürfen.
-                watch.onWillSleep?()
+                // **Nur zustimmen, sonst nichts.** Das ist die Frage „darf ich?", und
+                // sie wird oft gestellt, ohne dass daraus Schlaf wird: eine Mausbewegung
+                // genügt, und der Ruhezustand ist abgesagt. Wer hier das Gatter schließt,
+                // schließt es auch in diesem Fall — und niemand macht es wieder auf, weil
+                // kein Aufwachen kommt. Bis zu dreißig Sekunden ohne Ladung, aus dem
+                // Nichts. Gehandelt wird deshalb erst beim Punkt ohne Rückkehr.
                 IOAllowPowerChange(watch.connection, Int(bitPattern: argument))
             case messageSystemWillSleep:
+                // Jetzt ist es entschieden. Hier bleiben ein paar Sekunden, um zu
+                // handeln, bevor das System wegdämmert.
                 watch.onWillSleep?()
                 IOAllowPowerChange(watch.connection, Int(bitPattern: argument))
             case messageSystemHasPoweredOn:
@@ -79,16 +84,14 @@ final class PowerWatch {
             }
         }
 
-        let port = IONotificationPortCreate(kIOMainPortDefault)
+        // **Keinen eigenen Port anlegen.** `IORegisterForSystemPower` erzeugt ihn selbst
+        // und reicht ihn hier heraus; ein zuvor erzeugter blieb übrig und wurde nie
+        // freigegeben — ein Leck bei jedem Start, und der Zweig, der ihn benutzt hätte,
+        // war unerreichbar.
         connection = IORegisterForSystemPower(context, &self.port, callback, &notifier)
-        guard connection != 0 else { return }
+        guard connection != 0, let port = self.port else { return }
         self.notifier = notifier
-        if let existing = self.port {
-            IONotificationPortSetDispatchQueue(existing, queue)
-        } else if let port {
-            self.port = port
-            IONotificationPortSetDispatchQueue(port, queue)
-        }
+        IONotificationPortSetDispatchQueue(port, queue)
     }
 
     // MARK: Meldungen der Stromquelle

@@ -53,6 +53,13 @@ public struct ChargeLimitState: Equatable {
     /// Beweis bleibt das Limit aus, aber die Oberfläche bietet die Prüfung an, statt
     /// das Gerät für untauglich zu erklären — beweisen lässt sie sich nur am Netzteil.
     public var proven = false
+    /// Wahr, wenn eine einmalige Vollladung abgebrochen wurde, bevor sie 100 % erreicht
+    /// hat — jemand hat vorher das Kabel gezogen.
+    ///
+    /// Der Owner wollte an dieser Stelle einen Hinweis: „beim nächsten Mal geht er wieder
+    /// nur bis X %". Bisher merkte sich der Daemon das zwar, aber die Zahl blieb bei ihm
+    /// und niemand las sie je — der Hinweis konnte gar nicht erscheinen.
+    public var fullChargeInterrupted = false
     /// Letzter Fehler beim Schreiben oder Zurücklesen. 0 heißt in Ordnung.
     public var faultCode = 0
     /// Welche Fassung des Protokolls der laufende Helfer spricht.
@@ -73,6 +80,7 @@ public struct ChargeLimitState: Equatable {
         paused = dictionary["paused"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
         proven = dictionary["proven"]?.boolValue ?? false
+        fullChargeInterrupted = dictionary["fullChargeInterrupted"]?.boolValue ?? false
         faultCode = dictionary["faultCode"]?.intValue ?? 0
         version = dictionary["version"]?.intValue ?? 0
     }
@@ -85,6 +93,7 @@ public struct ChargeLimitState: Equatable {
             "paused": NSNumber(value: paused),
             "supported": NSNumber(value: supported),
             "proven": NSNumber(value: proven),
+            "fullChargeInterrupted": NSNumber(value: fullChargeInterrupted),
             "faultCode": NSNumber(value: faultCode),
             "version": NSNumber(value: version)
         ]
@@ -108,7 +117,7 @@ public enum ChargeLimit {
     /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
-    public static let protocolVersion = 4
+    public static let protocolVersion = 5
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100

@@ -1084,7 +1084,12 @@ final class MonitorModel: ObservableObject {
         scheduleRefresh()
 
         guard !forced else { stubborn.remove(group.id); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+        // **Zehn Sekunden, nicht vier.** Ein Programm, das nach dem Sichern fragt, lebt
+        // noch — und antwortet damit sehr wohl. Bei vier Sekunden galt ein offener
+        // Sicherungsdialog als Sturheit, und der nächste Klick war ein Blitz, der die
+        // ungesicherte Arbeit wegwarf. Unterscheiden lässt sich beides von außen nicht;
+        // also bekommt der Dialog Zeit, und der Hinweistext sagt, was zu sehen ist.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self else { return }
             // `kill(pid, 0)` tötet nichts — es fragt nur, ob es den Prozess noch gibt.
             let alive = targets.contains { kill($0, 0) == 0 }

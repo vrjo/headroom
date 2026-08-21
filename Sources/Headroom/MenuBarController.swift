@@ -57,17 +57,32 @@ final class MenuBarController: NSObject, ObservableObject {
     ///
     /// Die Datei bleibt klein: die letzten 300 Zeilen, mehr nicht. Sie ist ein Werkzeug
     /// für diesen einen Fehler und verschwindet mit ihm.
+    private static let diaryQueue = DispatchQueue(label: "com.headroom.menubar.diary", qos: .utility)
+
     private func note(_ text: String) {
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let line = "\(stamp)  \(text)\n"
-        let url = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Library/Application Support/Headroom/menubar.log")
-        var lines = (try? String(contentsOf: url, encoding: .utf8))?.split(
-            separator: "\n", omittingEmptySubsequences: false
-        ).map(String.init) ?? []
-        lines.append(line.trimmingCharacters(in: .newlines))
-        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
-        try? lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        let line = "\(ISO8601DateFormatter().string(from: Date()))  \(text)\n"
+        // **Nicht auf dem Hauptfaden.** Die erste Fassung las die ganze Datei, zerlegte
+        // sie, kürzte sie und schrieb sie neu — synchron, alle dreißig Sekunden, in einem
+        // Programm, dessen ganzer Anspruch „kostet im Hintergrund nichts" ist. Jetzt wird
+        // angehängt, auf einer eigenen Warteschlange, und nur gekürzt, wenn die Datei
+        // wirklich groß geworden ist.
+        Self.diaryQueue.async {
+            let url = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Library/Application Support/Headroom/menubar.log")
+            let data = Data(line.utf8)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            } else {
+                try? data.write(to: url)
+            }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int ?? 0
+            guard size > 64 * 1024 else { return }
+            let tail = (try? String(contentsOf: url, encoding: .utf8))?
+                .split(separator: "\n").suffix(300).joined(separator: "\n") ?? ""
+            try? (tail + "\n").write(to: url, atomically: true, encoding: .utf8)
+        }
     }
     private var pendingAdopt: DispatchWorkItem?
 
@@ -192,7 +207,14 @@ final class MenuBarController: NSObject, ObservableObject {
         let window = item.button?.window
         let width = window?.frame.width ?? 0
         let x = window?.frame.minX ?? -1
-        let hidden = width < 1
+        // **Drei Arten, weg zu sein.** Kein Fenster mehr, keine Breite mehr, oder das
+        // Fenster liegt auf keinem Bildschirm. Die erste Fassung kannte nur die Breite —
+        // eine Annahme darüber, wie AppKit ein verdrängtes Item meldet, und wenn sie
+        // nicht zutrifft, greift weder die Selbstheilung noch der Hinweis im Fenster.
+        let onScreen = window.map { frame in
+            NSScreen.screens.contains { $0.frame.intersects(frame.frame) }
+        } ?? false
+        let hidden = window == nil || width < 1 || !onScreen
         if hidden != model.dotsHidden { model.dotsHidden = hidden }
 
         // Nur bei Auffälligkeit oder alle zehn Runden schreiben — sonst wächst die Datei

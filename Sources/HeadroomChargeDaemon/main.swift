@@ -32,9 +32,6 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// Die Zahlen der letzten Prüfung, zum Nachlesen in der Konfiguration.
     private var lastCheck: GateCheck?
     private let power = PowerWatch()
-    /// Ob die letzte einmalige Vollladung ihr Ziel erreicht hat. Erreichte sie es nicht,
-    /// hat jemand vorher abgesteckt — dann soll das Fenster es sagen können.
-    private var fullChargeReachedFull = true
     /// Ob die laufende Vollladung schon einmal ein Netzteil gesehen hat. Ohne diese
     /// Unterscheidung ist „noch nie angesteckt" nicht von „abgesteckt worden" zu trennen.
     private var fullChargeSawAdapter = false
@@ -250,12 +247,14 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                 if reading.externalConnected { fullChargeSawAdapter = true }
                 if reading.percent >= 100 {
                     state.fullChargeOverride = false
-                    fullChargeReachedFull = true
+                    state.fullChargeInterrupted = false
                     fullChargeSawAdapter = false
                     saveConfiguration()
                 } else if fullChargeSawAdapter, !reading.externalConnected {
+                    // Abgebrochen. Das Fenster soll es sagen können, also wandert es in
+                    // den Zustand statt in eine Variable, die niemand liest.
                     state.fullChargeOverride = false
-                    fullChargeReachedFull = false
+                    state.fullChargeInterrupted = true
                     fullChargeSawAdapter = false
                     saveConfiguration()
                 }
@@ -379,7 +378,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.fullChargeOverride = active
-            if active { fullChargeReachedFull = true; fullChargeSawAdapter = false }
+            if active { state.fullChargeInterrupted = false; fullChargeSawAdapter = false }
             log.notice("fullChargeOverride = \(active, privacy: .public)")
         }
         applyLimit(reason: "Einmalig voll")

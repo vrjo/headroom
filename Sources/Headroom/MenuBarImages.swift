@@ -20,6 +20,14 @@ enum MenuBarImages {
     /// eingetragenen 16 Punkte, und genau die fehlten oben.
     static var height: CGFloat { NSStatusBar.system.thickness }
 
+    /// Gehört in **jeden** Schlüssel eines Bildspeichers.
+    ///
+    /// Die Menüleiste ist nicht überall gleich hoch: auf dem Gerät mit Aussparung misst
+    /// sie mehr als auf einem externen Monitor. Ein Bild, das für die eine Höhe gebaut
+    /// wurde, passt in der anderen nicht — und ohne die Höhe im Schlüssel wurde genau
+    /// das wiederverwendet, sobald der Hauptbildschirm wechselte.
+    static var cacheSuffix: String { "@\(Int(height))" }
+
     /// Dieselbe Schrift, die macOS für Uhr und Datum rechts in der Leiste setzt:
     /// `.AppleSystemUIFont` — nachgeprüft, beide melden dieselbe Familie.
     ///
@@ -81,7 +89,7 @@ enum StatusDot {
     private static var cache: [String: NSImage] = [:]
 
     static func image(for levels: [PressureLevel]) -> NSImage {
-        let key = levels.map { String($0.rawValue) }.joined(separator: "-")
+        let key = levels.map { String($0.rawValue) }.joined(separator: "-") + MenuBarImages.cacheSuffix
         if let cached = cache[key] { return cached }
 
         let size = NSSize(width: cellWidth * CGFloat(levels.count), height: MenuBarImages.height)
@@ -163,7 +171,7 @@ enum WattsImage {
     private static let cacheLimit = 1000
 
     static func image(for watts: WattsReadout) -> NSImage {
-        let key = "\(watts.dcIn)-\(watts.systemTotal)"
+        let key = "\(watts.dcIn)-\(watts.systemTotal)" + MenuBarImages.cacheSuffix
         if let cached = cache[key] { return cached }
 
         let image = TwoLineImage.make(top: "\(watts.dcIn)W", bottom: "\(watts.systemTotal)W")
@@ -186,7 +194,7 @@ enum TemperatureImage {
     private static let cacheLimit = 1000
 
     static func image(for temperature: TemperatureReadout) -> NSImage {
-        let key = "\(temperature.cpu)-\(temperature.gpu)"
+        let key = "\(temperature.cpu)-\(temperature.gpu)" + MenuBarImages.cacheSuffix
         if let cached = cache[key] { return cached }
 
         let image = TwoLineImage.make(top: "\(temperature.cpu)°", bottom: "\(temperature.gpu)°")
@@ -213,7 +221,7 @@ enum BatteryImage {
     private static var cache: [String: NSImage] = [:]
 
     static func image(for charge: Int, level: PressureLevel) -> NSImage {
-        let key = "\(charge)-\(level.rawValue)"
+        let key = "\(charge)-\(level.rawValue)" + MenuBarImages.cacheSuffix
         if let cached = cache[key] { return cached }
 
         let text = "\(charge)%"

@@ -301,6 +301,12 @@ final class ChargeLimitClient: ObservableObject {
                 }
             }
         }
+        // **Auch hier eine Frist.** `draggedLimit` ist nur die Zahl unter der Hand;
+        // geht die Antwort verloren, bliebe sie für immer stehen und das Fenster zeigte
+        // ein Limit an, das der Helfer nie bekommen hat.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            self?.draggedLimit = nil
+        }
     }
 
     func setFullChargeOverride(_ active: Bool) {

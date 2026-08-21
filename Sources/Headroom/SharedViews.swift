@@ -307,7 +307,8 @@ struct TerminateButton: View {
                 + "quit those; the rest can be quit, but the program stays in the list."
         }
         return stubborn
-            ? "Did not respond — this quits it immediately and loses unsaved work"
+            ? "Still running ten seconds after being asked to quit. This kills it now and "
+                + "loses unsaved work — an open save dialog also counts as still running."
             : "Quit. Hold Option to force."
     }
 
