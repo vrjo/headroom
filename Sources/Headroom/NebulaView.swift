@@ -1286,7 +1286,7 @@ private struct ProgramRow: View {
                     visible: hovering,
                     enabled: model.canTerminate(group),
                     locked: !group.killable,
-                    stubborn: model.stubborn.contains(group.id),
+                    forceArmed: model.forceArmed.contains(group.id),
                     rootParts: group.rootProcessCount
                 ) { forced in
                     model.terminate(group, forced: forced)
@@ -1408,7 +1408,8 @@ private struct Detail: View {
                     TerminateButton(
                         visible: true,
                         enabled: entry.killable && !model.isProtected(group),
-                        locked: !entry.killable
+                        locked: !entry.killable,
+                        forceArmed: model.forceArmed.contains(group.id)
                     ) { forced in
                         model.terminate(entry, in: group, forced: forced)
                     }
@@ -2022,36 +2023,6 @@ private struct ChargeLimitSection: View {
                             button: "Update",
                             first: false
                         ) { client.install() }
-                    }
-
-                    // **Gerüst, sichtbar solange die Frage offen ist.** Über dem Limit
-                    // soll der Mac aus dem Akku laufen; dafür fehlt der Schlüssel, der
-                    // den Netzteil-Eingang aussetzt. Diese Zeile sucht ihn — und
-                    // verschwindet, sobald er gefunden ist.
-                    if client.state.supported {
-                        action(
-                            title: "Run on battery above the limit",
-                            note: client.probing
-                                ? "Searching — this writes candidate keys one at a time and takes each back straight after. Two minutes or so."
-                                : (client.probeResult
-                                    ?? "Not available yet: this Mac has no known key for suspending the adapter, so above the limit the level only falls through use. The search tries the candidates once, with the adapter plugged in."),
-                            button: client.probing ? "Searching…" : "Search",
-                            first: false
-                        ) { client.probeAdapterKeys() }
-                    }
-
-                    // Solange der Beweis fehlt, steht hier die Prüfung — nicht ein
-                    // Urteil über das Gerät. Sie kann nur am Netzteil gelingen, und ein
-                    // Fehlschlag von vorhin sagt nichts über jetzt.
-                    if client.connected, client.state.supported, !client.state.proven {
-                        action(
-                            title: "Charge gate",
-                            note: client.checking
-                                ? "Measuring — charging pauses for a few seconds."
-                                : "Not proven yet. The check pauses charging briefly and watches whether the current really stops. It only works while the Mac is plugged in and charging.",
-                            button: client.checking ? "Checking…" : "Check",
-                            first: false
-                        ) { client.verifyGate() }
                     }
 
                 case .failed(let message):

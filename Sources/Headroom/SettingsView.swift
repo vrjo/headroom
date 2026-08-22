@@ -9,6 +9,8 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: MonitorModel
     let back: () -> Void
+    @ObservedObject private var chargeLimit = ChargeLimitClient.shared
+    @State private var chargeLimitDiagnosticsOpen = false
 
     private var accent: Color { Nebula.accent(model.sample.level) }
 
@@ -150,6 +152,48 @@ struct SettingsView: View {
                         }
                     }
 
+                    if chargeLimit.isRegistered {
+                        group("CHARGE LIMIT") {
+                            DisclosureGroup(isExpanded: $chargeLimitDiagnosticsOpen) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    SettingRow(
+                                        title: "Charge gate",
+                                        note: chargeLimit.checking
+                                            ? "Measuring whether the hardware really stops charging."
+                                            : "One-time hardware check. It only works while the Mac is plugged in and charging.",
+                                        divider: true
+                                    ) {
+                                        settingsAction(
+                                            chargeLimit.checking ? "Checking…" : "Check",
+                                            disabled: chargeLimit.checking
+                                        ) { chargeLimit.verifyGate() }
+                                    }
+                                    SettingRow(
+                                        title: "Adapter key search",
+                                        note: chargeLimit.probing
+                                            ? "Testing candidate hardware keys. This may take a few minutes."
+                                            : (chargeLimit.probeResult ?? "Experimental diagnostic for finding active battery operation above the limit."),
+                                        divider: true
+                                    ) {
+                                        settingsAction(
+                                            chargeLimit.probing ? "Searching…" : "Search",
+                                            disabled: chargeLimit.probing
+                                        ) { chargeLimit.probeAdapterKeys() }
+                                    }
+                                }
+                                .padding(.top, 8)
+                            } label: {
+                                HStack {
+                                    Text("Advanced diagnostics")
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(Nebula.ink)
+                                    Spacer()
+                                }
+                            }
+                            .tint(Nebula.body)
+                        }
+                    }
+
                     group("SYSTEM") {
                         SettingRow(
                             title: "Launch at login",
@@ -179,6 +223,23 @@ struct SettingsView: View {
         case .gpu: return "Graphics load, on the same scale as the processor dot."
         case .energy, .battery, .thermal: return ""
         }
+    }
+
+    private func settingsAction(
+        _ title: String,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(disabled ? Nebula.mute : Nebula.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(disabled ? 0.04 : 0.10), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

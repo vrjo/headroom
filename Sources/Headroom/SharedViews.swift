@@ -291,9 +291,9 @@ struct TerminateButton: View {
     let visible: Bool
     let enabled: Bool
     let locked: Bool
-    /// Hat dieses Programm eine freundliche Bitte schon überhört? Dann führt derselbe
-    /// Knopf zum harten Abschuss — und sagt das auch, statt es zu verstecken.
-    var stubborn = false
+    /// Wurde bereits freundlich um Beenden gebeten? Dann bestätigt derselbe zweite
+    /// Druck den harten Abschuss — und sagt das auch, statt ihn zu verstecken.
+    var forceArmed = false
     /// Wie viele Teile dieser Gruppe root gehören. Über null heißt: dieser Knopf kann
     /// den Rest beenden, diese Teile aber nie — und das gehört an den Knopf, nicht in
     /// eine Enttäuschung nach dem Klick.
@@ -306,10 +306,9 @@ struct TerminateButton: View {
             return "\(rootParts) of its processes run as root. macOS will not let Headroom "
                 + "quit those; the rest can be quit, but the program stays in the list."
         }
-        return stubborn
-            ? "Still running ten seconds after being asked to quit. This kills it now and "
-                + "loses unsaved work — an open save dialog also counts as still running."
-            : "Quit. Hold Option to force."
+        return forceArmed
+            ? "Quit was requested. Click again to force quit now; unsaved work will be lost."
+            : "Quit normally. Click again to force quit if it stays open. Hold Option to force immediately."
     }
 
     var body: some View {
@@ -320,18 +319,18 @@ struct TerminateButton: View {
                     .foregroundStyle(.quaternary)
             } else {
                 Button {
-                    // Hat das Programm die Bitte überhört, ist der nächste Druck der
-                    // harte Weg — ohne dass man eine Sondertaste kennen muss. Die
-                    // Wahltaste tut es weiterhin auch beim ersten Mal.
-                    action(stubborn || NSEvent.modifierFlags.contains(.option))
+                    // Nach einer normalen Bitte ist der nächste Druck der harte Weg —
+                    // ohne dass man eine Sondertaste kennen muss. Die Wahltaste tut es
+                    // weiterhin auch beim ersten Mal.
+                    action(forceArmed || NSEvent.modifierFlags.contains(.option))
                 } label: {
-                    Image(systemName: rootParts > 0 ? "xmark.shield" : (stubborn ? "bolt.fill" : "xmark"))
-                        .font(.system(size: stubborn ? 10 : 9, weight: .bold))
+                    Image(systemName: rootParts > 0 ? "xmark.shield" : (forceArmed ? "bolt.fill" : "xmark"))
+                        .font(.system(size: forceArmed ? 10 : 9, weight: .bold))
                         .foregroundStyle(enabled ? Color(red: 1, green: 0.45, blue: 0.48) : Color.white.opacity(0.25))
                         .frame(width: 19, height: 19)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(enabled ? (stubborn ? 0.18 : 0.10) : 0.05))
+                                .fill(Color.white.opacity(enabled ? (forceArmed ? 0.18 : 0.10) : 0.05))
                         )
                         // Die Trefferfläche ist größer als das Feld, sonst muss man
                         // pixelgenau zielen.
@@ -340,9 +339,9 @@ struct TerminateButton: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
-                // Ein bockiges Programm bleibt sichtbar, auch ohne Mauszeiger darüber —
-                // sonst müsste man erst suchen, was sich gerade weigert.
-                .opacity(visible || stubborn ? 1 : 0.2)
+                // Ein vorgemerktes Programm bleibt sichtbar, auch ohne Mauszeiger
+                // darüber — sonst müsste man erst suchen, was den Hard Close bestätigt.
+                .opacity(visible || forceArmed ? 1 : 0.2)
                 .help(helpText)
             }
         }

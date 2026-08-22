@@ -113,9 +113,13 @@ struct WattsReadout: Equatable {
 }
 
 /// Die zwei Zahlen des Temperatur-Items, gerundet wie sie dort stehen.
+///
+/// Beide sind **einzeln** optional. Fällt ein Sensor aus, steht in seiner Zeile ein
+/// Strich — die andere Zeile und das Item bleiben. Vorher zog ein fehlender Wert die
+/// ganze Anzeige mit sich.
 struct TemperatureReadout: Equatable {
-    var cpu: Int
-    var gpu: Int
+    var cpu: Int?
+    var gpu: Int?
 }
 
 /// Der Ladestand, wie er in der Menüleiste steht.
@@ -363,6 +367,11 @@ final class MonitorModel: ObservableObject {
     private let gpuSampler = GPUSampler()
     private let powerSampler = PowerSampler()
     private let batterySampler = BatterySampler()
+    /// Je Zeile eine eigene Erinnerung — siehe `SensorHold`.
+    private var cpuTemperatureHold = SensorHold()
+    private var gpuTemperatureHold = SensorHold()
+    private var systemWattsHold = SensorHold()
+
     private let thermalSampler = ThermalSampler()
     private let frequencySampler = FrequencySampler()
     private var thermalTimer: Timer?
@@ -693,24 +702,34 @@ final class MonitorModel: ObservableObject {
         if menuBar.battery != next { menuBar.battery = next }
     }
 
+    /// **Ein Aussetzer ist keine Abwesenheit.** Jede Zeile hält ihren letzten guten Wert
+    /// kurz fest; erst wenn beide dauerhaft schweigen, verschwindet das Item. Siehe
+    /// `SensorHold`.
     private func updateTemperatureReadout() {
-        guard showTemperature, thermalReading.available,
-              let cpu = thermalReading.cpuMax, let gpu = thermalReading.gpuMax else {
+        guard showTemperature, thermalReading.available else {
+            if menuBar.temperature != nil { menuBar.temperature = nil }
+            return
+        }
+        let cpu = cpuTemperatureHold.update(thermalReading.cpuMax)
+        let gpu = gpuTemperatureHold.update(thermalReading.gpuMax)
+        guard cpu != nil || gpu != nil else {
             if menuBar.temperature != nil { menuBar.temperature = nil }
             return
         }
         let current = menuBar.temperature
         let next = TemperatureReadout(
-            cpu: Watts.settle(cpu, shown: current?.cpu, deadband: Tuning.temperatureDeadband),
-            gpu: Watts.settle(gpu, shown: current?.gpu, deadband: Tuning.temperatureDeadband)
+            cpu: cpu.map { Watts.settle($0, shown: current?.cpu, deadband: Tuning.temperatureDeadband) },
+            gpu: gpu.map { Watts.settle($0, shown: current?.gpu, deadband: Tuning.temperatureDeadband) }
         )
         if current != next { menuBar.temperature = next }
     }
 
     /// Die zwei Zahlen des Watt-Items. Gerundet wird in `Watts.settle`.
+    /// Dieselbe Behandlung wie bei der Temperatur: ein einzelner misslungener Lesevorgang
+    /// darf die Anzeige nicht entfernen.
     private func updateWatts() {
         guard showWatts, power.available,
-              let system = power.systemTotal else {
+              let system = systemWattsHold.update(power.systemTotal) else {
             if menuBar.watts != nil { menuBar.watts = nil }
             return
         }
@@ -730,8 +749,9 @@ final class MonitorModel: ObservableObject {
         let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
         let scanned = scanner.scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID)
         groups = scanned
-        // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr bockig.
-        if !stubborn.isEmpty { stubborn.formIntersection(Set(scanned.map(\.id))) }
+        // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
+        // einen Hard Close vorgemerkt.
+        if !forceArmed.isEmpty { forceArmed.formIntersection(Set(scanned.map(\.id))) }
         radar.record(scanned)
         recorder.record(scanned)
         // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
@@ -1062,10 +1082,12 @@ final class MonitorModel: ObservableObject {
         scheduleRefresh()
     }
 
-    /// Programme, die eine freundliche Bitte überhört haben.
+    /// Gruppen, für die bereits freundlich um Beenden gebeten wurde.
     ///
-    /// Ihr Knopf wird danach zum harten Abschuss — siehe `terminate(_:forced:)`.
-    @Published private(set) var stubborn: Set<String> = []
+    /// Der nächste Druck auf denselben Knopf ist eine ausdrückliche Bestätigung für
+    /// den harten Abschuss — siehe `terminate(_:forced:)`. Der verzögerte Check unten
+    /// räumt den Status auf, falls das Programm inzwischen beendet wurde.
+    @Published private(set) var forceArmed: Set<String> = []
 
     /// **Erst bitten, dann nachsehen.**
     ///
@@ -1073,27 +1095,26 @@ final class MonitorModel: ObservableObject {
     /// werden soll, und manche fragen ewig oder hören gar nicht zu. Bisher endete es
     /// dann dort — der Knopf sah aus, als hätte er nichts getan.
     ///
-    /// Jetzt wird vier Sekunden später nachgesehen, ob die Prozesse noch leben. Tun sie
-    /// es, merkt sich das Programm die Gruppe als bockig, und der Knopf zeigt beim
-    /// nächsten Druck den harten Weg an. **Von selbst abgeschossen wird nichts** — das
-    /// kostet ungesicherte Arbeit, und diese Entscheidung gehört dem Benutzer.
+    /// Der nächste Druck auf denselben Knopf zeigt den harten Weg ausdrücklich an.
+    /// **Von selbst abgeschossen wird nichts** — das kostet ungesicherte Arbeit, und
+    /// diese Entscheidung gehört dem Benutzer. Der spätere Check dient nur dazu, den
+    /// Status aufzuräumen, wenn die normale Beendigung erfolgreich war.
     func terminate(_ group: AppGroup, forced: Bool) {
         guard canTerminate(group) else { return }
         let targets = group.processes.filter(\.killable).map(\.pid)
         scanner.terminate(group, style: forced ? .forced : .graceful)
         scheduleRefresh()
 
-        guard !forced else { stubborn.remove(group.id); return }
-        // **Zehn Sekunden, nicht vier.** Ein Programm, das nach dem Sichern fragt, lebt
-        // noch — und antwortet damit sehr wohl. Bei vier Sekunden galt ein offener
-        // Sicherungsdialog als Sturheit, und der nächste Klick war ein Blitz, der die
-        // ungesicherte Arbeit wegwarf. Unterscheiden lässt sich beides von außen nicht;
-        // also bekommt der Dialog Zeit, und der Hinweistext sagt, was zu sehen ist.
+        guard !forced else { forceArmed.remove(group.id); return }
+        // Sofort scharfstellen: der zweite Druck ist die bewusste Bestätigung für
+        // SIGKILL. Die App bekommt trotzdem Zeit für Sicherungsdialoge; nur der Nutzer
+        // entscheidet, ob er diese mit dem nächsten Druck übergeht.
+        forceArmed.insert(group.id)
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self else { return }
             // `kill(pid, 0)` tötet nichts — es fragt nur, ob es den Prozess noch gibt.
             let alive = targets.contains { kill($0, 0) == 0 }
-            if alive { self.stubborn.insert(group.id) } else { self.stubborn.remove(group.id) }
+            if alive { self.forceArmed.insert(group.id) } else { self.forceArmed.remove(group.id) }
         }
     }
 
@@ -1101,6 +1122,11 @@ final class MonitorModel: ObservableObject {
         guard !isProtected(group) else { return }
         scanner.terminate(entry, style: forced ? .forced : .graceful)
         scheduleRefresh()
+        if forced {
+            forceArmed.remove(group.id)
+        } else {
+            forceArmed.insert(group.id)
+        }
     }
 
     /// Beendete Prozesse brauchen einen Moment, bis sie wirklich weg sind.

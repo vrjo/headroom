@@ -194,10 +194,14 @@ enum TemperatureImage {
     private static let cacheLimit = 1000
 
     static func image(for temperature: TemperatureReadout) -> NSImage {
-        let key = "\(temperature.cpu)-\(temperature.gpu)" + MenuBarImages.cacheSuffix
+        // Ein Strich, wo gerade nichts gemessen wird. Die Zeile bleibt stehen, damit die
+        // Anzeige nicht ihre Breite ändert und die Leiste nicht zappelt.
+        let top = temperature.cpu.map { "\($0)°" } ?? "—"
+        let bottom = temperature.gpu.map { "\($0)°" } ?? "—"
+        let key = "\(top)-\(bottom)" + MenuBarImages.cacheSuffix
         if let cached = cache[key] { return cached }
 
-        let image = TwoLineImage.make(top: "\(temperature.cpu)°", bottom: "\(temperature.gpu)°")
+        let image = TwoLineImage.make(top: top, bottom: bottom)
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image

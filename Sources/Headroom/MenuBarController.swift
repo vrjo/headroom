@@ -375,7 +375,10 @@ final class MenuBarController: NSObject, ObservableObject {
         button.image = image
         item.length = image.size.width
         button.setAccessibilityLabel(
-            "Headroom — processor \(temperature.cpu) degrees, graphics \(temperature.gpu) degrees"
+            // Ohne die Auspackung stünde hier „Optional(69) degrees" — vorgelesen wird
+            // das genauso.
+            "Headroom — processor \(temperature.cpu.map(String.init) ?? "unavailable") degrees, "
+                + "graphics \(temperature.gpu.map(String.init) ?? "unavailable") degrees"
         )
     }
 

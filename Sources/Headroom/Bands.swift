@@ -152,3 +152,54 @@ enum PowerDirection {
         }
     }
 }
+
+/// Hält den letzten gültigen Messwert einer Sensorzeile kurz fest.
+///
+/// ## Warum es das braucht
+///
+/// Ein SMC-Lesevorgang schlägt gelegentlich fehl — nicht, weil der Sensor fort wäre,
+/// sondern weil der Controller in dieser Millisekunde beschäftigt war. Vorher galt ein
+/// einziger solcher Aussetzer als „Temperatur nicht verfügbar": die Zeile wurde auf
+/// `nil` gesetzt, das Menüleisten-Item **entfernt** und beim nächsten guten Wert neu
+/// angelegt. Sichtbar war das als Anzeige, die verschwindet und wiederkommt — und weil
+/// macOS ein neu angelegtes Item links außen einsetzt, ordnete sich dabei jedes Mal die
+/// ganze Leiste um.
+///
+/// ## Die Regel
+///
+/// Ein frischer Wert gilt sofort. Fehlt er, wird der letzte gültige weitergezeigt —
+/// höchstens `grace` Sekunden und höchstens `misses` Fehlschläge lang. Erst danach gibt
+/// es nichts mehr zu zeigen, und dann ist es auch wirklich keine Störung mehr, sondern
+/// ein Sensor, der nicht mehr antwortet.
+///
+/// Jede Zeile hat ihre eigene Erinnerung. Fällt die Grafiktemperatur aus, ist das kein
+/// Grund, auch die des Prozessors zu verwerfen.
+struct SensorHold {
+    /// So lange darf ein alter Wert einspringen. Temperatur und Leistung ändern sich in
+    /// dieser Zeit kaum — ein halbe Minute alter Wert ist näher an der Wahrheit als gar
+    /// keiner.
+    static let grace: TimeInterval = 30
+    /// So viele Fehlschläge hintereinander sind noch eine Störung. Danach ist es ein
+    /// Befund.
+    static let misses = 5
+
+    private var value: Double?
+    private var stamp = Date.distantPast
+    private var missCount = 0
+
+    /// Was angezeigt werden soll: der frische Wert, der kurz gehaltene alte, oder nichts.
+    mutating func update(_ fresh: Double?) -> Double? {
+        if let fresh {
+            value = fresh
+            stamp = Date()
+            missCount = 0
+            return fresh
+        }
+        missCount += 1
+        guard missCount < Self.misses, Date().timeIntervalSince(stamp) < Self.grace else {
+            value = nil
+            return nil
+        }
+        return value
+    }
+}
