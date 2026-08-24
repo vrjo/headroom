@@ -35,6 +35,13 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// Ob die laufende Vollladung schon einmal ein Netzteil gesehen hat. Ohne diese
     /// Unterscheidung ist „noch nie angesteckt" nicht von „abgesteckt worden" zu trennen.
     private var fullChargeSawAdapter = false
+    /// Ob die selbsttätige Gatter-Prüfung an diesem Kabel schon lief. Flüchtig und nur
+    /// aus der Zustands-Warteschlange berührt; siehe `applyLimit`.
+    private var autoCheckedThisPlug = false
+    /// Ob gerade eine Messung läuft. **Die einzige Sperre gegen zwei Messungen
+    /// gleichzeitig** — und damit auch die, die den Kreis „Prüfung → Ladestrom kommt
+    /// zurück → Ereignis → Prüfung" bricht. Nur aus der Zustands-Warteschlange berührt.
+    private var verifying = false
 
     override init() {
         super.init()
@@ -48,10 +55,14 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         if state.supported {
             smc.restoreDefaults()
             state.proven = gateVerified == true
-            if !state.proven {
-                verification.async { [weak self] in self?.verifyGateSemantics() }
-            }
         }
+        // **Hier wird nicht mehr geprüft.** Die frühere Fassung stieß die Messung beim
+        // Start an, wenn der Beweis fehlte — und traf damit fast immer den falschen
+        // Moment: ohne Ladestrom beweist sie nichts und hinterließ nur einen
+        // „not charging"-Eintrag im Prüfprotokoll. Der Auslöser sitzt jetzt in der Regel
+        // (`applyLimit`), die ohnehin bei jedem Ereignis läuft und den Ladestand kennt.
+        // Steht der Mac beim Start tatsächlich am Ladestrom, greift er sofort — das
+        // `applyLimit(reason: "Start")` weiter unten ist genau dieser Fall.
 
         power.onChange = { [weak self] in self?.applyLimit(reason: "Meldung") }
         power.onWillSleep = { [weak self] in self?.closeForSleep() }
@@ -88,8 +99,15 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// ungültig. Und **gemerkt wird nur ein Ja**: ein misslungener Versuch heißt „noch
     /// nicht bewiesen", nicht „kaputt" — sonst sperrt eine einzige unglückliche Messung
     /// die Funktion für immer.
+    /// **Erwartet einen belegten Platz** (`claimVerification`) und gibt ihn am Ende
+    /// wieder frei. Ohne diese Klammer liefen zwei Messungen hintereinander los: die
+    /// Prüfung öffnet zum Schluss das Gatter wieder, das Wiederkommen des Ladestroms
+    /// meldet sich als Ereignis, und die Regel sah einen ladenden Mac ohne Beweis —
+    /// also genau die Lage, in der sie messen lässt. Ein Knopfdruck kostete so zwei
+    /// volle Zyklen und vierzig Sekunden unterbrochenes Laden.
     @discardableResult
     private func verifyGateSemantics() -> Bool {
+        defer { queue.sync { verifying = false } }
         guard state.supported else { return false }
         guard let before = battery.read(), before.externalConnected, before.charging,
               before.amperage > Self.chargingThreshold
@@ -97,6 +115,13 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             queue.sync { record(GateCheck(reason: "not charging")) }
             return false
         }
+
+        // **Erst hier ist die Gelegenheit wirklich verbraucht.** Vorher gesetzt, ginge
+        // sie auch dann verloren, wenn dieser Durchlauf gar nichts messen konnte — der
+        // Akku war inzwischen voll, das Kabel wieder ab. Dann stünde „prüft sich beim
+        // nächsten Ladevorgang" in den Einstellungen, während bis zum nächsten
+        // Abstecken nichts mehr geschieht.
+        queue.sync { autoCheckedThisPlug = true }
 
         let closed = smc.write(.chargeGate, 1)
         let during = waitForCurrent(stopped: true)
@@ -160,6 +185,18 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         // es verbietet. Deshalb entscheidet die Regel unmittelbar danach neu.
         applyLimit(reason: "nach der Prüfung")
         return verified
+    }
+
+    /// Belegt den Platz für eine Messung — oder meldet, dass schon eine läuft.
+    ///
+    /// Prüfen und Setzen müssen **ein** Schritt sein, sonst belegen zwei Auslöser
+    /// denselben Platz. Deshalb liegt beides hier zusammen und nur auf der
+    /// Zustands-Warteschlange. Freigegeben wird in `verifyGateSemantics`.
+    private func claimVerification() -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !verifying else { return false }
+        verifying = true
+        return true
     }
 
     /// Unter dieser Stromstärke gilt „lädt nicht" — ein Akku zieht auch im Erhalt ein
@@ -258,6 +295,26 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                     fullChargeSawAdapter = false
                     saveConfiguration()
                 }
+            }
+
+            // **Der Beweis holt sich seinen Zeitpunkt selbst.**
+            //
+            // Die Prüfung kann nur bei fließendem Ladestrom etwas zeigen — und genau
+            // diesen Moment traf der frühere Startversuch selten. Also wartet sie
+            // darauf: Die Regel läuft bei jedem Ereignis, kennt den Ladestand, und wenn
+            // hier gerade geladen wird, ist die Gelegenheit da. Für den Benutzer heißt
+            // das, dass „noch nicht bewiesen" ein Übergang ist, der sich von selbst
+            // auflöst, statt eines Knopfes, den er drücken müsste.
+            //
+            // **Einmal je Anstecken** — die Schranke gegen eine Messung im Minutentakt,
+            // wenn der Schlüssel wirklich nichts taugt. Und nicht während einer
+            // gewollten Vollladung: eine Ausnahme, die der Benutzer angefordert hat,
+            // wird nicht von einer Messpause unterbrochen.
+            if !reading.externalConnected { autoCheckedThisPlug = false }
+            if state.enabled, !state.proven, !state.fullChargeOverride,
+               !autoCheckedThisPlug, reading.externalConnected, reading.charging,
+               reading.amperage > Self.chargingThreshold, claimVerification() {
+                verification.async { [weak self] in self?.verifyGateSemantics() }
             }
 
             let wanted: Bool
@@ -386,6 +443,15 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     }
 
     func verifyGate(reply: @escaping ([String: NSNumber]) -> Void) {
+        // **Auch von Hand nur eine Messung auf einmal.** Läuft schon eine — etwa die
+        // selbsttätige —, wird nicht eingereiht, sondern sofort der Zustand
+        // zurückgegeben: eine zweite Messung hinter der ersten hätte das Gatter ein
+        // weiteres Mal zugemacht, ohne etwas zu erfahren, was die erste nicht schon
+        // misst.
+        guard queue.sync(execute: claimVerification) else {
+            queue.sync { reply(state.dictionary) }
+            return
+        }
         // Läuft auf der Prüf-Warteschlange: die Messung dauert Sekunden, und die
         // Zustands-Warteschlange bedient währenddessen weiter alle anderen Befehle.
         verification.async { [weak self] in

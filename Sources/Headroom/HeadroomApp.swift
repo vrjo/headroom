@@ -21,6 +21,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) static var menuBar: MenuBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // **Nur eine Instanz, die neue gewinnt.** macOS verhindert Doppelstarts nur für
+        // dasselbe Bundle am selben Ort. Liegt das Programm zweimal auf der Platte —
+        // Arbeitskopie im Projektordner, installierte Kopie in /Applications —, laufen
+        // beide nebeneinander: zwei Punktereihen, zwei Messungen, doppelte Anzeigen.
+        // Die ältere Instanz wird gebeten zu gehen; sie sichert dabei ihren Verlauf
+        // selbst, denn sie geht durch ihren regulären Beenden-Pfad.
+        let mine = ProcessInfo.processInfo.processIdentifier
+        for other in NSRunningApplication.runningApplications(
+            withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.headroom.app"
+        ) where other.processIdentifier != mine {
+            other.terminate()
+        }
+
         // Reines Menüleisten-Programm: kein Dock-Symbol, kein Programmmenü.
         NSApp.setActivationPolicy(.accessory)
 

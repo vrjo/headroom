@@ -152,15 +152,46 @@ struct SettingsView: View {
                         }
                     }
 
+                    // Was installiert ist, wird hier verwaltet; was gerade gilt, steht in
+                    // der Batterie-Ansicht. Die Trennung ist der halbe Grund, warum dort
+                    // wieder Platz ist.
                     if chargeLimit.isRegistered {
                         group("CHARGE LIMIT") {
+                            SettingRow(
+                                title: "Helper",
+                                note: "Runs with system rights and keeps the limit while the app is closed. Removing it restores normal charging first.",
+                                divider: true
+                            ) {
+                                settingsAction("Remove") { chargeLimit.removeHelper() }
+                            }
+
+                            // **Ein Angebot, keine Sperre.** Der laufende Helfer hält das
+                            // Limit korrekt; ihm fehlt nur die selbsttätige Prüfung. Wer
+                            // ihn lässt, verliert nichts — und ohne diese Zeile erführe
+                            // niemand, dass es etwas zu gewinnen gibt.
+                            // Nicht auf Rechnern ohne Gatter: der einzige Gewinn wäre
+                            // eine Prüfung, die es dort gar nicht zu machen gibt.
+                            if chargeLimit.helperIsOlderThanApp, !chargeLimit.needsUpdate,
+                               chargeLimit.state.supported {
+                                SettingRow(
+                                    title: "Newer helper available",
+                                    note: "The installed one keeps the limit correctly but only checks the charge gate when you press Check. The newer one does it by itself during a charge. Replacing it needs your password.",
+                                    divider: true
+                                ) {
+                                    settingsAction("Update") { chargeLimit.install() }
+                                }
+                            }
+
+                            // **Eingeklappt, weil beides Nachschlag ist.** Das Gatter
+                            // prüft sich seit dieser Fassung beim nächsten Ladevorgang
+                            // selbst, und die Schlüsselsuche hat ihre Antwort längst
+                            // gegeben. Wer nachsehen will, findet beides; im Weg steht
+                            // es niemandem mehr.
                             DisclosureGroup(isExpanded: $chargeLimitDiagnosticsOpen) {
                                 VStack(alignment: .leading, spacing: 0) {
                                     SettingRow(
                                         title: "Charge gate",
-                                        note: chargeLimit.checking
-                                            ? "Measuring whether the hardware really stops charging."
-                                            : "One-time hardware check. It only works while the Mac is plugged in and charging.",
+                                        note: gateNote,
                                         divider: true
                                     ) {
                                         settingsAction(
@@ -170,9 +201,7 @@ struct SettingsView: View {
                                     }
                                     SettingRow(
                                         title: "Adapter key search",
-                                        note: chargeLimit.probing
-                                            ? "Testing candidate hardware keys. This may take a few minutes."
-                                            : (chargeLimit.probeResult ?? "Experimental diagnostic for finding active battery operation above the limit."),
+                                        note: probeNote,
                                         divider: true
                                     ) {
                                         settingsAction(
@@ -192,12 +221,17 @@ struct SettingsView: View {
                             }
                             .tint(Nebula.body)
                         }
+                        // Der Helfer beweist das Gatter jetzt von selbst — und tut das
+                        // womöglich, während dieses Fenster geschlossen war. Ohne diesen
+                        // Griff stünde hier weiter „noch nicht bewiesen", obwohl es das
+                        // längst ist.
+                        .onAppear { chargeLimit.refreshInstallation() }
                     }
 
                     group("SYSTEM") {
                         SettingRow(
                             title: "Launch at login",
-                            note: "Requires the program to sit in the Applications folder."
+                            note: "Registered with macOS once — it then appears under Login Items in System Settings. If registration is refused, Headroom retries at every start instead of silently giving up."
                         ) {
                             Switch(isOn: $model.launchAtLogin, accent: accent)
                         }
@@ -209,6 +243,9 @@ struct SettingsView: View {
                 }
                 .padding(.bottom, 10)
             }
+            // Wie in der Hauptansicht: keine Leiste, auch nicht auf einem System, das
+            // sie dauerhaft einblendet.
+            .scrollIndicators(.never)
         }
         .padding(18)
         .frame(width: 384, height: 580)
@@ -223,6 +260,58 @@ struct SettingsView: View {
         case .gpu: return "Graphics load, on the same scale as the processor dot."
         case .energy, .battery, .thermal: return ""
         }
+    }
+
+    /// Was die Gatter-Prüfung zuletzt ergeben hat — zuerst der Zweck, dann der Befund.
+    ///
+    /// Der Knopf ist seit der selbsttätigen Prüfung ein Nachschlag, kein Auftrag; genau
+    /// das muss die Zeile sagen, sonst liest sie sich wie eine offene Aufgabe.
+    private var gateNote: String {
+        // **Ohne Gatter gibt es nichts zu prüfen.** Diese Zeile stand einmal auch auf
+        // Rechnern, deren Hardware den Schlüssel gar nicht kennt — und versprach dort
+        // gleich dreimal etwas Unmögliches: eine selbsttätige Messung, einen Schalter,
+        // den es nicht gibt, und einen Knopf, der im Helfer sofort wieder umkehrt.
+        guard chargeLimit.state.supported else {
+            return "This Mac's power controller has no charge gate, so there is nothing to measure."
+        }
+        if chargeLimit.checking {
+            return "Measuring — charging pauses for up to twenty seconds."
+        }
+        if chargeLimit.state.proven {
+            return "Proven on this Mac: charging really stops at the limit."
+        }
+
+        // **Wer prüft, hängt am laufenden Helfer, nicht an dieser App.** Die
+        // selbsttätige Messung kam erst mit Fassung 6; ein älterer Helfer hält das Limit
+        // einwandfrei, misst aber nur auf Knopfdruck. Stünde hier trotzdem „prüft sich
+        // von selbst", wartete man auf etwas, das dieser Helfer nicht kann.
+        //
+        // Und selbst der neue misst nur bei **eingeschaltetem** Limit — auch das gehört
+        // in den Satz, sonst ist es wieder ein Versprechen mit verschwiegener Bedingung.
+        let manual = "Press Check while the Mac is plugged in and charging."
+        guard chargeLimit.helperChecksGateItself else {
+            if chargeLimit.state.faultCode == 2 {
+                return "The stop command had no effect when last measured. \(manual)"
+            }
+            return "Not proven yet. \(manual)"
+        }
+        let next = chargeLimit.state.enabled
+            ? "the check runs by itself during the next charge"
+            : "the check runs by itself during the next charge with the limit switched on"
+        // Zwei ist der Code für „geschrieben, zurückgelesen, und der Strom floss weiter“
+        // — die einzige Messung, die den Schlüssel wirklich belastet.
+        if chargeLimit.state.faultCode == 2 {
+            return "The stop command had no effect when last measured — \(next)."
+        }
+        return "Not proven yet — \(next). The button re-runs it now; it needs the Mac plugged in and charging."
+    }
+
+    /// Zweck und Befund der Schlüsselsuche, immer beides: ein Ergebnis ohne Frage sagt
+    /// so wenig wie eine Frage ohne Ergebnis.
+    private var probeNote: String {
+        let purpose = "Looks for a way to run on battery above the limit."
+        if chargeLimit.probing { return purpose + " Testing candidate keys — a few minutes." }
+        return purpose + " " + (chargeLimit.probeResult ?? "Never searched on this Mac.")
     }
 
     private func settingsAction(

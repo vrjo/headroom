@@ -117,7 +117,23 @@ public enum ChargeLimit {
     /// kennen — oder sich sein Verhalten so ändert, dass die alte Fassung im Feld
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
-    public static let protocolVersion = 5
+    /// 6: Der Helfer prüft das Gatter beim nächsten Ladevorgang selbst.
+    public static let protocolVersion = 6
+
+    /// **Die älteste Fassung, die alle Befehle dieses Programms kennt** — und damit die
+    /// einzige Schwelle, an der die Oberfläche etwas verbergen darf.
+    ///
+    /// Vorher gab es nur *eine* Zahl für zwei verschiedene Fragen: „versteht der Helfer
+    /// mich?" und „ist er auf dem neuesten Stand?". Beim Sprung auf 6 fielen sie
+    /// auseinander: 6 ändert keinen einzigen Befehl, nur wer die Gatter-Prüfung
+    /// anstößt. Mit einer Zahl für beides hätte der Sprung jedem laufenden Helfer die
+    /// Regler entzogen — Schalter, Schieber, einmalige Vollladung, alles hinter einer
+    /// Passwortabfrage —, obwohl er das Limit unverändert korrekt hält. Ein
+    /// Verhaltensunterschied darf eine Aktualisierung **anbieten**, nicht erzwingen.
+    ///
+    /// Zu erhöhen also nur, wenn das Programm einen Befehl schickt, den ältere Helfer
+    /// nicht kennen.
+    public static let requiredVersion = 5
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100

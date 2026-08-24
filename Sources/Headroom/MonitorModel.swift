@@ -248,7 +248,10 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(Array(protectedGroups), forKey: "protectedGroups") }
     }
     @Published var launchAtLogin: Bool {
-        didSet { applyLaunchAtLogin() }
+        didSet {
+            defaults.set(launchAtLogin, forKey: "launchAtLogin")
+            applyLaunchAtLogin()
+        }
     }
     @Published var historySpan: HistorySpan {
         didSet {
@@ -443,7 +446,14 @@ final class MonitorModel: ObservableObject {
         showEverything = defaults.bool(forKey: "showEverything")
         mergeByTeamID = defaults.bool(forKey: "mergeByTeamID")
         protectedGroups = Set(defaults.stringArray(forKey: "protectedGroups") ?? [])
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        // **Der Wunsch zählt, nicht der Zufall.** Vorher spiegelte der Schalter nur,
+        // was das System gerade meldet — wer ihn einschaltete, während die Anmeldung
+        // scheiterte (etwa weil zwei Kopien des Programms um die Kennung stritten),
+        // fand ihn beim nächsten Start einfach wieder aus, ohne ein Wort. Jetzt wird
+        // der Wunsch gespeichert und bei jedem Start erneut angewendet; erst wenn er
+        // erfüllt ist, zeigt der Schalter an.
+        launchAtLogin = defaults.object(forKey: "launchAtLogin") as? Bool
+            ?? (SMAppService.mainApp.status == .enabled)
         sectionStart = SectionStart(rawValue: defaults.string(forKey: "sectionStart") ?? "") ?? .remember
         // Voreinstellung: alle drei. Eine leere gespeicherte Menge — etwa aus einer
         // von Hand bearbeiteten Ablage — würde das Programm unerreichbar machen und
@@ -479,6 +489,9 @@ final class MonitorModel: ObservableObject {
         recorder.load()
         notifier.activate()
         applyHistorySpan()
+        // Den gespeicherten Autostart-Wunsch durchsetzen. Ein Programm, das nach einem
+        // gescheiterten Versuch nie wieder fragt, wirkt wie eines, das nicht kann.
+        if launchAtLogin { applyLaunchAtLogin() }
         start()
     }
 
@@ -1149,8 +1162,12 @@ final class MonitorModel: ObservableObject {
                 if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
             }
         } catch {
-            // Nicht registrierbar (z.B. App liegt nicht in /Applications) — Schalter zurücksetzen.
-            launchAtLogin = SMAppService.mainApp.status == .enabled
+            // Die Anmeldung wurde abgelehnt. Der **Wunsch bleibt stehen** — Schalter wie
+            // Ablage —, und beim nächsten Start wird es erneut versucht. Ihn hier
+            // zurückzusetzen hieße doppelt verlieren: `didSet` überschriebe die Ablage,
+            // und der Neuversuch beim Start entfiele gleich mit. Genau daran ist der
+            // Schalter früher gescheitert — einmal abgelehnt, für immer aus.
+            NSLog("Headroom: Autostart nicht anzumelden: \(error.localizedDescription)")
         }
     }
 

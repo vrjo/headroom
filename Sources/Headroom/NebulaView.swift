@@ -1142,6 +1142,11 @@ private struct ProgramList: View {
                 }
                 }
             }
+            // **Keine Rollbalken.** Sie sagen nichts, was der Inhalt nicht schon zeigt,
+            // und auf einem System, das sie dauerhaft einblendet, standen sie als graue
+            // Leiste neben jeder Ansicht. `.never` statt `.hidden`, weil `.hidden` die
+            // Systemeinstellung „Rollbalken: Immer" nicht überstimmt.
+            .scrollIndicators(.never)
             .frame(height: model.effectiveListHeight)
         }
     }
@@ -1928,17 +1933,11 @@ private struct ChargeLimitSection: View {
                     ) { client.install() }
 
                 case .active:
-                    // Der Weg zurück gehört zum Weg hin: erst Werkszustand, dann
-                    // abmelden (§5.3). Ohne ihn bliebe ein Root-Helfer zurück, den
-                    // niemand mehr los wird.
-                    action(
-                        title: "Helper",
-                        note: client.state.supported
-                            ? "Running with system rights. Removing it restores default charging first."
-                            : "Installed. Charge limiting itself is not wired up yet.",
-                        button: "Remove",
-                        first: true
-                    ) { client.removeHelper() }
+                    // **Die Verwaltung des Helfers steht in den Einstellungen, nicht
+                    // hier.** Diese Ansicht beantwortet eine einzige Frage — was gilt
+                    // gerade fürs Laden. Eine Zeile „Helper … Remove" darüber beantwortet
+                    // eine andere und stand trotzdem bei jedem Blick im Weg; sie war der
+                    // Hauptgrund, warum hier vier Bedienzeilen übereinander lagen.
 
                     // **Kein Schalter ohne Antwort.** Solange der Helfer nicht spricht,
                     // zeigt die Ansicht seinen letzten bekannten Stand — und der kann
@@ -1950,14 +1949,20 @@ private struct ChargeLimitSection: View {
                             title: "Not responding",
                             note: "The helper is installed but not answering, so nothing here can be switched. Setting it up again reinstalls and restarts it.",
                             button: "Set up again",
-                            first: false
+                            first: true
                         ) { client.install() }
+                    }
+
+                    // Fehlt der Schlüssel in der Hardware, gibt es keinen Regler — und
+                    // dann muss dastehen, warum. Ohne diese Zeile wäre der Abschnitt bei
+                    // antwortendem Helfer schlicht leer, seit die Helfer-Zeile weg ist.
+                    if client.connected, !client.state.supported, !client.needsUpdate {
+                        note("This Mac's power controller has no charge gate, so charging cannot be limited here.")
                     }
 
                     // **Die Regel.** Ein Schalter, ein Regler, eine Zeile Vorhersage.
                     if client.connected, client.state.supported, !client.needsUpdate {
                         VStack(alignment: .leading, spacing: 4) {
-                            Rectangle().fill(Nebula.hair).frame(height: 1)
                             HStack {
                                 Text("Stop charging at")
                                     .font(.system(size: 11))
@@ -1994,8 +1999,8 @@ private struct ChargeLimitSection: View {
                         // Der Hinweis, den der Owner wollte: abgesteckt, bevor es voll
                         // war — beim nächsten Mal gilt wieder die Grenze.
                         if client.state.fullChargeInterrupted {
-                            Text("The one-off full charge ended early — you unplugged before "
-                                + "100 %. The next charge stops at \(client.state.limit) % again.")
+                            Text("Unplugged before full — the next charge stops at "
+                                + "\(client.state.limit) % again.")
                                 .font(.system(size: 10))
                                 .foregroundStyle(Nebula.alert)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2008,8 +2013,8 @@ private struct ChargeLimitSection: View {
                                 title: client.state.fullChargeOverride
                                     ? "Charging to full once" : "Charge to full once",
                                 note: client.state.fullChargeOverride
-                                    ? "The limit is set aside until the battery is full or you unplug. Then it comes back on its own."
-                                    : "Ignores the limit for this one charge — for a day out. It ends by itself at 100 % or when you unplug.",
+                                    ? "The limit returns when the battery is full or you unplug."
+                                    : "Ignores the limit for this one charge — it ends at 100 % or when you unplug.",
                                 button: client.state.fullChargeOverride ? "Cancel" : "Charge full",
                                 first: false
                             ) { client.setFullChargeOverride(!client.state.fullChargeOverride) }
@@ -2021,7 +2026,9 @@ private struct ChargeLimitSection: View {
                             title: "Helper is older than this app",
                             note: "It does not know the newer commands yet, so they stay hidden until it is replaced. The helper lives outside the app and can only be replaced with your password.",
                             button: "Update",
-                            first: false
+                            // Ohne die Helfer-Zeile darüber ist diese hier die erste —
+                            // außer die stumme Verbindung hat schon eine gesetzt.
+                            first: client.connected
                         ) { client.install() }
                     }
 
@@ -2057,25 +2064,67 @@ private struct ChargeLimitSection: View {
         .onAppear { client.refreshInstallation() }
     }
 
-    /// Was unter dem Regler steht: die Regel in einem Satz, und — solange der Akku
-    /// darunter liegt und lädt — wann er dort ankommt.
+    /// Was unter dem Regler steht: **ein** Satz, der sagt, was die Regel gerade tut.
+    ///
+    /// Vorher standen hier drei Sätze auf einmal — die Regel, ihre Folge oberhalb des
+    /// Limits und die Vorhersage —, und zwar in jedem Zustand dieselben. Wer nachsah,
+    /// las jedes Mal alles und erfuhr nirgends, was gerade gilt. Jetzt trägt jede Lage
+    /// ihren eigenen Satz; das Bleibende ist auf die Erklärseite gewandert, wo man es
+    /// einmal liest statt bei jedem Blick.
     private var limitNote: String {
-        let limit = client.draggedLimit ?? client.state.limit
+        // **Solange die Hand am Regler ist, gilt der neue Wert noch nirgends.**
+        // Die Zeile sagt sonst in der Gegenwart etwas, das der Helfer noch gar nicht
+        // weiß: zieht man bei 75 % von 80 auf 60, stünde da „Above 60 % — the Mac does
+        // not charge", während der Mac fröhlich weiterlädt. Beim Loslassen geht der Wert
+        // hinaus und die Zeile spricht wieder vom Jetzt. Bis dahin im Futur — das gibt
+        // dieselbe sofortige Rückmeldung, ohne etwas zu behaupten.
+        if let dragged = client.draggedLimit {
+            guard client.state.enabled else {
+                return "Off — switch it on to stop charging at \(dragged) %."
+            }
+            return "Will stop charging at \(dragged) %."
+        }
+        let limit = client.state.limit
         guard client.state.enabled else {
-            return "Off — the Mac charges to 100 % as it normally would."
+            return "Off — the Mac charges to 100 % as usual."
+        }
+        if client.state.fullChargeOverride {
+            return "Set aside for one full charge — then \(limit) % again."
+        }
+        // Gerundet wie die Anzeige daneben: eine Zeile, die „above 80 %" sagt, während
+        // groß 80 % dasteht, wäre ein Widerspruch aus reiner Nachkommastelle.
+        if Int(model.battery.charge.rounded()) > limit {
+            return "Above \(limit) % — the Mac does not charge; the level falls only through use."
         }
         if client.state.paused {
-            return "Holding at \(limit) % — charging is stopped. Above the limit the Mac "
-                + "does not charge at all; the level falls as you use it."
+            return "Holding at \(limit) %."
         }
-        var text = "Charging stops at \(limit) %. Above it the Mac simply does not charge — "
-            + "the level falls through use, it is not drained on purpose."
-        if let minutes = model.minutesToLimit(limit), minutes > 0 {
-            text += minutes < 60
-                ? " Reaches \(limit) % in about \(minutes) min."
-                : " Reaches \(limit) % in about \(minutes / 60):\(String(format: "%02d", minutes % 60)) h."
+        if model.battery.isCharging {
+            guard let minutes = model.minutesToLimit(limit), minutes > 0 else {
+                return "Charging to \(limit) %."
+            }
+            return minutes < 60
+                ? "Charging to \(limit) % — about \(minutes) min."
+                : "Charging to \(limit) % — about \(minutes / 60):\(String(format: "%02d", minutes % 60)) h."
         }
-        return text
+        // **Am Kabel und trotzdem kein Strom ist nicht dasselbe wie Akkubetrieb.**
+        // macOS hält das Laden auch von sich aus an — bei warmer Batterie etwa, oder
+        // durch das eigene optimierte Laden. „On battery" wäre dann schlicht falsch.
+        // Oberhalb steht schon fest, dass das Gatter offen ist: die Grenze ist es also
+        // nicht, und genau das ist hier die Auskunft, die weiterhilft.
+        guard model.battery.onAC else {
+            return "On battery — charges to \(limit) % when plugged in."
+        }
+        return "Plugged in but not charging — the limit is not what is stopping it."
+    }
+
+    /// Eine Aussage ohne Bedienelement — für den Fall, dass es nichts zu bedienen gibt.
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundStyle(Nebula.mute)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 7)
     }
 
     private func action(

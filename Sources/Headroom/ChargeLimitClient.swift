@@ -29,6 +29,11 @@ final class ChargeLimitClient: ObservableObject {
     private var connection: NSXPCConnection?
 
     private init() {
+        // Der Bericht liegt als Datei; ihn erst nach einem neuen Suchlauf zu zeigen,
+        // hieße, eine Antwort zu verschweigen, die längst vorliegt — und die Suche
+        // dauert Minuten. Wer die Einstellungen öffnet, sieht deshalb sofort, was
+        // zuletzt herauskam.
+        probeResult = Self.readProbeReport()
         refreshInstallation()
     }
 
@@ -80,10 +85,26 @@ final class ChargeLimitClient: ObservableObject {
     /// Antwort damit immer „nein". Maßgeblich ist die zuletzt gehörte Fassung: hat der
     /// Helfer je geantwortet, wissen wir, was er spricht; hat er nie geantwortet, ist
     /// `version` null und das heißt „älter als diese Zählung".
+    ///
+    /// **Gemessen an `requiredVersion`, nicht an `protocolVersion`** — siehe dort. Hier
+    /// steht nur die Frage „kann er, was ich von ihm verlange?"; wer die verneint, dem
+    /// verbirgt die Oberfläche die Regler, und das ist ein hartes Mittel.
     var needsUpdate: Bool {
+        guard ChargeLimitInstaller.isInstalled, everAnswered else { return false }
+        return state.version < ChargeLimit.requiredVersion
+    }
+
+    /// Ob der Helfer hinter dem Programm zurückliegt, ohne dass etwas fehlte. Das ist
+    /// ein Angebot, keine Störung: die Oberfläche bietet die Aktualisierung an und sagt
+    /// bis dahin, was der laufende Helfer wirklich tut.
+    var helperIsOlderThanApp: Bool {
         guard ChargeLimitInstaller.isInstalled, everAnswered else { return false }
         return state.version < ChargeLimit.protocolVersion
     }
+
+    /// Ob der laufende Helfer das Gatter von selbst prüft (ab Fassung 6). Nur er darf
+    /// die Oberfläche das versprechen lassen.
+    var helperChecksGateItself: Bool { state.version >= 6 }
 
     /// Ob der Helfer in dieser Sitzung schon einmal geantwortet hat.
     @Published private(set) var everAnswered = false
@@ -223,7 +244,9 @@ final class ChargeLimitClient: ObservableObject {
             guard !settled else { return }
             settled = true
             probing = false
-            probeResult = Self.readProbeReport()
+            // Nach einem Lauf heißt eine fehlende Datei etwas anderes als vor dem
+            // ersten: dann hat der Helfer sie nicht geschrieben.
+            probeResult = Self.readProbeReport() ?? "No report was written."
         }
         proxy { daemon in
             daemon.probeAdapterKeys { _ in Task { @MainActor in finish() } }
@@ -234,18 +257,26 @@ final class ChargeLimitClient: ObservableObject {
     }
 
     /// Liest den Bericht, den der Helfer neben seine Konfiguration legt.
-    private static func readProbeReport() -> String {
+    ///
+    /// **`nil` heißt „nie gesucht".** Die Unterscheidung zwischen „es gibt keine Datei"
+    /// und „die Suche fand nichts" trägt die einzige Aussage, die diese Zeile machen
+    /// kann; ein fester Satz für beides wäre in einem der beiden Fälle falsch.
+    private static func readProbeReport() -> String? {
         let url = URL(fileURLWithPath: ChargeLimitInstaller.directory)
             .appendingPathComponent("adapter-probe.json")
-        guard let data = try? Data(contentsOf: url),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
-        else { return "No report was written." }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
+        else { return "The report could not be read." }
 
         if let hit = rows.first(where: { $0["result"] == "TREFFER" }) {
             return "Found: \(hit["key"] ?? "?") = \(hit["value"] ?? "?") suspends the adapter."
         }
-        if let blocked = rows.first(where: { ($0["result"] ?? "").hasPrefix("nicht testbar") }) {
-            return blocked["result"] ?? "Not testable."
+        // **Der Bericht ist auf Deutsch, die Oberfläche nicht.** Der Grund wurde bisher
+        // wörtlich durchgereicht — „nicht testbar: kein Netzteil angeschlossen" stand
+        // dann mitten im englischen Text. Seit der Befund schon beim Öffnen der
+        // Einstellungen erscheint statt nur direkt nach einer Suche, fällt das jedem auf.
+        if rows.contains(where: { ($0["result"] ?? "").hasPrefix("nicht testbar") }) {
+            return "Could not search: the Mac was not plugged in."
         }
         let tried = rows.filter { $0["value"] != nil }.count
         let stuck = rows.filter { $0["result"] == "wirkungslos" }.count

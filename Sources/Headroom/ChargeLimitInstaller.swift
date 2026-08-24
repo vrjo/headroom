@@ -91,10 +91,16 @@ enum ChargeLimitInstaller {
     }
 
     static func remove() throws {
+        // Der Suchbericht geht mit. Er blieb bisher liegen, und weil das Programm ihn
+        // seit Neuestem schon beim Öffnen der Einstellungen liest, zeigte eine
+        // Neuinstallation den Befund der vorigen als ihren eigenen. Die Konfiguration
+        // bleibt dagegen bewusst stehen: sie trägt Limit und Beweis, und die will
+        // niemand nach einer Neuinstallation von vorn einstellen.
         try runAsAdministrator("""
             /bin/launchctl bootout system/\(ChargeLimit.machServiceName) 2>/dev/null || true
             /bin/rm -f '\(plistPath)'
             /bin/rm -f '\(installedBinary)'
+            /bin/rm -f '\(directory)/adapter-probe.json'
             """)
     }
 
