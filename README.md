@@ -8,15 +8,15 @@
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
-[![Size](https://img.shields.io/badge/Download-3.2%20MB-blue?style=for-the-badge)](../../releases/latest)
-[![Memory](https://img.shields.io/badge/Uses-28%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
+[![Size](https://img.shields.io/badge/Download-3.7%20MB-blue?style=for-the-badge)](../../releases/latest)
+[![Memory](https://img.shields.io/badge/Uses-27%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
 A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**3.2 MB download · 28 MB resident · 0.55 % CPU · no network code.**
+**3.7 MB download · 27 MB in memory · under 1 % CPU · no network code.**
 
 The app itself runs without any helper. Only the optional charge limit installs one — a
 root daemon, because writing to the system management controller needs root and there
@@ -52,8 +52,8 @@ because a menu bar app without a menu bar item cannot be reached.
 
 **⚡ Watts, measured not estimated**
 What the adapter delivers and what the system draws — in the menu bar, where the
-incoming figure turns amber the moment your battery starts covering the difference,
-and in a view of its own — with voltage, current, battery health, cycles, temperature and the
+battery percentage beside them turns amber once the battery has been covering the
+difference for ten seconds, and in a view of its own — with voltage, current, battery health, cycles, temperature and the
 adapter's own figures. Read from the system management controller, the same chip
 Stats and iStat Menus read, with no administrator rights. Which key means what was
 verified against voltage times current before a single number reached the screen.
@@ -83,10 +83,16 @@ Hover the chart and the list below reorders itself to the state at that moment �
 including programs that have since quit. Click to hold it. Nothing else on macOS does
 this.
 
-**⚡️ One-click quit**
-Quit a whole app group or a single helper. Apps are asked politely and can still show
-save dialogs; hold ⌥ to force quit. Mark apps as protected so you never hit them by
-accident.
+**⚡️ Two-stage quit**
+Quit a whole app group or a single helper. The first click asks every app in the row
+politely, so each can still show its save dialog; click the X again within half a
+minute to force quit, or hold ⌥ to force it on the first click. The list holds still
+while the pointer is in it, so the second click hits what the first one did. Mark apps
+as protected so you never hit them by accident.
+
+**Quit all** closes every program — Apple's included, protected ones excepted — and
+forces what is still open after six seconds; the Dock, Finder and the rest of the
+system's own interface stay. Headroom reopens itself afterwards.
 
 **🌡 Chip temperature and clock speed**
 The hottest core over the hottest spot of the graphics unit, in the menu bar and in a
@@ -96,14 +102,14 @@ afternoon is a straight line.
 
 Temperatures come from the management controller, clocks from IOReport. While the
 temperature view is open both are read **twice a second** into a recording that starts
-when you open it; close it and only the two menu-bar temperatures are read, once a
-second. Reading all 73 sensors costs 20–40 ms, so what nobody is looking at is not
-measured.
+when you open it; close it and only the menu bar's temperature item is read, once a
+second — and nothing at all when that item is off. Reading all 73 sensors costs
+20–40 ms, so what nobody is looking at is not measured.
 
 **🔋 Battery, in one glance**
 Charge as plain text beside the watts — green while it holds or rises, amber once the
-battery is paying for the load, red below 20 %. Health, cycles, temperature and the
-adapter's own figures sit in the power view.
+battery is paying for the load, red below 20 %. Health, cycles, temperature, the
+adapter's own figures and the optional charge limit sit in the battery view.
 
 **↗ One click to Activity Monitor**
 Opens it on the matching tab — memory, processor or energy — for when you want the
@@ -121,9 +127,10 @@ adjectives:
 
 | | Headroom | Typical menu bar monitor |
 |---|---|---|
-| Download | **3.2 MB** | 20–60 MB |
-| Memory, idle | **28 MB** | 80–200 MB |
-| CPU, window closed | **0.43 %** | 1–5 % |
+| Download | **3.7 MB** | 20–60 MB |
+| Memory, idle | **25–29 MB** | 80–200 MB |
+| CPU, window closed | **0.7 %** (measured with the Mac under full load) | 1–5 % |
+| Wakeups, window closed | **under one every two seconds** | — |
 | Background processes | **0** | 1–2 helpers |
 | Third-party dependencies | **0** | Many |
 | Continuous animation | **none** | Common |
@@ -167,22 +174,26 @@ The things nobody asks for but everybody feels:
   neutral white, warning is one amber. Colour that means nothing is noise.
 - **Historical rows have no quit button.** Their process IDs are stale, and PIDs get
   reused — a signal could hit the wrong program.
-- **`/usr/bin/top` is called at most every 10 seconds**, and only for system processes
-  that refuse to report their own memory.
+- **`/usr/bin/top` runs only for system processes that refuse to report their own
+  memory**, only when a view shows them, and at most every 10 seconds with the window
+  open — every five minutes with it closed. One run costs nearly a second of CPU.
 - **Honest about limits.** Per-tab browser memory is impossible on macOS, and the app
   says so instead of inventing numbers.
 
 ## Install
 
-### Homebrew (no security warning)
+### Homebrew
 
 ```bash
 brew install --cask vrjo/tap/headroom
 ```
 
-Homebrew strips the download quarantine flag, so the app just opens without the
-Gatekeeper warning below. This is the recommended route. The cask lives in
+Homebrew installs the same build as the download below, so macOS shows the same
+Gatekeeper warning on first launch — follow the steps there once. The cask lives in
 [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
+
+If you set up the charge limit, remove its helper in **Settings → Charge limit →
+Remove** before uninstalling. It runs as root and would otherwise outlive the app.
 
 ### Manual download
 
@@ -208,7 +219,7 @@ Gatekeeper warning below. This is the recommended route. The cask lives in
 >
 > **If the .dmg itself will not open**, remove the quarantine flag first:
 > ```bash
-> xattr -d com.apple.quarantine ~/Downloads/Headroom-1.0.0.dmg
+> xattr -d com.apple.quarantine ~/Downloads/Headroom-<version>.dmg
 > ```
 > That command tells macOS you trust this particular file. Only run it on files you
 > obtained from a source you trust — here, this repository's releases page.
@@ -223,12 +234,14 @@ No Xcode required — Command Line Tools are enough.
 git clone https://github.com/vrjo/headroom.git
 cd headroom
 ./build.sh      # → Headroom.app
-./package.sh    # → dist/Headroom-1.0.0.dmg
+./package.sh    # → dist/Headroom-<version>.dmg (version from the VERSION file)
+swift test      # the unit tests
 ```
 
 ## Requirements
 
-macOS 14 (Sonoma) or later · Apple Silicon or Intel
+macOS 14 (Sonoma) or later · Apple Silicon. Every sensor key, IOReport table and the
+charge gate were measured on Apple silicon; the build is arm64 only.
 
 ## Where the numbers come from
 
@@ -246,7 +259,7 @@ macOS 14 (Sonoma) or later · Apple Silicon or Intel
 ## FAQ
 
 <details>
-<summary><b>Why is pressure 30 % when 11 of my 16 GB are used?</b></summary><br>
+<summary><b>Why is pressure so much lower than memory used?</b></summary><br>
 
 They measure different things. *Used* is everything currently occupied. *Pressure* is
 only the part macOS can no longer reclaim — wired and compressed memory. Cached files
@@ -268,8 +281,9 @@ you decide. That is the honest version of the same job.
 <summary><b>Why does quitting free less than promised?</b></summary><br>
 
 Apps made of several processes share memory. Adding processes up counts the shared
-part more than once, so a group total is an upper bound. The tooltip names the largest
-single process too. Activity Monitor makes the same simplification in its tree view.
+part more than once, so a group total is an upper bound. Expanding a row lists each
+process with its own size. Activity Monitor makes the same simplification in its tree
+view.
 </details>
 
 <details>
@@ -298,9 +312,19 @@ Mac's management controller carries 2158 keys and not one of them reports it.
 <details>
 <summary><b>What is stored, and where?</b></summary><br>
 
-Three JSON files in `~/Library/Application Support/Headroom/`, containing memory
-history only — no file names, no window titles, no identifiers. Capped at four hours,
-configurable down to 15 minutes. Delete the folder any time; the app starts over.
+Four files in `~/Library/Application Support/Headroom/`, all on this Mac:
+
+- `pressure.json` — the system curves: memory, processor, graphics, power, battery and
+  temperature per sample;
+- `history.json` and `timeline.json` — memory per program, keyed by bundle identifier
+  or process name, with the program's display name. Together they show which programs
+  ran when, within the window you chose;
+- `menubar.log` — a short diagnostic log of the menu bar items.
+
+No document names, no window titles, no network. Everything is capped at the history
+span you chose (15 minutes to four hours). Delete the folder any time; the app starts
+over. The charge-limit helper keeps its settings in
+`/Library/Application Support/Headroom/`.
 </details>
 
 ## Comparison
@@ -313,13 +337,13 @@ configurable down to 15 minutes. Delete the folder any time; the app starts over
 | Historical scrubbing | ✅ | ❌ | ❌ |
 | Survives restart | ✅ | ❌ | — |
 | Power draw in watts | ✅ | ❌ | ❌ |
-| Own footprint | **26 MB** | ~150 MB | Varies |
+| Own footprint | **27 MB** | ~150 MB | Varies |
 | Sends data anywhere | **Never** | Never | Often |
 
 ## Contributing
 
-Issues and pull requests welcome. The codebase is small (~3000 lines of Swift) and
-heavily commented — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process
+Issues and pull requests welcome. The codebase is about 12,400 lines of Swift with no
+dependencies, heavily commented — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process
 grouping, the leak radar and time travel actually work.
 
 ## License

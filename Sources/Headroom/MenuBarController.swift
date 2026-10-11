@@ -17,6 +17,13 @@ final class MenuBarController: NSObject, ObservableObject {
     private var temperatureItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
+    private var wattsItemInstallationAllowed = false
+    private var batteryItemInstallationAllowed = false
+    private var temperatureItemInstallationAllowed = false
+    private var wattsAccessibilityScheduled = false
+    private var batteryAccessibilityScheduled = false
+    private var dotsAccessibilityScheduled = false
+    private var temperatureAccessibilityScheduled = false
     /// Wann zuletzt ein eigenes Item entstand oder verschwand.
     ///
     /// **Der Grund, warum sich die Reihenfolge von selbst verstellte.** Verschwindet die
@@ -28,23 +35,32 @@ final class MenuBarController: NSObject, ObservableObject {
     private var lastChurn = Date.distantPast
     private var watchdog: Timer?
 
-    /// Legt ein Item an und **gibt ihm einen Namen**.
+    /// Legt ein Item mit stabiler programminterner Kennung an.
     ///
-    /// Ohne `autosaveName` merkt sich macOS die Stelle eines Items nicht. Jedes neu
-    /// angelegte landet dann links außen — und weil unsere Anzeigen verschwinden, sobald
-    /// sie keinen Messwert haben, und danach wiederkommen, ordnete sich die Leiste im
-    /// Betrieb immer wieder um. Mit Namen bekommt jedes Item seinen Platz zurück, auch
-    /// über einen Neustart hinweg, und ein Zug mit der Befehlstaste bleibt erhalten.
-    private func makeItem(named name: String) -> NSStatusItem {
+    /// AppKit vergibt selbst eine persistente Kennung, wenn `autosaveName` ungesetzt
+    /// bleibt. Das funktioniert hier zuverlässig, weil immer dieselben vier Objekte in
+    /// derselben Reihenfolge entstehen und bei fehlenden Messwerten nur unsichtbar
+    /// werden. Einen eigenen `autosaveName` nachträglich zu setzen löste dagegen unter
+    /// macOS beim Wiederherstellen mehrerer Positionen eine Layout-Rekursion aus.
+    private func makeItem(named name: String, length: CGFloat = NSStatusItem.variableLength) -> NSStatusItem {
         lastChurn = Date()
-        let item = NSStatusBar.system.statusItem(withLength: 0)
-        item.autosaveName = "Headroom.\(name)"
+        // Gleich mit der endgültigen Länge anlegen. Ein Null-Punkte-Item sofort nach
+        // dem Einfügen zu verbreitern zwingt AppKit während seines eigenen
+        // Menüleisten-Layouts in einen zweiten Layout-Durchgang.
+        let item = NSStatusBar.system.statusItem(withLength: length)
+        item.button?.identifier = NSUserInterfaceItemIdentifier("Headroom.\(name)")
         return item
     }
 
     private func removeItem(_ item: NSStatusItem) {
         lastChurn = Date()
         NSStatusBar.system.removeStatusItem(item)
+    }
+
+    private func setItem(_ item: NSStatusItem, visible: Bool) {
+        guard item.isVisible != visible else { return }
+        lastChurn = Date()
+        item.isVisible = visible
     }
 
     /// **Ein Tagebuch für die verschwindenden Punkte.**
@@ -107,13 +123,28 @@ final class MenuBarController: NSObject, ObservableObject {
         // Wo beide am Ende landen, entscheidet ohnehin der Benutzer per Cmd-Ziehen.
         // Rechts nach links anlegen: macOS reiht jedes neue Item **links** vom
         // vorhandenen ein. Gewünscht ist Punkte · Watt · Temperatur · Batterie.
+        // Jede vollständig eingerichtete Schaltfläche bekommt einen eigenen kurzen
+        // AppKit-Durchgang. Mehrere Statusfenster zugleich einzufügen, zu beschriften
+        // und zu vermessen erzeugte unter macOS eine Layout-Rekursion.
+        batteryItemInstallationAllowed = true
         rebuildBatteryItem()
-        rebuildTemperatureItem()
-        rebuildWattsItem()
-        rebuildItem()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            self.temperatureItemInstallationAllowed = true
+            self.rebuildTemperatureItem()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self else { return }
+            self.wattsItemInstallationAllowed = true
+            self.rebuildWattsItem()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
+            self?.rebuildItem()
+        }
 
         // Farben: nur der Zustand der Menüleiste, nicht das Modell.
         model.menuBar.$dots
+            .dropFirst() // der Aufbau oben hat den aktuellen Wert bereits gezeichnet
             .sink { [weak self] dots in self?.redraw(dots: dots) }
             .store(in: &watchers)
 
@@ -145,6 +176,7 @@ final class MenuBarController: NSObject, ObservableObject {
             .store(in: &watchers)
 
         model.menuBar.$watts
+            .dropFirst()
             .sink { [weak self] watts in self?.redrawWatts(watts) }
             .store(in: &watchers)
 
@@ -154,10 +186,12 @@ final class MenuBarController: NSObject, ObservableObject {
             .store(in: &watchers)
 
         model.menuBar.$battery
+            .dropFirst()
             .sink { [weak self] battery in self?.redrawBattery(battery) }
             .store(in: &watchers)
 
         model.menuBar.$temperature
+            .dropFirst()
             .sink { [weak self] temperature in self?.redrawTemperature(temperature) }
             .store(in: &watchers)
 
@@ -173,13 +207,18 @@ final class MenuBarController: NSObject, ObservableObject {
             forName: NSWindow.didMoveNotification, object: nil, queue: .main
         ) { [weak self] notification in
             let window = notification.object as? NSWindow
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self, weak window] in
                 guard let self, let window, self.isStatusWindow(window) else { return }
                 self.scheduleAdopt()
             }
         }
-        // Einmal beim Start, sobald die Items ihren Platz gefunden haben.
-        scheduleAdopt()
+        // Beim Start erst nach AppKits eigener Wiederherstellung der gespeicherten
+        // Status-Item-Positionen und der fünfsekündigen Churn-Sperre lesen. Die
+        // Fensterrahmen während dieses Layouts abzufragen kann einen verschachtelten
+        // Layout-Durchgang auslösen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            self?.scheduleAdopt()
+        }
 
         // **Wachhund für das Punkte-Item.** Es ist der einzige Weg ins Programm; ist es
         // weg, ist Headroom nur noch über einen Neustart erreichbar. Alle dreißig
@@ -187,7 +226,10 @@ final class MenuBarController: NSObject, ObservableObject {
         // aber ohne Breite, hat macOS es versteckt — dafür ist in der Leiste kein Platz
         // mehr, und dann hilft kein Neuanlegen, sondern nur die Wahrheit im Fenster.
         watchdog = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkDotsItem() }
+            // Erst binden, dann übergeben: `self?` im nebenläufigen Task ist unter
+            // Swift 5.x ein Fehler (dieselbe Falle wie a344d47).
+            guard let self else { return }
+            Task { @MainActor in self.checkDotsItem() }
         }
         watchdog?.tolerance = 5
     }
@@ -204,18 +246,27 @@ final class MenuBarController: NSObject, ObservableObject {
             return
         }
 
+        // **Eine ausgeblendete Menüleiste ist keine volle.** Im Vollbild oder mit
+        // automatisch verborgener Leiste parkt macOS die Status-Fenster oberhalb des
+        // Bildschirms. Die frühere Prüfung „liegt auf keinem Bildschirm" hielt das für
+        // Platzmangel: falscher Hinweis in den Einstellungen und ein Neuaufbau alle zwei
+        // Minuten, gemessen 78-mal an einem Vormittag. Solange die Leiste nicht zu sehen
+        // ist, gibt es nichts zu prüfen.
+        guard NSMenu.menuBarVisible() else { return }
+
         let window = item.button?.window
         let width = window?.frame.width ?? 0
         let x = window?.frame.minX ?? -1
-        // **Drei Arten, weg zu sein.** Kein Fenster mehr, keine Breite mehr, oder das
-        // Fenster liegt auf keinem Bildschirm. Die erste Fassung kannte nur die Breite —
-        // eine Annahme darüber, wie AppKit ein verdrängtes Item meldet, und wenn sie
-        // nicht zutrifft, greift weder die Selbstheilung noch der Hinweis im Fenster.
+        // Zwei Arten, weg zu sein: kein Fenster mehr oder keine Breite mehr. Waagerecht
+        // außerhalb jedes Bildschirms zählt als dritte — senkrecht nicht, siehe oben.
         let onScreen = window.map { frame in
-            NSScreen.screens.contains { $0.frame.intersects(frame.frame) }
+            NSScreen.screens.contains {
+                frame.frame.maxX > $0.frame.minX && frame.frame.minX < $0.frame.maxX
+            }
         } ?? false
         let hidden = window == nil || width < 1 || !onScreen
         if hidden != model.dotsHidden { model.dotsHidden = hidden }
+        if !hidden { healedThisEpisode = false }
 
         // Nur bei Auffälligkeit oder alle zehn Runden schreiben — sonst wächst die Datei
         // um nichts.
@@ -230,10 +281,10 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         guard hidden else { return }
 
-        // Neu anlegen hilft gegen einen Aussetzer, nicht gegen Platzmangel. Höchstens
-        // alle zwei Minuten, damit daraus kein Flackern wird.
-        guard Date().timeIntervalSince(lastHealing) > 120 else { return }
-        lastHealing = Date()
+        // Neu anlegen hilft gegen einen Aussetzer, nicht gegen Platzmangel — also
+        // **einmal** je Episode, nicht alle zwei Minuten aufs Neue.
+        guard !healedThisEpisode else { return }
+        healedThisEpisode = true
         note("Punkte: versteckt — Item wird neu angelegt")
         removeItem(item)
         dotsItem = nil
@@ -241,11 +292,11 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private var rounds = 0
-    private var lastHealing = Date.distantPast
+    private var healedThisEpisode = false
 
     private func isStatusWindow(_ window: NSWindow) -> Bool {
         [dotsItem, wattsItem, temperatureItem, batteryItem]
-            .contains { $0?.button?.window === window }
+            .contains { $0?.isVisible == true && $0?.button?.window === window }
     }
 
     private func rebuildItem() {
@@ -260,8 +311,9 @@ final class MenuBarController: NSObject, ObservableObject {
             return
         }
 
-        let item = dotsItem ?? makeItem(named: "dots")
-        item.length = StatusDot.cellWidth * CGFloat(metrics.count)
+        let length = StatusDot.cellWidth * CGFloat(metrics.count)
+        let item = dotsItem ?? makeItem(named: "dots", length: length)
+        if item.length != length { item.length = length }
         item.button?.target = self
         item.button?.action = #selector(itemClicked)
         // Auf `mouseUp` statt `mouseDown`, weil die Klickzone aus der Mausposition des
@@ -275,7 +327,20 @@ final class MenuBarController: NSObject, ObservableObject {
         guard let button = dotsItem?.button else { return }
         let metrics = activeMetrics
         button.image = StatusDot.image(for: metrics.map { level(of: $0, in: dots) })
-        button.setAccessibilityLabel(accessibilityLabel(dots: dots, metrics: metrics))
+        scheduleDotsAccessibility()
+    }
+
+    private func scheduleDotsAccessibility() {
+        guard !dotsAccessibilityScheduled else { return }
+        dotsAccessibilityScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.dotsAccessibilityScheduled = false
+            guard let button = self.dotsItem?.button else { return }
+            let dots = self.model.menuBar.dots
+            let metrics = self.activeMetrics
+            button.setAccessibilityLabel(self.accessibilityLabel(dots: dots, metrics: metrics))
+        }
     }
 
     private func level(of metric: Metric, in dots: DotColors) -> PressureLevel {
@@ -291,8 +356,11 @@ final class MenuBarController: NSObject, ObservableObject {
         let parts = metrics.map { metric -> String in
             switch metric {
             case .ram: return "RAM \(dots.ram.label.lowercased())"
-            case .cpu: return "CPU \(Int(model.displayCPU.rounded())) %"
-            case .gpu: return "GPU \(Int(model.displayGPU.rounded())) %"
+            // Als Band, nicht als Zahl: neu gesetzt wird die Beschriftung nur, wenn ein
+            // Punkt die Farbe wechselt — eine Prozentzahl stand dann stundenlang
+            // eingefroren da und wurde trotzdem vorgelesen.
+            case .cpu: return "CPU \(dots.cpu.label.lowercased())"
+            case .gpu: return "GPU \(dots.gpu.label.lowercased())"
             case .energy, .battery, .thermal: return ""
             }
         }
@@ -302,38 +370,54 @@ final class MenuBarController: NSObject, ObservableObject {
     // MARK: Watt-Item
 
     private func rebuildWattsItem() {
-        guard model.showWatts else {
-            if let item = wattsItem { removeItem(item) }
-            wattsItem = nil
-            return
+        if wattsItem == nil {
+            let item = makeItem(named: "watts")
+            item.button?.target = self
+            item.button?.action = #selector(wattsClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            wattsItem = item
         }
-        guard wattsItem == nil else { return }
-
-        let item = makeItem(named: "watts")
-        item.button?.target = self
-        item.button?.action = #selector(wattsClicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        wattsItem = item
         redrawWatts(model.menuBar.watts)
     }
 
     private func redrawWatts(_ watts: WattsReadout?) {
-        guard let button = wattsItem?.button else { return }
-        guard let watts else {
+        guard wattsItemInstallationAllowed || wattsItem != nil else { return }
+        guard model.showWatts, let watts else {
             // Kein Messwert: das Item verschwindet, statt „0W" zu behaupten.
-            if let item = wattsItem { removeItem(item) }
-            wattsItem = nil
+            if let item = wattsItem { setItem(item, visible: false) }
             return
         }
         let image = WattsImage.image(for: watts)
+        if wattsItem == nil {
+            let item = makeItem(named: "watts", length: image.size.width)
+            item.button?.target = self
+            item.button?.action = #selector(wattsClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            wattsItem = item
+        }
+        guard let item = wattsItem, let button = item.button else { return }
         button.image = image
         // Breite aus dem Bild: die Zahlen wechseln die Stellenzahl selten, und eine
         // feste Breite für den seltenen dreistelligen Fall stünde im Alltag als leerer
         // Klickraum links neben der Zahl.
-        wattsItem?.length = image.size.width
-        button.setAccessibilityLabel(
-            "Headroom — \(watts.dcIn) watt in, \(watts.systemTotal) watt system"
-        )
+        if item.length != image.size.width { item.length = image.size.width }
+        setItem(item, visible: true)
+        scheduleWattsAccessibility()
+    }
+
+    private func scheduleWattsAccessibility() {
+        guard !wattsAccessibilityScheduled else { return }
+        wattsAccessibilityScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.wattsAccessibilityScheduled = false
+            guard let watts = self.model.menuBar.watts,
+                  let button = self.wattsItem?.button else { return }
+            let incoming = watts.dcIn.map { "\($0) watt in" } ?? "input power unavailable"
+            button.setAccessibilityLabel(
+                "Headroom — \(incoming), \(watts.systemTotal) watt system"
+            )
+        }
     }
 
     @objc private func wattsClicked() {
@@ -348,38 +432,56 @@ final class MenuBarController: NSObject, ObservableObject {
     // MARK: Temperatur-Item
 
     private func rebuildTemperatureItem() {
-        guard model.menuBar.temperature != nil else {
-            if let item = temperatureItem { removeItem(item) }
-            temperatureItem = nil
-            return
+        if temperatureItem == nil {
+            let item = makeItem(named: "temperature")
+            item.button?.target = self
+            item.button?.action = #selector(temperatureClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            temperatureItem = item
         }
-        guard temperatureItem == nil else { return }
-
-        let item = makeItem(named: "temperature")
-        item.button?.target = self
-        item.button?.action = #selector(temperatureClicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        temperatureItem = item
+        redrawTemperature(model.menuBar.temperature)
     }
 
     private func redrawTemperature(_ temperature: TemperatureReadout?) {
-        guard let temperature else {
-            if let item = temperatureItem { removeItem(item) }
-            temperatureItem = nil
+        guard temperatureItemInstallationAllowed || temperatureItem != nil else { return }
+        guard model.showTemperature, let temperature else {
+            if let item = temperatureItem { setItem(item, visible: false) }
             return
         }
-        if temperatureItem == nil { rebuildTemperatureItem() }
+        let image = TemperatureImage.image(for: temperature)
+        if temperatureItem == nil {
+            let item = makeItem(named: "temperature", length: image.size.width)
+            item.button?.target = self
+            item.button?.action = #selector(temperatureClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            temperatureItem = item
+        }
         guard let item = temperatureItem, let button = item.button else { return }
 
-        let image = TemperatureImage.image(for: temperature)
         button.image = image
-        item.length = image.size.width
-        button.setAccessibilityLabel(
-            // Ohne die Auspackung stünde hier „Optional(69) degrees" — vorgelesen wird
-            // das genauso.
-            "Headroom — processor \(temperature.cpu.map(String.init) ?? "unavailable") degrees, "
-                + "graphics \(temperature.gpu.map(String.init) ?? "unavailable") degrees"
-        )
+        if item.length != image.size.width { item.length = image.size.width }
+        setItem(item, visible: true)
+        scheduleTemperatureAccessibility()
+    }
+
+    /// Das Setzen der Bedienungshilfe-Beschriftung kann das Element an den
+    /// Accessibility-Server ausliefern. Das darf nicht in demselben Durchgang passieren,
+    /// in dem das neue Bild gerade die Fenstergeometrie geändert hat.
+    private func scheduleTemperatureAccessibility() {
+        guard !temperatureAccessibilityScheduled else { return }
+        temperatureAccessibilityScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.temperatureAccessibilityScheduled = false
+            guard let temperature = self.model.menuBar.temperature,
+                  let button = self.temperatureItem?.button else { return }
+            // Ohne die Auspackung stünde hier „Optional(69) degrees" — vorgelesen
+            // wird das genauso.
+            button.setAccessibilityLabel(
+                "Headroom — processor \(temperature.cpu.map(String.init) ?? "unavailable") degrees, "
+                    + "graphics \(temperature.gpu.map(String.init) ?? "unavailable") degrees"
+            )
+        }
     }
 
     @objc private func temperatureClicked() {
@@ -394,37 +496,50 @@ final class MenuBarController: NSObject, ObservableObject {
     // MARK: Batterie-Item
 
     private func rebuildBatteryItem() {
-        guard model.menuBar.battery != nil else {
-            if let item = batteryItem { removeItem(item) }
-            batteryItem = nil
-            return
+        if batteryItem == nil {
+            let item = makeItem(named: "battery")
+            item.button?.target = self
+            item.button?.action = #selector(batteryClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            batteryItem = item
         }
-        guard batteryItem == nil else { return }
-
-        let item = makeItem(named: "battery")
-        item.button?.target = self
-        item.button?.action = #selector(batteryClicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        batteryItem = item
+        redrawBattery(model.menuBar.battery)
     }
 
     private func redrawBattery(_ battery: BatteryReadout?) {
-        guard let battery else {
-            if let item = batteryItem { removeItem(item) }
-            batteryItem = nil
+        guard batteryItemInstallationAllowed || batteryItem != nil else { return }
+        guard model.showBattery, let battery else {
+            if let item = batteryItem { setItem(item, visible: false) }
             return
         }
-        if batteryItem == nil { rebuildBatteryItem() }
+        let image = BatteryImage.image(for: battery.charge, level: battery.level)
+        if batteryItem == nil {
+            let item = makeItem(named: "battery", length: image.size.width)
+            item.button?.target = self
+            item.button?.action = #selector(batteryClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            batteryItem = item
+        }
         guard let item = batteryItem, let button = item.button else { return }
 
-        let image = BatteryImage.image(for: battery.charge, level: battery.level)
         button.image = image
         // Das Item ist so breit wie sein Bild — sonst zentriert AppKit das Symbol in
         // einer weiteren Fläche und die Klickfläche passt nicht mehr zum Gesehenen.
-        item.length = image.size.width
-        button.setAccessibilityLabel(
-            "Headroom — battery \(battery.charge) %"
-        )
+        if item.length != image.size.width { item.length = image.size.width }
+        setItem(item, visible: true)
+        scheduleBatteryAccessibility()
+    }
+
+    private func scheduleBatteryAccessibility() {
+        guard !batteryAccessibilityScheduled else { return }
+        batteryAccessibilityScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.batteryAccessibilityScheduled = false
+            guard let battery = self.model.menuBar.battery,
+                  let button = self.batteryItem?.button else { return }
+            button.setAccessibilityLabel("Headroom — battery \(battery.charge) %")
+        }
     }
 
     @objc private func batteryClicked() {
@@ -532,7 +647,7 @@ final class MenuBarController: NSObject, ObservableObject {
         // Jede der beiden Energie-Ansichten hat ihr eigenes Item — deshalb weiß der
         // Pfeil ohne Zutun, wohin er zeigt.
         if let item = itemFor(metric) {
-            guard let button = item.button, let window = button.window else { return nil }
+            guard item.isVisible, let button = item.button, let window = button.window else { return nil }
             return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
         }
         guard let button = dotsItem?.button, let window = button.window,
@@ -551,7 +666,10 @@ final class MenuBarController: NSObject, ObservableObject {
     /// gemeinsam; hier vertritt `ram` sie, egal welcher Punkt gerade vorne steht.
     private func itemBlocks() -> [(representative: Metric, metrics: [Metric])] {
         func midX(of item: NSStatusItem?) -> CGFloat? {
-            guard let button = item?.button, let window = button.window else { return nil }
+            // Ein ausgeblendetes Item ist für die Anordnung nicht da — sein Fenster
+            // meldet eine alte Lage, und damit vertauschten sich Segmente von selbst.
+            guard item?.isVisible == true,
+                  let button = item?.button, let window = button.window else { return nil }
             return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
         }
 

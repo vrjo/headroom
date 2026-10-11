@@ -183,6 +183,20 @@ final class FrequencySampler {
         return weighted / total
     }
 
+    /// Die Einheit der Tabelle steht nirgends. Gemessen auf M4: Kilohertz — als Hertz
+    /// gelesen ergaben sich Nullen. M1 bis M3 legen dagegen Hertz ab (so auch macmon),
+    /// und dort stand ohne diese Prüfung „3204.00 GHz“. Also aus den Werten selbst
+    /// entscheiden: kein Kern taktet über 100 GHz, ein Eintrag über 10⁸ ist folglich
+    /// Hertz. Was danach nicht in 0,3 bis 10 GHz liegt, ist ein unbekanntes Format —
+    /// dann lieber keine Taktkurve als eine erfundene.
+    static func gigahertz(_ raw: [UInt32]) -> [Double] {
+        guard let largest = raw.max(), largest > 0 else { return [] }
+        let divisor: Double = largest > 100_000_000 ? 1_000_000_000 : 1_000_000
+        let result = raw.map { Double($0) / divisor }
+        guard let top = result.max(), (0.3...10).contains(top) else { return [] }
+        return result
+    }
+
     /// Liest eine Stufentabelle aus dem Device Tree.
     private static func frequencies(property: String) -> [Double] {
         var iterator: io_iterator_t = 0
@@ -191,9 +205,10 @@ final class FrequencySampler {
         ) == KERN_SUCCESS else { return [] }
         defer { IOObjectRelease(iterator) }
 
-        var entry = IOIteratorNext(iterator)
-        while entry != 0 {
-            defer { IOObjectRelease(entry); entry = IOIteratorNext(iterator) }
+        // Holen am Schleifenkopf, Freigeben im `defer`. Vorher holte das `defer` den
+        // nächsten Eintrag — und bei einem frühen `return` wurde der nie freigegeben.
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            defer { IOObjectRelease(entry) }
             var name = [CChar](repeating: 0, count: 128)
             IORegistryEntryGetName(entry, &name)
             guard String(cString: name) == "pmgr" else { continue }
@@ -202,17 +217,15 @@ final class FrequencySampler {
                 entry, property as CFString, kCFAllocatorDefault, 0
             )?.takeRetainedValue() as? Data else { return [] }
 
-            var result: [Double] = []
+            var raw: [UInt32] = []
             var offset = 0
             while offset + 8 <= data.count {
-                let kilohertz = data.withUnsafeBytes {
+                raw.append(data.withUnsafeBytes {
                     $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
-                }
-                // Kilohertz zu Gigahertz.
-                result.append(Double(kilohertz) / 1_000_000)
+                })
                 offset += 8
             }
-            return result
+            return gigahertz(raw)
         }
         return []
     }

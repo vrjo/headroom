@@ -38,6 +38,17 @@ enum Tuning {
     static let thermalTraceWindow: TimeInterval = 180
     /// Dieselbe Kurve, die der Metrik-Schalter im Fenster benutzt.
     static let arrowSlide: TimeInterval = 0.16
+    /// Wie alt die Werte aus `top` sein dürfen, bevor neu gefragt wird. Ein Lauf kostet
+    /// rund 0,9 s Rechenzeit (gemessen bei ~925 Prozessen). Bei geschlossenem Fenster
+    /// alle fünf Minuten statt bei jedem Scan: aus 3 % eines Kerns werden 0,3 %.
+    static let systemStatsMaxAgeOpen: TimeInterval = 10
+    static let systemStatsMaxAgeClosed: TimeInterval = 300
+    /// So lange ist ein Programm nach der freundlichen Bitte „scharf“: der nächste
+    /// Klick erzwingt. Danach ist ein Klick wieder eine Bitte.
+    static let forceArmWindow: TimeInterval = 30
+    /// Kleinere Gruppen landen nicht in der Zeitreise. Dieselbe Schwelle wie beim
+    /// Leak-Radar: darunter bewegt sich nichts, was einen Sprung erklären könnte.
+    static let timelineMinimumBytes: UInt64 = 10 * 1024 * 1024
 }
 
 /// Auslastung in Prozent → Ampelband, mit Hysterese.
@@ -51,6 +62,7 @@ enum Band {
     /// Punkte darunter. Ein echter Lastwechsel wird dadurch nicht verzögert — nur der
     /// Rückweg verlangt etwas mehr Abstand, damit er etwas bedeutet.
     static func level(for value: Double, current: PressureLevel) -> PressureLevel {
+        guard value.isFinite else { return current }
         let yellow = Tuning.bandYellow
         let red = Tuning.bandRed
         let hysteresis = Tuning.bandHysteresis
@@ -84,6 +96,12 @@ enum Watts {
     }
 
     static func settle(_ value: Double, shown: Int?, deadband: Double) -> Int {
+        // `Double` → `Int` trappt außerhalb des darstellbaren Bereichs. Ein
+        // beschädigter Sensorwert darf weder Menüleiste noch App beenden.
+        guard value.isFinite,
+              value >= Double(Int.min), value < Double(Int.max) else {
+            return shown ?? 0
+        }
         guard let shown, abs(value - Double(shown)) <= deadband else {
             return Int(value.rounded())
         }
@@ -91,13 +109,10 @@ enum Watts {
     }
 }
 
-/// Woher der Strom kommt. Die obere Zeile des Watt-Items trägt diesen Zustand als
-/// Farbe — grün, solange der Akku geladen wird, gelb, sobald er den Fehlbetrag deckt.
-///
-/// Bewusst aus dem gemeldeten Ladezustand und **nicht** aus dem Vergleich der beiden
-/// Wattzahlen: am Netz liegen die dicht beieinander und kreuzen sich sekündlich, die
-/// Farbe flackerte dann im Takt der Messung. Der Zustand dagegen wechselt, wenn sich
-/// wirklich etwas ändert.
+/// Woher der Strom kommt. Die Ladestandszahl der Menüleiste trägt diesen Zustand als
+/// Farbe — grün, solange mindestens so viel hereinkommt wie hinausgeht, gelb, sobald
+/// der Akku den Fehlbetrag deckt. Gegen das sekündliche Kreuzen der beiden Wattzahlen
+/// am Netz schützen Schwelle und Verweildauer in `PowerDirection`.
 enum PowerFlow {
     /// Es kommt mindestens so viel herein, wie hinausgeht.
     case gaining
@@ -127,22 +142,34 @@ enum PowerDirection {
         private var deficitTicks = 0
 
         mutating func flow(
-            charging: Bool, onAC: Bool, dcIn: Double, systemTotal: Double
+            charging: Bool, onAC: Bool, dcIn: Double?, systemTotal: Double?
         ) -> PowerFlow {
-            // Lädt der Akku, kommt sicher mehr herein als heraus.
-            if charging {
-                deficitTicks = 0
-                return .gaining
-            }
             // Kein Netzteil: der Akku trägt alles, ganz gleich wie viel das ist.
             if !onAC {
                 deficitTicks = deficitDwell
                 return .losing
             }
 
-            // Am Netz, ohne zu laden. Ein 35-W-Netzteil deckt eine schwere Last nicht,
-            // und die Differenz kommt aus dem Akku, obwohl das Kabel steckt — aber nur,
-            // wenn das anhält.
+            // Ohne beide Messwerte lässt sich am Netz kein Fehlbetrag belegen. Den
+            // letzten Verdacht nicht weiterzählen: eine Messlücke ist keine Energie,
+            // die nachweislich aus dem Akku kommt. Dann — und nur dann — entscheidet
+            // die Meldung des Systems.
+            guard let dcIn, let systemTotal,
+                  dcIn.isFinite, systemTotal.isFinite else {
+                deficitTicks = 0
+                return .gaining
+            }
+
+            // **Die Messung schlägt die Meldung.** macOS meldet „lädt“ auch dann
+            // weiter, wenn die Last über dem liegt, was das Netzteil hergibt, und der
+            // Akku die Differenz trägt — gemessen an einem 30-W-Netzteil: 15 Sekunden
+            // lang 0,4 bis 3 W Fehlbetrag bei `isCharging = true`. Lädt der Akku
+            // wirklich, ist der Zufluss größer als der Verbrauch, und der Fehlbetrag
+            // negativ — dann führt dieselbe Rechnung von selbst zu Grün.
+            _ = charging
+
+            // Ein 35-W-Netzteil deckt eine schwere Last nicht, und die Differenz kommt
+            // aus dem Akku, obwohl das Kabel steckt — aber nur, wenn das anhält.
             if systemTotal - dcIn > deficitThreshold {
                 deficitTicks = min(deficitTicks + 1, deficitDwell)
             } else {
@@ -189,7 +216,7 @@ struct SensorHold {
 
     /// Was angezeigt werden soll: der frische Wert, der kurz gehaltene alte, oder nichts.
     mutating func update(_ fresh: Double?) -> Double? {
-        if let fresh {
+        if let fresh, fresh.isFinite {
             value = fresh
             stamp = Date()
             missCount = 0

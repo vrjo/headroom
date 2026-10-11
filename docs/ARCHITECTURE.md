@@ -1,6 +1,6 @@
 # Architecture
 
-About 3000 lines of Swift, no dependencies. This document covers the parts where the
+About 12,400 lines of Swift, no dependencies. This document covers the parts where the
 obvious implementation is wrong.
 
 ## Reading memory
@@ -31,8 +31,10 @@ list. `KERN_PROC_ALL` returns pid, ppid and uid for all of them.
 
 `proc_pid_rusage` still refuses foreign processes, so their memory is unknown without
 root. For the few large system processes, `/usr/bin/top` is consulted instead (it is
-setuid root) — at most every 10 seconds, because one call costs ~350 ms. Those rows
-are marked and cannot be quit.
+setuid root) — every 10 seconds while the window is open, every five minutes while it
+is closed, and only when a view shows system processes: one run costs about 0.9 s of
+CPU with ~900 processes. Values older than the refresh interval plus a minute count as
+absent. Those rows are marked and cannot be quit.
 
 ## Grouping processes into apps
 
@@ -69,19 +71,22 @@ because they are `.regular`. Result: 293 groups become 24.
 
 ## History, in two tiers
 
-**Coarse tier** (`history.json`) — one sample per group per minute, on disk. Feeds the
-leak radar and the per-program detail chart.
+**Coarse tier** (`history.json`) — one sample per group every `max(15 s, span/60)`,
+on disk, only the group's own processes. Feeds the leak radar and the per-program
+detail chart. A leak needs steady growth in *both* halves of its latest unbroken run;
+a single step, or two flat stretches around a sleep, is not one.
 
-**Fine tier** (`timeline.json`) — a snapshot of every group's total at the chart's own
-resolution. Needed because the chart samples far more often than once a minute, so
+**Fine tier** (`timeline.json`) — a snapshot of every group the RAM list can show
+(10 MB and up) at the chart's own resolution, encoded and written off the main thread. Needed because the chart samples far more often than once a minute, so
 hovering an arbitrary point would otherwise have no matching data.
 
 Both are capped by one setting (15 min – 4 h) and pruned, not just hidden. The system
 memory chart is persisted too (`pressure.json`) — without it the chart returned full
 after a restart while the fine tier was empty, and time travel silently did nothing.
 
-All three are saved every 60 seconds, not only on quit: a crash or a logout would
-otherwise leave a gap.
+`pressure.json` and `timeline.json` are saved every 60 seconds and `history.json`
+every five minutes, not only on quit: a crash or a logout would otherwise leave a gap.
+A clock set back drops everything that would now lie in the future, in all three.
 
 New fields are added as optionals, and older files load unchanged. Verified by
 stripping `watts`, `dcInWatts` and `batteryPercent` from a 392-point `pressure.json`
@@ -289,7 +294,7 @@ the reported state counts exactly: 8 and 20.
 ## Known limits
 
 - **Group totals are upper bounds.** Helper processes share memory; summing counts it
-  more than once. The tooltip also names the largest single process.
+  more than once. Expanding a row lists every process with its own size.
 - **No per-tab browser memory.** WebKit does not expose which content process serves
   which tab, and the mapping is not one-to-one: same-site tabs share a process,
   suspended tabs have none.

@@ -1,5 +1,109 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+
+### Safer quitting
+
+- **"Quit all" keeps what you protected.** It used to close protected programs too and
+  force them after six seconds. It also no longer touches the helpers and services of
+  other programs — the confirmation had said "50 programs" beside a Dock showing 8 —
+  and the extra app on the relaunch list is only reopened if it was running.
+- **"Quit" asks every app in a row**, not just one. A vendor group with Word and Excel
+  asked only one of them, and the second click then force-quit the other without it
+  ever being asked.
+- **Quitting a single process asks the app to quit** instead of sending a signal that
+  ends an AppKit app on the spot, without a save dialog.
+- **The second click expires.** After a polite request the next click force-quits — for
+  half a minute, and only while the window stays open. Before, it stayed armed for
+  days. Rows with root-owned parts now show the armed state too.
+- **The list holds still under the pointer.** It re-sorted every three seconds, and
+  twice after every quit, so a second click could land on a different program.
+- Protected programs keep their protection when "Group by vendor" regroups them, the
+  context menu no longer offers Quit for them, and neither does the pressure
+  notification.
+
+### Lighter
+
+- **74 MB → about 27 MB.** The menu bar kept up to a thousand rendered images per readout,
+  and every one held its bitmap; they are drawn on change now.
+- **The window really closes.** Closing it never reached the model on macOS 26, so after
+  the first open the app stayed in "window open" mode for the rest of the session:
+  scans every 3 s, `top` in the background, detailed sensor reads.
+- `top` runs every five minutes with the window closed instead of every scan; the
+  temperature is not read at all while its menu bar item is off; the history file
+  holds the programs the list can show instead of ~300 background services, and is
+  written off the main thread.
+- The charge helper no longer wakes twice a minute on battery or with the limit off.
+
+### Correct numbers
+
+- The CPU list no longer shows 0 % for every program right after opening, and
+  `kernel_task` is back in it.
+- Clock speeds on M1–M3 were 1000× too high; the table unit is now read from the data.
+- The battery colour and status follow the measured current: an adapter too small for
+  the load shows "Battery assisting" and amber, not "Charging" and green.
+- A growth step — a large document opened, a tab finished loading — is no longer
+  reported as a memory leak; leaks need steady growth.
+- A held moment in time travel stays where it was clicked instead of drifting forward,
+  and the header no longer mixes values from then and now.
+- Trend labels say how far they really look back; the first CPU sample after launch is
+  no longer a fabricated zero; a clock set back no longer freezes the charts.
+
+### Charge limit
+
+- **The battery view says when the limit is not applied yet.** The new helper limits
+  only after it has proven, at the charging current, that the gate stops charging.
+  Until then the line reads *Not limiting yet*, instead of promising a limit.
+- Cancelling the password prompt when removing the helper no longer leaves the limit
+  switched off; cancelling setup is no longer shown as an error; the app no longer
+  freezes while the password dialog is open.
+- Only Headroom itself may talk to the helper — checked against the connecting
+  process's audit token. At a limit of 100 % the gate stays open during sleep.
+- An interrupted key search no longer replaces the last complete result, and pulling
+  the cable during the search no longer counts as a finding.
+
+### Interface
+
+- Light menu bars: the watt and temperature figures follow the menu bar's text colour,
+  and the traffic-light colours have darker variants there.
+- Settings and the explanation page share one header, and their switches no longer
+  carry the pressure colour — controls are not state.
+- Program bars are fill levels in a common track; chart scales stay readable over the
+  curve; the window never grows past the bottom of the screen.
+- The explanation page uses this Mac's own memory figures; ⌘, opens Settings inside
+  the window; VoiceOver can switch views and reads switches as switches.
+- Notifications: the switch asks for permission when you turn it on, and says so when
+  macOS refuses.
+
+### Build
+
+- The release workflow could not run since August (a `secrets` condition GitHub
+  rejects); fixed, and it now runs the tests. Two closures that only newer Swift
+  compilers accept were rewritten.
+- The version comes from the `VERSION` file instead of a fixed 1.0.0.
+
+- **The charge limit view is down to what it decides**: the slider with a single line
+  saying what is happening right now — *Holding at 80 %*, *Charging to 80 % — about
+  1:23 h*, *Above 80 % — the Mac does not charge; the level falls only through use* —
+  and the one-off full charge. Before, four rows of controls sat on top of each other,
+  each with two or three lines of standing explanation that read the same in every
+  state. What is permanently true about the limit now has one place, *How does the
+  charge limit work?* on the explanation page, where it is read once instead of at
+  every glance.
+- **The charge gate proves itself.** Whether charging really stops was measured once,
+  when the helper started — which is almost never a moment when the Mac is charging, so
+  the answer usually stayed "not proven" until someone pressed a button. The helper now
+  waits for the next charge and measures then, by itself, once per time you plug in.
+  An already installed helper keeps working exactly as before and keeps every control;
+  Settings offers the newer one, and until you take it up, the gate line says plainly
+  that the check is yours to press.
+- **Removing the helper, the gate check and the adapter key search moved to Settings**,
+  the two diagnostics folded away under *Advanced diagnostics*. They are answers to
+  look up, not decisions to make; the last search result now survives a restart of the
+  app instead of appearing only right after a search.
+- **No scroll bars.** They said nothing the content did not already show, and on a Mac
+  set to display them permanently, a grey bar stood beside every view.
+
 ## 1.2.0 — Power, and three dots
 
 - **Three dots in the menu bar** instead of one: memory, processor, graphics, in the

@@ -3,8 +3,10 @@
 Handover document. Written for a second session working on the same folder in an
 architect/review role, and for anyone picking the project up cold.
 
-**Status as of the 1.2 work.** Everything described here is built, running and
-pushed. Nothing is uncommitted.
+**Status as of the 1.3 work (2026-10-11).** The audit of 2026-10-10
+(`docs/AUDIT-2026-10-10.md`) and its plan (`docs/PLAN-FIXES.md`) are implemented in the
+working tree. 1.3.0 is not tagged; the release workflow was broken since 2026-08-15 and
+is repaired but has not run yet.
 
 ---
 
@@ -24,7 +26,9 @@ scrub back through history.
 
 | | |
 |---|---|
-| Source | `Sources/Headroom/` — 19 files, ~5900 lines |
+| Source | `Sources/Headroom/` (27 files), `Sources/HeadroomChargeDaemon/` (4), `Sources/ChargeLimitShared/` (1) — about 12,400 lines |
+| Tests | `Tests/HeadroomTests/` — `swift test`; snapshot renderer opt-in, see `SnapshotTests.swift` |
+| Version | `VERSION` — read by `build.sh` and `package.sh` |
 | Build | `./build.sh` → `Headroom.app` (env `VERSION`, default 1.0.0) |
 | Package | `./package.sh` → `dist/Headroom-<version>.dmg` |
 | Icon | `assets/icon.png` (owner's artwork) → `assets/Headroom.icns` via `assets/MakeIcon.swift` |
@@ -77,9 +81,15 @@ owner already noticed once.
 ### Layout and animation
 
 - **In a self-sizing window, never animate a change that alters the content height.**
-  `sizingOptions = [.preferredContentSize]` makes SwiftUI resize the window from inside
-  the layout pass; with an animation running that pass re-enters itself until the stack
-  is gone. Three crashes before the stack trace pointed there.
+  This includes the metric switch: it is assigned without `withAnimation`.
+- **SwiftUI never resizes the window itself.** Both panels use
+  `sizingOptions = [.intrinsicContentSize]` and set their own size, once per trigger,
+  outside any layout pass (`watchContentSize`). `.preferredContentSize` let SwiftUI
+  resize from inside the layout pass and caused seven Auto Layout crashes. Every state
+  that changes the height must be in the model and in both watch lists — the Quit-all
+  confirmation was local `@State` once and sat clipped until the next scan.
+- **The window never grows past the screen.** `MonitorModel.screenListCeiling` caps the
+  list; the list gives way, not the footer.
 
 ### Measurement discipline
 
@@ -109,9 +119,6 @@ the RAM curve is stroked in traffic-light colours, because there height *is* the
   never change height.
 - **Bars never change width or height on hover**; only the *right end* of the gradient
   brightens. Brightening the left end makes the bar look longer.
-- **`NSHostingController.sizingOptions = [.preferredContentSize]`** on both the popover
-  and the floating panel — without it the popover keeps its first size and leaves an
-  empty band above the content.
 - **The resize grabber measures in `.global` coordinates** and tells `FloatingWindow`
   when it is dragging. Both prevent feedback loops (the grabber moves as a result of
   its own drag; window resizes look like user drags).
@@ -119,14 +126,22 @@ the RAM curve is stroked in traffic-light colours, because there height *is* the
 ### Safety
 
 - **Historical rows have no quit button.** Their PIDs are stale and PIDs get reused.
-- **Graceful quit asks only the lead process**, which tears down its own helpers.
-  Killing helpers in parallel can destroy a save dialog in progress.
+- **Graceful quit asks apps, never helpers.** Every independent app in a row (its parent
+  is not in the same row) gets `NSRunningApplication.terminate()`; helpers are left to
+  their app. Killing helpers in parallel can destroy a save dialog in progress. A
+  single process is asked the same way — `SIGTERM` kills an AppKit app without a save
+  dialog, so it is only for processes without a user interface.
+- **Force-quit arming expires** after 30 s and when the window closes. A click hours
+  later must not be a SIGKILL.
+- **The list does not re-sort under the pointer.** While the pointer is inside it, the
+  order is frozen; a second click must hit the program the first one hit.
 - **Group totals are upper bounds** — shared memory is counted more than once. The app
   says so rather than pretending otherwise.
-- **"Quit all" acts only on the rows that are visible.** It used to run over the full
-  group set; once system processes entered the model that meant 307 background agents
-  behind a confirmation that said 22. Nothing foreign was ever at risk — `killable` is
-  true only for one's own processes — but a button must not touch what nobody sees.
+- **"Quit all" closes every program** (owner decision, 5d742a3) — Apple's included —
+  but never the system's own interface (Dock, Finder, Control Center …), never
+  helpers or XPC services, never Apple agents from system paths and never what the
+  user protected. What is still open after six seconds is forced. Headroom reopens
+  itself, and the owner's extra relaunch list only reopens what was running.
 
 ### Honesty as a feature
 
@@ -141,12 +156,14 @@ Measured, not estimated. Regressions here matter.
 
 | | |
 |---|---|
-| CPU, window closed | 0.427 % (one-second tick; temperature and clocks every third) |
-| Memory | 27.9 MB physical footprint |
+| CPU, window closed | 0.67 % over 90 s, measured 2026-10-11 with the Mac under full load (load average 9.5); 0.43 % in 1.2 on an idle Mac |
+| Memory | 25–29 MB physical footprint over 10 min (74 MB before the menu bar image caches went) |
+| Idle wakeups | 272 in the first 10 min after launch |
 | Process scan | 4 ms, every 30 s closed / 3 s open |
+| `top` for system processes | ~0.9 s CPU per run; every 10 s open, every 5 min closed, only when shown |
 | Graphics query | 0.28 ms (was 6.8 ms before the lean read) |
 | SMC, three keys | 0.91 ms |
-| Download | 3.2 MB |
+| Download | about 3.7 MB |
 
 How it stays there: no charting library (single `Canvas` pass), **no `TimelineView`
 anywhere** (continuous animation was removed on purpose), icons redrawn once at 20 pt
@@ -155,15 +172,23 @@ bar dot observes only the level.
 
 ## 5. Known open items
 
-1. **No screenshots in the README** — the most visible gap. System Events steals focus
-   and the transient window closes before the shot; a CGEvent-based clicker that does
-   not activate works, and lives in this session's scratchpad rather than the repo.
+1. **No screenshots in the README** — the most visible gap. `SnapshotTests` now renders
+   every view headlessly (see its header for the command); the images still have to be
+   chosen and added.
 2. **Repo is private**, so `brew install --cask vrjo/tap/headroom` 404s for everyone.
    One command fixes it: `gh repo edit vrjo/headroom --visibility public --accept-visibility-change-consequences`.
-3. **Neither v1.1.0 nor v1.2.0 released.** Both are on `main`, no tag is cut.
-   `build.sh` still defaults to `VERSION=1.0.0`.
-4. **Not notarised.** `package.sh` and the workflow already support it end-to-end; it
-   only needs `SIGN_IDENTITY` + `NOTARY_PROFILE` (Apple Developer Program, $99/yr).
+3. **Neither 1.1, 1.2 nor 1.3 released.** No tag is cut. Before the first tag, run the
+   workflow once by hand (`gh workflow run release.yml --ref main`): it is the first
+   build of all of this on the CI toolchain.
+4. **Not notarised.** `package.sh` supports it, the workflow does not yet: a notarytool
+   keychain profile only exists on the machine that created it. The runner would need
+   `xcrun notarytool store-credentials` from secrets (Apple ID or API key) first, plus an
+   Apple Developer Program membership ($99/yr).
+6. **The charge helper on this Mac is version 6.** Version 7 (this tree) is offered in
+   Settings → Charge limit → Update and needs the administrator password. It limits only
+   after the gate has been proven at the charging current; this Mac's configuration says
+   `gateVerified: false`, so after the update the limit starts working at the first
+   charge whose check passes, and the battery view says so until then.
 5. **CI runs on private repo minutes** — macOS runners bill at 10×. Two runs so far.
 
 ## 6. Working agreements from this session

@@ -75,7 +75,7 @@ public struct ChargeLimitState: Equatable {
 
     public init(dictionary: [String: NSNumber]) {
         enabled = dictionary["enabled"]?.boolValue ?? false
-        limit = dictionary["limit"]?.intValue ?? 80
+        limit = ChargeLimit.clamp(dictionary["limit"]?.intValue ?? 80)
         fullChargeOverride = dictionary["fullChargeOverride"]?.boolValue ?? false
         paused = dictionary["paused"]?.boolValue ?? false
         supported = dictionary["supported"]?.boolValue ?? false
@@ -118,7 +118,12 @@ public enum ChargeLimit {
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
     /// 6: Der Helfer prüft das Gatter beim nächsten Ladevorgang selbst.
-    public static let protocolVersion = 6
+    /// 7: Regeländerungen, Schlaf und Prüfung werden atomar geordnet; Ausschalten
+    /// und einmaliges Vollladen öffnen auch bei fehlendem Batteriewert zuverlässig.
+    /// Das Limit gilt erst nach bewiesenem Gatter; nur Headroom selbst darf den Helfer
+    /// ansprechen (Prüfung am Audit-Token); auf Akku und bei ausgeschaltetem Limit
+    /// schläft der Rückfall-Timer.
+    public static let protocolVersion = 7
 
     /// **Die älteste Fassung, die alle Befehle dieses Programms kennt** — und damit die
     /// einzige Schwelle, an der die Oberfläche etwas verbergen darf.
@@ -140,5 +145,43 @@ public enum ChargeLimit {
 
     public static func clamp(_ limit: Int) -> Int {
         min(max(limit, minimumLimit), maximumLimit)
+    }
+}
+
+/// Reine, testbare Entscheidung der Laderegel. `nil` heißt: Für eine eingeschaltete
+/// Grenze fehlt der aktuelle Ladestand, daher darf der bestehende Hardwarezustand nicht
+/// geraten werden. Ausschalten und einmalig vollladen liefern dagegen auch ohne Sensor
+/// sicher „offen“.
+public enum ChargeLimitPolicy {
+    public static let hysteresis = 2
+
+    /// Im Schlaf fehlt der laufende Ladestand. Das bekannte Gatter darf dort nur
+    /// geschlossen werden, wenn seine Wirkung auf diesem Mac zuvor am Strom belegt
+    /// wurde; andernfalls bleibt der sichere Werkszustand offen.
+    ///
+    /// Bei einem Limit von 100 % gibt es nichts zu überschreiten — dann bleibt das
+    /// Gatter auch im Schlaf offen, sonst lüde ein Mac über Nacht gar nicht.
+    public static func desiredPauseDuringSleep(
+        enabled: Bool,
+        fullChargeOverride: Bool,
+        proven: Bool,
+        limit: Int
+    ) -> Bool {
+        enabled && proven && !fullChargeOverride && limit < ChargeLimit.maximumLimit
+    }
+
+    public static func desiredPause(
+        enabled: Bool,
+        fullChargeOverride: Bool,
+        percent: Int?,
+        limit: Int,
+        wasPaused: Bool
+    ) -> Bool? {
+        guard enabled, !fullChargeOverride else { return false }
+        guard let percent else { return nil }
+        let clamped = ChargeLimit.clamp(limit)
+        if percent >= clamped { return true }
+        if percent <= clamped - hysteresis { return false }
+        return wasPaused
     }
 }

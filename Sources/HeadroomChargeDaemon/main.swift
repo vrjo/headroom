@@ -6,20 +6,27 @@ import os
 /// Der Ladelimit-Daemon. Läuft als Root, damit er in den SMC schreiben darf — das
 /// ist der einzige Grund für seine Existenz, und er tut sonst nichts.
 ///
-/// **Stand: Schritt 2 des Konzepts.** Registrierung, XPC, Zustandsspeicher und die
-/// SMC-Schicht mit Allowlist und Read-back stehen. Die Regel-Engine — wann welches
-/// Gatter fällt — kommt in Schritt 3; bis dahin schreibt der Daemon nur bei der
-/// einmaligen Selbstprüfung und beim Herstellen des Werkszustands.
-///
-/// Kein Netzwerk, keine Timer, kein Polling: der Daemon schläft, bis das Programm ihn
-/// anspricht. Das Lightweight-Kriterium gilt auch für den Helfer.
+/// Registrierung, XPC, Zustandsspeicher, SMC-Allowlist und die ereignisgesteuerte
+/// Regel-Engine liegen hier zusammen. Ein 30-Sekunden-Timer dient ausschließlich als
+/// Rückfall, falls macOS eine Stromquellenmeldung auslässt; Netzwerkzugriffe gibt es
+/// nicht.
 let log = Logger(subsystem: "com.headroom.chargedaemon", category: "daemon")
 
 /// Die Konfiguration liegt bei Root, nicht beim Benutzer: der Daemon muss sie beim
 /// Systemstart lesen können, lange bevor jemand angemeldet ist.
 let configurationURL = URL(fileURLWithPath: "/Library/Application Support/Headroom/charge-limit.json")
 
-final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
+/// XPC liefert normale Objective-C-Blöcke ohne Sendable-Markierung. Diese kleine Hülle
+/// trägt sie unverändert über unsere serielle Prüf-Warteschlange.
+private final class StateReply: @unchecked Sendable {
+    let call: ([String: NSNumber]) -> Void
+    init(_ call: @escaping ([String: NSNumber]) -> Void) { self.call = call }
+}
+
+/// XPC und IOKit rufen den Dienst von mehreren Warteschlangen auf. Sämtlicher
+/// veränderlicher Zustand liegt hinter `queue`; der SMCWriter serialisiert seinen
+/// eigenen Kanal zusätzlich.
+final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol, @unchecked Sendable {
     private var state = ChargeLimitState()
     private let queue = DispatchQueue(label: "com.headroom.chargedaemon.state")
     /// Die Prüfung dauert Sekunden — sie darf die XPC-Antworten nicht aufhalten.
@@ -42,6 +49,13 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// gleichzeitig** — und damit auch die, die den Kreis „Prüfung → Ladestrom kommt
     /// zurück → Ereignis → Prüfung" bricht. Nur aus der Zustands-Warteschlange berührt.
     private var verifying = false
+    /// Einstellungswechsel und Schlaf brechen eine Messung kooperativ ab. Nur aus der
+    /// Zustands-Warteschlange berührt.
+    private var verificationCancelled = false
+    private var sleeping = false
+    private var probingAdapter = false
+    private var probeCancelled = false
+    private var shuttingDown = false
 
     override init() {
         super.init()
@@ -66,7 +80,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
 
         power.onChange = { [weak self] in self?.applyLimit(reason: "Meldung") }
         power.onWillSleep = { [weak self] in self?.closeForSleep() }
-        power.onDidWake = { [weak self] in self?.applyLimit(reason: "Aufwachen") }
+        power.onDidWake = { [weak self] in self?.didWake() }
         power.start()
         applyLimit(reason: "Start")
 
@@ -107,10 +121,20 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// volle Zyklen und vierzig Sekunden unterbrochenes Laden.
     @discardableResult
     private func verifyGateSemantics() -> Bool {
-        defer { queue.sync { verifying = false } }
-        guard state.supported else { return false }
+        // Egal an welcher Stelle die Messung endet: die aktuellste Benutzerabsicht
+        // gewinnt anschließend. So kann weder ein neuer Grenzwert noch Ausschalten
+        // noch Schlaf vom letzten Prüfschritt überschrieben werden.
+        defer {
+            queue.sync {
+                verifying = false
+                verificationCancelled = false
+            }
+            applyLimit(reason: "nach der Prüfung")
+        }
+        guard !verificationIsCancelled() else { return false }
         guard let before = battery.read(), before.externalConnected, before.charging,
-              before.amperage > Self.chargingThreshold
+              let beforeCurrent = before.amperage,
+              beforeCurrent > Self.chargingThreshold
         else {
             queue.sync { record(GateCheck(reason: "not charging")) }
             return false
@@ -121,27 +145,46 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         // Akku war inzwischen voll, das Kabel wieder ab. Dann stünde „prüft sich beim
         // nächsten Ladevorgang" in den Einstellungen, während bis zum nächsten
         // Abstecken nichts mehr geschieht.
-        queue.sync { autoCheckedThisPlug = true }
+        let closed = queue.sync { () -> Bool in
+            guard !verificationCancelled, !sleeping else { return false }
+            autoCheckedThisPlug = true
+            return writeGateForVerification(paused: true)
+        }
+        guard closed else {
+            if !verificationIsCancelled() {
+                queue.sync { record(GateCheck(before: beforeCurrent, reason: "write refused")) }
+            }
+            return false
+        }
 
-        let closed = smc.write(.chargeGate, 1)
         let during = waitForCurrent(stopped: true)
-        let reopened = smc.write(.chargeGate, 0)
-        let after = waitForCurrent(stopped: false)
+        guard !verificationIsCancelled() else { return false }
+        let reopened = queue.sync { writeGateForVerification(paused: false) }
+        let after = reopened ? waitForCurrent(stopped: false) : nil
 
         var check = GateCheck(
-            before: before.amperage,
+            before: beforeCurrent,
             during: during?.amperage,
             after: after?.amperage,
             wrote: closed && reopened
         )
 
+        guard reopened else {
+            check.reason = "write refused"
+            queue.sync { record(check) }
+            return false
+        }
+
         // Wurde das Kabel während der Prüfung gezogen, ist gar nichts bewiesen — dann
         // bleibt es ungeprüft, statt das Gatter fälschlich für kaputt zu erklären.
-        guard let after, after.externalConnected else {
-            smc.restoreDefaults()
+        guard let after else {
+            check.reason = "no battery reading after reopening"
+            queue.sync { record(check) }
+            return false
+        }
+        guard after.externalConnected else {
             check.reason = "adapter left during the check"
             queue.sync { record(check) }
-            applyLimit(reason: "Prüfung abgebrochen")
             return false
         }
 
@@ -160,14 +203,16 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         //  * **Widerlegt** — geschrieben, zurückgelesen, und der Strom floss weiter.
         //    Das ist die einzige Aussage, die den Schlüssel wirklich entlastet oder
         //    belastet.
-        let stopped = (during?.amperage ?? Int.max) <= Self.chargingThreshold
-        let resumed = after.amperage > Self.chargingThreshold
+        let stopped = during.map {
+            !$0.charging || (($0.amperage ?? Int.max) <= Self.chargingThreshold)
+        } ?? false
+        let resumed = after.charging
+            && (after.amperage.map { $0 > Self.chargingThreshold } ?? false)
         let verified = closed && reopened && stopped && resumed
         check.verified = verified
         if !verified {
             check.reason = !closed || !reopened ? "write refused"
                 : (!stopped ? "current did not stop" : "charging did not resume — inconclusive")
-            smc.restoreDefaults()
         }
         let refuted = closed && reopened && !stopped
 
@@ -175,16 +220,32 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             // Gemerkt wird ein Ja — und ein echtes Nein. „Unentschieden" wird nicht
             // gemerkt: es ist ein Messergebnis von jetzt, kein Urteil über das Gerät.
             if verified { gateVerified = true } else if refuted { gateVerified = false }
-            state.proven = verified
+            state.proven = gateVerified == true
             state.faultCode = refuted ? 2 : 0
             record(check)
         }
-        // **Die Prüfung hinterlässt das Gatter offen — das darf sie nicht.** Sie endet
-        // mit `CHTE = 0`, weil sie prüfen muss, ob die Ladung wiederkommt. Steht der
-        // Akku dabei über dem Limit, wäre danach das Laden freigegeben, obwohl die Regel
-        // es verbietet. Deshalb entscheidet die Regel unmittelbar danach neu.
-        applyLimit(reason: "nach der Prüfung")
         return verified
+    }
+
+    private func verificationIsCancelled() -> Bool {
+        queue.sync { verificationCancelled || sleeping || shuttingDown || !state.supported }
+    }
+
+    /// Absichtliche Prüfschritte laufen ebenfalls über die Zustands-Warteschlange.
+    /// Dadurch kann kein normaler Regel-Write zwischen „schließen, messen, öffnen"
+    /// geraten. Bei einem Fehler stellt der Helfer sofort den Werkszustand her.
+    private func writeGateForVerification(paused: Bool) -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard verifying, !verificationCancelled, !sleeping, !shuttingDown else { return false }
+        if smc.write(.chargeGate, paused ? 1 : 0) {
+            state.paused = paused
+            state.faultCode = 0
+            return true
+        }
+        state.faultCode = 1
+        smc.restoreDefaults()
+        state.paused = false
+        return false
     }
 
     /// Belegt den Platz für eine Messung — oder meldet, dass schon eine läuft.
@@ -194,8 +255,12 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// Zustands-Warteschlange. Freigegeben wird in `verifyGateSemantics`.
     private func claimVerification() -> Bool {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !verifying else { return false }
+        guard state.supported, !sleeping, !shuttingDown, !state.fullChargeOverride,
+              !verifying, !probingAdapter else {
+            return false
+        }
         verifying = true
+        verificationCancelled = false
         return true
     }
 
@@ -208,11 +273,19 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         var last: BatteryProbe.Reading?
         for _ in 0..<24 {
             usleep(500_000)
+            guard !verificationIsCancelled() else { return nil }
             guard let reading = battery.read() else { continue }
             last = reading
             guard reading.externalConnected else { return reading }
-            let low = reading.amperage <= Self.chargingThreshold || !reading.charging
-            if low == stopped { return reading }
+            if stopped {
+                if !reading.charging
+                    || (reading.amperage.map { $0 <= Self.chargingThreshold } ?? false) {
+                    return reading
+                }
+            } else if reading.charging,
+                      reading.amperage.map({ $0 > Self.chargingThreshold }) == true {
+                return reading
+            }
         }
         return last
     }
@@ -272,80 +345,134 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// geladen; der Ladestand sinkt durch Benutzung. Ehrlicher als ein Schalter, der
     /// nichts bewirkt.
     private func applyLimit(reason: String) {
+        var startVerification = false
         queue.sync {
-            guard state.supported, let reading = battery.read() else { return }
+            guard state.supported else { return }
 
-            // **Die einmalige Vollladung ist eine Absicht, kein Zustand.** Wer sie auf
-            // Akku einschaltet, meint „beim nächsten Anstecken bitte ganz voll" — die
-            // erste Fassung löschte sie in derselben Sekunde wieder, weil kein Netzteil
-            // dranhing. Sie endet deshalb erst, wenn sie erfüllt ist (100 %) oder wenn
-            // ein Ladevorgang, den sie begleitet hat, abgebrochen wird.
+            // Beim geordneten Beenden darf weder ein verspätetes Power-Event noch
+            // der Abschluss einer Diagnose das Gatter wieder schließen.
+            if shuttingDown {
+                enforceGate(paused: false, reason: reason, percent: nil)
+                return
+            }
+
+            // Im Schlaf gilt eine absichtlich strengere Regel; verspätete Meldungen
+            // dürfen den dort gesetzten Zustand nicht wieder überschreiben.
+            // Dieselbe Regel wie in `closeForSleep` — vorher stand hier eine eigene, die
+            // ein unbewiesenes Gatter im Schlaf doch schloss, sobald eine verspätete
+            // Meldung kam. Getestet war nur die andere.
+            if sleeping {
+                enforceGate(paused: sleepGateShouldPause, reason: reason, percent: nil)
+                return
+            }
+
+            // Ausschalten braucht keinen Batteriewert. Gerade ein Sensor-Aussetzer darf
+            // kein zuvor geschlossenes Gatter stehenlassen.
+            //
+            // **Aber nur einmal, beim Übergang.** Ist das Limit aus, verhält sich der Mac
+            // wie ohne dieses Programm — dazu gehört, ein Gatter nicht ständig zurück-
+            // zuschreiben, das ein anderes Werkzeug gesetzt hat. Und eine Prüfung, die
+            // jemand bei ausgeschaltetem Limit von Hand startet, schreibt allein; die
+            // Ausschalt-Befehle selbst brechen sie ab, nicht jedes Ereignis.
+            if !state.enabled {
+                power.setBackstopActive(false)
+                if verifying { return }
+                if state.paused { enforceGate(paused: false, reason: reason, percent: nil) }
+                return
+            }
+
+            var reading = battery.read()
+
+            // Eine einmalige Vollladung hält das Gatter ebenfalls sicher offen, auch
+            // wenn die Batterie-Registry in diesem Moment nicht antwortet.
             if state.fullChargeOverride {
-                if reading.externalConnected { fullChargeSawAdapter = true }
-                if reading.percent >= 100 {
-                    state.fullChargeOverride = false
-                    state.fullChargeInterrupted = false
-                    fullChargeSawAdapter = false
-                    saveConfiguration()
-                } else if fullChargeSawAdapter, !reading.externalConnected {
-                    // Abgebrochen. Das Fenster soll es sagen können, also wandert es in
-                    // den Zustand statt in eine Variable, die niemand liest.
-                    state.fullChargeOverride = false
-                    state.fullChargeInterrupted = true
-                    fullChargeSawAdapter = false
-                    saveConfiguration()
+                if verifying { verificationCancelled = true }
+                power.setBackstopActive(reading?.externalConnected ?? true)
+                if let reading {
+                    if reading.externalConnected { fullChargeSawAdapter = true }
+                    if reading.percent >= 100 {
+                        state.fullChargeOverride = false
+                        state.fullChargeInterrupted = false
+                        fullChargeSawAdapter = false
+                        saveConfiguration()
+                    } else if fullChargeSawAdapter, !reading.externalConnected {
+                        state.fullChargeOverride = false
+                        state.fullChargeInterrupted = true
+                        fullChargeSawAdapter = false
+                        saveConfiguration()
+                    }
+                }
+                if state.fullChargeOverride {
+                    enforceGate(paused: false, reason: reason, percent: reading?.percent)
+                    return
                 }
             }
 
-            // **Der Beweis holt sich seinen Zeitpunkt selbst.**
-            //
-            // Die Prüfung kann nur bei fließendem Ladestrom etwas zeigen — und genau
-            // diesen Moment traf der frühere Startversuch selten. Also wartet sie
-            // darauf: Die Regel läuft bei jedem Ereignis, kennt den Ladestand, und wenn
-            // hier gerade geladen wird, ist die Gelegenheit da. Für den Benutzer heißt
-            // das, dass „noch nicht bewiesen" ein Übergang ist, der sich von selbst
-            // auflöst, statt eines Knopfes, den er drücken müsste.
-            //
-            // **Einmal je Anstecken** — die Schranke gegen eine Messung im Minutentakt,
-            // wenn der Schlüssel wirklich nichts taugt. Und nicht während einer
-            // gewollten Vollladung: eine Ausnahme, die der Benutzer angefordert hat,
-            // wird nicht von einer Messpause unterbrochen.
+            // Während der Messung schreibt ausschließlich die Messung. Änderungen sind
+            // schon im Zustand gespeichert und werden an ihrem Ende erneut angewendet.
+            if verifying { return }
+            if reading == nil { reading = battery.read() }
+            guard let reading else { return }
+
+            // Auf Akku kann nichts überladen werden; dort genügen die Meldungen des
+            // Systems, und der Helfer wacht nicht alle dreißig Sekunden auf.
+            power.setBackstopActive(reading.externalConnected)
             if !reading.externalConnected { autoCheckedThisPlug = false }
-            if state.enabled, !state.proven, !state.fullChargeOverride,
-               !autoCheckedThisPlug, reading.externalConnected, reading.charging,
-               reading.amperage > Self.chargingThreshold, claimVerification() {
-                verification.async { [weak self] in self?.verifyGateSemantics() }
+            // Der Hinweis „vor dem Vollwerden abgesteckt“ gilt bis zum nächsten
+            // Einstecken: dann hält die Grenze wieder, und er hat seinen Zweck erfüllt.
+            if reading.externalConnected, state.fullChargeInterrupted {
+                state.fullChargeInterrupted = false
+            }
+            if !state.proven, !autoCheckedThisPlug,
+               reading.externalConnected, reading.charging,
+               reading.amperage.map({ $0 > Self.chargingThreshold }) == true {
+                startVerification = claimVerification()
             }
 
-            let wanted: Bool
-            if !state.enabled || state.fullChargeOverride {
-                wanted = false
-            } else if reading.percent >= state.limit {
-                wanted = true
-            } else if reading.percent <= state.limit - Self.limitHysteresis {
-                wanted = false
-            } else {
-                // Im Zwischenband bleibt es, wie es ist.
-                wanted = state.paused
+            // Existenz ist noch kein Wirkungsbeweis. Bis zum erfolgreichen Stromtest
+            // bleibt das Gatter offen; die geplante Prüfung übernimmt gleich kontrolliert.
+            guard state.proven else {
+                enforceGate(paused: false, reason: reason, percent: reading.percent)
+                return
             }
 
-            guard wanted != state.paused || wanted != (smc.read(.chargeGate) == 1) else { return }
-            if smc.write(.chargeGate, wanted ? 1 : 0) {
-                state.paused = wanted
-                state.faultCode = 0
-            } else {
-                state.faultCode = 1
-                smc.restoreDefaults()
-                state.paused = false
+            if let wanted = ChargeLimitPolicy.desiredPause(
+                enabled: state.enabled,
+                fullChargeOverride: state.fullChargeOverride,
+                percent: reading.percent,
+                limit: state.limit,
+                wasPaused: state.paused
+            ) {
+                enforceGate(paused: wanted, reason: reason, percent: reading.percent)
             }
-            log.notice("""
-                Regel (\(reason, privacy: .public)): \(reading.percent, privacy: .public) %                 von \(self.state.limit, privacy: .public) → Gatter \(wanted ? "zu" : "offen", privacy: .public)
-                """)
+        }
+        if startVerification {
+            verification.async { [weak self] in self?.verifyGateSemantics() }
         }
     }
 
-    /// Zwei Punkte Abstand nach unten. Ohne sie klappert das Gatter an der Schwelle.
-    private static let limitHysteresis = 2
+    /// Der einzige normale Schreibpfad. Ein fehlgeschlagenes Lesen ist keine bestätigte
+    /// Übereinstimmung; in diesem Fall wird der gewünschte Zustand erneut gesetzt.
+    private func enforceGate(paused: Bool, reason: String, percent: Int?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let actual = smc.read(.chargeGate)
+        guard state.paused != paused || actual != (paused ? 1 : 0) else { return }
+        if smc.write(.chargeGate, paused ? 1 : 0) {
+            state.paused = paused
+            state.faultCode = 0
+        } else {
+            state.faultCode = 1
+            smc.restoreDefaults()
+            // Gelesen, nicht angenommen: misslang auch das Zurücksetzen, steht das
+            // Gatter womöglich weiter zu — und die Oberfläche muss das wissen.
+            state.paused = smc.read(.chargeGate) == 1
+        }
+        let measured = percent.map { "\($0) %" } ?? "ohne Ladestand"
+        log.notice("""
+            Regel (\(reason, privacy: .public)): \(measured, privacy: .public), Limit \
+            \(self.state.limit, privacy: .public) → Gatter \(paused ? "zu" : "offen", privacy: .public)
+            """)
+    }
 
     /// **Vor dem Einschlafen zumachen.** Im Schlaf sieht niemand nach, und ein offenes
     /// Gatter lädt stundenlang weiter — die Anforderung, die nicht verletzt werden darf,
@@ -357,10 +484,45 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// ein zugeklappter Mac nicht, und ein Limit, das beim Zuklappen versagt, wäre keins.
     private func closeForSleep() {
         queue.sync {
-            guard state.supported, state.enabled, !state.fullChargeOverride else { return }
-            if smc.write(.chargeGate, 1) { state.paused = true }
-            log.notice("Schlaf: Gatter geschlossen")
+            sleeping = true
+            if verifying { verificationCancelled = true }
+            if probingAdapter { probeCancelled = true }
+            guard state.supported else { return }
+            enforceGate(
+                paused: sleepGateShouldPause,
+                reason: "Schlaf",
+                percent: nil
+            )
         }
+        // Die Adapter-Suche kann gerade einen experimentellen Schlüssel gesetzt haben.
+        // Vor der Schlaf-Freigabe warten, bis ihr `defer` ihn zurückgeschrieben hat.
+        verification.sync {}
+        queue.sync {
+            guard state.supported else { return }
+            enforceGate(
+                paused: sleepGateShouldPause,
+                reason: "Schlaf bestätigt",
+                percent: nil
+            )
+        }
+    }
+
+    private var sleepGateShouldPause: Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        // Signalpfad und Schlaf-Callback können sich am Ende einer laufenden
+        // Diagnose treffen. Beim Beenden gewinnt ausnahmslos der Werkszustand.
+        guard !shuttingDown else { return false }
+        return ChargeLimitPolicy.desiredPauseDuringSleep(
+            enabled: state.enabled,
+            fullChargeOverride: state.fullChargeOverride,
+            proven: state.proven,
+            limit: state.limit
+        )
+    }
+
+    private func didWake() {
+        queue.sync { sleeping = false }
+        applyLimit(reason: "Aufwachen")
     }
 
     // MARK: Zustand
@@ -404,42 +566,72 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     // MARK: Protokoll
 
     func getState(reply: @escaping ([String: NSNumber]) -> Void) {
-        queue.sync { reply(state.dictionary) }
+        reply(queue.sync { state.dictionary })
     }
 
     func setEnabled(_ enabled: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
+        var waitForAdapterProbe = false
         queue.sync {
             state.enabled = enabled
-            if !enabled { state.fullChargeOverride = false }
+            if enabled {
+                // Wer einschaltet, bekommt die selbsttätige Prüfung beim nächsten Laden
+                // — auch wenn an diesem Kabel schon einmal gemessen wurde.
+                autoCheckedThisPlug = false
+            } else {
+                state.fullChargeOverride = false
+                state.fullChargeInterrupted = false
+                if verifying { verificationCancelled = true }
+            }
+            if probingAdapter {
+                probeCancelled = true
+                waitForAdapterProbe = true
+            }
             saveConfiguration()
             log.notice("enabled = \(enabled, privacy: .public)")
         }
+        if waitForAdapterProbe { verification.sync {} }
         // Außerhalb der Sperre: `applyLimit` nimmt sie selbst.
         applyLimit(reason: "Ein/Aus")
-        queue.sync { reply(state.dictionary) }
+        reply(queue.sync { state.dictionary })
     }
 
     func setLimit(_ limit: Int, reply: @escaping ([String: NSNumber]) -> Void) {
+        var waitForAdapterProbe = false
         queue.sync {
             // Klemmen statt ablehnen — siehe Protokoll-Kommentar.
             state.limit = ChargeLimit.clamp(limit)
+            if probingAdapter {
+                probeCancelled = true
+                waitForAdapterProbe = true
+            }
             saveConfiguration()
             log.notice("limit = \(self.state.limit, privacy: .public)")
         }
+        if waitForAdapterProbe { verification.sync {} }
         // **Sofort wirksam.** Wer den Regler bewegt, will das Ergebnis sehen, nicht die
         // nächste Meldung abwarten.
         applyLimit(reason: "Regler")
-        queue.sync { reply(state.dictionary) }
+        reply(queue.sync { state.dictionary })
     }
 
     func setFullChargeOverride(_ active: Bool, reply: @escaping ([String: NSNumber]) -> Void) {
+        var waitForAdapterProbe = false
         queue.sync {
             state.fullChargeOverride = active
-            if active { state.fullChargeInterrupted = false; fullChargeSawAdapter = false }
+            if active {
+                state.fullChargeInterrupted = false
+                fullChargeSawAdapter = false
+                if verifying { verificationCancelled = true }
+            }
+            if probingAdapter {
+                probeCancelled = true
+                waitForAdapterProbe = true
+            }
             log.notice("fullChargeOverride = \(active, privacy: .public)")
         }
+        if waitForAdapterProbe { verification.sync {} }
         applyLimit(reason: "Einmalig voll")
-        queue.sync { reply(state.dictionary) }
+        reply(queue.sync { state.dictionary })
     }
 
     func verifyGate(reply: @escaping ([String: NSNumber]) -> Void) {
@@ -449,15 +641,17 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         // weiteres Mal zugemacht, ohne etwas zu erfahren, was die erste nicht schon
         // misst.
         guard queue.sync(execute: claimVerification) else {
-            queue.sync { reply(state.dictionary) }
+            reply(queue.sync { state.dictionary })
             return
         }
         // Läuft auf der Prüf-Warteschlange: die Messung dauert Sekunden, und die
         // Zustands-Warteschlange bedient währenddessen weiter alle anderen Befehle.
-        verification.async { [weak self] in
+        let reply = StateReply(reply)
+        verification.async { [weak self, reply] in
             guard let self else { return }
             self.verifyGateSemantics()
-            self.queue.sync { reply(self.state.dictionary) }
+            let snapshot = self.queue.sync { self.state.dictionary }
+            reply.call(snapshot)
         }
     }
 
@@ -474,27 +668,44 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
     /// neben der Konfiguration, weil das Protokoll dieses Daemons auf diesem System
     /// nirgends erscheint.
     func probeAdapterKeys(reply: @escaping ([String: NSNumber]) -> Void) {
-        verification.async { [weak self] in
+        guard queue.sync(execute: claimAdapterProbe) else {
+            reply(queue.sync { state.dictionary })
+            return
+        }
+        let reply = StateReply(reply)
+        verification.async { [weak self, reply] in
             guard let self else { return }
             var findings: [[String: String]] = []
+            // Ein abgebrochener Lauf überschreibt keinen fertigen Bericht — er ist kein
+            // Ergebnis, und der vorige Befund wäre sonst verloren.
+            var interrupted = false
             var originals: [ProbeKey: UInt32] = [:]
             for key in ProbeKey.allCases {
                 if let value = self.smc.probeRead(key) { originals[key] = value }
             }
             defer {
                 for (key, value) in originals { _ = self.smc.probeWrite(key, value) }
-                let payload = try? JSONSerialization.data(
-                    withJSONObject: findings, options: [.prettyPrinted, .sortedKeys]
-                )
-                let url = configurationURL.deletingLastPathComponent()
-                    .appendingPathComponent("adapter-probe.json")
-                try? payload?.write(to: url, options: .atomic)
-                // Lesbar auch ohne Root — sonst kann niemand nachsehen, was gemessen wurde.
-                try? FileManager.default.setAttributes(
-                    [.posixPermissions: 0o644], ofItemAtPath: url.path
-                )
-                self.queue.sync { reply(self.state.dictionary) }
+                if !interrupted {
+                    let payload = try? JSONSerialization.data(
+                        withJSONObject: findings, options: [.prettyPrinted, .sortedKeys]
+                    )
+                    let url = configurationURL.deletingLastPathComponent()
+                        .appendingPathComponent("adapter-probe.json")
+                    try? payload?.write(to: url, options: .atomic)
+                    // Lesbar auch ohne Root — sonst kann niemand nachsehen, was gemessen wurde.
+                    try? FileManager.default.setAttributes(
+                        [.posixPermissions: 0o644], ofItemAtPath: url.path
+                    )
+                }
+                let snapshot = self.queue.sync { () -> [String: NSNumber] in
+                    self.probingAdapter = false
+                    self.probeCancelled = false
+                    return self.state.dictionary
+                }
+                reply.call(snapshot)
             }
+
+            guard !self.probeIsCancelled() else { interrupted = true; return }
 
             // **Ohne Netzteil ist die Suche sinnlos.** Trefferbedingung ist „das Netzteil
             // verschwindet"; läuft der Mac schon auf Akku, wäre der erste Kandidat
@@ -503,13 +714,28 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                 findings.append(["key": "—", "result": "nicht testbar: kein Netzteil angeschlossen"])
                 return
             }
+            guard let beforeCurrent = before.amperage else {
+                findings.append(["key": "—", "result": "nicht testbar: kein Strommesswert"])
+                return
+            }
+            // Wenn der Akku bereits vor dem ersten Write entlädt, erfüllt jeder
+            // wirkungslose Kandidat scheinbar die Trefferbedingung. Dieser Ausgangszustand
+            // ist nicht messbar und wird ausdrücklich abgebrochen.
+            guard beforeCurrent >= -50 else {
+                findings.append(["key": "—", "result": "nicht testbar: Akku entlädt bereits"])
+                return
+            }
             findings.append([
                 "key": "—", "note": "vorher",
-                "percent": String(before.percent), "amperage": String(before.amperage),
+                "percent": String(before.percent), "amperage": String(beforeCurrent),
                 "external": String(before.externalConnected)
             ])
 
             for key in ProbeKey.allCases {
+                guard !self.probeIsCancelled() else {
+                    interrupted = true
+                    return
+                }
                 guard let original = originals[key] else {
                     findings.append(["key": key.rawValue, "result": "nicht vorhanden"])
                     continue
@@ -525,42 +751,121 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                         _ = self.smc.probeWrite(key, original)
                         continue
                     }
-                    sleep(4)
-                    let during = self.battery.read()
-                    let hit = (during?.amperage ?? 0) < 0 || !(during?.externalConnected ?? true)
+                    // In kleinen Schritten warten, damit Schlaf oder Entfernen des
+                    // Helfers den veränderten Kandidaten binnen 100 ms zurücksetzen.
+                    let completed = self.waitForProbeWindow(seconds: 4)
+                    let during = completed ? self.battery.read() : nil
+                    _ = self.smc.probeWrite(key, original)
+                    guard completed else {
+                        interrupted = true
+                        return
+                    }
+                    // **Ein verschwundenes Netzteil ist nur dann ein Treffer, wenn es mit
+                    // dem Zurückschreiben wiederkommt.** Sonst hat jemand das Kabel
+                    // gezogen, und der Bericht nannte einen Schlüssel, der nichts tat.
+                    if let during, !during.externalConnected {
+                        _ = self.waitForProbeWindow(seconds: 2)
+                        guard self.battery.read()?.externalConnected == true else {
+                            findings.append([
+                                "key": key.rawValue, "value": String(value),
+                                "result": "nicht testbar: Netzteil entfernt"
+                            ])
+                            return
+                        }
+                    }
+                    let hit = during.map {
+                        !$0.externalConnected || ($0.amperage.map { $0 < -50 } ?? false)
+                    } ?? false
+                    let result = during == nil
+                        ? "Messwert fehlt"
+                        : (hit ? "TREFFER" : "wirkungslos")
                     findings.append([
                         "key": key.rawValue, "value": String(value),
-                        "result": hit ? "TREFFER" : "wirkungslos",
+                        "result": result,
                         "percent": String(during?.percent ?? -1),
-                        "amperage": String(during?.amperage ?? 0),
+                        "amperage": during?.amperage.map(String.init) ?? "?",
                         "external": String(during?.externalConnected ?? false)
                     ])
-                    _ = self.smc.probeWrite(key, original)
                     if hit { return }
-                    usleep(500_000)
+                    guard self.waitForProbeWindow(seconds: 0.5) else { return }
                 }
             }
         }
+    }
+
+    private func claimAdapterProbe() -> Bool {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !sleeping, !shuttingDown, !verifying, !probingAdapter else { return false }
+        probingAdapter = true
+        probeCancelled = false
+        return true
+    }
+
+    private func probeIsCancelled() -> Bool {
+        queue.sync { probeCancelled || sleeping || shuttingDown }
+    }
+
+    private func waitForProbeWindow(seconds: Double) -> Bool {
+        let steps = max(1, Int((seconds * 10).rounded(.up)))
+        for _ in 0..<steps {
+            usleep(100_000)
+            if probeIsCancelled() { return false }
+        }
+        return true
     }
 
     func restoreDefaults(reply: @escaping ([String: NSNumber]) -> Void) {
         queue.sync {
             state.enabled = false
             state.fullChargeOverride = false
-            state.paused = false
+            state.fullChargeInterrupted = false
+            if verifying { verificationCancelled = true }
+            if probingAdapter { probeCancelled = true }
+        }
+        // Erst alle diagnostischen Writes geordnet zurücknehmen, dann den bekannten
+        // Werkszustand setzen. Andernfalls könnte ihr Abschluss danach wieder schreiben.
+        verification.sync {}
+        let snapshot = queue.sync { () -> [String: NSNumber] in
             if state.supported, !smc.restoreDefaults() {
                 state.faultCode = 1
+            } else {
+                state.faultCode = 0
             }
+            state.paused = false
             saveConfiguration()
             log.notice("Werkszustand wiederhergestellt")
-            reply(state.dictionary)
+            return state.dictionary
         }
+        reply(snapshot)
+    }
+
+    /// Geordneter Signalpfad: laufende Hardware-Diagnostik nimmt jeden Kandidaten
+    /// zurück, bevor der Prozess endet. Die gespeicherte Benutzerabsicht bleibt dabei
+    /// erhalten und wird vom nächsten Daemon wieder geladen.
+    func prepareForExit() {
+        queue.sync {
+            shuttingDown = true
+            if verifying { verificationCancelled = true }
+            if probingAdapter { probeCancelled = true }
+        }
+        verification.sync {}
+        _ = smc.restoreDefaults()
     }
 }
 
 /// Nimmt Verbindungen an. Ein Delegat, ein Dienst, sonst nichts.
 final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     private let service = ChargeLimitService()
+    /// In einer Developer-ID-Ausgabe muss die App aus demselben Team wie der Helfer
+    /// stammen. Ad-hoc-Signaturen haben keine Team-ID; dort bleibt für lokale Builds
+    /// der dokumentierte Fallback über die Bundle-Kennung.
+    static let daemonTeamID: String? = {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        return teamID(of: code)
+    }()
+
+    func prepareForExit() { service.prepareForExit() }
 
     /// **Wer darf mit einem Root-Daemon sprechen?**
     ///
@@ -574,13 +879,21 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     /// `identifier "com.headroom.app"` geprüft, bevor irgendetwas exportiert wird.
     ///
     /// **Was das leistet und was nicht** — beides gehört hierher, weil eine überschätzte
-    /// Prüfung schlimmer ist als eine ehrliche: Mit einer Entwickler-ID würde die
-    /// Anforderung zusätzlich das Team binden und wäre eine echte Mauer. Mit einer
+    /// Prüfung schlimmer ist als eine ehrliche: Bei einer Developer-ID-Ausgabe bindet
+    /// die Prüfung zusätzlich Apples Zertifikatskette und die exakte Team-ID. Mit einer
     /// Ad-hoc-Signatur bleibt sie eine Hürde — wer selbst signiert, kann sich denselben
-    /// Bezeichner geben. Und die Kennung eines Prozesses ist nicht fälschungssicher,
-    /// solange sie nach dem Verbindungsaufbau nachgeschlagen wird; das Audit-Token wäre
-    /// dafür der richtige Weg, ist an `NSXPCConnection` aber nicht öffentlich.
+    /// Bezeichner geben. Gegen das Vertauschen von Prozessen nach dem Verbindungsaufbau
+    /// (PID-Wiederverwendung, `exec`) hilft dagegen die Prüfung am Listener: sie läuft
+    /// seit macOS 13 öffentlich über das Audit-Token, nicht über die Prozesskennung.
+    static var clientRequirement: String {
+        let identifier = "identifier \"com.headroom.app\""
+        guard let team = daemonTeamID else { return identifier }
+        return identifier + " and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+    }
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        // Die eigentliche Prüfung sitzt am Listener (`clientRequirement`) und läuft
+        // über das Audit-Token. Diese hier bleibt als zweite Schicht und für das
+        // Protokoll.
         guard Self.isHeadroom(pid: connection.processIdentifier) else {
             log.error("Verbindung abgewiesen, pid \(connection.processIdentifier, privacy: .public)")
             return false
@@ -601,10 +914,24 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
 
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(
-            "identifier \"com.headroom.app\"" as CFString, [], &requirement
+            clientRequirement as CFString, [], &requirement
         ) == errSecSuccess, let requirement else { return false }
 
-        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+        guard SecCodeCheckValidity(code, [], requirement) == errSecSuccess else { return false }
+        guard let expectedTeam = daemonTeamID else { return true }
+        return teamID(of: code) == expectedTeam
+    }
+
+    private static func teamID(of code: SecCode) -> String? {
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else { return nil }
+        var information: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(staticCode, flags, &information) == errSecSuccess,
+              let dictionary = information as? [String: Any]
+        else { return nil }
+        return dictionary[kSecCodeInfoTeamIdentifier as String] as? String
     }
 }
 
@@ -626,6 +953,7 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
 let safety = SMCWriter()
 atexit { _ = safety.restoreDefaults() }
 
+let delegate = ServiceDelegate()
 let signalQueue = DispatchQueue(label: "com.headroom.chargedaemon.signals")
 var signalSources: [DispatchSourceSignal] = []
 for number in [SIGTERM, SIGINT, SIGHUP] {
@@ -634,18 +962,19 @@ for number in [SIGTERM, SIGINT, SIGHUP] {
     signal(number, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: number, queue: signalQueue)
     source.setEventHandler {
-        _ = safety.restoreDefaults()
+        delegate.prepareForExit()
         exit(0)
     }
     source.resume()
     signalSources.append(source)
 }
 
-let delegate = ServiceDelegate()
 let listener = NSXPCListener(machServiceName: ChargeLimit.machServiceName)
 listener.delegate = delegate
+// Geprüft über das Audit-Token der Gegenseite, bevor irgendeine Nachricht ankommt.
+listener.setConnectionCodeSigningRequirement(ServiceDelegate.clientRequirement)
 listener.resume()
 
-// Kein Timer, keine Schleife: der Daemon wartet auf Ereignisse und verbraucht dabei
-// nichts.
+// Keine Schleife: der Daemon wartet auf Ereignisse. Der einzige Timer ist der
+// Rückfall in `PowerWatch`, und der läuft nur bei eingeschaltetem Limit am Netzteil.
 dispatchMain()

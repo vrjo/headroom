@@ -48,6 +48,9 @@ final class TimelineRecorder {
     private struct Snapshot: Codable {
         let time: Date
         let totals: [String: UInt64]
+        /// Die Gruppierung, unter der diese IDs entstanden. Optional hält bestehende
+        /// Dateien lesbar; zwei alte Schnappschüsse ohne Feld gehören zueinander.
+        let context: String?
     }
 
     private struct Identity {
@@ -99,21 +102,46 @@ final class TimelineRecorder {
               let store = try? JSONDecoder().decode(Store.self, from: data) else { return }
         snapshots = store.snapshots
         identities = store.names.mapValues { Identity(name: $0, icon: nil) }
-        prune(before: Date().addingTimeInterval(-window))
+        // Die Benutzereinstellung wird erst direkt nach `load()` ins Objekt übernommen.
+        // Hier mit dem Default von 30 Minuten zu kürzen vernichtete einen gespeicherten
+        // Vier-Stunden-Verlauf noch bevor seine echte Einstellung bekannt war.
+        prune(before: Date().addingTimeInterval(-(LeakRadar.hardLimit + 60)))
+        rebuildEvents()
     }
 
-    func save() {
+    /// Kodiert und schreibt **nicht auf dem Haupt-Thread**: eine Wertkopie geht an eine
+    /// eigene Warteschlange. Vorher hielt jedes Sichern die Oberfläche bis zu 100 ms
+    /// an. Beim Beenden synchron, damit nichts verloren geht — `sync` wartet dabei auch
+    /// einen noch laufenden Schreibvorgang ab.
+    func save(synchronously: Bool = false) {
         let store = Store(
             snapshots: snapshots,
             names: identities.mapValues(\.name)
         )
-        guard let data = try? JSONEncoder().encode(store) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        let url = fileURL
+        let work = {
+            guard let data = try? JSONEncoder().encode(store) else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+        if synchronously {
+            Self.saveQueue.sync(execute: work)
+        } else {
+            Self.saveQueue.async(execute: work)
+        }
     }
+
+    private static let saveQueue = DispatchQueue(label: "headroom.timeline.save", qos: .utility)
 
     // MARK: Schreiben
 
-    func record(_ groups: [AppGroup], at time: Date = Date()) {
+    func record(_ groups: [AppGroup], context: String? = nil, at time: Date = Date()) {
+        // **Uhr zurückgestellt:** alles, was jetzt in der Zukunft läge, verwerfen. Sonst
+        // hielte der Abstandstest jede Aufzeichnung an, bis die Uhr den alten Stand
+        // wieder eingeholt hat — auch über Neustarts hinweg.
+        if let last = snapshots.last, time < last.time {
+            snapshots.removeAll { $0.time > time }
+            detected.removeAll { $0.time > time }
+        }
         if let last = snapshots.last, time.timeIntervalSince(last.time) < minimumSpacing { return }
 
         var totals: [String: UInt64] = [:]
@@ -123,12 +151,32 @@ final class TimelineRecorder {
             identities[group.id] = Identity(name: group.name, icon: group.icon)
         }
 
-        if let previous = snapshots.last,
+        if let previous = snapshots.last, previous.context == context,
            let event = dominantChange(from: previous.totals, to: totals, at: time) {
             detected.append(event)
         }
-        snapshots.append(Snapshot(time: time, totals: totals))
+        snapshots.append(Snapshot(time: time, totals: totals, context: context))
         prune(before: time.addingTimeInterval(-window))
+    }
+
+    /// Ereignisse sind abgeleitete Daten. Sie erneut aufzubauen ist kleiner und
+    /// robuster als eine zweite persistierte Liste, die mit den Schnappschüssen aus
+    /// dem Takt geraten kann.
+    private func rebuildEvents() {
+        detected.removeAll(keepingCapacity: true)
+        guard snapshots.count > 1 else { return }
+        for index in 1..<snapshots.count {
+            let previous = snapshots[index - 1]
+            let current = snapshots[index]
+            guard previous.context == current.context else { continue }
+            if let event = dominantChange(
+                from: previous.totals,
+                to: current.totals,
+                at: current.time
+            ) {
+                detected.append(event)
+            }
+        }
     }
 
     /// Sucht das Programm, das den größten Teil der Veränderung zu verantworten hat.
@@ -141,16 +189,18 @@ final class TimelineRecorder {
         at time: Date
     ) -> TimelineEvent? {
         var strongest: (id: String, delta: Int64) = ("", 0)
-        var totalMovement: Int64 = 0
+        var totalMovement: UInt64 = 0
 
         for id in Set(previous.keys).union(current.keys) {
-            let delta = Int64(current[id] ?? 0) - Int64(previous[id] ?? 0)
-            totalMovement += abs(delta)
-            if abs(delta) > abs(strongest.delta) { strongest = (id, delta) }
+            let delta = signedDelta(current: current[id] ?? 0, previous: previous[id] ?? 0)
+            let magnitude = delta.magnitude
+            totalMovement = totalMovement > UInt64.max - magnitude
+                ? UInt64.max : totalMovement + magnitude
+            if magnitude > strongest.delta.magnitude { strongest = (id, delta) }
         }
 
-        guard abs(strongest.delta) >= minimumDelta, totalMovement > 0 else { return nil }
-        guard Double(abs(strongest.delta)) / Double(totalMovement) >= minimumShare else { return nil }
+        guard strongest.delta.magnitude >= UInt64(minimumDelta), totalMovement > 0 else { return nil }
+        guard Double(strongest.delta.magnitude) / Double(totalMovement) >= minimumShare else { return nil }
 
         return TimelineEvent(
             time: time,
@@ -160,9 +210,22 @@ final class TimelineRecorder {
         )
     }
 
+    /// Speicherwerte sind unsigned. Der Weg über `Int64(value)` konnte bei einer
+    /// beschädigten Verlaufsdatei schon vor der Subtraktion überlaufen. Für die Anzeige
+    /// genügt eine gesättigte Differenz, die `Int64.min` bewusst vermeidet (dessen
+    /// Betrag ist ebenfalls nicht darstellbar).
+    private func signedDelta(current: UInt64, previous: UInt64) -> Int64 {
+        if current >= previous {
+            return Int64(min(current - previous, UInt64(Int64.max)))
+        }
+        return -Int64(min(previous - current, UInt64(Int64.max)))
+    }
+
     private func prune(before cutoff: Date) {
+        let before = snapshots.count
         snapshots.removeAll { $0.time < cutoff }
         detected.removeAll { $0.time < cutoff }
+        guard snapshots.count != before else { return }
 
         // Namen und Symbole nur so lange halten, wie ein Schnappschuss sie erwähnt.
         var referenced = Set<String>()
@@ -174,7 +237,10 @@ final class TimelineRecorder {
 
     /// Der Zustand zum gewünschten Zeitpunkt. `liveIDs` dient nur dazu, inzwischen
     /// beendete Programme als solche zu kennzeichnen.
-    func state(at wanted: Date, liveIDs: Set<String>) -> TimelineState? {
+    /// `liveContext`: unter welcher Gruppierung `liveIDs` entstanden. Nur bei gleichem
+    /// Kontext lässt sich „läuft nicht mehr“ sagen — aus der CPU-Ansicht aufgezeichnete
+    /// Systemprozesse fehlen in der RAM-Liste, laufen aber natürlich weiter.
+    func state(at wanted: Date, liveIDs: Set<String>, liveContext: String) -> TimelineState? {
         guard !snapshots.isEmpty else { return nil }
 
         // Nächstgelegener Schnappschuss. Bei geschlossenem Fenster wird seltener
@@ -191,17 +257,28 @@ final class TimelineRecorder {
         guard smallest <= 120 else { return nil }
 
         let snapshot = snapshots[chosen]
-        let previous = chosen > 0 ? snapshots[chosen - 1].totals : [:]
+        let previous: [String: UInt64]
+        if chosen > 0, snapshots[chosen - 1].context == snapshot.context {
+            previous = snapshots[chosen - 1].totals
+        } else {
+            previous = [:]
+        }
         let event = detected.first { abs($0.time.timeIntervalSince(snapshot.time)) < 0.001 }
 
-        var rows = snapshot.totals.map { id, bytes in
+        let comparable = snapshot.context == liveContext
+        // Ältere Schnappschüsse enthielten noch jeden Hintergrunddienst. Was unter der
+        // Aufzeichnungsschwelle liegt, bleibt auch beim Lesen draußen.
+        var rows = snapshot.totals.filter { $0.value >= Tuning.timelineMinimumBytes }.map { id, bytes in
             TimelineRow(
                 id: id,
                 name: identities[id]?.name ?? id,
                 icon: identities[id]?.icon,
                 bytes: bytes,
-                delta: previous.isEmpty ? 0 : Int64(bytes) - Int64(previous[id] ?? 0),
-                isGone: !liveIDs.contains(id),
+                delta: previous.isEmpty ? 0 : signedDelta(
+                    current: bytes,
+                    previous: previous[id] ?? 0
+                ),
+                isGone: comparable && !liveIDs.contains(id),
                 isDominant: id == event?.groupID
             )
         }

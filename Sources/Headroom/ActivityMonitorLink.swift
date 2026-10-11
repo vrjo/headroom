@@ -20,6 +20,7 @@ import AppKit
 /// Grafikwerte stehen dort als zusätzliche Spalten im CPU-Tab und in einem eigenen
 /// Fenster, das nur über ihr Menü erreichbar ist. Einen Knopf anzubieten, der
 /// woandershin führt, wäre schlechter als keiner.
+@MainActor
 enum ActivityMonitorLink {
     private static let bundleID = "com.apple.ActivityMonitor"
 
@@ -62,13 +63,15 @@ enum ActivityMonitorLink {
     }
 
     private static func waitForExit(
-        of apps: [NSRunningApplication], attempt: Int = 0, then action: @escaping () -> Void
+        of apps: [NSRunningApplication], attempt: Int = 0,
+        then action: @escaping @MainActor @Sendable () -> Void
     ) {
         guard apps.contains(where: { !$0.isTerminated }), attempt < 20 else {
             action()
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 100_000_000)
             waitForExit(of: apps, attempt: attempt + 1, then: action)
         }
     }

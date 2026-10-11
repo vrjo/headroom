@@ -19,6 +19,10 @@ final class CPUSampler {
         /// Zeilen weg — ein Rechner ohne zwei Cluster soll nicht so tun, als hätte er sie.
         var pCoreUsagePercent: Double = 0
         var eCoreUsagePercent: Double = 0
+        /// Falsch bei der allerersten Messung: Auslastung entsteht aus einer Differenz,
+        /// und ohne Vorwert gibt es keine. Die Nullen darin sind dann nicht gemessen und
+        /// dürfen weder in den Verlauf noch in die Glättung.
+        var measured = false
     }
 
     private var previousTicks: [UInt32] = []
@@ -99,6 +103,7 @@ final class CPUSampler {
                     }
                 }
             }
+            reading.measured = true
             if total > 0 { reading.usagePercent = Double(busy) / Double(total) * 100 }
             if hasTwoClusters {
                 if clusterTotal.e > 0 {
@@ -176,9 +181,21 @@ final class GPUSampler {
             else { continue }
 
             func number(_ key: String) -> Double {
-                if let value = statistics[key] as? Double { return value }
-                if let value = statistics[key] as? Int { return Double(value) }
-                return 0
+                let value: Double
+                if let raw = statistics[key] as? Double {
+                    value = raw
+                } else if let raw = statistics[key] as? Int {
+                    value = Double(raw)
+                } else {
+                    return 0
+                }
+                return value.isFinite ? value : 0
+            }
+
+            func bytes(_ key: String) -> UInt64 {
+                let value = number(key)
+                guard value >= 0, value <= Double(UInt64.max) else { return 0 }
+                return UInt64(value)
             }
 
             reading.available = true
@@ -186,8 +203,12 @@ final class GPUSampler {
             reading.utilization = max(reading.utilization, number("Device Utilization %"))
             reading.rendererUtilization = max(reading.rendererUtilization, number("Renderer Utilization %"))
             reading.tilerUtilization = max(reading.tilerUtilization, number("Tiler Utilization %"))
-            reading.memoryUsed &+= UInt64(max(number("In use system memory"), 0))
-            reading.memoryAllocated &+= UInt64(max(number("Alloc system memory"), 0))
+            reading.memoryUsed = saturatingAdd(
+                reading.memoryUsed, bytes("In use system memory")
+            )
+            reading.memoryAllocated = saturatingAdd(
+                reading.memoryAllocated, bytes("Alloc system memory")
+            )
         }
 
         // War nichts lesbar, sind die gemerkten Einträge veraltet — etwa weil ein
@@ -199,6 +220,11 @@ final class GPUSampler {
             searched = false
         }
         return reading
+    }
+
+    private func saturatingAdd(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
+        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+        return overflow ? UInt64.max : sum
     }
 }
 

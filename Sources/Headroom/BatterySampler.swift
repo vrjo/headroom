@@ -19,7 +19,7 @@ final class BatterySampler {
         var available = false
 
         /// Ladung in Prozent.
-        var charge: Double = 0
+        var charge: Double?
         var isCharging = false
         var isCharged = false
         var onAC = false
@@ -32,10 +32,9 @@ final class BatterySampler {
         /// In Grad Celsius.
         var temperature: Double?
         var voltage: Double?
-        /// In Milliampere. Das Vorzeichen ist **ungeprüft**: bei der Messung stand der
-        /// Akku am Netz und meldete 0, es floss also nichts, woran sich eine Richtung
-        /// hätte ablesen lassen. Deshalb wird der Betrag gezeigt und die Richtung aus
-        /// dem Zustand abgeleitet, der ohnehin danebensteht.
+        /// In Milliampere, **mit Vorzeichen**: positiv lädt, negativ entlädt. Gemessen am
+        /// 10.10.2026 an einem 30-W-Netzteil unter Last: −173 bis −280 mA, während das
+        /// SMC den Akku 1,3 bis 3 W zuschießen sah und IOPS weiter „lädt“ meldete.
         var amperage: Int?
 
         /// Die Nennwerte des Netzteils, nicht der aktuelle Fluss.
@@ -54,10 +53,16 @@ final class BatterySampler {
         /// „optimiertes Laden" nennt: am Netz, nicht voll, und lädt trotzdem nicht.
         var state: String {
             if isCharged { return "Charged" }
+            // IOPS meldet „lädt“ auch dann, wenn der Akku am Netzteil zuschießt — der
+            // Strom sagt die Wahrheit.
+            if onAC, let amperage, amperage < -50 { return "Battery assisting" }
             if isCharging { return "Charging" }
             if onAC { return "On hold" }
             return "Discharging"
         }
+
+        /// Lädt der Akku wirklich? Nur dann gibt es eine Restzeit bis voll.
+        var reallyCharging: Bool { isCharging && (amperage ?? 1) >= 0 }
     }
 
     private(set) var reading = Reading()
@@ -111,7 +116,10 @@ final class BatterySampler {
 
             if let current = description[kIOPSCurrentCapacityKey] as? Double,
                let max = description[kIOPSMaxCapacityKey] as? Double, max > 0 {
-                reading.charge = current / max * 100
+                let percent = current / max * 100
+                if percent.isFinite, (0...100).contains(percent) {
+                    reading.charge = percent
+                }
             }
             reading.isCharging = description[kIOPSIsChargingKey] as? Bool ?? false
             reading.isCharged = description[kIOPSIsChargedKey] as? Bool ?? false

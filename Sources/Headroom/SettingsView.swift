@@ -12,25 +12,15 @@ struct SettingsView: View {
     @ObservedObject private var chargeLimit = ChargeLimitClient.shared
     @State private var chargeLimitDiagnosticsOpen = false
 
-    private var accent: Color { Nebula.accent(model.sample.level) }
+    /// **Bedienung ist kein Zustand.** Die Schalter trugen die Ampelfarbe des
+    /// Speicherdrucks — bei angespanntem Speicher stand die ganze Seite in Warngelb, als
+    /// wäre jede Einstellung ein Problem. Dieselbe Regel wie beim Ansichtsschalter:
+    /// Navigation und Bedienung sind neutral, Farbe gehört dem Zustand.
+    private var accent: Color { Nebula.control }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button(action: back) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                        Text("Back").font(.system(size: 13))
-                    }
-                    .foregroundStyle(Nebula.body)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                Text("Settings")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Nebula.ink)
-            }
-            .padding(.bottom, 18)
+            PageHeader(title: "Settings", back: back)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -93,7 +83,7 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "Battery percentage",
-                            note: "A battery of its own, with the figure inside it. Clicking it opens the power view."
+                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view."
                         ) {
                             Switch(isOn: $model.showBattery, accent: accent)
                         }
@@ -150,7 +140,13 @@ struct SettingsView: View {
                         ) {
                             Switch(isOn: $model.notifyOnPressure, accent: accent)
                         }
+                        // Ein Schalter auf „an“, hinter dem macOS jede Mitteilung verwirft,
+                        // ist eine Lüge. Der Grund steht deshalb direkt darunter.
+                        if model.notifyOnPressure, let problem = model.notificationProblem {
+                            Hint(problem).padding(.top, 10)
+                        }
                     }
+                    .onAppear { model.refreshNotificationStatus() }
 
                     // Was installiert ist, wird hier verwaltet; was gerade gilt, steht in
                     // der Batterie-Ansicht. Die Trennung ist der halbe Grund, warum dort
@@ -162,7 +158,7 @@ struct SettingsView: View {
                                 note: "Runs with system rights and keeps the limit while the app is closed. Removing it restores normal charging first.",
                                 divider: true
                             ) {
-                                settingsAction("Remove") { chargeLimit.removeHelper() }
+                                settingsAction("Remove", disabled: chargeLimit.busy) { chargeLimit.removeHelper() }
                             }
 
                             // **Ein Angebot, keine Sperre.** Der laufende Helfer hält das
@@ -175,10 +171,15 @@ struct SettingsView: View {
                                chargeLimit.state.supported {
                                 SettingRow(
                                     title: "Newer helper available",
-                                    note: "The installed one keeps the limit correctly but only checks the charge gate when you press Check. The newer one does it by itself during a charge. Replacing it needs your password.",
+                                    // Der Satz hängt an dem, was der laufende Helfer kann:
+                                    // Fassung 6 prüft schon selbst, ihr fehlen nur die
+                                    // Zuverlässigkeitskorrekturen aus Fassung 7.
+                                    note: chargeLimit.helperChecksGateItself
+                                        ? "A newer helper with reliability fixes is available. Replacing it needs your password."
+                                        : "The installed one keeps the limit but only checks the charge gate when you press Check. The newer one does it by itself during a charge. Replacing it needs your password.",
                                     divider: true
                                 ) {
-                                    settingsAction("Update") { chargeLimit.install() }
+                                    settingsAction("Update", disabled: chargeLimit.busy) { chargeLimit.install() }
                                 }
                             }
 
@@ -238,7 +239,7 @@ struct SettingsView: View {
                     }
 
                     group("PRIVACY") {
-                        Hint("Nothing leaves this Mac. The program contains no networking code at all. Two files are written, both in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
+                        Hint("Nothing leaves this Mac. The program contains no networking code. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
                     }
                 }
                 .padding(.bottom, 10)
@@ -275,7 +276,10 @@ struct SettingsView: View {
             return "This Mac's power controller has no charge gate, so there is nothing to measure."
         }
         if chargeLimit.checking {
-            return "Measuring — charging pauses for up to twenty seconds."
+            return "Measuring — charging pauses for up to about 25 seconds."
+        }
+        if let error = chargeLimit.checkError {
+            return "The check did not complete: \(error)"
         }
         if chargeLimit.state.proven {
             return "Proven on this Mac: charging really stops at the limit."

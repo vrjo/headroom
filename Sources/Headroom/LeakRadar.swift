@@ -39,6 +39,9 @@ final class LeakRadar {
     private struct Point: Codable {
         let time: Date
         let bytes: UInt64
+        /// Scanner-/Gruppierungsmodus dieses Punkts. Optional hält bestehende
+        /// Verlaufsdateien lesbar; sie werden beim ersten neuen Punkt migriert.
+        var context: String?
     }
 
     private struct Store: Codable {
@@ -68,10 +71,16 @@ final class LeakRadar {
     private let minimumConfidence = 0.5
 
     private var store = Store(series: [:], names: [:])
+    private var activeContext: String?
     private var lastWrite = Date.distantPast
     private let fileURL: URL
 
-    init() {
+    init(fileURL overrideURL: URL? = nil) {
+        if let overrideURL {
+            fileURL = overrideURL
+            load()
+            return
+        }
         let files = FileManager.default
         let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         // Der Ordner heißt wie das Programm — so folgt er einer Umbenennung von selbst.
@@ -91,18 +100,47 @@ final class LeakRadar {
 
     // MARK: Aufzeichnen
 
-    func record(_ groups: [AppGroup]) {
-        let now = Date()
+    func record(_ groups: [AppGroup], context: String, at now: Date = Date()) {
         var changed = false
+
+        // Alte Dateien hatten noch keinen Kontext. Beim ersten Scan gehören diese
+        // Punkte zur gerade aus den gespeicherten Einstellungen aufgebauten Gruppe
+        // und können deshalb ohne Verlaufsverlust markiert werden.
+        if activeContext == nil {
+            for key in Array(store.series.keys) {
+                store.series[key] = store.series[key]?.map { point in
+                    var migrated = point
+                    if migrated.context == nil { migrated.context = context }
+                    return migrated
+                }
+            }
+        }
+        activeContext = context
+
+        // **Uhr zurückgestellt:** Punkte aus der „Zukunft“ verwerfen, sonst stünde die
+        // Aufzeichnung still, bis die Uhr sie wieder eingeholt hat.
+        if store.series.values.contains(where: { ($0.last?.time ?? now) > now }) {
+            for key in Array(store.series.keys) {
+                store.series[key] = store.series[key]?.filter { $0.time <= now }
+            }
+        }
 
         // Unterhalb dieser Grenze kann ohnehin nie ein Befund entstehen — mitschreiben
         // würde die Ablage nur mit Hunderten belangloser Reihen füllen.
         let floor: UInt64 = 10 * 1024 * 1024
 
-        for group in groups where group.killable && group.total >= floor {
+        for group in groups where group.killable {
+            // Nur die eigenen Prozesse zählen. Root-Teile einer Gruppe kommen aus `top`
+            // und nur, solange Systemprozesse erhoben werden — mit ihnen sprang eine
+            // Reihe beim Öffnen der CPU-Ansicht um Hunderte Megabyte.
+            let bytes = Self.ownBytes(of: group)
+            guard bytes >= floor else { continue }
             let existing = store.series[group.id] ?? []
-            if let last = existing.last, now.timeIntervalSince(last.time) < sampleInterval { continue }
-            store.series[group.id] = existing + [Point(time: now, bytes: group.total)]
+            if let last = existing.last(where: { Self.sameContext($0.context, context) }),
+               now.timeIntervalSince(last.time) < sampleInterval { continue }
+            store.series[group.id] = existing + [Point(
+                time: now, bytes: bytes, context: context
+            )]
             store.names[group.id] = group.name
             changed = true
         }
@@ -123,8 +161,9 @@ final class LeakRadar {
     // MARK: Auswerten
 
     func verdict(for group: AppGroup) -> LeakVerdict? {
-        guard group.total >= minimumSize else { return nil }
-        guard let points = store.series[group.id], points.count >= 5 else { return nil }
+        guard Self.ownBytes(of: group) >= minimumSize else { return nil }
+        let points = Self.latestRun(pointsForActiveContext(group.id), maximumGap: sampleInterval * 2.5)
+        guard points.count >= 6 else { return nil }
         guard let first = points.first, let last = points.last else { return nil }
 
         let span = last.time.timeIntervalSince(first.time)
@@ -134,17 +173,57 @@ final class LeakRadar {
         let slopePerHour = slopePerSecond * 3600
         guard slopePerHour >= minimumSlope, confidence >= minimumConfidence else { return nil }
 
+        // **Stetig heißt: in beiden Hälften.** Eine einzige Stufe — ein großes Dokument
+        // geöffnet, nach dem Aufwachen fertig geladen — passt ebenfalls gut auf eine
+        // Gerade (r² bis 0,75) und stand dann den halben Zeitraum als Leck in der Liste.
+        // Bei einer Stufe ist eine der beiden Hälften flach.
+        let middle = points.count / 2
+        for half in [Array(points[..<middle]), Array(points[middle...])] {
+            guard let origin = half.first?.time else { return nil }
+            let (halfSlope, _) = regression(half, origin: origin)
+            guard halfSlope * 3600 >= minimumSlope / 2 else { return nil }
+        }
+
         return LeakVerdict(
             slopePerHour: slopePerHour,
             confidence: confidence,
             start: first.time,
             startValue: first.bytes,
-            currentValue: group.total
+            currentValue: Self.ownBytes(of: group)
         )
     }
 
+    private static func ownBytes(of group: AppGroup) -> UInt64 {
+        group.processes.reduce(0) { $1.killable ? $0 &+ $1.footprint : $0 }
+    }
+
+    /// Nur der jüngste zusammenhängende Abschnitt zählt. Zwei flache Stücke vor und
+    /// nach einem Ruhezustand — oder vor und nach einer Programmpause — sind kein Trend.
+    private static func latestRun(_ points: [Point], maximumGap: TimeInterval) -> [Point] {
+        guard var start = points.indices.last else { return [] }
+        while start > 0, points[start].time.timeIntervalSince(points[start - 1].time) <= maximumGap {
+            start -= 1
+        }
+        return Array(points[start...])
+    }
+
+    /// Ältere Punkte trugen den vollen Kontext `system:…-team:…`. Für den Radar zählt
+    /// nur noch die Zusammenfassung nach Hersteller; beide Schreibweisen gelten gleich.
+    static func sameContext(_ stored: String?, _ active: String) -> Bool {
+        guard let stored else { return false }
+        func team(_ value: String) -> Substring {
+            value.range(of: "team:").map { value[$0.lowerBound...] } ?? Substring(value)
+        }
+        return team(stored) == team(active)
+    }
+
     func history(for group: AppGroup) -> [HistoryPoint] {
-        (store.series[group.id] ?? []).map { HistoryPoint(time: $0.time, bytes: $0.bytes) }
+        pointsForActiveContext(group.id).map { HistoryPoint(time: $0.time, bytes: $0.bytes) }
+    }
+
+    private func pointsForActiveContext(_ groupID: String) -> [Point] {
+        guard let activeContext else { return store.series[groupID] ?? [] }
+        return (store.series[groupID] ?? []).filter { Self.sameContext($0.context, activeContext) }
     }
 
     /// Kleinste Quadrate über den Verlauf. Liefert Steigung in Bytes/s und r².
@@ -189,7 +268,9 @@ final class LeakRadar {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode(Store.self, from: data) else { return }
         store = decoded
-        prune(before: Date().addingTimeInterval(-retention))
+        // `MonitorModel` setzt die gespeicherte Auswahl erst nach dem Initialisieren.
+        // Bis dahin gilt der 30-Minuten-Default nicht als Benutzerentscheidung.
+        prune(before: Date().addingTimeInterval(-Self.hardLimit))
     }
 
     private func save() {

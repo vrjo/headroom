@@ -8,11 +8,23 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-VERSION="${VERSION:-1.0.0}"
+# Eine Quelle für die Versionsnummer: die Datei VERSION. Vorher stand hier fest
+# 1.0.0, und jede lokale Fassung seit 1.0.0 meldete sich mit dieser Nummer.
+VERSION="${VERSION:-$(cat VERSION)}"
 APP="Headroom.app"
 VOLUME="Headroom RAM Management"
 STAGE="dist/stage"
 DMG="dist/Headroom-$VERSION.dmg"
+MOUNT=""
+VERIFY_MOUNT=""
+
+cleanup() {
+    if [ -n "$VERIFY_MOUNT" ]; then hdiutil detach "$VERIFY_MOUNT" >/dev/null 2>&1 || true; fi
+    if [ -n "$MOUNT" ]; then hdiutil detach "$MOUNT" >/dev/null 2>&1 || true; fi
+    rm -rf "$STAGE"
+    rm -f "dist/rw.dmg"
+}
+trap cleanup EXIT
 
 VERSION="$VERSION" ./build.sh
 
@@ -89,6 +101,7 @@ APPLESCRIPT
 
 sync
 hdiutil detach "$MOUNT" >/dev/null
+MOUNT=""
 
 echo "==> Komprimiere…"
 hdiutil convert "dist/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
@@ -122,7 +135,17 @@ else
     echo "    macOS eine Warnung. Siehe README, Abschnitt \"First launch\"."
 fi
 
+# Nicht nur die äußere DMG prüfen: entscheidend ist die App, die tatsächlich darin
+# liegt. So fällt eine falsche Signier-/Kopierreihenfolge im Paketlauf selbst auf.
+echo "==> Prüfe App im fertigen Abbild…"
+VERIFY_MOUNT="$(hdiutil attach "$DMG" -readonly -noverify -noautoopen | \
+    grep -o '/Volumes/.*' | head -1)"
+codesign --verify --deep --strict --verbose=2 "$VERIFY_MOUNT/$APP"
+hdiutil detach "$VERIFY_MOUNT" >/dev/null
+VERIFY_MOUNT=""
+
 echo
 echo "==> Fertig: $(pwd)/$DMG"
 ls -lh "$DMG" | awk '{print "    Größe: " $5}'
 shasum -a 256 "$DMG" | awk '{print "    SHA-256: " $1}'
+trap - EXIT

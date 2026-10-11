@@ -45,7 +45,8 @@ final class SMCReader {
         guard let out = call(key: fourCC(key), selector: Selector.readKey, size: size),
               size == 4 else { return nil }
         let bytes = Array(out[Offset.bytes..<(Offset.bytes + 4)])
-        return Double(bytes.withUnsafeBytes { $0.load(as: Float.self) })
+        let value = Double(bytes.withUnsafeBytes { $0.loadUnaligned(as: Float.self) })
+        return value.isFinite ? value : nil
     }
 
     /// Alle Schlüsselnamen. Teuer — nur beim Start aufrufen, nie im Takt.

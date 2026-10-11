@@ -38,6 +38,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// wie ein Verschieben des Fensters aus. Genau daraus entstand das Zittern: die
     /// Positionskorrektur schaltete sich mitten in der Bewegung ab.
     private var resizingContent = false
+    /// Meldet das Fenster beim Modell an und ab — siehe `TransientPanel.counted`.
+    private var counted = false
 
     var window: NSWindow? { panel }
 
@@ -123,6 +125,10 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         self.panel = panel
         watchContentSize(of: model)
         isOpen = true
+        if !counted {
+            counted = true
+            model.popoverOpened()
+        }
 
         // Das transiente Fenster daneben stehen zu lassen, wäre derselbe Inhalt zweimal.
         TransientPanel.shared.close()
@@ -131,10 +137,18 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     func close() {
         contentWatcher = nil
         controller = nil
+        panel?.contentViewController = nil
         panel?.close()
         panel = nil
         anchor = nil
         isOpen = false
+        releaseSurface()
+    }
+
+    private func releaseSurface() {
+        guard counted else { return }
+        counted = false
+        MonitorModel.shared.popoverClosed()
     }
 
     /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
@@ -148,6 +162,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             model.$metric.map { _ in () }.eraseToAnyPublisher(),
             model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
             model.$expanded.map { _ in () }.eraseToAnyPublisher(),
+            model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
+            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
             model.$groups.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
@@ -174,6 +190,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             panel.setFrameTopLeftPoint(topLeft)
             repositioning = false
         }
+        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
+        MonitorModel.shared.fitListToScreen()
         guard remaining > 0, !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
@@ -215,6 +233,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         panel = nil
         anchor = nil
         isOpen = false
+        releaseSurface()
     }
 }
 

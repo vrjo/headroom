@@ -1,5 +1,11 @@
 # Konzept — Ladelimit (Battery-Toolkit-Ersatz)
 
+> **Status: überholt.** Umgesetzt wurde das Gatter `CHTE` mit einem klassischen
+> LaunchDaemon (`ChargeLimitInstaller`), nicht `SMAppService`, und **ohne aktives
+> Entladen** — auf dem M4 wirkt kein Schlüssel für den Netzteil-Eingang (Suchbericht in
+> `/Library/Application Support/Headroom/adapter-probe.json`). Maßgeblich sind der Code
+> und `CONCEPT-CHARGE-UI-CLEANUP.md`; dieses Dokument bleibt als Herleitung stehen.
+
 Detailkonzept für die Umsetzung in einer eigenen Session (Opus). Selbständig
 lesbar; setzt `CONCEPT-v1.2.md` (Energie-Ansicht mit Batterie-Abschnitt) als
 **vorher umgesetzt** voraus. Arbeitsauftrag und Arbeitsvereinbarungen aus

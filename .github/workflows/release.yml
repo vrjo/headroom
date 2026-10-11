@@ -22,25 +22,33 @@ jobs:
           # Bei einem Tag die Version daraus, bei manuellem Start ein Rückfallwert.
           case "$GITHUB_REF" in
             refs/tags/v*) echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT" ;;
-            *)            echo "value=0.0.0-dev"          >> "$GITHUB_OUTPUT" ;;
+            *)            echo "value=$(cat VERSION)-dev" >> "$GITHUB_OUTPUT" ;;
           esac
 
-      # Läuft nur, wenn die drei Secrets hinterlegt sind. Fehlen sie, wird
-      # unbeglaubigt gebaut und der Schritt übersprungen.
+      # Fehlt das Zertifikat, wird unbeglaubigt gebaut. Die Prüfung steht im Skript und
+      # nicht in `if:` — dort kennt GitHub den `secrets`-Kontext nicht und verwirft die
+      # ganze Datei. Genau daran ist jeder Lauf seit dem 15. August gescheitert.
       - name: Zertifikat einspielen
-        if: ${{ secrets.SIGNING_CERTIFICATE != '' }}
         env:
           CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
         run: |
+          [ -n "$CERTIFICATE" ] || { echo "Kein Zertifikat – unsigniert"; exit 0; }
           echo "$CERTIFICATE" | base64 --decode > /tmp/cert.p12
           security create-keychain -p runner build.keychain
           security default-keychain -s build.keychain
+          # Ohne Suchliste findet codesign die Identität im neuen Schlüsselbund nicht.
+          security list-keychains -d user -s build.keychain login.keychain
           security unlock-keychain -p runner build.keychain
           security import /tmp/cert.p12 -k build.keychain \
               -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
           rm -f /tmp/cert.p12
+
+      # Die Tests laufen hier mit dem Compiler des Runners — dem ältesten, den das
+      # Paket zusagt. Ein grüner lokaler Lauf unter neuerem Swift beweist das nicht.
+      - name: Tests
+        run: swift test
 
       - name: Abbild bauen
         env:
@@ -52,10 +60,21 @@ jobs:
       - name: Prüfsumme
         run: shasum -a 256 dist/*.dmg | tee dist/SHA256.txt
 
+      # Als Notiz nur der Abschnitt der getaggten Version, nicht die ganze Datei.
+      - name: Versionsnotiz
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          awk -v v="$VERSION" 'index($0, "## " v) == 1 {f=1; next} /^## /{f=0} f' \
+              CHANGELOG.md > dist/NOTES.md
+
+      # Nur bei einem Tag: ein manueller Lauf prüft Bau und Paket, veröffentlicht aber
+      # nichts — GitHub-Releases verlangen einen Tag.
       - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
             dist/*.dmg
             dist/SHA256.txt
-          body_path: CHANGELOG.md
+          body_path: dist/NOTES.md
           draft: false

@@ -42,6 +42,12 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     /// geprüft, weil `sizingOptions` die Größe aus dem Inhalt zurückspielt.
     private var lastSize: NSSize = .zero
 
+    /// Ob dieses Fenster beim Modell als offen angemeldet ist. Das Fenster meldet sich
+    /// selbst an und ab, statt es SwiftUI zu überlassen: `onDisappear` kommt beim
+    /// Schließen eines Panels auf macOS 26 nicht an, und das Programm blieb danach
+    /// für den Rest der Sitzung im Offen-Modus — 3-s-Scans, `top`, Detailmessungen.
+    private var counted = false
+
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
     private var spaceObserver: NSObjectProtocol?
@@ -136,6 +142,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         self.panel = panel
         lastSize = panel.frame.size
         isOpen = true
+        if !counted {
+            counted = true
+            model.popoverOpened()
+        }
 
         watchContentSize(of: model)
         updateArrow(anchorScreenX: anchorScreenX, animated: false)
@@ -151,11 +161,21 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         removeMonitors()
         highlightedButton?.highlight(false)
         highlightedButton = nil
+        // Erst den Inhalt lösen, dann schließen: so verschwindet der SwiftUI-Baum
+        // wirklich und rendert nicht unsichtbar weiter.
+        panel?.contentViewController = nil
         panel?.close()
         panel = nil
         anchor = nil
         lastSize = .zero
         isOpen = false
+        releaseSurface()
+    }
+
+    private func releaseSurface() {
+        guard counted else { return }
+        counted = false
+        MonitorModel.shared.popoverClosed()
     }
 
     /// Die Bildschirmfläche der Blase **ohne** Pfeilstreifen — genau das Rechteck, das
@@ -185,6 +205,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             model.$metric.map { _ in () }.eraseToAnyPublisher(),
             model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
             model.$expanded.map { _ in () }.eraseToAnyPublisher(),
+            model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
+            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
             // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
             // die natürliche Höhe und damit womöglich die gezeigte.
             model.$groups.map { _ in () }.eraseToAnyPublisher()
@@ -226,6 +248,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         } else if remaining <= 0 {
             return
         }
+        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
+        MonitorModel.shared.fitListToScreen()
         guard remaining > 0, !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
@@ -289,12 +313,15 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            // Erst binden, dann übergeben — `self?` im Task kompiliert unter Swift 5.x nicht.
+            guard let self else { return }
+            Task { @MainActor in self.close() }
         }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53 else { return event }   // Esc
-            Task { @MainActor in self?.close() }
+            guard let self else { return event }
+            Task { @MainActor in self.close() }
             return nil
         }
 
@@ -302,7 +329,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.close() }
+            guard let self else { return }
+            Task { @MainActor in self.close() }
         }
     }
 
@@ -347,6 +375,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         anchor = nil
         lastSize = .zero
         isOpen = false
+        releaseSurface()
     }
 }
 

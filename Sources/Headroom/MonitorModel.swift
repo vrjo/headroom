@@ -106,9 +106,9 @@ struct DotColors: Equatable {
 
 /// Die zwei Zahlen des Watt-Items, gerundet wie sie dort stehen.
 struct WattsReadout: Equatable {
-    /// Was das Netzteil liefert. Ohne Netzteil 0 — das ist die Antwort und kein Grund,
-    /// die Zeile auszublenden.
-    var dcIn: Int
+    /// Was das Netzteil liefert. Optional, weil ein einzelner ausgefallener SMC-Wert
+    /// nicht als gemessene Null erscheinen darf.
+    var dcIn: Int?
     var systemTotal: Int
 }
 
@@ -224,12 +224,37 @@ final class MonitorModel: ObservableObject {
     /// Festgehalten per Klick — sonst würde der Stand verschwinden, sobald die Maus das
     /// Diagramm verlässt, und man käme gar nicht bis zur Liste.
     @Published private(set) var pinned = false
-    private var inspectedIndex: Int?
+    /// Der betrachtete Moment als **Zeitpunkt**, nicht als Position im Verlauf. Ein
+    /// Index wanderte mit jedem neuen Messpunkt um eine Stelle weiter, sobald der
+    /// Verlauf voll war — ein festgehaltener Moment lief langsam in die Gegenwart.
+    private var inspectedTime: Date?
+
+    /// Wo der festgehaltene Moment gerade im Verlauf steht. Das Diagramm zeichnet
+    /// seine Markierung daran, der Kopf liest seine Zahlen dort.
+    var pinnedIndex: Int? {
+        guard pinned, let time = inspectedTime else { return nil }
+        return history.lastIndex { $0.time <= time }
+    }
 
     // MARK: Einstellungen
 
     @Published var notifyOnPressure: Bool {
-        didSet { defaults.set(notifyOnPressure, forKey: "notifyOnPressure") }
+        didSet {
+            defaults.set(notifyOnPressure, forKey: "notifyOnPressure")
+            // Erst fragen, wenn jemand die Mitteilungen will — vorher kam die
+            // Systemabfrage bei jedem Start, für eine Funktion, die aus war.
+            if notifyOnPressure { notifier.requestAuthorization() } else { notificationProblem = nil }
+        }
+    }
+    /// Warum trotz eingeschaltetem Schalter nichts ankommen wird — `nil`, wenn nichts
+    /// dagegen spricht. Vorher stand der Schalter auf „an“, während macOS jede
+    /// Mitteilung verwarf, und niemand erfuhr es.
+    @Published private(set) var notificationProblem: String?
+
+    /// Fragt den Systemzustand neu ab — beim Öffnen der Einstellungen, nicht im Takt.
+    func refreshNotificationStatus() {
+        guard notifyOnPressure else { return }
+        notifier.refreshStatus()
     }
     /// Aus: nur Programme. An: zusätzlich System- und Hintergrunddienste.
     @Published var showEverything: Bool {
@@ -313,6 +338,9 @@ final class MonitorModel: ObservableObject {
     @Published var showTemperature: Bool {
         didSet {
             defaults.set(showTemperature, forKey: "showTemperature")
+            // Gleich einmal messen, sonst erschiene das Item erst mit dem nächsten
+            // Temperatur-Tick.
+            if showTemperature, thermalTimer == nil { thermalReading = thermalSampler.sample() }
             updateTemperatureReadout()
         }
     }
@@ -368,14 +396,16 @@ final class MonitorModel: ObservableObject {
     private let sampler = MemorySampler()
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
-    private let powerSampler = PowerSampler()
+    private let powerSampler: PowerSampler
     private let batterySampler = BatterySampler()
     /// Je Zeile eine eigene Erinnerung — siehe `SensorHold`.
     private var cpuTemperatureHold = SensorHold()
     private var gpuTemperatureHold = SensorHold()
     private var systemWattsHold = SensorHold()
+    private var dcInWattsHold = SensorHold()
+    private var batteryChargeHold = SensorHold()
 
-    private let thermalSampler = ThermalSampler()
+    private let thermalSampler: ThermalSampler
     private let frequencySampler = FrequencySampler()
     private var thermalTimer: Timer?
     private var tickCount = 0
@@ -389,6 +419,9 @@ final class MonitorModel: ObservableObject {
     private var pressureTimer: Timer?
     private var processTimer: Timer?
     private var isPopoverOpen = false
+    /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
+    /// existieren. Ein Zähler hält ihren Lebenszyklus ausgeglichen.
+    private var openSurfaceCount = 0
     private var lastPersist = Date.distantPast
 
     /// So viele Punkte hat das Diagramm, unabhängig vom eingestellten Rückblick.
@@ -417,9 +450,13 @@ final class MonitorModel: ObservableObject {
     private let backgroundScanInterval: TimeInterval = 30
     /// So viele Punkte hat die Verlaufskurve in der Liste. Ein Punkt je Minute —
     /// die kleine Kurve zeigt also die letzten 40 Minuten, das große Diagramm beim
-    /// Aufklappen dagegen den vollen Verlauf bis 24 Stunden. Deshalb sehen die
+    /// Aufklappen dagegen den vollen Verlauf bis vier Stunden. Deshalb sehen die
     /// beiden Kurven unterschiedlich aus.
     static let sparklineMinutes = 40
+
+    /// Wie weit die kleine Kurve tatsächlich zurückreicht: 40 Minuten, oder weniger,
+    /// wenn das eingestellte Fenster kürzer ist.
+    var sparklineSpanMinutes: Int { min(Self.sparklineMinutes, historySpan.rawValue) }
 
     /// Die Einstellungen hängen an der Bundle-ID. Nach der Umbenennung wäre die alte
     /// Ablage verwaist — Schutzliste, Abschnittszustände und Listenhöhe wären
@@ -440,6 +477,13 @@ final class MonitorModel: ObservableObject {
     }
 
     private init() {
+        // Leistung und Temperatur sprechen mit demselben SMC-Kanal. Zwei nahezu
+        // identische Verbindungen samt doppeltem Parser brachten keinen Parallelitäts-
+        // gewinn — alle Messungen laufen ohnehin geordnet auf dem Haupt-Actor.
+        let sharedSMC = SMCReader()
+        powerSampler = PowerSampler(smc: sharedSMC)
+        thermalSampler = ThermalSampler(smc: sharedSMC)
+
         Self.adoptLegacySettings()
 
         notifyOnPressure = defaults.bool(forKey: "notifyOnPressure")
@@ -487,7 +531,10 @@ final class MonitorModel: ObservableObject {
         sample = sampler.sample()
         history = Self.loadHistory()
         recorder.load()
+        notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
+        if notifyOnPressure { notifier.requestAuthorization() }
+        scanner.onTeamIDsResolved = { [weak self] in self?.refreshProcesses() }
         applyHistorySpan()
         // Den gespeicherten Autostart-Wunsch durchsetzen. Ein Programm, das nach einem
         // gescheiterten Versuch nie wieder fragt, wirkt wie eines, das nicht kann.
@@ -559,19 +606,42 @@ final class MonitorModel: ObservableObject {
             batterySampler.refresh()
             battery = batterySampler.reading
         }
+
+        // Die Temperatur gehört in denselben Schnappschuss. Früher wurde sie erst
+        // nach dem Anhängen an `history` gelesen; die Temperaturkurve hinkte dadurch
+        // bei geschlossenem Fenster immer genau einen Tick hinterher.
+        tickCount += 1
+        // Die knappe Messung hat bei geschlossener Ansicht genau einen Abnehmer: das
+        // Temperatur-Item der Menüleiste. Ist es aus, wird auch nicht gemessen — die
+        // 19 SMC-Zugriffe waren 80 % der Kosten des Sekundentakts.
+        let measuresTemperature = thermalTimer != nil || showTemperature
+        if thermalTimer == nil, showTemperature,
+           tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
+            thermalReading = thermalSampler.sample()
+            updateTemperatureReadout()
+        }
+
         fresh.watts = power.systemTotal
         fresh.dcInWatts = power.dcIn
         // Der Ladestand kommt aus den Meldungen des Systems und steht deshalb auch bei
         // geschlossenem Fenster bereit — die Kurve hat damit keine Löcher.
-        fresh.batteryPercent = battery.available ? battery.charge : nil
-        fresh.cpuTemperature = thermalReading.cpuMax
-        fresh.gpuTemperature = thermalReading.gpuMax
+        fresh.batteryPercent = battery.charge
+        // Nur Gemessenes aufzeichnen; ein stehengebliebener Wert wäre eine erfundene Kurve.
+        fresh.cpuTemperature = measuresTemperature ? thermalReading.cpuMax : nil
+        fresh.gpuTemperature = measuresTemperature ? thermalReading.gpuMax : nil
         fresh.thermal = thermal
 
         sample = fresh
 
-        // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters.
-        if history.last.map({ fresh.time.timeIntervalSince($0.time) >= historyPointInterval }) ?? true {
+        // **Uhr zurückgestellt:** was jetzt in der Zukunft läge, fällt weg. Sonst stünde
+        // das Diagramm still, bis die Uhr den alten Stand wieder eingeholt hat.
+        if let last = history.last, fresh.time < last.time {
+            history.removeAll { $0.time > fresh.time }
+        }
+        // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters — und nie
+        // die erste Prozessormessung, die mangels Vorwert eine erfundene Null ist.
+        if cpuReading.measured,
+           history.last.map({ fresh.time.timeIntervalSince($0.time) >= historyPointInterval }) ?? true {
             history.append(fresh)
             trimHistory()
         }
@@ -581,14 +651,9 @@ final class MonitorModel: ObservableObject {
         // und der Takt stehen ausschließlich in jener Ansicht und werden deshalb auch
         // nur dort gemessen. Ist sie offen, misst ihr eigener, feinerer Takt beides,
         // und hier wäre es doppelt.
-        tickCount += 1
-        if thermalTimer == nil,
-           tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
-            thermalReading = thermalSampler.sample()
-            updateTemperatureReadout()
+        if cpuReading.measured {
+            updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
         }
-
-        updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
         updateMenuBar(ram: fresh.level)
         updateWatts()
         // Auch im Takt, nicht nur bei Systemmeldungen: der Ladestand selbst ändert
@@ -596,9 +661,14 @@ final class MonitorModel: ObservableObject {
         // Batterie grün, während die Wattzeile daneben schon gelb meldet, dass der
         // Akku zuzahlt. Kostet nichts: beide Werte liegen längst vor.
         updateBatteryReadout()
+        // Die Mitteilung nennt ehrlich den größten Verbraucher, bietet „Quit“ aber nur
+        // an, wenn dieselbe Zeile im Fenster einen aktiven Knopf hätte — also nicht für
+        // Geschütztes und nicht für ausgeblendete Hintergrunddienste.
+        let top = groups.first { $0.killable }
         notifier.evaluate(
             level: fresh.level,
-            topGroup: groups.first { $0.killable },
+            topGroup: top,
+            quittable: top.map { canTerminate($0) && (showEverything || !$0.isSystem) } ?? false,
             enabled: notifyOnPressure
         )
     }
@@ -699,17 +769,18 @@ final class MonitorModel: ObservableObject {
     }
 
     private func updateBatteryReadout() {
-        guard showBattery, battery.available else {
+        guard showBattery, battery.available,
+              let charge = batteryChargeHold.update(battery.charge) else {
             if menuBar.battery != nil { menuBar.battery = nil }
             return
         }
         let next = BatteryReadout(
-            charge: Int(battery.charge.rounded()),
+            charge: Int(charge.rounded()),
             flow: powerDirection.flow(
                 charging: battery.isCharging,
                 onAC: battery.onAC,
-                dcIn: power.dcIn ?? 0,
-                systemTotal: power.systemTotal ?? 0
+                dcIn: power.dcIn,
+                systemTotal: power.systemTotal
             )
         )
         if menuBar.battery != next { menuBar.battery = next }
@@ -741,32 +812,74 @@ final class MonitorModel: ObservableObject {
     /// Dieselbe Behandlung wie bei der Temperatur: ein einzelner misslungener Lesevorgang
     /// darf die Anzeige nicht entfernen.
     private func updateWatts() {
-        guard showWatts, power.available,
-              let system = systemWattsHold.update(power.systemTotal) else {
+        // `power.available` fällt bei einem einzigen misslungenen PSTR-Read bereits
+        // auf false. Der Hold soll genau diesen Aussetzer überbrücken, deshalb darf
+        // die Verfügbarkeitsmarke ihn hier nicht vorzeitig umgehen.
+        guard showWatts, let system = systemWattsHold.update(power.systemTotal) else {
             if menuBar.watts != nil { menuBar.watts = nil }
             return
         }
-        let dcIn = power.dcIn ?? 0
+        let dcIn = dcInWattsHold.update(power.dcIn)
         let current = menuBar.watts
         let next = WattsReadout(
-            dcIn: Watts.settle(dcIn, shown: current?.dcIn),
+            dcIn: dcIn.map { Watts.settle($0, shown: current?.dcIn) },
             systemTotal: Watts.settle(system, shown: current?.systemTotal)
         )
         if current != next { menuBar.watts = next }
     }
+
+    /// Unter welchen Bedingungen gruppiert wurde. Schnappschüsse aus verschiedenen
+    /// Kontexten sind nicht vergleichbar.
+    private var groupingContext: String {
+        let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
+        return "system:\(includeSystem)-team:\(mergeByTeamID)"
+    }
+
+    private var radarContext: String { "team:\(mergeByTeamID)" }
 
     func refreshProcesses() {
         // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
         // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
         // immer, sobald das Fenster offen ist.
         let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
-        let scanned = scanner.scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID)
+        let scanned = scanner.scan(
+            includeSystem: includeSystem,
+            mergeByTeamID: mergeByTeamID,
+            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
+        )
         groups = scanned
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
-        if !forceArmed.isEmpty { forceArmed.formIntersection(Set(scanned.map(\.id))) }
-        radar.record(scanned)
-        recorder.record(scanned)
+        let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
+        if !forceArmed.isEmpty {
+            forceArmed = forceArmed.filter { groupID in
+                guard let targets = forceArmedTargets[groupID],
+                      !targets.isDisjoint(with: liveIdentities),
+                      armIsFresh(armedAt[groupID]) else {
+                    forceArmedTargets.removeValue(forKey: groupID)
+                    armedAt.removeValue(forKey: groupID)
+                    return false
+                }
+                return true
+            }
+        }
+        if !forceArmedProcesses.isEmpty {
+            forceArmedProcesses = forceArmedProcesses.filter {
+                liveIdentities.contains($0) && armIsFresh(processArmedAt[$0])
+            }
+            processArmedAt = processArmedAt.filter { forceArmedProcesses.contains($0.key) }
+        }
+        // Der Radar-Kontext kennt nur die Zusammenfassung nach Hersteller. Die eigenen
+        // Programme werden mit und ohne Systemprozesse gleich gruppiert; trennte man
+        // auch danach, verlöre jede aufgeklappte Zeile in der CPU-Ansicht ihren Verlauf.
+        radar.record(scanned, context: radarContext)
+        // Aufgezeichnet wird, was die RAM-Liste zeigen kann — nicht die rund 300
+        // Hintergrunddienste, die sie standardmäßig ausblendet. Das machte jeden
+        // Schnappschuss zehnmal größer und die Zeitreise-Liste unlesbar.
+        recorder.record(
+            scanned.filter { (showEverything || !$0.isSystem) && $0.total >= Tuning.timelineMinimumBytes },
+            context: groupingContext
+        )
         // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
         // kann sich ändern, wenn inzwischen ein Programm verschwunden ist.
         if pinned { refreshTimeline() }
@@ -796,16 +909,17 @@ final class MonitorModel: ObservableObject {
     private func updateRunaways(_ scanned: [AppGroup]) {
         let now = Date()
         var fresh: [String: TimeInterval] = [:]
-        for group in scanned where group.killable {
-            if group.cpu >= 95 {
-                let since = highSince[group.id] ?? now
-                highSince[group.id] = since
-                let duration = now.timeIntervalSince(since)
-                if duration >= 180 { fresh[group.id] = duration }
-            } else {
-                highSince.removeValue(forKey: group.id)
-            }
+        // Jedes Mal neu aufgebaut: eine Gruppe, die verschwindet, verliert ihre Uhr.
+        // Vorher behielt eine abgeschossene, hängende App ihren Startzeitpunkt, und beim
+        // nächsten Start galt sie nach Sekunden schon als Dauerläufer.
+        var still: [String: Date] = [:]
+        for group in scanned where group.killable && group.cpu >= 95 {
+            let since = highSince[group.id] ?? now
+            still[group.id] = since
+            let duration = now.timeIntervalSince(since)
+            if duration >= 180 { fresh[group.id] = duration }
         }
+        highSince = still
         if runaways != fresh { runaways = fresh }
     }
 
@@ -823,7 +937,11 @@ final class MonitorModel: ObservableObject {
     /// Der jüngste Abschnitt des Verlaufs, auf 0…1 gestaucht. Der Maßstab ist die
     /// Gruppe selbst — die Kurve zeigt die Form des Verlaufs, nicht die absolute Größe.
     private func normalisedHistory(for group: AppGroup) -> [Double]? {
-        let points = radar.history(for: group).suffix(Self.sparklineMinutes).map { Double($0.bytes) }
+        // Nach Zeit, nicht nach Anzahl: der Radar misst je nach Fenster alle 15 s bis
+        // 4 min. Die letzten 40 Punkte waren deshalb mal 10, mal 160 Minuten — während
+        // darüber stets „last 40 min" stand.
+        let cutoff = Date().addingTimeInterval(-Double(sparklineSpanMinutes) * 60)
+        let points = radar.history(for: group).filter { $0.time >= cutoff }.map { Double($0.bytes) }
         guard points.count >= 3 else { return nil }
         guard let lowest = points.min(), let highest = points.max() else { return nil }
 
@@ -839,8 +957,9 @@ final class MonitorModel: ObservableObject {
         // Die Zeitreise-Liste ist eine Speicheraufzeichnung; in den anderen
         // Ansichten zeigt das Überfahren nur die Werte im Kopf.
         guard metric == .ram else { return }
-        guard !pinned, inspectedIndex != index else { return }
-        inspectedIndex = index
+        let time = index.flatMap { history.indices.contains($0) ? history[$0].time : nil }
+        guard !pinned, inspectedTime != time else { return }
+        inspectedTime = time
         refreshTimeline()
     }
 
@@ -849,8 +968,8 @@ final class MonitorModel: ObservableObject {
         guard metric == .ram else { return }
         if pinned {
             releaseTimeline()
-        } else if let index {
-            inspectedIndex = index
+        } else if let index, history.indices.contains(index) {
+            inspectedTime = history[index].time
             pinned = true
             // Wer einen Zeitpunkt festhält, will die Liste sehen.
             programsExpanded = true
@@ -860,18 +979,24 @@ final class MonitorModel: ObservableObject {
 
     func releaseTimeline() {
         pinned = false
-        inspectedIndex = nil
+        inspectedTime = nil
         timeline = nil
     }
 
     private func refreshTimeline() {
-        guard let index = inspectedIndex, history.indices.contains(index) else {
+        guard let time = inspectedTime else {
             timeline = nil
             return
         }
+        // Ist der Moment aus dem Fenster gefallen, gibt es ihn nicht mehr zu zeigen.
+        if let first = history.first, time < first.time {
+            releaseTimeline()
+            return
+        }
         timeline = recorder.state(
-            at: history[index].time,
-            liveIDs: Set(groups.map(\.id))
+            at: time,
+            liveIDs: Set(groups.map(\.id)),
+            liveContext: groupingContext
         )
     }
 
@@ -893,6 +1018,8 @@ final class MonitorModel: ObservableObject {
     // MARK: Fenster
 
     func popoverOpened() {
+        openSurfaceCount += 1
+        guard openSurfaceCount == 1 else { return }
         isPopoverOpen = true
         switch sectionStart {
         case .remember: break
@@ -909,7 +1036,9 @@ final class MonitorModel: ObservableObject {
     private func applyHistorySpan() {
         radar.retention = min(historySpan.seconds, LeakRadar.hardLimit)
         recorder.window = historySpan.seconds + 60
-        recorder.minimumSpacing = historyPointInterval
+        // Knapp unter dem Scan-Abstand gedeckelt: bei vier Stunden wäre der Punktabstand
+        // 32 s, gescannt wird alle 30 s — jeder zweite Scan fiel weg.
+        recorder.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
         trimHistory()
         Self.saveHistory(history)
     }
@@ -948,7 +1077,15 @@ final class MonitorModel: ObservableObject {
     }
 
     func popoverClosed() {
+        guard openSurfaceCount > 0 else { return }
+        openSurfaceCount -= 1
+        guard openSurfaceCount == 0 else { return }
         isPopoverOpen = false
+        page = .main
+        confirmingQuitAll = false
+        // Ein Scharfschalten gilt nur, solange man hinsieht. Stunden später war der
+        // nächste Klick sonst ein SIGKILL, obwohl er wie ein normales Beenden aussah.
+        disarmAll()
         updateThermalTrace()
         releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
@@ -983,7 +1120,8 @@ final class MonitorModel: ObservableObject {
     var chartTop: Double {
         guard metric == .energy else { return 100 }
         let peak = history.compactMap(\.watts).max() ?? 0
-        return max(5, (peak / 5).rounded(.up) * 5)
+        // Etwas Luft über der Spitze, sonst klebt die Kurve am oberen Rand.
+        return max(5, (peak * 1.08 / 5).rounded(.up) * 5)
     }
 
     /// Wann der Akku beim jetzigen Ladestrom das Limit erreicht — in Minuten.
@@ -997,11 +1135,11 @@ final class MonitorModel: ObservableObject {
     /// Strom ergibt das Stunden. Der Ladestrom fällt zum Ende hin ab, deshalb ist es
     /// eher zu optimistisch als zu genau — und deshalb steht „about" davor.
     func minutesToLimit(_ limit: Int) -> Int? {
-        guard battery.available, battery.isCharging,
+        guard battery.available, battery.reallyCharging, let charge = battery.charge,
               let capacity = battery.maxCapacity, capacity > 0,
               let current = battery.amperage, current > 50
         else { return nil }
-        let missing = Double(limit) - battery.charge
+        let missing = Double(limit) - charge
         guard missing > 0 else { return nil }
         let hours = (missing / 100 * Double(capacity)) / Double(current)
         return Int((hours * 60).rounded())
@@ -1015,7 +1153,7 @@ final class MonitorModel: ObservableObject {
     /// Oberer Rand des Temperatur-Diagramms, aufgerundet auf zehn Grad.
     var traceTop: Double {
         let peak = thermalTrace.compactMap(\.cpu).max() ?? 0
-        return max(80, (peak / 10).rounded(.up) * 10)
+        return max(80, ((peak + 6) / 10).rounded(.up) * 10)
     }
 
     /// Wo die Temperaturskala **beginnt**.
@@ -1035,22 +1173,53 @@ final class MonitorModel: ObservableObject {
         let rows = Double((showEverything ? groups : groups.filter { !$0.isSystem }).count) * 36
         let details = expanded.reduce(0.0) { total, id in
             guard let group = groups.first(where: { $0.id == id }) else { return total }
-            let processes = group.processes.count > 1 ? Double(group.processes.count) * 18 : 0
-            return total + 102 + processes
+            // Gemessen, nicht geschätzt: eine Prozesszeile trägt den Beenden-Knopf mit
+            // 26 Punkten Trefferfläche und ist damit 34 hoch, nicht 18. Mit dem alten
+            // Wert ließ sich ein aufgeklappter Browser nie ganz aufziehen.
+            let processes = group.processes.count > 1
+                ? Double(group.processes.count) * Self.detailProcessRowHeight : 0
+            return total + Self.detailChartBlockHeight + processes
         }
         return max(rows + details, Self.minimumListHeight)
     }
 
-    /// Die tatsächlich gezeigte Höhe: die gewünschte, aber nie mehr als nötig.
-    var effectiveListHeight: Double { min(listHeight, naturalListHeight) }
+    /// Höhe des Verlaufs in einer aufgeklappten Zeile, samt Rändern.
+    static let detailChartBlockHeight: Double = 102
+    /// Höhe einer Prozesszeile darunter.
+    static let detailProcessRowHeight: Double = 34
 
-    func isProtected(_ group: AppGroup) -> Bool { protectedGroups.contains(group.id) }
+    /// Wie hoch die Liste auf dem Bildschirm des Fensters höchstens sein darf. Ohne
+    /// diese Grenze wuchs das Fenster über den unteren Rand — etwa nach dem Wechsel auf
+    /// einen kleineren Bildschirm oder beim Einblenden der Tafel —, und Fußzeile und
+    /// Griff lagen unerreichbar außerhalb.
+    @Published private(set) var screenListCeiling: Double = .greatestFiniteMagnitude
+
+    /// Von beiden Fenstern nach jedem Anpassen gerufen. Ändert nur etwas, wenn der
+    /// Platz wirklich ein anderer ist — sonst stieße jede Anpassung die nächste an.
+    func fitListToScreen() {
+        guard programsExpanded,
+              let ceiling = ContentWindow.listCeiling(currentListHeight: effectiveListHeight)
+        else { return }
+        if abs(ceiling - screenListCeiling) > 1 { screenListCeiling = ceiling }
+    }
+
+    /// Die tatsächlich gezeigte Höhe: die gewünschte, aber nie mehr als nötig und nie
+    /// mehr, als der Bildschirm hergibt.
+    var effectiveListHeight: Double { min(listHeight, naturalListHeight, screenListCeiling) }
+
+    /// Geschützt ist eine Zeile, wenn ihre Kennung **oder** die eines Mitglieds
+    /// geschützt ist. Herstellergruppen wechseln ihre Kennung, wenn man die
+    /// Zusammenfassung umschaltet; der Schutz darf dabei nicht still verfallen.
+    func isProtected(_ group: AppGroup) -> Bool {
+        protectedGroups.contains(group.id) || group.memberIDs.contains { protectedGroups.contains($0) }
+    }
 
     func toggleProtection(_ group: AppGroup) {
-        if protectedGroups.contains(group.id) {
-            protectedGroups.remove(group.id)
+        let ids = [group.id] + group.memberIDs
+        if isProtected(group) {
+            protectedGroups.subtract(ids)
         } else {
-            protectedGroups.insert(group.id)
+            protectedGroups.formUnion(ids)
         }
     }
 
@@ -1073,27 +1242,9 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Beenden
 
-    /// Was „alle beenden“ trifft: genau die Zeilen, die in der Liste stehen.
-    ///
-    /// Vorher lief das über `groups`, also über den vollen Satz. Seit die
-    /// Systemprozesse ins Modell kamen, sind darin auch die eigenen
-    /// Hintergrunddienste — die Bestätigung sprach von 307 Programmen, während die
-    /// Liste 22 zeigte. Fremde Prozesse waren nie in Gefahr (`killable` ist nur
-    /// wahr für eigene), aber ein Knopf darf nichts anfassen, was niemand sieht.
-    private var terminableGroups: [AppGroup] {
-        visibleGroups.filter { canTerminate($0) }
-    }
-
-    var terminableCount: Int { terminableGroups.count }
-
-    /// Beendet sie der Reihe nach — regulär, also mit der Möglichkeit für
-    /// Sicherungsdialoge.
-    func terminateAll() {
-        for group in terminableGroups {
-            scanner.terminate(group, style: .graceful)
-        }
-        scheduleRefresh()
-    }
+    /// Ob die Bestätigung für „Quit all“ offen steht. Im Modell, weil sie die
+    /// Fensterhöhe ändert — siehe `Footer`.
+    @Published var confirmingQuitAll = false
 
     /// Gruppen, für die bereits freundlich um Beenden gebeten wurde.
     ///
@@ -1101,6 +1252,32 @@ final class MonitorModel: ObservableObject {
     /// den harten Abschuss — siehe `terminate(_:forced:)`. Der verzögerte Check unten
     /// räumt den Status auf, falls das Programm inzwischen beendet wurde.
     @Published private(set) var forceArmed: Set<String> = []
+    @Published private(set) var forceArmedProcesses: Set<ProcessIdentity> = []
+    private var forceArmedTargets: [String: Set<ProcessIdentity>] = [:]
+    /// Wann scharfgeschaltet wurde. **Eine Bestätigung verfällt** — nach
+    /// `Tuning.forceArmWindow` ist der nächste Klick wieder eine freundliche Bitte.
+    private var armedAt: [String: Date] = [:]
+    private var processArmedAt: [ProcessIdentity: Date] = [:]
+
+    private func armIsFresh(_ date: Date?) -> Bool {
+        date.map { Date().timeIntervalSince($0) < Tuning.forceArmWindow } ?? false
+    }
+
+    func isForceArmed(_ group: AppGroup) -> Bool {
+        forceArmed.contains(group.id) && armIsFresh(armedAt[group.id])
+    }
+
+    func isForceArmed(_ entry: ProcessEntry) -> Bool {
+        forceArmedProcesses.contains(entry.identity) && armIsFresh(processArmedAt[entry.identity])
+    }
+
+    private func disarmAll() {
+        forceArmed.removeAll()
+        forceArmedTargets.removeAll()
+        armedAt.removeAll()
+        forceArmedProcesses.removeAll()
+        processArmedAt.removeAll()
+    }
 
     /// **Erst bitten, dann nachsehen.**
     ///
@@ -1114,31 +1291,66 @@ final class MonitorModel: ObservableObject {
     /// Status aufzuräumen, wenn die normale Beendigung erfolgreich war.
     func terminate(_ group: AppGroup, forced: Bool) {
         guard canTerminate(group) else { return }
-        let targets = group.processes.filter(\.killable).map(\.pid)
-        scanner.terminate(group, style: forced ? .forced : .graceful)
+        let targets = Set(group.processes.filter(\.killable).map(\.identity))
+        let requested: Int
+        if forced, isForceArmed(group), let armed = forceArmedTargets[group.id] {
+            // Nach einer freundlichen Bitte nur die damals vorgemerkten Prozesse
+            // abschießen. Ein inzwischen neu gestarteter Helfer derselben App ist ein
+            // anderer Prozess und gehört nicht zu dieser Bestätigung.
+            requested = group.processes
+                .filter { armed.contains($0.identity) }
+                .reduce(0) { count, entry in
+                    count + (scanner.terminate(entry, style: .forced) ? 1 : 0)
+                }
+        } else {
+            requested = scanner.terminate(group, style: forced ? .forced : .graceful)
+        }
         scheduleRefresh()
 
-        guard !forced else { forceArmed.remove(group.id); return }
+        guard !forced else {
+            forceArmed.remove(group.id)
+            forceArmedTargets.removeValue(forKey: group.id)
+            armedAt.removeValue(forKey: group.id)
+            return
+        }
+        guard requested > 0 else { return }
         // Sofort scharfstellen: der zweite Druck ist die bewusste Bestätigung für
         // SIGKILL. Die App bekommt trotzdem Zeit für Sicherungsdialoge; nur der Nutzer
         // entscheidet, ob er diese mit dem nächsten Druck übergeht.
         forceArmed.insert(group.id)
+        forceArmedTargets[group.id] = targets
+        armedAt[group.id] = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
             guard let self else { return }
-            // `kill(pid, 0)` tötet nichts — es fragt nur, ob es den Prozess noch gibt.
-            let alive = targets.contains { kill($0, 0) == 0 }
-            if alive { self.forceArmed.insert(group.id) } else { self.forceArmed.remove(group.id) }
+            // Nur der exakt vorgemerkte Prozess zählt; eine wiedervergebene PID nicht.
+            guard self.forceArmedTargets[group.id] == targets else { return }
+            let alive = targets.contains { $0.isCurrent(expectedUID: getuid()) }
+            if !alive {
+                self.forceArmed.remove(group.id)
+                self.forceArmedTargets.removeValue(forKey: group.id)
+                self.armedAt.removeValue(forKey: group.id)
+            }
         }
     }
 
     func terminate(_ entry: ProcessEntry, in group: AppGroup, forced: Bool) {
         guard !isProtected(group) else { return }
-        scanner.terminate(entry, style: forced ? .forced : .graceful)
+        let requested = scanner.terminate(entry, style: forced ? .forced : .graceful)
         scheduleRefresh()
         if forced {
-            forceArmed.remove(group.id)
-        } else {
-            forceArmed.insert(group.id)
+            forceArmedProcesses.remove(entry.identity)
+            processArmedAt.removeValue(forKey: entry.identity)
+        } else if requested {
+            forceArmedProcesses.insert(entry.identity)
+            processArmedAt[entry.identity] = Date()
+            let identity = entry.identity
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self else { return }
+                if !identity.isCurrent(expectedUID: getuid()) {
+                    self.forceArmedProcesses.remove(identity)
+                    self.processArmedAt.removeValue(forKey: identity)
+                }
+            }
         }
     }
 
@@ -1171,10 +1383,14 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    func quit() {
+    func flushPersistence() {
         Self.saveHistory(history)
-        recorder.save()
+        recorder.save(synchronously: true)
         radar.flush()
+    }
+
+    /// Gesichert wird in `applicationWillTerminate` — einmal, nicht zweimal.
+    func quit() {
         NSApplication.shared.terminate(nil)
     }
 }

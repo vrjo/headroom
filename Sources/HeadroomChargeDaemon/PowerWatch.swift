@@ -31,7 +31,10 @@ private let messageSystemHasPoweredOn: UInt32 = 0xE0000300
 /// keinen, er lebt in `dispatchMain()`. Deshalb hängt der Meldungs-Port an einer
 /// Warteschlange statt an einem Runloop — dafür gibt es
 /// `IONotificationPortSetDispatchQueue`.
-final class PowerWatch {
+// IOKit hält die Rückrufzeiger, während die Instanz für die gesamte Lebensdauer des
+// Daemons lebt. Die eigenen Felder werden nur beim Start beziehungsweise auf ihren
+// zugeordneten Warteschlangen berührt.
+final class PowerWatch: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.headroom.chargedaemon.power")
 
     private var connection = io_connect_t()
@@ -42,11 +45,11 @@ final class PowerWatch {
     private var runLoop: CFRunLoop?
 
     /// Etwas an der Stromversorgung hat sich geändert.
-    var onChange: (() -> Void)?
+    var onChange: (@Sendable () -> Void)?
     /// Der Mac geht schlafen. Läuft **bevor** das System wegdämmert; was hier nicht
     /// erledigt wird, wird es für Stunden nicht.
-    var onWillSleep: (() -> Void)?
-    var onDidWake: (() -> Void)?
+    var onWillSleep: (@Sendable () -> Void)?
+    var onDidWake: (@Sendable () -> Void)?
 
     func start() {
         startSleepWatch()
@@ -101,9 +104,9 @@ final class PowerWatch {
         // Daemon hat keinen, also bekommt dieser Wächter einen eigenen Faden mit einem —
         // ein schlafender Thread kostet nichts, und die Meldung kommt sofort statt beim
         // nächsten Timer.
-        let context = Unmanaged.passUnretained(self).toOpaque()
         let thread = Thread { [weak self] in
             guard let self else { return }
+            let context = Unmanaged.passUnretained(self).toOpaque()
             let callback: IOPowerSourceCallbackType = { context in
                 guard let context else { return }
                 Unmanaged<PowerWatch>.fromOpaque(context).takeUnretainedValue().onChange?()
@@ -121,11 +124,28 @@ final class PowerWatch {
 
     /// Der Gurt: alle dreißig Sekunden ohnehin nachsehen. Kostet einen Registry-Blick
     /// und rettet den Fall, in dem eine Meldung ausbleibt.
+    ///
+    /// **Nur, wenn er etwas retten kann** — bei eingeschaltetem Limit am Netzteil. Auf
+    /// Akku oder mit ausgeschaltetem Limit lässt sich nichts überladen; der Helfer soll
+    /// dann nicht zweimal je Minute aufwachen. Die Regel schaltet ihn mit
+    /// `setBackstopActive` an und ab.
     private func startBackstop() {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 30, repeating: 30, leeway: .seconds(5))
         timer.setEventHandler { [weak self] in self?.onChange?() }
         timer.resume()
         sourceTimer = timer
+        backstopActive = true
+    }
+
+    /// Nur auf `queue` berührt — `resume` und `suspend` müssen paarweise bleiben.
+    private var backstopActive = false
+
+    func setBackstopActive(_ active: Bool) {
+        queue.async { [weak self] in
+            guard let self, let timer = self.sourceTimer, self.backstopActive != active else { return }
+            self.backstopActive = active
+            if active { timer.resume() } else { timer.suspend() }
+        }
     }
 }

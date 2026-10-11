@@ -3,33 +3,29 @@ import SwiftUI
 /// Deliberately its own page rather than part of the main surface: this is read once,
 /// and after that it is only in the way.
 struct ExplanationView: View {
+    /// Der aktuelle Messwert — die erste Antwort rechnet mit den Zahlen dieses Macs statt
+    /// mit einem Beispiel, das auf jedem anderen falsch wäre.
+    let sample: MemorySample
     let back: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Button(action: back) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
-                        Text("Back").font(.system(size: 12))
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                Spacer()
-            }
-            .padding(.bottom, 12)
+            // Derselbe Kopf wie in den Einstellungen: beide Seiten sind Unterseiten des
+            // Fensters und sollen sich auch so lesen.
+            PageHeader(title: "How it works", back: back)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Topic(
-                        title: "Why 30 % pressure with 11 of 16 GB used?",
+                        title: "Why is pressure so much lower than memory used?",
                         text: """
                         These are two different quantities, and they almost always sit \
                         far apart.
 
-                        **Used** is everything currently in use — about 73 % at 11.7 of \
-                        16 GB.
+                        **Used** is everything currently in use — right now \
+                        \(Int(sample.usedPercent.rounded())) %, \(ByteFormat.string(sample.used)) of \
+                        \(ByteFormat.string(sample.total)). **Pressure** is at \
+                        \(Int(sample.pressurePercent.rounded())) %.
 
                         **Pressure** is only the part the system can no longer take \
                         back: wired memory that cannot be paged out, plus compressed \
@@ -37,8 +33,8 @@ struct ExplanationView: View {
                         compressible — is occupied but available again the instant a \
                         program needs it.
 
-                        That is why the indicator stays green with nearly three quarters \
-                        of memory in use. It is not a fault but the normal state: macOS \
+                        That is why the indicator can stay green with most of the \
+                        memory in use. It is not a fault but the normal state: macOS \
                         deliberately keeps memory full, because unused memory is wasted \
                         memory. Activity Monitor behaves exactly the same way.
                         """
@@ -101,7 +97,8 @@ struct ExplanationView: View {
 
                         Before the Mac sleeps the gate is closed, so the limit cannot \
                         be overshot while the lid is shut. The honest price: while \
-                        asleep it does not charge below the limit either. Two more \
+                        asleep it does not charge below the limit either — except at a \
+                        limit of 100 %, where there is nothing to overshoot. Two more \
                         limits of the platform: during a restart there are a few \
                         seconds before the helper is back, and a Mac that is shut off \
                         but plugged in charges to 100 % — no software runs then.
@@ -109,7 +106,10 @@ struct ExplanationView: View {
                         That charging really stops is not assumed but measured, once, \
                         against the actual charging current — the only thing that can \
                         tell a gate that works from a setting the controller merely \
-                        accepted. Settings shows what that measurement found.
+                        accepted. The helper does it by itself during a charge. Until \
+                        that check has passed once, it leaves charging alone, awake and \
+                        asleep, and the battery view says so. Settings shows what the \
+                        measurement found.
                         """
                     )
 
@@ -131,7 +131,8 @@ struct ExplanationView: View {
                     Topic(
                         title: "What is 100 % measured against?",
                         text: """
-                        Your physical memory, 16.00 GB. Both curves share that scale: \
+                        Your physical memory, \(ByteFormat.string(ProcessInfo.processInfo.physicalMemory)). \
+                        Both curves share that scale: \
                         100 % would be the entire installed memory.
 
                         The pressure curve practically never reaches it — that would \
@@ -157,9 +158,10 @@ struct ExplanationView: View {
                         title: "Why do a program's two curves look different?",
                         text: """
                         They look back different distances. The small trend line in a row \
-                        covers the last \(MonitorModel.sparklineMinutes) minutes; the \
+                        covers the last \(MonitorModel.sparklineMinutes) minutes (or the \
+                        whole span, if that is shorter); the \
                         large chart shown when a row is expanded covers the entire \
-                        recorded history — up to 24 hours.
+                        recorded history — up to four hours.
 
                         On top of that, each is stretched to its own low and high. A \
                         spike that looks tiny across three hours fills the whole height \
@@ -172,9 +174,9 @@ struct ExplanationView: View {
                         text: """
                         Programs made of several processes share memory between them. \
                         Adding the processes up counts that shared part more than once, \
-                        so a group total is an upper bound. The tooltip on a row \
-                        therefore also names its largest single process. Activity \
-                        Monitor makes the same simplification in its tree view.
+                        so a group total is an upper bound. Expanding a row lists each \
+                        process with its own size. Activity Monitor makes the same \
+                        simplification in its tree view.
                         """
                     )
 
@@ -212,8 +214,8 @@ struct ExplanationView: View {
                         The thermal state of the machine — the system's own judgement, \
                         not a threshold invented here. Amber means the Mac is getting \
                         warm; red means macOS is already slowing things down to cool \
-                        off. The menu bar dot always shows the worse of memory \
-                        pressure and thermal state.
+                        off. The menu bar dots show current RAM, CPU and GPU load; \
+                        thermal state is shown separately in the temperature view.
                         """
                     )
 
@@ -232,8 +234,8 @@ struct ExplanationView: View {
             }
             .scrollIndicators(.never)
         }
-        .padding(16)
-        .frame(width: 384, height: 520)
+        .padding(18)
+        .frame(width: 384, height: 580)
     }
 }
 
@@ -245,9 +247,10 @@ private struct Topic: View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Nebula.ink)
             Text(attributed)
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Nebula.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(2)
         }

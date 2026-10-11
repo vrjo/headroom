@@ -6,7 +6,7 @@ import ChargeLimitShared
 
 /// Zeigt die letzten `MonitorModel.sparklineMinutes` Messpunkte — also rund 40
 /// Minuten. Das große Diagramm beim Aufklappen zeigt dagegen den vollen Verlauf bis
-/// 24 Stunden zurück. Deshalb haben die beiden Kurven unterschiedliche Formen: sie
+/// vier Stunden zurück. Deshalb haben die beiden Kurven unterschiedliche Formen: sie
 /// blicken verschieden weit zurück und werden jeweils auf ihr eigenes Hoch und Tief
 /// gestreckt.
 struct Sparkline: View {
@@ -34,7 +34,7 @@ struct Sparkline: View {
 
 /// Echte Speichergrößen statt Prozent, beschriftete Skala und Zeitspanne. Gespeist
 /// aus der Aufzeichnung des Leak-Radars, also ein Messpunkt je Minute über bis zu
-/// 24 Stunden.
+/// vier Stunden.
 struct DetailChart: View {
     let points: [HistoryPoint]
     let color: Color
@@ -60,7 +60,7 @@ struct DetailChart: View {
         if points.count < 3 {
             HStack(spacing: 6) {
                 Image(systemName: "clock").font(.system(size: 10))
-                Text("Recording history — one sample per minute.")
+                Text("Recording history — a few samples are needed for a curve.")
                     .font(.system(size: 11))
             }
             .foregroundStyle(.tertiary)
@@ -252,6 +252,10 @@ struct ResizeGrabber: View {
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { _ in
                         if startHeight == nil {
+                            // Vom **Gezeigten** aus, nicht vom gespeicherten Wunsch: lag
+                            // der über dem, was gerade hineinpasst, musste die Hand erst
+                            // die Differenz zurücklegen, bevor sich etwas bewegte.
+                            model.listHeight = model.effectiveListHeight
                             startHeight = model.listHeight
                             startPointerY = NSEvent.mouseLocation.y
                             ceiling = min(
@@ -300,15 +304,26 @@ struct TerminateButton: View {
     var rootParts = 0
     let action: (Bool) -> Void
 
-    /// Was am Knopf steht, wenn man darauf zeigt. Die unangenehme Auskunft zuerst.
+    /// Was am Knopf steht, wenn man darauf zeigt. Die unangenehme Auskunft zuerst —
+    /// und die über den scharfen Zustand vor allem anderen: der nächste Klick ist dann
+    /// ein Abschuss, und das darf nie hinter einer anderen Auskunft verschwinden.
     private var helpText: String {
+        if forceArmed {
+            return rootParts > 0
+                ? "Quit was requested. Click again to force quit the processes Headroom can reach; "
+                    + "the \(rootParts) that run as root stay."
+                : "Quit was requested. Click again to force quit now; unsaved work will be lost."
+        }
         if rootParts > 0 {
             return "\(rootParts) of its processes run as root. macOS will not let Headroom "
                 + "quit those; the rest can be quit, but the program stays in the list."
         }
-        return forceArmed
-            ? "Quit was requested. Click again to force quit now; unsaved work will be lost."
-            : "Quit normally. Click again to force quit if it stays open. Hold Option to force immediately."
+        return "Quit normally. Click again within half a minute to force quit if it stays open. Hold Option to force immediately."
+    }
+
+    private var symbol: String {
+        if forceArmed { return "bolt.fill" }
+        return rootParts > 0 ? "xmark.shield" : "xmark"
     }
 
     var body: some View {
@@ -324,7 +339,7 @@ struct TerminateButton: View {
                     // weiterhin auch beim ersten Mal.
                     action(forceArmed || NSEvent.modifierFlags.contains(.option))
                 } label: {
-                    Image(systemName: rootParts > 0 ? "xmark.shield" : (forceArmed ? "bolt.fill" : "xmark"))
+                    Image(systemName: symbol)
                         .font(.system(size: forceArmed ? 10 : 9, weight: .bold))
                         .foregroundStyle(enabled ? Color(red: 1, green: 0.45, blue: 0.48) : Color.white.opacity(0.25))
                         .frame(width: 19, height: 19)
@@ -343,6 +358,8 @@ struct TerminateButton: View {
                 // darüber — sonst müsste man erst suchen, was den Hard Close bestätigt.
                 .opacity(visible || forceArmed ? 1 : 0.2)
                 .help(helpText)
+                .accessibilityLabel(forceArmed ? "Force quit" : "Quit")
+                .accessibilityHint(helpText)
             }
         }
         .frame(width: 26)
@@ -374,6 +391,10 @@ struct Switch: View {
                 guard enabled else { return }
                 withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() }
             }
+            // Für VoiceOver ein echter Schalter mit Zustand, nicht eine Kapsel.
+            .accessibilityRepresentation {
+                Toggle(isOn: $isOn) { EmptyView() }.disabled(!enabled)
+            }
     }
 }
 
@@ -402,8 +423,9 @@ struct LimitSlider: View {
 
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.10)).frame(height: 4)
+                // Neutral: der Regler ist Bedienung, kein Zustand.
                 Capsule()
-                    .fill(enabled ? Nebula.accent(.normal).opacity(0.85) : Color.white.opacity(0.16))
+                    .fill(enabled ? Nebula.control.opacity(0.75) : Color.white.opacity(0.16))
                     .frame(width: knob / 2 + travel * fraction, height: 4)
                 Circle()
                     .fill(enabled ? Nebula.ink : Color.white.opacity(0.45))
@@ -426,5 +448,34 @@ struct LimitSlider: View {
         let fraction = min(max((x - knob / 2) / travel, 0), 1)
         let span = Double(range.upperBound - range.lowerBound)
         return range.lowerBound + Int((Double(fraction) * span).rounded())
+    }
+}
+
+// MARK: - Kopf der Unterseiten
+
+/// Zurück links, Titel rechts — für Einstellungen und Erklärungen gleich. Vorher hatte
+/// jede Seite ihren eigenen Kopf in eigener Schriftgröße und Farbe.
+struct PageHeader: View {
+    let title: String
+    let back: () -> Void
+
+    var body: some View {
+        HStack {
+            Button(action: back) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold))
+                    Text("Back").font(.system(size: 13))
+                }
+                .foregroundStyle(Nebula.body)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            Spacer()
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Nebula.ink)
+        }
+        .padding(.bottom, 18)
     }
 }

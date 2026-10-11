@@ -22,6 +22,11 @@ let package = Package(
             name: "HeadroomChargeDaemon",
             dependencies: ["ChargeLimitShared"],
             path: "Sources/HeadroomChargeDaemon"
+        ),
+        .testTarget(
+            name: "HeadroomTests",
+            dependencies: ["Headroom", "ChargeLimitShared"],
+            path: "Tests/HeadroomTests"
         )
     ]
 )

@@ -38,6 +38,12 @@ struct NebulaSurface: View {
         }
     }
 
+    /// Die Zahl neben dem Abschnittstitel — in der Zeitreise die der damaligen Liste.
+    private var sectionCount: String? {
+        if let timeline = model.timeline { return "\(timeline.rows.count)" }
+        return model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)"
+    }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Ansichtswahl mittig; im schwebenden Fenster liegt der Schließen-Knopf
@@ -92,7 +98,7 @@ struct NebulaSurface: View {
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
             SectionHeader(
                 title: sectionTitle,
-                subtitle: model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)",
+                subtitle: sectionCount,
                 expanded: $model.programsExpanded
             )
             .padding(.top, 10)
@@ -191,6 +197,11 @@ private struct MetricSwitcher: View {
             // laufende Animation der anderen Segmente nähme es sonst mit.
             .transaction { transaction in if lifted { transaction.animation = nil } }
             .gesture(drag(metric))
+            // Die Geste allein erreicht weder VoiceOver noch die Tastatur.
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(metric.label)
+            .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { model.metric = metric }
     }
 
     private func drag(_ metric: Metric) -> some Gesture {
@@ -207,7 +218,10 @@ private struct MetricSwitcher: View {
             }
             .onEnded { _ in
                 guard dragging != nil else {
-                    withAnimation(.easeOut(duration: 0.16)) { model.metric = metric }
+                    // **Ohne Animation.** Der Wechsel kann die Höhe ändern, und eine
+                    // animierte Höhenänderung in einem selbstmessenden Fenster ist genau
+                    // das, was §3 verbietet: der Inhalt glitt, das Fenster sprang.
+                    model.metric = metric
                     return
                 }
                 // Absetzen, nicht fallen lassen: das Segment federt an seinen Platz.
@@ -259,7 +273,7 @@ private struct MetricSwitcher: View {
 
 /// Sammelt die Breiten der Segmente ein.
 private struct SegmentWidths: PreferenceKey {
-    static var defaultValue: [Metric: CGFloat] = [:]
+    static let defaultValue: [Metric: CGFloat] = [:]
     static func reduce(value: inout [Metric: CGFloat], nextValue: () -> [Metric: CGFloat]) {
         value.merge(nextValue()) { _, new in new }
     }
@@ -274,6 +288,11 @@ enum Nebula {
     static let body = Color.white.opacity(0.62)
     static let mute = Color.white.opacity(0.38)
     static let hair = Color.white.opacity(0.08)
+    /// Schalter, Regler, Auswahl — **Bedienung**, keine Aussage über den Zustand des
+    /// Macs. Deshalb neutral statt in einer der drei Ampelfarben.
+    static let control = Color.white.opacity(0.88)
+    /// Unterlage für Beschriftungen, die über einer Kurve stehen.
+    static let label = Color(red: 0.043, green: 0.043, blue: 0.067).opacity(0.78)
 
     /// The only warning colour in the entire program.
     static let alert = Color(red: 1.00, green: 0.72, blue: 0.38)
@@ -342,9 +361,20 @@ private struct Aurora: View {
 
 private struct Header: View {
     @ObservedObject var model: MonitorModel
+    /// Nur der flüchtige Zeiger. Der festgehaltene Moment gehört dem Modell — als
+    /// `@State` ging er verloren, sobald die Ansicht neu entstand (Einstellungen,
+    /// Anheften), während die Liste weiter die Vergangenheit zeigte.
     @State private var hoverIndex: Int?
 
+    /// Welcher Punkt gerade gilt: festgehalten oder überfahren.
+    private var index: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
+
     private var accent: Color { Nebula.accent(model.stateLevel) }
+    /// Im Rückblick trägt die RAM-Zahl die Farbe ihres damaligen Zustands.
+    private var shownAccent: Color {
+        guard index != nil, model.metric == .ram else { return accent }
+        return Nebula.accent(shown.level)
+    }
     /// Dieselbe Farbe wie die gestrichelte Kurve — die Zahl ist damit ihre Legende.
     private var usedTone: Color { Color.white.opacity(0.55) }
 
@@ -355,7 +385,7 @@ private struct Header: View {
                 // anderen. Im RAM-Modus binden die Farben sie an ihre Kurve.
                 switch model.metric {
                 case .ram:
-                    value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", accent)
+                    value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", shownAccent)
                     value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
                 case .cpu:
                     // Die zweite Zahl beantwortet die Frage, die nach der ersten
@@ -363,21 +393,23 @@ private struct Header: View {
                     // hier zuerst — eine Zahl ohne Bezugsgröße erklärt niemandem
                     // etwas.
                     value("\(Int(liveCPU.rounded()))", "%", "CPU", accent)
-                    if let top = model.visibleGroups.first {
+                    // Wer damals vorn lag, ist nicht aufgezeichnet — im Rückblick ein
+                    // Strich statt des heutigen Spitzenreiters neben einer alten Zahl.
+                    if index == nil, let top = model.visibleGroups.first {
                         value("\(Int(top.cpu.rounded()))", "%", String(top.name.prefix(12)).uppercased(), usedTone)
                     } else {
-                        value("0", "%", "TOP", usedTone)
+                        value("—", "", "TOP", usedTone)
                     }
                 case .gpu:
                     // Beide Zahlen im selben Format; die absoluten Größen stehen
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
                     value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
-                    value("\(Int(memoryShare.rounded()))", "%", "MEMORY", usedTone)
+                    value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
                 case .energy:
                     // Was hereinkommt und was hinausgeht — die beiden Zahlen, wegen
                     // derer man diese Ansicht aufmacht.
                     value(watts(liveWatts), "W", "SYSTEM", accent)
-                    if let dcIn = model.power.dcIn {
+                    if let dcIn = index == nil ? model.power.dcIn : shown.dcInWatts {
                         value(watts(dcIn), "W", "DC IN", usedTone)
                     }
                 case .thermal:
@@ -385,7 +417,13 @@ private struct Header: View {
                     value(degrees(liveCPUTemperature), "°", "CPU", accent)
                     value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
                 case .battery:
-                    value("\(Int(model.battery.charge.rounded()))", "%", "CHARGE", accent)
+                    let charge = index == nil ? model.battery.charge : shown.batteryPercent
+                    value(
+                        charge.map { "\(Int($0.rounded()))" } ?? "—",
+                        charge == nil ? "" : "%",
+                        "CHARGE",
+                        accent
+                    )
                     if let health = model.battery.health {
                         value("\(Int(health.rounded()))", "%", "HEALTH", usedTone)
                     }
@@ -418,27 +456,39 @@ private struct Header: View {
                 if model.metric == .thermal {
                     ThermalTrace(model: model, hoverIndex: $hoverIndex)
                 } else {
-                    Trace(model: model, hoverIndex: $hoverIndex)
+                    Trace(model: model, hoverIndex: $hoverIndex, marker: index)
                 }
             }
             .frame(height: 116)
+            // Ein Wechsel der Ansicht oder ein gelöster Moment nimmt den alten Zeiger
+            // mit. Sonst stand in der neuen Ansicht ein Wert von vor Minuten als Kopfzahl,
+            // und in TEMP tauchte eine Markierung auf, sobald die Aufzeichnung den alten
+            // Index erreichte.
+            .onChange(of: model.metric) { _, _ in hoverIndex = nil }
+            .onChange(of: model.pinned) { _, pinned in if !pinned { hoverIndex = nil } }
             // Nur bei Leistung und Temperatur: 0 bis 100 versteht sich von selbst,
             // 0 bis 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
             // genug, um die Kurve nicht zu stören.
             .overlay(alignment: .topLeading) {
                 if model.metric == .thermal {
-                    Text(String(Int(model.traceTop)) + "°")
-                        .font(.system(size: 9).monospacedDigit())
-                        .foregroundStyle(Nebula.mute)
-                        .padding(.leading, 2)
+                    scaleLabel(String(Int(model.traceTop)) + "°")
                 } else if model.metric == .energy {
-                    Text(String(Int(model.chartTop)) + " W")
-                        .font(.system(size: 9).monospacedDigit())
-                        .foregroundStyle(Nebula.mute)
-                        .padding(.leading, 2)
+                    scaleLabel(String(Int(model.chartTop)) + " W")
                 }
             }
         }
+    }
+
+    /// Die Skala oben links. Mit Unterlage: die Kurve läuft am oberen Rand oft genau
+    /// durch die Zahl, und dann war keines von beiden zu lesen.
+    private func scaleLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .medium).monospacedDigit())
+            .foregroundStyle(Nebula.body)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Nebula.label, in: Capsule())
+            .padding(.top, 2)
     }
 
     private func value(_ number: String, _ suffix: String, _ label: String, _ color: Color) -> some View {
@@ -461,8 +511,8 @@ private struct Header: View {
     }
 
     private var shown: MemorySample {
-        guard let hoverIndex, model.history.indices.contains(hoverIndex) else { return model.sample }
-        return model.history[hoverIndex]
+        guard let index, model.history.indices.contains(index) else { return model.sample }
+        return model.history[index]
     }
 
     /// Prozessor- und Grafikzahl im Kopf: **live** das Zwei-Tick-Mittel, damit die
@@ -470,11 +520,11 @@ private struct Header: View {
     /// Wert dieses Moments, denn dort wäre eine Glättung eine Fälschung. Die Kurve
     /// darunter zeichnet in beiden Fällen ungeglättet.
     private var liveCPU: Double {
-        hoverIndex == nil ? model.displayCPU : shown.cpuPercent
+        index == nil ? model.displayCPU : shown.cpuPercent
     }
 
     private var liveGPU: Double {
-        hoverIndex == nil ? model.displayGPU : shown.gpuPercent
+        index == nil ? model.displayGPU : shown.gpuPercent
     }
 
     /// Der überfahrene Punkt der feinen Aufzeichnung. Nur die Temperatur-Ansicht hat
@@ -500,7 +550,7 @@ private struct Header: View {
     /// `nil`, wenn dieser Mac keine Leistung meldet oder der überfahrene Punkt aus der
     /// Zeit davor stammt. Eine gezeigte Null wäre ein Messwert, den es nie gab.
     private var liveWatts: Double? {
-        hoverIndex == nil ? model.power.systemTotal : shown.watts
+        index == nil ? model.power.systemTotal : shown.watts
     }
 
     /// Eine Nachkommastelle: bei zweistelligen Watt ist alles Weitere Rauschen, und
@@ -521,12 +571,12 @@ private struct Header: View {
         // Der Zeitstempel kommt aus der Aufzeichnung, die auch gezeichnet wird — in
         // der Temperatur-Ansicht ist das die feine, sonst der Sekundenverlauf.
         let hoveredTime: Date? = {
-            guard let hoverIndex else { return nil }
+            guard let index else { return nil }
             if model.metric == .thermal {
-                return model.thermalTrace.indices.contains(hoverIndex)
-                    ? model.thermalTrace[hoverIndex].time : nil
+                return model.thermalTrace.indices.contains(index)
+                    ? model.thermalTrace[index].time : nil
             }
-            return model.history.indices.contains(hoverIndex) ? model.history[hoverIndex].time : nil
+            return model.history.indices.contains(index) ? model.history[index].time : nil
         }()
         if let hoveredTime {
             let seconds = Int(Date().timeIntervalSince(hoveredTime).rounded())
@@ -540,12 +590,22 @@ private struct Header: View {
         case .ram:
             return "\(ByteFormat.string(model.sample.used)) of \(ByteFormat.string(model.sample.total))"
         case .energy:
-            guard let adapter = model.battery.adapterMaxWatts else { return "on battery" }
+            // Ohne Akku gibt es kein „on battery“ — ein Mac mini läuft immer am Netz.
+            guard model.battery.available else { return "mains power" }
+            guard model.battery.onAC else { return "on battery" }
+            guard let adapter = model.battery.adapterMaxWatts else { return "on adapter" }
             return "\(Int(adapter.rounded())) W adapter"
         case .thermal:
-            return model.thermal == .normal ? "Nominal" : model.thermal.label
+            // Der Zustand steht schon darüber; hier der Takt, der zur Wärme gehört.
+            if let p = model.frequency.pCluster, let e = model.frequency.eCluster {
+                return String(format: "P %.2f · E %.2f GHz", p, e)
+            }
+            return "chip temperature"
         case .battery:
-            guard let minutes = model.battery.minutesRemaining else { return model.battery.state }
+            guard model.battery.charge != nil else { return "battery level unavailable" }
+            // Beim Zuschießen am Netzteil hat die Restzeit von macOS keine Bedeutung.
+            guard let minutes = model.battery.minutesRemaining,
+                  model.battery.state != "Battery assisting" else { return model.battery.state }
             return "\(model.battery.state) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
         case .cpu:
             // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
@@ -568,6 +628,8 @@ private struct Header: View {
 private struct Trace: View {
     @ObservedObject var model: MonitorModel
     @Binding var hoverIndex: Int?
+    /// Wo die Markierung steht — der festgehaltene Moment oder der Zeiger.
+    let marker: Int?
 
     var body: some View {
         GeometryReader { geometry in
@@ -730,10 +792,10 @@ private struct Trace: View {
                     context.stroke(pressure, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
                 }
 
-                if let hoverIndex, history.indices.contains(hoverIndex) {
+                if let marker, history.indices.contains(marker) {
                     var guideline = Path()
-                    guideline.move(to: CGPoint(x: x(hoverIndex), y: 0))
-                    guideline.addLine(to: CGPoint(x: x(hoverIndex), y: size.height))
+                    guideline.move(to: CGPoint(x: x(marker), y: 0))
+                    guideline.addLine(to: CGPoint(x: x(marker), y: size.height))
                     context.stroke(
                         guideline,
                         with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)),
@@ -1132,9 +1194,12 @@ private struct ProgramList: View {
                             }
                         }
                     } else {
-                        ForEach(model.visibleGroups) { group in
+                        ForEach(orderedGroups) { group in
                             ProgramRow(model: model, group: group, largest: largest)
-                            if model.expanded.contains(group.id) {
+                            // Speicherverläufe gehören in die RAM-Ansicht. In der CPU-Liste
+                            // standen sie unter einer Zeile, die sich dort nicht zuklappen
+                            // lässt.
+                            if model.metric == .ram, model.expanded.contains(group.id) {
                                 Detail(model: model, group: group)
                             }
                         }
@@ -1148,20 +1213,52 @@ private struct ProgramList: View {
             // Systemeinstellung „Rollbalken: Immer" nicht überstimmt.
             .scrollIndicators(.never)
             .frame(height: model.effectiveListHeight)
+            // **Solange der Zeiger in der Liste ist, steht die Reihenfolge.** Sie wurde
+            // alle drei Sekunden neu sortiert — und nach jedem Beenden gleich zweimal.
+            // Der zweite Klick, gedacht als Nachdruck, traf dann das Programm, das
+            // inzwischen an dieselbe Stelle gerutscht war. Werte laufen weiter, nur die
+            // Plätze bleiben; Neues kommt ans Ende.
+            .onHover { inside in frozenOrder = inside ? model.visibleGroups.map(\.id) : nil }
+            .onChange(of: model.metric) { _, _ in frozenOrder = nil }
         }
     }
 
-    private var largest: UInt64 { max(model.groups.first?.total ?? 1, 1) }
+    @State private var frozenOrder: [String]?
+
+    private var orderedGroups: [AppGroup] {
+        let live = model.visibleGroups
+        guard let frozenOrder else { return live }
+        var position: [String: Int] = [:]
+        for (index, id) in frozenOrder.enumerated() { position[id] = index }
+        return live.enumerated().sorted { first, second in
+            let a = position[first.element.id] ?? frozenOrder.count + first.offset
+            let b = position[second.element.id] ?? frozenOrder.count + second.offset
+            return a < b
+        }.map(\.element)
+    }
+
+    /// Maßstab der Balken: das größte **sichtbare** Programm. Der volle Satz enthält
+    /// ausgeblendete Hintergrunddienste, und ein unsichtbarer Riese machte jeden Balken
+    /// in der Liste halb so lang.
+    private var largest: UInt64 { max(model.visibleGroups.first?.total ?? 1, 1) }
 
     private var hint: String {
-        if model.timeline != nil { return "Order at the selected moment" }
+        if let timeline = model.timeline {
+            // Liegt der nächste Schnappschuss merklich daneben, sagt die Zeile das,
+            // statt eine Genauigkeit vorzutäuschen.
+            let gap = Int(timeline.gap.rounded())
+            return gap > 5 ? "Order at the nearest record, \(gap) s away" : "Order at the selected moment"
+        }
         switch model.metric {
         case .cpu: return "Sorted by current CPU · since last scan"
         case .gpu: return "As reported by the graphics driver"
-        case .ram: return "Trend: last \(MonitorModel.sparklineMinutes) min"
+        case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
-        case .thermal: return "Recorded twice a second since you opened this view · white is temperature, blue the E-cluster clock, cyan the P-cluster, each against its own ceiling"
+        // **Eine Zeile wie alle anderen.** Die Legende brach hier auf drei Zeilen um,
+        // und das Fenster sprang bei jedem Wechsel nach TEMP um 28 Punkte. Sie steht
+        // jetzt in der Tafel darunter, im festen Rahmen der Liste.
+        case .thermal: return "Recorded twice a second since you opened this view"
         }
     }
 }
@@ -1190,14 +1287,24 @@ private struct ShareBar: View {
         return highlighted ? base + 0.14 : base
     }
 
+    /// **Füllstand in einer Spur.** Jede Zeile trägt die volle, kaum sichtbare Spur; der
+    /// Anteil füllt sie von links und wird an ihrer Form abgeschnitten. Vorher war jeder
+    /// Balken eine eigene abgerundete Fläche — kurze Anteile standen dann als kleine
+    /// Pillen hinter dem Pfeil und sahen aus wie ein Darstellungsfehler. Breite und Höhe
+    /// ändern sich weiterhin nie, auch nicht beim Überfahren.
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         GeometryReader { geometry in
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [tone.opacity(startOpacity), tone.opacity(endOpacity)],
-                    startPoint: .leading, endPoint: .trailing
-                ))
-                .frame(width: max(geometry.size.width * min(share, 1), 3))
+            ZStack(alignment: .leading) {
+                shape.fill(tone.opacity(flagged ? 0.06 : 0.035))
+                Rectangle()
+                    .fill(LinearGradient(
+                        colors: [tone.opacity(startOpacity), tone.opacity(endOpacity)],
+                        startPoint: .leading, endPoint: .trailing
+                    ))
+                    .frame(width: max(geometry.size.width * min(share, 1), 2))
+            }
+            .clipShape(shape)
         }
     }
 }
@@ -1291,7 +1398,7 @@ private struct ProgramRow: View {
                     visible: hovering,
                     enabled: model.canTerminate(group),
                     locked: !group.killable,
-                    forceArmed: model.forceArmed.contains(group.id),
+                    forceArmed: model.isForceArmed(group),
                     rootParts: group.rootProcessCount
                 ) { forced in
                     model.terminate(group, forced: forced)
@@ -1306,7 +1413,9 @@ private struct ProgramRow: View {
         .contextMenu {
             if group.killable {
                 Button("Quit") { model.terminate(group, forced: false) }
+                    .disabled(!model.canTerminate(group))
                 Button("Force Quit") { model.terminate(group, forced: true) }
+                    .disabled(!model.canTerminate(group))
                 Divider()
                 Button(model.isProtected(group) ? "Remove Protection" : "Protect from Quitting") {
                     model.toggleProtection(group)
@@ -1414,7 +1523,7 @@ private struct Detail: View {
                         visible: true,
                         enabled: entry.killable && !model.isProtected(group),
                         locked: !entry.killable,
-                        forceArmed: model.forceArmed.contains(group.id)
+                        forceArmed: model.isForceArmed(entry)
                     ) { forced in
                         model.terminate(entry, in: group, forced: forced)
                     }
@@ -1531,16 +1640,13 @@ private struct Footer: View {
     /// Beobachtet statt kopiert — sonst bliebe die Nadel gefüllt, wenn das Fenster
     /// über seinen eigenen Knopf oder die Menüleiste geschlossen wird.
     @ObservedObject private var floatingWindow = FloatingWindow.shared
-    /// Welche der beiden Bestätigungen offen ist. Zwei getrennte Fragen, weil sie
-    /// zwei verschiedene Dinge tun — dieselbe Zeile für beide zu benutzen wäre die
-    /// Einladung, das eine zu treffen und das andere zu meinen.
-    @State private var confirming: Confirmation?
-
-    private enum Confirmation { case programs, everything }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            if let confirming { confirmationRow(for: confirming) }
+            // Im Modell, nicht als `@State`: die Bestätigung ändert die Fensterhöhe, und
+            // beide Fenster passen sich nur an Modellzuständen an. Als lokaler Zustand
+            // stand die Zeile bis zum nächsten Scan abgeschnitten im alten Rahmen.
+            if model.confirmingQuitAll { everythingConfirmation }
 
             HStack(spacing: 14) {
                 icon("gearshape", tint: Nebula.body) { model.page = .settings }
@@ -1560,7 +1666,7 @@ private struct Footer: View {
                     // Liste — Grafik, Energie, Batterie, Temperatur — abgeschaltet und
                     // tot. Der Rundumschlag hing daneben an einem eigenen Symbol; zwei
                     // Griffe für eine Absicht, von denen einer meist nicht ging.
-                    confirming = .everything   // ohne Animation: ändert die Fensterhöhe
+                    model.confirmingQuitAll = true   // ohne Animation: ändert die Fensterhöhe
                 } label: {
                     Text("Quit all")
                         .font(.system(size: 11))
@@ -1575,17 +1681,6 @@ private struct Footer: View {
 
                 icon("power", tint: Nebula.mute) { model.quit() }
             }
-        }
-    }
-
-    /// Bestätigung im Fenster statt als Systemdialog — sie nennt die Zahl und sagt,
-    /// was verschont bleibt. Ein Griff, der 24 Programme beendet, darf nicht beim
-    /// ersten Klick auslösen.
-    @ViewBuilder
-    private func confirmationRow(for kind: Confirmation) -> some View {
-        switch kind {
-        case .programs: confirmation
-        case .everything: everythingConfirmation
         }
     }
 
@@ -1604,7 +1699,7 @@ private struct Footer: View {
                 // Ohne dies bricht SwiftUI den Satz nach einer Zeile ab — und
                 // abgeschnitten wurde ausgerechnet der Teil über den Datenverlust.
                 // Eine Warnung, die man nicht zu Ende lesen kann, ist keine.
-                Text("Apple's apps too. Anything still open after six seconds is forced, which loses unsaved work. Headroom and Sidekick reopen afterwards.")
+                Text("Apple's apps too; protected programs are kept. Anything still open after six seconds is forced, which loses unsaved work. \(reopenSentence)")
                     .font(.system(size: 10))
                     .foregroundStyle(Nebula.mute)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1612,7 +1707,7 @@ private struct Footer: View {
 
             Spacer(minLength: 8)
 
-            Button { confirming = nil } label: {
+            Button { model.confirmingQuitAll = false } label: {
                 Text("Cancel")
                     .font(.system(size: 11))
                     .foregroundStyle(Nebula.body)
@@ -1622,7 +1717,7 @@ private struct Footer: View {
             .buttonStyle(.plain)
 
             Button {
-                confirming = nil
+                model.confirmingQuitAll = false
                 CloseEverything.run()
             } label: {
                 Text("Close all")
@@ -1644,52 +1739,12 @@ private struct Footer: View {
         )
     }
 
-    private var confirmation: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(Nebula.alert)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Quit \(model.terminableCount) programs?")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Nebula.ink)
-                Text("Each is asked to quit and may still show a save dialog. Protected programs are skipped.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Nebula.mute)
-            }
-
-            Spacer(minLength: 8)
-
-            Button {
-                confirming = nil
-            } label: {
-                Text("Cancel")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Nebula.body)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Color.white.opacity(0.08), in: Capsule())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                model.terminateAll()
-                confirming = nil
-            } label: {
-                Text("Quit all")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Nebula.void)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Nebula.alert, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(11)
-        .background(Nebula.alert.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Nebula.alert.opacity(0.30), lineWidth: 1)
-        )
+    /// Was danach wieder aufgeht — aus derselben Prüfung, die das Wiederöffnen trifft.
+    private var reopenSentence: String {
+        let names = CloseEverything.relaunchNames
+        return names.count == 1
+            ? "\(names[0]) reopens afterwards."
+            : "\(names.dropLast().joined(separator: ", ")) and \(names.last!) reopen afterwards."
     }
 
     private func icon(_ name: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -1811,9 +1866,13 @@ private struct EnergyPanel: View {
                     PanelRow(title: "Voltage", value: String(format: "%.2f V", voltage))
                 }
                 if let amperage = battery.amperage, amperage != 0 {
-                    // Betrag, nicht Vorzeichen: die Richtung steht als Zustand darüber,
-                    // und das Vorzeichen dieser Registry ist ungeprüft.
-                    PanelRow(title: "Current", value: "\(abs(amperage)) mA")
+                    // **Mit Vorzeichen.** Gemessen am 10.10.2026: die Registry meldet
+                    // −173 mA genau dann, wenn der Akku am Netzteil zuschießt. Ein Betrag
+                    // allein las sich in diesem Fall wie Laden.
+                    PanelRow(
+                        title: amperage > 0 ? "Charging current" : "Discharge current",
+                        value: (amperage > 0 ? "+" : "−") + "\(abs(amperage)) mA"
+                    )
                 }
             }
 
@@ -1976,7 +2035,7 @@ private struct ChargeLimitSection: View {
                                         get: { client.state.enabled },
                                         set: { client.setEnabled($0) }
                                     ),
-                                    accent: Nebula.accent(.normal)
+                                    accent: Nebula.control
                                 )
                             }
                             .padding(.top, 7)
@@ -1995,10 +2054,22 @@ private struct ChargeLimitSection: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .padding(.bottom, 7)
                         }
+                        // **Der Helfer meldet sich nicht von selbst.** Sein Zustand wurde
+                        // nur beim Erscheinen gelesen; blieb das Fenster offen, mischte
+                        // die Zeile den sekündlichen Akkustand mit einem alten „hält
+                        // nicht“ — und sagte am Limit „the limit is not what is stopping
+                        // it“, während genau das Limit es tat. Bei jedem Ereignis der
+                        // Batterie einmal nachfragen, kein Takt. Nur hier, wo der Helfer
+                        // antwortet: ohne Installation würde die Nachfrage einen Fehler
+                        // erzeugen.
+                        .onChange(of: batteryKey) { _, _ in client.refreshState() }
 
                         // Der Hinweis, den der Owner wollte: abgesteckt, bevor es voll
-                        // war — beim nächsten Mal gilt wieder die Grenze.
-                        if client.state.fullChargeInterrupted {
+                        // war — beim nächsten Mal gilt wieder die Grenze. Nur, solange
+                        // die Grenze auch gilt: neben „Off“ widersprach er der Zeile
+                        // darüber.
+                        if client.state.fullChargeInterrupted, client.state.enabled,
+                           !client.state.fullChargeOverride {
                             Text("Unplugged before full — the next charge stops at "
                                 + "\(client.state.limit) % again.")
                                 .font(.system(size: 10))
@@ -2071,6 +2142,21 @@ private struct ChargeLimitSection: View {
     /// las jedes Mal alles und erfuhr nirgends, was gerade gilt. Jetzt trägt jede Lage
     /// ihren eigenen Satz; das Bleibende ist auf die Erklärseite gewandert, wo man es
     /// einmal liest statt bei jedem Blick.
+    /// Was sich an der Batterie ändern muss, damit der Helfer neu gefragt wird.
+    private var batteryKey: BatteryKey {
+        BatteryKey(
+            charge: model.battery.charge.map { Int($0.rounded()) },
+            charging: model.battery.isCharging,
+            onAC: model.battery.onAC
+        )
+    }
+
+    private struct BatteryKey: Equatable {
+        let charge: Int?
+        let charging: Bool
+        let onAC: Bool
+    }
+
     private var limitNote: String {
         // **Solange die Hand am Regler ist, gilt der neue Wert noch nirgends.**
         // Die Zeile sagt sonst in der Gegenwart etwas, das der Helfer noch gar nicht
@@ -2084,6 +2170,9 @@ private struct ChargeLimitSection: View {
             }
             return "Will stop charging at \(dragged) %."
         }
+        if let error = client.commandError {
+            return "The helper did not confirm the last change: \(error)"
+        }
         let limit = client.state.limit
         guard client.state.enabled else {
             return "Off — the Mac charges to 100 % as usual."
@@ -2091,15 +2180,33 @@ private struct ChargeLimitSection: View {
         if client.state.fullChargeOverride {
             return "Set aside for one full charge — then \(limit) % again."
         }
+        // Ein misslungener Schreibvorgang: der Helfer hat den Werkszustand hergestellt.
+        if client.state.faultCode == 1 {
+            return "The charge gate could not be set — charging is back to normal."
+        }
+        // **Ab Fassung 7 hält der Helfer erst, wenn das Gatter am Ladestrom bewiesen
+        // ist.** Bis dahin lädt der Mac wie gewohnt, und die Zeile darf nichts anderes
+        // behaupten. Ältere Helfer halten auch ohne Beweis; für sie gilt das Folgende.
+        if client.state.version >= 7, !client.state.proven {
+            return client.state.faultCode == 2
+                ? "Not limiting — when measured, the stop command did not stop charging."
+                : "Not limiting yet — the helper first checks during a charge that charging really stops."
+        }
         // Gerundet wie die Anzeige daneben: eine Zeile, die „above 80 %" sagt, während
         // groß 80 % dasteht, wäre ein Widerspruch aus reiner Nachkommastelle.
-        if Int(model.battery.charge.rounded()) > limit {
+        guard let charge = model.battery.charge else {
+            return "The battery level is temporarily unavailable."
+        }
+        if Int(charge.rounded()) > limit {
             return "Above \(limit) % — the Mac does not charge; the level falls only through use."
         }
         if client.state.paused {
             return "Holding at \(limit) %."
         }
-        if model.battery.isCharging {
+        if model.battery.onAC, let amperage = model.battery.amperage, amperage < -50 {
+            return "Plugged in, but the system draws more than the adapter supplies — the battery helps out."
+        }
+        if model.battery.reallyCharging {
             guard let minutes = model.minutesToLimit(limit), minutes > 0 else {
                 return "Charging to \(limit) %."
             }
@@ -2130,7 +2237,9 @@ private struct ChargeLimitSection: View {
     private func action(
         title: String, note: String, button: String, first: Bool, perform: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        // Während ein Passwortdialog offen ist, gibt es nichts weiter zu drücken.
+        let disabled = client.busy
+        return VStack(alignment: .leading, spacing: 4) {
             if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
             HStack {
                 Text(title).font(.system(size: 11)).foregroundStyle(Nebula.mute)
@@ -2143,6 +2252,8 @@ private struct ChargeLimitSection: View {
                         .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
+                .disabled(disabled)
+                .opacity(disabled ? 0.4 : 1)
             }
             .padding(.top, 7)
             Text(note)
@@ -2187,12 +2298,28 @@ private struct ThermalPanel: View {
                     .foregroundStyle(Nebula.mute)
             }
 
-            Text("Temperatures come from the management controller, clock speeds from IOReport — the same undocumented source powermetrics uses. Package power is in neither. While this view is open both are read twice a second and the chart above records them; close it and only the two temperatures in the menu bar are read, once a second.")
+            // Die Legende des Diagramms, hier statt in der Hinweiszeile — dort brach sie
+            // um und ließ das Fenster springen.
+            HStack(spacing: 12) {
+                legend("Temperature", .white)
+                legend("E-cluster clock", Nebula.eClusterCurve)
+                legend("P-cluster clock", Nebula.pClusterCurve)
+            }
+            .padding(.top, 12)
+
+            Text("Each clock curve is drawn against its own cluster's ceiling. Temperatures come from the management controller, clock speeds from IOReport — the same undocumented source powermetrics uses. Package power is in neither. While this view is open both are read twice a second and the chart above records them. Closed, only the menu bar's temperature item is read, once a second — and nothing at all when that item is off.")
                 .font(.system(size: 10))
                 .foregroundStyle(Nebula.mute)
                 .fixedSize(horizontal: false, vertical: true)
                 .lineSpacing(1)
                 .padding(.top, 12)
+        }
+    }
+
+    private func legend(_ title: String, _ color: Color) -> some View {
+        HStack(spacing: 5) {
+            Capsule().fill(color.opacity(0.85)).frame(width: 12, height: 2)
+            Text(title).font(.system(size: 10)).foregroundStyle(Nebula.mute)
         }
     }
 

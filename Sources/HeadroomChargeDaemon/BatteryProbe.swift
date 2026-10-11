@@ -9,12 +9,12 @@ import IOKit
 /// es für die Wirkung eines SMC-Schlüssels gibt — fließt Strom oder fließt keiner.
 struct BatteryProbe {
     struct Reading {
-        var charging = false
-        var externalConnected = false
+        let charging: Bool
+        let externalConnected: Bool
         /// Ladestrom in mA, positiv beim Laden, negativ beim Entladen.
-        var amperage = 0
+        let amperage: Int?
         /// Ladestand in Prozent.
-        var percent = 100
+        let percent: Int
     }
 
     func read() -> Reading? {
@@ -24,19 +24,27 @@ struct BatteryProbe {
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
 
-        var raw: Unmanaged<CFMutableDictionary>?
-        guard IORegistryEntryCreateCFProperties(service, &raw, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let properties = raw?.takeRetainedValue() as? [String: Any]
-        else { return nil }
+        // **Nur die fünf Schlüssel, die gebraucht werden.** Die vollständige Tabelle
+        // trägt die großen `BatteryData`- und `LifetimeData`-Blöcke mit, und die wurden
+        // bei jeder Meldung kopiert.
+        func value(_ key: String) -> Any? {
+            IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                .takeRetainedValue()
+        }
 
-        var reading = Reading()
-        reading.charging = properties["IsCharging"] as? Bool ?? false
-        reading.externalConnected = properties["ExternalConnected"] as? Bool ?? false
+        guard let charging = value("IsCharging") as? Bool,
+              let externalConnected = value("ExternalConnected") as? Bool,
+              let percent = value("CurrentCapacity") as? Int,
+              (0...100).contains(percent)
+        else { return nil }
         // `InstantAmperage` ist der Momentanwert, `Amperage` das geglättete Mittel.
         // Für eine Prüfung, die drei Sekunden dauert, zählt der Momentanwert.
-        reading.amperage = properties["InstantAmperage"] as? Int
-            ?? properties["Amperage"] as? Int ?? 0
-        reading.percent = properties["CurrentCapacity"] as? Int ?? 100
-        return reading
+        let amperage = value("InstantAmperage") as? Int ?? value("Amperage") as? Int
+        return Reading(
+            charging: charging,
+            externalConnected: externalConnected,
+            amperage: amperage,
+            percent: percent
+        )
     }
 }

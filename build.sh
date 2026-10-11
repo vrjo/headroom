@@ -6,8 +6,10 @@ cd "$(dirname "$0")"
 
 APP="Headroom.app"
 BUNDLE_ID="com.headroom.app"
-VERSION="${VERSION:-1.0.0}"
-BUILD="${BUILD:-1}"
+# Eine Quelle für die Versionsnummer: die Datei VERSION. Vorher stand hier fest
+# 1.0.0, und jede lokale Fassung seit 1.0.0 meldete sich mit dieser Nummer.
+VERSION="${VERSION:-$(cat VERSION)}"
+BUILD="${BUILD:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}"
 
 echo "==> Übersetze…"
 swift build -c release --disable-sandbox

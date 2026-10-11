@@ -14,6 +14,7 @@ import AppKit
 /// und ragten deshalb oben aus dem Bild heraus. Ziffern haben weder Ober- noch
 /// Unterlängen; wer ihre Versalhöhe stapelt, bekommt beide Zeilen dicht und mittig
 /// unter, ohne die Schrift zu verkleinern.
+@MainActor
 enum MenuBarImages {
     /// Die Höhe, die die Menüleiste tatsächlich hergibt — nicht geraten, sondern
     /// erfragt. Auf Geräten mit Aussparung ist sie größer als die früher fest
@@ -79,6 +80,7 @@ enum MenuBarImages {
 
 // MARK: - Punkte
 
+@MainActor
 enum StatusDot {
     /// Breite einer Punktzelle — zugleich die Breite der Klickzone in der Menüleiste.
     static let cellWidth: CGFloat = 13
@@ -123,16 +125,19 @@ enum StatusDot {
 ///
 /// Eine Zeichnung für beide: zwei Kopien liefen bei der nächsten Größenkorrektur
 /// auseinander, und genau die gab es hier schon zweimal.
+@MainActor
 enum TwoLineImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
 
     static func make(top: String, bottom: String) -> NSImage {
         let lines = [top, bottom]
-        // Beide Zeilen gleich weiß. Zahlen sind eine Menge, und Mengen tragen in
-        // diesem Programm keine Farbe.
+        // Schwarz gezeichnet und als **Vorlage** markiert: AppKit färbt das Bild dann in
+        // der Textfarbe der Menüleiste — weiß auf dunkler, schwarz auf heller Leiste,
+        // samt Hervorhebung. Fest weiß gezeichnet stand die Zahl auf einer hellen
+        // Leiste fast unsichtbar da. Zahlen sind eine Menge und tragen keine Farbe.
         let attributes = lines.map { _ in
             [NSAttributedString.Key.font: font,
-             .foregroundColor: NSColor.white.withAlphaComponent(0.95)]
+             .foregroundColor: NSColor.black]
         }
         let width = ceil(zip(lines, attributes).map { MenuBarImages.width(of: $0, attributes: $1) }.max() ?? 0)
         let cap = font.capHeight
@@ -154,30 +159,24 @@ enum TwoLineImage {
             }
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = true
         return image
     }
 }
 
 // MARK: - Watt
 
+/// **Ohne Bildspeicher.** Die erste Fassung hielt bis zu tausend fertige Bilder vor —
+/// unter der Annahme, die Werte pendelten um eine Handvoll Zahlen. Gemessen: 181
+/// verschiedene Temperaturpaare in 21 Minuten, und jedes gezeichnete Bild behält seine
+/// Rasterung. Nach zwei Tagen lagen 34 MB Bilddaten im Speicher, der Footprint war
+/// 74 statt 28 MB. Neu gezeichnet wird ohnehin nur, wenn eine Zahl ihre Totzone
+/// verlässt — höchstens einmal je Sekunde, ein kleines Bild.
+@MainActor
 enum WattsImage {
-    /// Anders als bei den Punkten ist die Zahl der Kombinationen hier groß: ein
-    /// Netzteil liefert bis 140 W, das System zieht bis über 60 — mehrere tausend
-    /// mögliche Bilder. Ungebremst gesammelt wären das am Ende Megabytes in einem
-    /// Programm, dessen Zweck das Sparen ist. Bei tausend Einträgen wird geleert;
-    /// im Alltag pendeln die Werte um eine Handvoll Zahlen und der Fall tritt nie ein.
-    private static var cache: [String: NSImage] = [:]
-    private static let cacheLimit = 1000
-
     static func image(for watts: WattsReadout) -> NSImage {
-        let key = "\(watts.dcIn)-\(watts.systemTotal)" + MenuBarImages.cacheSuffix
-        if let cached = cache[key] { return cached }
-
-        let image = TwoLineImage.make(top: "\(watts.dcIn)W", bottom: "\(watts.systemTotal)W")
-        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
-        cache[key] = image
-        return image
+        let top = watts.dcIn.map { "\($0)W" } ?? "—"
+        return TwoLineImage.make(top: top, bottom: "\(watts.systemTotal)W")
     }
 }
 
@@ -187,24 +186,15 @@ enum WattsImage {
 ///
 /// Das Gradzeichen statt „C": in einer Menüleiste zählt jeder Punkt Breite, und
 /// „85°" liest sich so eindeutig wie „85 °C", ohne zwei Zeichen dafür zu verbrauchen.
+@MainActor
 enum TemperatureImage {
-    private static var cache: [String: NSImage] = [:]
-    /// Zwei Temperaturen zwischen 0 und 120 ergeben höchstens ein paar tausend
-    /// Kombinationen; im Alltag sind es eine Handvoll. Dieselbe Schranke wie bei Watt.
-    private static let cacheLimit = 1000
-
+    /// Ohne Bildspeicher — siehe `WattsImage`.
     static func image(for temperature: TemperatureReadout) -> NSImage {
         // Ein Strich, wo gerade nichts gemessen wird. Die Zeile bleibt stehen, damit die
         // Anzeige nicht ihre Breite ändert und die Leiste nicht zappelt.
         let top = temperature.cpu.map { "\($0)°" } ?? "—"
         let bottom = temperature.gpu.map { "\($0)°" } ?? "—"
-        let key = "\(top)-\(bottom)" + MenuBarImages.cacheSuffix
-        if let cached = cache[key] { return cached }
-
-        let image = TwoLineImage.make(top: top, bottom: bottom)
-        if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
-        cache[key] = image
-        return image
+        return TwoLineImage.make(top: top, bottom: bottom)
     }
 }
 
@@ -218,19 +208,18 @@ enum TemperatureImage {
 ///
 /// Die Farbe trägt den Zustand — die einzige Stelle in der Menüleiste neben den
 /// Punkten, an der Farbe etwas bedeutet.
+@MainActor
 enum BatteryImage {
     /// So groß wie die Uhr daneben — mehr passt in eine 22 Punkt hohe Leiste nicht,
     /// und weniger verschenkte den Platz, der hier frei war.
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
-    private static var cache: [String: NSImage] = [:]
 
+    /// Ohne Bildspeicher — siehe `WattsImage`. Die Farbe ist dynamisch und wird beim
+    /// Zeichnen für die helle oder dunkle Leiste aufgelöst.
     static func image(for charge: Int, level: PressureLevel) -> NSImage {
-        let key = "\(charge)-\(level.rawValue)" + MenuBarImages.cacheSuffix
-        if let cached = cache[key] { return cached }
-
         let text = "\(charge)%"
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: level.nsColor.withAlphaComponent(0.95)
+            .font: font, .foregroundColor: level.nsColor
         ]
         let width = ceil(MenuBarImages.width(of: text, attributes: attributes))
 
@@ -245,7 +234,6 @@ enum BatteryImage {
             return true
         }
         image.isTemplate = false
-        cache[key] = image
         return image
     }
 }

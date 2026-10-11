@@ -9,7 +9,7 @@ struct PopoverView: View {
     var floating = false
 
     var body: some View {
-        Group {
+        ZStack {
             switch model.page {
             case .main:
                 NebulaSurface(
@@ -20,14 +20,13 @@ struct PopoverView: View {
             case .settings:
                 SettingsView(model: model, back: { model.page = .main })
             case .explanation:
-                ExplanationView(back: { model.page = .main })
+                ExplanationView(sample: model.sample, back: { model.page = .main })
             }
         }
-        .onAppear { model.popoverOpened() }
-        .onDisappear {
-            model.page = .main
-            // Solange das schwebende Fenster offen ist, läuft die Messung weiter.
-            if !FloatingWindow.shared.isOpen { model.popoverClosed() }
-        }
+        // **Ein Grund für alle Seiten.** Die Erklärseite brachte keinen eigenen mit; in
+        // der Blase fiel das nicht auf, im angehefteten Fenster stand ihr Text
+        // durchsichtig über dem Schreibtisch — und im hellen Erscheinungsbild schwarz.
+        .background(Nebula.void)
+        .environment(\.colorScheme, .dark)
     }
 }

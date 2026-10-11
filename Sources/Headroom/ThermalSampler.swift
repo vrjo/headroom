@@ -42,25 +42,34 @@ final class ThermalSampler {
         var gpuMean: Double?
     }
 
-    private let smc = SMCReader()
+    private let smc: SMCReader
     /// Einmal beim Start ermittelt: die Namen sind auf einem Gerät fest, und ein
     /// vollständiger Durchlauf über 2158 Schlüssel gehört in keinen Messtakt.
     private let gpuSensors: [String]
     private let pCoreSensors: [String]
     private let eCoreSensors: [String]
 
-    init() {
+    /// Ob der Prozessor eine eigene Temperatur liefert. Einmal beim Start bestimmt.
+    private let hasCPU: Bool
+
+    init(smc: SMCReader = SMCReader()) {
+        self.smc = smc
         guard smc.available else {
             gpuSensors = []; pCoreSensors = []; eCoreSensors = []
+            hasCPU = false
             return
         }
         let names = smc.allKeyNames()
         gpuSensors = names.filter { $0.hasPrefix("Tg") }
         pCoreSensors = names.filter { $0.hasPrefix("Tp") }
         eCoreSensors = names.filter { $0.hasPrefix("Te") }
+        hasCPU = smc.float("TCMz") != nil || !pCoreSensors.isEmpty || !eCoreSensors.isEmpty
     }
 
-    var available: Bool { smc.available && !gpuSensors.isEmpty }
+    /// **Je Wert entschieden, nicht am Grafik-Präfix.** Die Zuordnung der Präfixe ist
+    /// nur auf M4 gemessen; ein Chip ohne `Tg`-Schlüssel verlor sonst auch seine
+    /// Prozessortemperatur, und die Ansicht behauptete, es gäbe gar keine.
+    var available: Bool { smc.available && (hasCPU || !gpuSensors.isEmpty) }
 
     /// `detailed` liest zusätzlich die Kerngruppen einzeln auf — nur für die
     /// Aufschlüsselung im Fenster, und nur solange sie offen ist.
@@ -69,13 +78,21 @@ final class ThermalSampler {
         guard available else { return reading }
         reading.available = true
 
-        reading.cpuMax = plausible(smc.float("TCMz"))
-        reading.gpuMax = maximum(of: gpuSensors)
+        // Die 18 Grafiksensoren einmal lesen — Maximum und Mittel stammen dann auch aus
+        // demselben Augenblick. Vorher las die ausführliche Messung sie zweimal.
+        let gpu = values(of: gpuSensors)
+        reading.gpuMax = gpu.max()
 
-        if detailed {
+        let hottestCore = plausible(smc.float("TCMz"))
+        if detailed || hottestCore == nil {
             reading.pCoreMax = maximum(of: pCoreSensors)
             reading.eCoreMax = maximum(of: eCoreSensors)
-            reading.gpuMean = mean(of: gpuSensors)
+        }
+        // Ohne `TCMz` gilt der heißeste Einzelkern.
+        reading.cpuMax = hottestCore ?? [reading.pCoreMax, reading.eCoreMax].compactMap { $0 }.max()
+
+        if detailed {
+            reading.gpuMean = gpu.isEmpty ? nil : gpu.reduce(0, +) / Double(gpu.count)
         }
         return reading
     }
@@ -98,9 +115,4 @@ final class ThermalSampler {
         values(of: keys).max()
     }
 
-    private func mean(of keys: [String]) -> Double? {
-        let list = values(of: keys)
-        guard !list.isEmpty else { return nil }
-        return list.reduce(0, +) / Double(list.count)
-    }
 }

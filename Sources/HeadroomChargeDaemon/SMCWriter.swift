@@ -87,7 +87,9 @@ enum ProbeKey: String, CaseIterable {
     }
 }
 
-final class SMCWriter {
+// Die Verbindung wird ausschließlich über `access` berührt. Das Objekt darf deshalb
+// zwischen Zustands-, Prüf- und Signal-Warteschlange geteilt werden.
+final class SMCWriter: @unchecked Sendable {
     private let log = Logger(subsystem: "com.headroom.chargedaemon", category: "smc")
     private var connection: io_connect_t = 0
     /// **Ein Kanal, ein Zugriff nach dem anderen.** Die Prüfung läuft auf einer eigenen
@@ -210,7 +212,9 @@ final class SMCWriter {
     /// besorgt der Aufrufer, weil nur er weiß, wann er gemessen hat.
     func probeWrite(_ key: ProbeKey, _ value: UInt32) -> (accepted: Bool, readBack: UInt32?) {
         access.sync {
-            guard let info = rawInfo(key.rawValue), info.size <= 8 else { return (false, nil) }
+            guard let info = rawInfo(key.rawValue), info.size > 0, info.size <= 8 else {
+                return (false, nil)
+            }
             var payload = [UInt8](repeating: 0, count: Int(info.size))
             payload[0] = UInt8(truncatingIfNeeded: value)
             let accepted = call(key: fourCC(key.rawValue), selector: Selector.writeKey,
@@ -229,7 +233,7 @@ final class SMCWriter {
     }
 
     private func rawRead(_ key: String) -> UInt32? {
-        guard let info = rawInfo(key),
+        guard let info = rawInfo(key), info.size > 0, info.size <= 32,
               let out = call(key: fourCC(key), selector: Selector.readKey, size: info.size)
         else { return nil }
         return UInt32(out[Offset.bytes])
