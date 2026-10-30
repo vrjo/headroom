@@ -461,13 +461,26 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
         }
     }
 
-    /// Sucht den Schlüssel, der den Netzteil-Eingang aussetzt.
+    /// Sucht die Schlüssel, die den Netzteil-Eingang aussetzen **oder das Laden anhalten**.
     ///
     /// Verfahren je Kandidat: aktuellen Wert merken, Kandidatwert schreiben,
     /// zurücklesen. Blieb er nicht stehen, sofort weiter — dann ist nichts passiert.
-    /// Blieb er stehen, vier Sekunden den Ladestrom beobachten und **bedingungslos**
-    /// zurückschreiben. Ein Treffer ist, wenn der Strom negativ wird oder das Netzteil
-    /// verschwindet: dann läuft der Mac am Kabel aus dem Akku.
+    /// Blieb er stehen, wird bis zu zwölf Sekunden auf eine Wirkung gewartet, dann
+    /// **bedingungslos** zurückgeschrieben und bis zu zwölf Sekunden auf die Rückkehr
+    /// des Ladestroms gewartet, bevor der nächste Kandidat drankommt. Sonst schriebe
+    /// man die träge Anzeige des einen Kandidaten dem nächsten zu.
+    ///
+    /// Zwei Arten von Treffer:
+    /// - **TREFFER** — der Strom wird negativ oder das Netzteil verschwindet: der Mac
+    ///   läuft am Kabel aus dem Akku (Netzteil-Eingang).
+    /// - **LADESTOPP** — das Netzteil bleibt, der Ladestrom fällt auf null und kommt
+    ///   nach dem Zurückschreiben wieder (Ladegatter). Gebraucht auf Geräten, die weder
+    ///   `CHTE` noch `CH0B`/`CH0C` führen — gemeldet am 30. Oktober 2026 an einem M1
+    ///   unter macOS 27.
+    ///
+    /// Die Suche läuft **alle Kandidaten durch** und hört nicht beim ersten Treffer auf:
+    /// `CHIE` steht vorn und setzt womöglich das Netzteil aus, und dahinter läge das
+    /// Gatter, nach dem eigentlich gesucht wird.
     ///
     /// Am Ende wird jeder angefasste Schlüssel noch einmal auf seinen Ausgangswert
     /// gesetzt, auch die, bei denen nichts stehen blieb. Das Ergebnis liegt als Datei
@@ -481,6 +494,8 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
             for key in ProbeKey.allCases {
                 if let value = self.smc.probeRead(key) { originals[key] = value }
             }
+            // Die Regel darf währenddessen nicht dazwischenschreiben.
+            self.queue.sync { self.verifying = true }
             defer {
                 for (key, value) in originals { _ = self.smc.probeWrite(key, value) }
                 let payload = try? JSONSerialization.data(
@@ -493,16 +508,21 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                 try? FileManager.default.setAttributes(
                     [.posixPermissions: 0o644], ofItemAtPath: url.path
                 )
+                self.queue.sync { self.verifying = false }
+                self.applyLimit(reason: "Suche beendet")
                 self.queue.sync { reply(self.state.dictionary) }
             }
 
-            // **Ohne Netzteil ist die Suche sinnlos.** Trefferbedingung ist „das Netzteil
-            // verschwindet"; läuft der Mac schon auf Akku, wäre der erste Kandidat
-            // automatisch ein Treffer, ohne irgendetwas bewirkt zu haben.
-            guard let before = self.battery.read(), before.externalConnected else {
-                findings.append(["key": "—", "result": "nicht testbar: kein Netzteil angeschlossen"])
+            // **Ohne Ladestrom ist die Suche sinnlos.** Beide Trefferbedingungen messen
+            // eine Änderung am Strom; wer nicht lädt, hat keinen, der sich ändern könnte.
+            guard let before = self.battery.read(), before.externalConnected,
+                  before.amperage > Self.chargingThreshold
+            else {
+                findings.append(["key": "—", "result": "nicht testbar: lädt nicht am Netzteil"])
                 return
             }
+            // Ein gesetztes Gatter würde jede Messung verfälschen.
+            self.smc.restoreDefaults()
             findings.append([
                 "key": "—", "note": "vorher",
                 "percent": String(before.percent), "amperage": String(before.amperage),
@@ -525,19 +545,32 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
                         _ = self.smc.probeWrite(key, original)
                         continue
                     }
-                    sleep(4)
-                    let during = self.battery.read()
-                    let hit = (during?.amperage ?? 0) < 0 || !(during?.externalConnected ?? true)
-                    findings.append([
-                        "key": key.rawValue, "value": String(value),
-                        "result": hit ? "TREFFER" : "wirkungslos",
-                        "percent": String(during?.percent ?? -1),
-                        "amperage": String(during?.amperage ?? 0),
-                        "external": String(during?.externalConnected ?? false)
-                    ])
+                    let during = self.waitForCurrent(stopped: true)
                     _ = self.smc.probeWrite(key, original)
-                    if hit { return }
-                    usleep(500_000)
+                    let after = self.waitForCurrent(stopped: false)
+
+                    let amperage = during?.amperage ?? 0
+                    let external = during?.externalConnected ?? false
+                    let adapterOff = amperage < 0 || !external
+                    let stopped = external && amperage <= Self.chargingThreshold
+                    let resumed = (after?.externalConnected ?? false)
+                        && (after?.amperage ?? 0) > Self.chargingThreshold
+                    let result = adapterOff ? "TREFFER"
+                        : stopped && resumed ? "LADESTOPP"
+                        : stopped ? "Stopp ohne Rückkehr"
+                        : "wirkungslos"
+                    findings.append([
+                        "key": key.rawValue, "value": String(value), "result": result,
+                        "percent": String(during?.percent ?? -1),
+                        "amperage": String(amperage),
+                        "after": String(after?.amperage ?? 0),
+                        "external": String(external)
+                    ])
+                    // Kam der Strom nicht zurück, ist jede weitere Messung wertlos.
+                    if !resumed {
+                        findings.append(["key": "—", "result": "abgebrochen: Ladestrom kam nicht zurück"])
+                        return
+                    }
                 }
             }
         }

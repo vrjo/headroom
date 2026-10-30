@@ -194,7 +194,15 @@ final class MiniApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(action("Update Charge Helper…", #selector(installHelper)))
         }
         guard state.supported else {
-            menu.addItem(info("This Mac has no charge gate — charging cannot be limited."))
+            menu.addItem(info("No known charge gate on this Mac."))
+            if helper.searching {
+                menu.addItem(info("Searching… keep it plugged in (up to 10 min)."))
+            } else if state.version >= ChargeLimit.protocolVersion {
+                menu.addItem(action("Search for Charge Gate (plugged in, charging)", #selector(searchGate)))
+            }
+            if let summary = ChargeHelper.searchSummary() {
+                menu.addItem(info(summary))
+            }
             return
         }
 
@@ -272,6 +280,7 @@ final class MiniApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickLimit(_ sender: NSMenuItem) { helper.setLimit(sender.tag) }
     @objc private func toggleFullCharge() { helper.setFullChargeOverride(!helper.state.fullChargeOverride) }
     @objc private func checkGate() { helper.verifyGate() }
+    @objc private func searchGate() { helper.searchGate() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func toggleLogin() {

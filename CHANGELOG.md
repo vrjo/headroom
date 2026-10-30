@@ -12,6 +12,11 @@
   no `CHTE` but the `CH0B`/`CH0C` pair (M1–M3). As with `CHTE`, the limit stays off
   until the gate check has seen the charging current actually stop. Mini offers to
   update a helper older than itself.
+- The key search (protocol 9) also looks for a charge gate: a key after which the
+  adapter stays connected, the charging current drops to zero and comes back once
+  the key is restored. It waits for the current instead of a fixed four seconds and
+  tries every candidate. Mini offers it on Macs with no known gate — an M1 on
+  macOS 27 has neither `CHTE` nor `CH0B`/`CH0C`.
 
 ## 1.2.0 — Power, and three dots
 

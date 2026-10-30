@@ -251,9 +251,9 @@ final class ChargeLimitClient: ObservableObject {
         proxy { daemon in
             daemon.probeAdapterKeys { _ in Task { @MainActor in finish() } }
         }
-        // Rund zwanzig Kandidaten mal sechs Sekunden — plus Luft. Ohne Frist bliebe die
-        // Zeile hängen, wenn die Antwort nie kommt.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 200) { finish() }
+        // Rund zwanzig Kandidaten, je bis zu fünfundzwanzig Sekunden — plus Luft. Ohne
+        // Frist bliebe die Zeile hängen, wenn die Antwort nie kommt.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 900) { finish() }
     }
 
     /// Liest den Bericht, den der Helfer neben seine Konfiguration legt.
@@ -268,6 +268,9 @@ final class ChargeLimitClient: ObservableObject {
         guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
         else { return "The report could not be read." }
 
+        if let gate = rows.first(where: { $0["result"] == "LADESTOPP" }) {
+            return "Found: \(gate["key"] ?? "?") = \(gate["value"] ?? "?") stops charging."
+        }
         if let hit = rows.first(where: { $0["result"] == "TREFFER" }) {
             return "Found: \(hit["key"] ?? "?") = \(hit["value"] ?? "?") suspends the adapter."
         }
@@ -276,7 +279,7 @@ final class ChargeLimitClient: ObservableObject {
         // dann mitten im englischen Text. Seit der Befund schon beim Öffnen der
         // Einstellungen erscheint statt nur direkt nach einer Suche, fällt das jedem auf.
         if rows.contains(where: { ($0["result"] ?? "").hasPrefix("nicht testbar") }) {
-            return "Could not search: the Mac was not plugged in."
+            return "Could not search: the Mac was not charging."
         }
         let tried = rows.filter { $0["value"] != nil }.count
         let stuck = rows.filter { $0["result"] == "wirkungslos" }.count

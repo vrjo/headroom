@@ -94,6 +94,49 @@ final class ChargeHelper {
         onChange?()
     }
 
+    // MARK: Suche nach dem Ladegatter
+
+    /// Läuft die Suche gerade? Sie probiert rund zwanzig Schlüssel je bis zu
+    /// fünfundzwanzig Sekunden lang.
+    private(set) var searching = false
+
+    /// Für Macs, die weder `CHTE` noch `CH0B`/`CH0C` führen: der Helfer probiert die
+    /// Kandidaten am Ladestrom durch und schreibt das Ergebnis in eine Datei.
+    func searchGate() {
+        guard !searching else { return }
+        searching = true
+        var settled = false
+        let finish = { [weak self] in
+            guard let self, !settled else { return }
+            settled = true
+            self.searching = false
+            self.onChange?()
+        }
+        send({ $0.probeAdapterKeys(reply: $1) }) { finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 900) { finish() }
+        onChange?()
+    }
+
+    /// Was die letzte Suche fand, in einem Satz — `nil`, wenn nie gesucht wurde.
+    static func searchSummary() -> String? {
+        let url = URL(fileURLWithPath: ChargeLimitInstaller.directory)
+            .appendingPathComponent("adapter-probe.json")
+        guard let data = try? Data(contentsOf: url),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]]
+        else { return nil }
+        if let hit = rows.first(where: { $0["result"] == "LADESTOPP" }) {
+            return "Found: \(hit["key"] ?? "?") = \(hit["value"] ?? "?") stops charging."
+        }
+        if rows.contains(where: { ($0["result"] ?? "").hasPrefix("nicht testbar") }) {
+            return "Could not search: the Mac was not charging."
+        }
+        if rows.contains(where: { ($0["result"] ?? "").hasPrefix("abgebrochen") }) {
+            return "Search stopped: charging did not come back after a test."
+        }
+        let tried = rows.filter { $0["value"] != nil }.count
+        return "No key stopped charging (\(tried) tried)."
+    }
+
     // MARK: Verbindung
 
     /// Schickt einen Befehl; jede Antwort ist der vollständige Zustand.
@@ -102,7 +145,7 @@ final class ChargeHelper {
         then completion: (() -> Void)? = nil
     ) {
         let connection = connectIfNeeded()
-        let remote = connection.remoteObjectProxyWithErrorHandler { error in
+        let remote = connection.remoteObjectProxyWithErrorHandler { [weak self] error in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Hat er nie geantwortet, ist der wahrscheinlichste Grund ein Helfer
@@ -114,7 +157,7 @@ final class ChargeHelper {
             }
         }
         guard let daemon = remote as? ChargeLimitDaemonProtocol else { return }
-        command(daemon) { dictionary in
+        command(daemon) { [weak self] dictionary in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.state = ChargeLimitState(dictionary: dictionary)
@@ -130,7 +173,7 @@ final class ChargeHelper {
         if let connection { return connection }
         let connection = NSXPCConnection(machServiceName: ChargeLimit.machServiceName, options: .privileged)
         connection.remoteObjectInterface = NSXPCInterface(with: ChargeLimitDaemonProtocol.self)
-        connection.invalidationHandler = {
+        connection.invalidationHandler = { [weak self] in
             Task { @MainActor [weak self] in self?.connection = nil }
         }
         // Der Helfer stirbt beim Aktualisieren, die Verbindung überlebt das. Beim

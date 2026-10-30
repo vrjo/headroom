@@ -99,15 +99,16 @@ enum ProbeKey: String, CaseIterable {
     // Stehen normalerweise auf 0.
     case chie = "CHIE", acie = "ACIE", chil = "CHIL", chio = "CHIO"
     case chib = "CHIB", chic = "CHIC", chsc = "CHSC", chse = "CHSE"
-    case chst = "CHST", chrt = "CHRT"
+    case chst = "CHST", chrt = "CHRT", chcf = "CHCF"
     // Stehen normalerweise auf 1 — hier ist das Abschalten die Frage.
     case chce = "CHCE", chcc = "CHCC", chcr = "CHCR"
     case acfp = "ACFP", acs = "AC-S", acap = "ACAP", accp = "ACCP"
 
-    /// Was probiert wird, gemessen am aktuellen Wert: immer das Gegenteil.
+    /// Was probiert wird, gemessen am aktuellen Wert: immer das Gegenteil. Steht er
+    /// auf null, auch `2` — die alte Generation sperrte das Laden mit `02`, nicht `01`.
     func values(current: UInt32) -> [UInt32] {
         if self == .chie { return current == 0 ? [1, 2, 3] : [0] }
-        return current == 0 ? [1] : [0]
+        return current == 0 ? [1, 2] : [0]
     }
 }
 

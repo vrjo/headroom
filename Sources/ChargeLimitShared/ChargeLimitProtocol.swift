@@ -120,7 +120,8 @@ public enum ChargeLimit {
     /// 6: Der Helfer prüft das Gatter beim nächsten Ladevorgang selbst.
     /// 7: Der Helfer nimmt auch Headroom Mini an (`com.headroom.mini`).
     /// 8: Der Helfer schaltet auf älterer Firmware über `CH0B`/`CH0C` (M1–M3).
-    public static let protocolVersion = 8
+    /// 9: Die Schlüsselsuche findet auch das Ladegatter (Ergebnis „LADESTOPP").
+    public static let protocolVersion = 9
 
     /// **Die älteste Fassung, die alle Befehle dieses Programms kennt** — und damit die
     /// einzige Schwelle, an der die Oberfläche etwas verbergen darf.
