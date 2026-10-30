@@ -1,0 +1,34 @@
+name: Headroom Mini
+
+# Baut "Headroom Mini.app" und legt sie als Zip unter dem Lauf ab (Actions → Lauf →
+# Artifacts). Ad-hoc signiert wie build.sh — für den Eigengebrauch.
+on:
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'Sources/HeadroomMini/**'
+      - 'Sources/ChargeLimitShared/**'
+      - 'Sources/HeadroomChargeDaemon/**'
+      - 'Package.swift'
+      - 'build-mini.sh'
+      - '.github/workflows/mini.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bauen
+        run: ./build-mini.sh
+
+      # `ditto` statt `zip`: erhält Signatur und Rechte im Bündel.
+      - name: Packen
+        run: ditto -c -k --keepParent "Headroom Mini.app" HeadroomMini.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HeadroomMini
+          path: HeadroomMini.zip
+          retention-days: 30
