@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — Headroom Mini
+
+- **Headroom Mini** (`./build-mini.sh`): only the watt readout in the menu bar plus
+  the charge limit in a plain menu. Pure AppKit, a two-second tick that pauses while
+  the screen sleeps, redrawn only when a number changes, and the readout follows a
+  light or dark menu bar.
+- The charge helper (protocol 7) accepts Headroom Mini as well as Headroom. An older
+  helper turns Mini away; Mini then offers to update it.
+
 ## 1.2.0 — Power, and three dots
 
 - **Three dots in the menu bar** instead of one: memory, processor, graphics, in the

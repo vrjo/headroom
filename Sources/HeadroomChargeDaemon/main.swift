@@ -571,7 +571,8 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
     ///
     /// Jetzt muss der Gegenüber als **Headroom** ausweisbar sein: sein Code wird über
     /// die Prozesskennung nachgeschlagen und gegen die Anforderung
-    /// `identifier "com.headroom.app"` geprüft, bevor irgendetwas exportiert wird.
+    /// `identifier "com.headroom.app" or identifier "com.headroom.mini"` geprüft, bevor
+    /// irgendetwas exportiert wird.
     ///
     /// **Was das leistet und was nicht** — beides gehört hierher, weil eine überschätzte
     /// Prüfung schlimmer ist als eine ehrliche: Mit einer Entwickler-ID würde die
@@ -599,10 +600,15 @@ final class ServiceDelegate: NSObject, NSXPCListenerDelegate {
               let code
         else { return false }
 
+        // Headroom oder Headroom Mini — beide sprechen dieselben Befehle. Ein Helfer
+        // älter als Fassung 7 kennt nur den ersten Namen und weist Mini ab; Mini bietet
+        // dann die Aktualisierung an.
+        let anyOf = ChargeLimit.clientIdentifiers
+            .map { "identifier \"\($0)\"" }
+            .joined(separator: " or ")
         var requirement: SecRequirement?
-        guard SecRequirementCreateWithString(
-            "identifier \"com.headroom.app\"" as CFString, [], &requirement
-        ) == errSecSuccess, let requirement else { return false }
+        guard SecRequirementCreateWithString(anyOf as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return false }
 
         return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
     }

@@ -118,7 +118,8 @@ public enum ChargeLimit {
     /// ersetzt werden muss. Bewusst nicht aus Zeitstempel oder Prüfsumme abgeleitet:
     /// beide ändern sich bei jedem Neubau, auch wenn der Helfer derselbe geblieben ist.
     /// 6: Der Helfer prüft das Gatter beim nächsten Ladevorgang selbst.
-    public static let protocolVersion = 6
+    /// 7: Der Helfer nimmt auch Headroom Mini an (`com.headroom.mini`).
+    public static let protocolVersion = 7
 
     /// **Die älteste Fassung, die alle Befehle dieses Programms kennt** — und damit die
     /// einzige Schwelle, an der die Oberfläche etwas verbergen darf.
@@ -134,6 +135,10 @@ public enum ChargeLimit {
     /// Zu erhöhen also nur, wenn das Programm einen Befehl schickt, den ältere Helfer
     /// nicht kennen.
     public static let requiredVersion = 5
+
+    /// Die Signaturkennungen, mit denen der Helfer spricht. Steht hier und nicht im
+    /// Daemon, damit Programm und Helfer dieselbe Liste lesen.
+    public static let clientIdentifiers = ["com.headroom.app", "com.headroom.mini"]
 
     public static let minimumLimit = 50
     public static let maximumLimit = 100

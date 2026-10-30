@@ -1,5 +1,4 @@
 import Foundation
-import ChargeLimitShared
 
 /// Installiert den Ladelimit-Helfer als klassischen LaunchDaemon — einmal mit
 /// Administrator-Dialog, danach nie wieder.
@@ -28,17 +27,24 @@ import ChargeLimitShared
 /// `/Library/Application Support/Headroom/` **kopiert** und dort `root:wheel 755`
 /// gesetzt; die Plist ebenso `root:wheel 644`. Das ist der einzige Grund für das
 /// Kopieren — bequemer wäre es andersherum.
-enum ChargeLimitInstaller {
-    static let directory = "/Library/Application Support/Headroom"
-    static let installedBinary = "/Library/Application Support/Headroom/HeadroomChargeDaemon"
-    static let plistPath = "/Library/LaunchDaemons/\(ChargeLimit.plistName)"
+///
+/// ## Warum im gemeinsamen Ziel
+///
+/// Headroom und Headroom Mini richten denselben Helfer ein. Ein Skript, das als Root
+/// läuft, in zwei Kopien zu pflegen, hieße, dass eine davon irgendwann den Fehler
+/// behält, den die andere schon los ist. Der Daemon bindet das Ziel zwar auch ein,
+/// ruft diese Funktionen aber nie auf.
+public enum ChargeLimitInstaller {
+    public static let directory = "/Library/Application Support/Headroom"
+    public static let installedBinary = "/Library/Application Support/Headroom/HeadroomChargeDaemon"
+    public static let plistPath = "/Library/LaunchDaemons/\(ChargeLimit.plistName)"
 
     /// Quelle im Bündel. Wird nur gelesen und kopiert, nie von Root ausgeführt.
-    static var source: URL {
+    public static var source: URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/HeadroomChargeDaemon")
     }
 
-    static var isInstalled: Bool {
+    public static var isInstalled: Bool {
         FileManager.default.fileExists(atPath: plistPath)
             && FileManager.default.fileExists(atPath: installedBinary)
     }
@@ -70,7 +76,7 @@ enum ChargeLimitInstaller {
 
     // MARK: Einrichten und Entfernen
 
-    static func install() throws {
+    public static func install() throws {
         // Die Plist wandert als Base64 durch die Leitung. Sie enthält Anführungszeichen,
         // spitze Klammern und Zeilenumbrüche — jedes davon wäre eine Gelegenheit, sich
         // beim Verschachteln von AppleScript, Shell und Here-Doc zu vertun, und ein
@@ -90,7 +96,7 @@ enum ChargeLimitInstaller {
             """)
     }
 
-    static func remove() throws {
+    public static func remove() throws {
         // Der Suchbericht geht mit. Er blieb bisher liegen, und weil das Programm ihn
         // seit Neuestem schon beim Öffnen der Einstellungen liest, zeigte eine
         // Neuinstallation den Befund der vorigen als ihren eigenen. Die Konfiguration
@@ -146,11 +152,11 @@ enum ChargeLimitInstaller {
         )
     }
 
-    enum InstallerError: LocalizedError {
+    public enum InstallerError: LocalizedError {
         case cancelled
         case failed(String)
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .cancelled: return "Cancelled — nothing was installed."
             case .failed(let message): return message

@@ -226,6 +226,18 @@ cd headroom
 ./package.sh    # → dist/Headroom-1.0.0.dmg
 ```
 
+### Headroom Mini
+
+A stripped-down build with one menu bar item and nothing else: what the adapter
+delivers on top, what the system draws below, and a plain menu for the charge limit
+(on/off, stop at 50–100 %, charge to full once). No window, no SwiftUI, no process
+lists, no history; it reads two sensor values every two seconds and stops while the
+screen sleeps. It uses the same charge helper as Headroom.
+
+```bash
+./build-mini.sh   # → Headroom Mini.app
+```
+
 ## Requirements
 
 macOS 14 (Sonoma) or later · Apple Silicon or Intel

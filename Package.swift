@@ -17,6 +17,13 @@ let package = Package(
             dependencies: ["ChargeLimitShared"],
             path: "Sources/Headroom"
         ),
+        // Headroom Mini: nur die Watt in der Menüleiste und das Ladelimit — reines
+        // AppKit, kein SwiftUI, kein Combine. Baut mit `build-mini.sh`.
+        .executableTarget(
+            name: "HeadroomMini",
+            dependencies: ["ChargeLimitShared"],
+            path: "Sources/HeadroomMini"
+        ),
         // Der privilegierte Helfer. Läuft als Root, kennt nur SMC und XPC.
         .executableTarget(
             name: "HeadroomChargeDaemon",
