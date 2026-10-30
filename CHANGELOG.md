@@ -8,6 +8,10 @@
   light or dark menu bar.
 - The charge helper (protocol 7) accepts Headroom Mini as well as Headroom. An older
   helper turns Mini away; Mini then offers to update it.
+- The charge helper (protocol 8) also limits charging on older firmware, which has
+  no `CHTE` but the `CH0B`/`CH0C` pair (M1–M3). As with `CHTE`, the limit stays off
+  until the gate check has seen the charging current actually stop. Mini offers to
+  update a helper older than itself.
 
 ## 1.2.0 — Power, and three dots
 

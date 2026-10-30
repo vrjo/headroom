@@ -72,7 +72,7 @@ final class ChargeLimitService: NSObject, ChargeLimitDaemonProtocol {
 
         log.notice("""
             Daemon gestartet, uid \(getuid(), privacy: .public), Limit \(self.state.limit, privacy: .public), \
-            Gatter \(self.state.supported ? "vorhanden" : "fehlt", privacy: .public), \
+            Gatter \(self.smc.gate?.rawValue ?? "fehlt", privacy: .public), \
             geprüft \(self.gateVerified.map(String.init) ?? "nie", privacy: .public)
             """)
     }

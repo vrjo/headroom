@@ -187,6 +187,12 @@ final class MiniApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let state = helper.state
+        // Läuft ein älterer Helfer, als Mini mitbringt, wird das Angebot zuerst
+        // gezeigt: ein neuerer kann, was dem alten fehlt — seit Fassung 8 etwa das
+        // Ladegatter älterer Firmware (M1–M3).
+        if state.version < ChargeLimit.protocolVersion {
+            menu.addItem(action("Update Charge Helper…", #selector(installHelper)))
+        }
         guard state.supported else {
             menu.addItem(info("This Mac has no charge gate — charging cannot be limited."))
             return

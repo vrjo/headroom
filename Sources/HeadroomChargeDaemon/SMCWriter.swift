@@ -6,7 +6,7 @@ import os
 ///
 /// ## Die Allowlist ist die Wahrheit
 ///
-/// Genau zwei Schlüssel, jeder mit erwartetem Typ und Größe. Ein Schreibversuch
+/// Genau diese Schlüssel, jeder mit erwarteter Größe. Ein Schreibversuch
 /// außerhalb dieser Liste ist ein Programmierfehler, kein Laufzeitfall: er bricht im
 /// Debug-Build ab, statt still etwas anderes zu tun. Der Daemon läuft als Root — die
 /// Liste ist das, was ihn davon abhält, mehr zu können, als er soll.
@@ -35,19 +35,43 @@ import os
 /// `CHIE = 1` schaltet den Netzteil-Eingang ab, `0` lässt ihn an — die Zahlen folgen
 /// hier dem Namen. **Noch ungeprüft:** dieser Schlüssel ist bis heute nie geschrieben
 /// worden, er gehört zu Schritt 4 (Entladen über dem Limit).
+///
+/// ## Ältere Firmware: `CH0B` + `CH0C` statt `CHTE`
+///
+/// Wer `CHTE` nicht führt — M1 bis M3 mit älterer Firmware, gemeldet an einem M1
+/// MacBook Pro 13" am 30. Oktober 2026 —, schaltet das Laden über das Paar `CH0B` und
+/// `CH0C`, je ein Byte: `02` sperrt, `00` gibt frei. Beide werden immer gemeinsam
+/// gesetzt; so machen es batt und AlDente auf dieser Generation. **Am Gerät noch nicht
+/// bewiesen** — deshalb bleibt das Limit dort aus, bis die Gatterprüfung am Ladestrom
+/// es belegt hat, genau wie bei `CHTE` am M4.
+///
+/// Nach außen ändert sich nichts: `.chargeGate` heißt weiter „1 = gesperrt, 0 = frei",
+/// und dieser Writer übersetzt es in den Schlüssel, den das Gerät führt. Die Regel im
+/// Daemon war schon immer ein einfaches An/Aus und braucht keinen zweiten Pfad.
 enum SMCKey: String, CaseIterable {
     /// Ladegatter. 1 = gesperrt, 0 = frei.
     case chargeGate = "CHTE"
     /// Netzteil-Eingang. 1 = aus, 0 = an.
     case adapterInput = "CHIE"
+    /// Ladegatter älterer Firmware, immer paarweise. 2 = gesperrt, 0 = frei.
+    case legacyGateB = "CH0B"
+    case legacyGateC = "CH0C"
 
     /// Was der Schlüssel auf diesem Gerät melden muss, damit wir ihn anfassen.
     var expectedSize: UInt32 {
         switch self {
         case .chargeGate: return 4
-        case .adapterInput: return 1
+        case .adapterInput, .legacyGateB, .legacyGateC: return 1
         }
     }
+}
+
+/// Welche Bauform des Ladegatters dieses Gerät führt.
+enum GateKind: String {
+    /// `CHTE`, ein Schlüssel.
+    case modern
+    /// `CH0B` + `CH0C`, immer gemeinsam.
+    case legacy
 }
 
 /// **Gerüst zur Suche, kein Teil des Betriebs.**
@@ -111,14 +135,21 @@ final class SMCWriter {
 
     deinit { if connection != 0 { IOServiceClose(connection) } }
 
-    /// Ob dieses Gerät beide Schlüssel führt. Fehlt einer, gibt es die Funktion nicht —
+    /// Die Bauform des Gatters, einmal ermittelt. `CHTE` hat Vorrang: wo beide
+    /// Generationen stehen, ist die neue die, die die Firmware tatsächlich auswertet.
+    private lazy var gateKind: GateKind? = {
+        if self.info(.chargeGate)?.size == SMCKey.chargeGate.expectedSize { return .modern }
+        if self.info(.legacyGateB)?.size == SMCKey.legacyGateB.expectedSize,
+           self.info(.legacyGateC)?.size == SMCKey.legacyGateC.expectedSize { return .legacy }
+        return nil
+    }()
+
+    /// Welches Gatter dieses Gerät hat — `nil` heißt keines.
+    var gate: GateKind? { access.sync { gateKind } }
+
+    /// Ob dieses Gerät ein Ladegatter führt. Fehlt es, gibt es die Funktion nicht —
     /// die Oberfläche sagt das, statt einen wirkungslosen Regler zu zeigen.
-    func supportsChargeLimiting() -> Bool {
-        access.sync {
-            guard let gate = info(.chargeGate) else { return false }
-            return gate.size == SMCKey.chargeGate.expectedSize
-        }
-    }
+    func supportsChargeLimiting() -> Bool { gate != nil }
 
     /// Ob sich der Netzteil-Eingang auf diesem Gerät **schreiben** lässt.
     ///
@@ -148,6 +179,11 @@ final class SMCWriter {
     }
 
     private func unsafeRead(_ key: SMCKey) -> UInt32? {
+        // Das alte Gatter liest sich wie das neue: gesperrt ist es, wenn `CH0B` nicht
+        // auf null steht.
+        if key == .chargeGate, gateKind == .legacy {
+            return unsafeRead(.legacyGateB).map { $0 == 0 ? 0 : 1 }
+        }
         guard let info = info(key), info.size == key.expectedSize,
               let output = call(key: fourCC(key.rawValue), selector: Selector.readKey, size: info.size)
         else { return nil }
@@ -163,6 +199,15 @@ final class SMCWriter {
     }
 
     private func unsafeWrite(_ key: SMCKey, _ value: UInt32) -> Bool {
+        // Übersetzung für ältere Firmware: beide Schlüssel, `02` statt `1`. Gelingt der
+        // zweite nicht, gilt das Ganze als gescheitert — der Aufrufer stellt dann den
+        // Werkszustand her, und der schreibt wieder beide auf null.
+        if key == .chargeGate, gateKind == .legacy {
+            let raw: UInt32 = value == 0 ? 0 : 2
+            let first = unsafeWrite(.legacyGateB, raw)
+            let second = unsafeWrite(.legacyGateC, raw)
+            return first && second
+        }
         guard let info = info(key), info.size == key.expectedSize else {
             log.error("\(key.rawValue, privacy: .public): Schlüssel fehlt oder hat unerwartete Größe")
             return false
@@ -197,7 +242,7 @@ final class SMCWriter {
             if info(.adapterInput)?.size == SMCKey.adapterInput.expectedSize {
                 ok = unsafeWrite(.adapterInput, 0) && ok
             }
-            if info(.chargeGate)?.size == SMCKey.chargeGate.expectedSize {
+            if gateKind != nil {
                 ok = unsafeWrite(.chargeGate, 0) && ok
             }
             return ok
