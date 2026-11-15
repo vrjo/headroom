@@ -63,32 +63,28 @@ struct AgentsDashboard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Nebula.ink)
             Spacer(minLength: 0)
-            Text("Sort")
-                .font(.system(size: 10))
-                .foregroundStyle(Nebula.mute)
-                .padding(.trailing, 6)
-            HStack(spacing: 0) {
-                segment("Memory", .memory)
-                segment("Compute", .compute)
-            }
-            .padding(2)
-            .background(Capsule().fill(Color.white.opacity(0.06)))
+            sortColumn("Memory", .memory, width: AgentColumns.memory)
+            Color.clear.frame(width: AgentColumns.gap)
+            sortColumn("Compute", .compute, width: AgentColumns.compute)
         }
+        // Rechter Rand wie in den Zeilen (6 pt Innenabstand), damit die Köpfe über den Zahlen stehen.
+        .padding(.trailing, 6)
         .frame(height: 34)
     }
 
-    private func segment(_ title: String, _ value: AgentSort) -> some View {
+    /// Spaltenkopf über einer Zahlenspalte; die aktive Sortierung trägt „▾“.
+    private func sortColumn(_ title: String, _ value: AgentSort, width: CGFloat) -> some View {
         let selected = sort == value
         return Button { onSort(value) } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(selected ? Nebula.ink : Nebula.body)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(selected ? Color.white.opacity(0.14) : Color.clear))
-                .contentShape(Capsule())
+            Text(selected ? title + " ▾" : title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(selected ? Nebula.ink : Nebula.mute)
+                .lineLimit(1)
+                .frame(width: width, height: 34, alignment: .trailing)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(value == .memory ? "Sort by memory" : "Sort by compute")
     }
 
     private var footer: some View {
@@ -117,6 +113,64 @@ struct AgentsDashboard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Spaltenbreiten der Zeilen, der „+ n more“-Zeile und der Spaltenköpfe.
+private enum AgentColumns {
+    static let tool: CGFloat = 46
+    static let memory: CGFloat = 56
+    static let compute: CGFloat = 58
+    static let gap: CGFloat = 6
+}
+
+/// Farbe je Werkzeug (Marke des Herstellers); zentral, damit Pille und Balken dieselbe nehmen.
+enum AgentToolColor {
+    static let claude = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
+    static let codex = Color(red: 0x10 / 255, green: 0xA3 / 255, blue: 0x7F / 255)
+    static let agy = Color(red: 0x42 / 255, green: 0x85 / 255, blue: 0xF4 / 255)
+
+    /// nil bei „left running“ (bleibt weiß).
+    static func color(for kind: AgentChat.Kind) -> Color? {
+        switch kind {
+        case .chat(.claude): return claude
+        case .chat(.codex): return codex
+        case .chat(.agy): return agy
+        case .leftRunning: return nil
+        }
+    }
+}
+
+/// Zahl mit schmalem Balken darunter (Anteil 0…1 der Spaltenbreite). `text == nil` → „—“ und leere Spur.
+private struct MetricColumn: View {
+    let text: String?
+    let share: Double
+    let width: CGFloat
+    let sorted: Bool
+    /// nil → weiß.
+    var tint: Color? = nil
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            Text(text ?? "—")
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(Nebula.body)
+                .lineLimit(1)
+            bar
+        }
+        .frame(width: width, alignment: .trailing)
+    }
+
+    private var bar: some View {
+        let clamped = min(max(share, 0), 1)
+        let fill = text == nil || clamped <= 0 ? 0 : max(2, clamped * width)
+        return ZStack(alignment: .leading) {
+            Capsule().fill(Color.white.opacity(0.07))
+            Capsule()
+                .fill(tint.map { $0.opacity(sorted ? 0.9 : 0.45) } ?? Color.white.opacity(sorted ? 0.6 : 0.3))
+                .frame(width: fill)
+        }
+        .frame(width: width, height: 3)
     }
 }
 
@@ -215,21 +269,20 @@ private struct AgentHostSectionView: View {
 
     private func moreRow(_ more: AgentMore) -> some View {
         let measured = section.report?.cpuMeasured ?? false
-        return HStack(spacing: 6) {
+        let percent = Share.percent(cpuPercent: more.cpuPercent, cores: section.cores)
+        let memoryShare = (section.totalBytes ?? 0) > 0 ? Double(more.footprint) / Double(section.totalBytes ?? 1) : 0
+        return HStack(spacing: AgentColumns.gap) {
             Color.clear.frame(width: 10)
+            Color.clear.frame(width: AgentColumns.tool)
             Text("+ \(more.count) more")
                 .font(.system(size: 12))
                 .foregroundStyle(Nebula.body)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(ByteFormat.compact(more.footprint))
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Nebula.body)
-                .frame(width: 64, alignment: .trailing)
-            Text(measured ? Share.label(Share.percent(cpuPercent: more.cpuPercent, cores: section.cores)) : "—")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Nebula.body)
-                .frame(width: 44, alignment: .trailing)
+            MetricColumn(text: ByteFormat.compact(more.footprint), share: memoryShare,
+                         width: AgentColumns.memory, sorted: sort == .memory)
+            MetricColumn(text: measured ? Share.label(percent) : nil, share: percent / 100,
+                         width: AgentColumns.compute, sorted: sort == .compute)
         }
         .padding(.horizontal, 6)
         .frame(height: Self.rowHeight)
@@ -256,14 +309,9 @@ private struct AgentChatRow: View {
     let armedID: String?
     let onQuit: ((AgentChat) -> Void)?
 
-    private var share: Double {
-        switch sort {
-        case .memory:
-            guard let total = section.totalBytes, total > 0 else { return 0 }
-            return Double(chat.footprint) / Double(total)
-        case .compute:
-            return chat.compute(cores: section.cores) / 100
-        }
+    private var memoryShare: Double {
+        guard let total = section.totalBytes, total > 0 else { return 0 }
+        return Double(chat.footprint) / Double(total)
     }
 
     private var marker: (text: String, color: Color)? {
@@ -275,11 +323,28 @@ private struct AgentChatRow: View {
         }
     }
 
+    private var toolColor: Color? { AgentToolColor.color(for: chat.kind) }
+
+    /// Werkzeug als Pille in der Werkzeugfarbe; bei „left running“ nur der leere Platz.
+    @ViewBuilder
+    private var toolPill: some View {
+        HStack(spacing: 0) {
+            if let name = AgentsLayout.label(chat).tool, let color = toolColor {
+                Text(name)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color.opacity(0.18)))
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: AgentColumns.tool)
+    }
+
     private var title: Text {
-        let label = AgentsLayout.label(chat)
-        let main = Text(label.main).foregroundStyle(Nebula.ink)
-        guard let tool = label.tool else { return main }
-        return main + Text(" · " + tool).foregroundStyle(Nebula.mute)
+        Text(AgentsLayout.label(chat).main).foregroundStyle(Nebula.ink)
     }
 
     private var armed: Bool { armedID == chat.id }
@@ -316,39 +381,35 @@ private struct AgentChatRow: View {
 
     var body: some View {
         let measured = section.report?.cpuMeasured ?? false
-        let row = ZStack {
-            ShareBar(share: share, tone: .white)
-                .frame(height: 24)
-            HStack(spacing: 6) {
-                Text(marker?.text ?? "")
-                    .font(.system(size: 10))
-                    .foregroundStyle(marker?.color ?? Nebula.body)
-                    .frame(width: 10)
-                Group {
-                    if showsQuit && armed {
-                        Text("Click again to quit \(AgentText.clean(processName))")
-                            .foregroundStyle(Nebula.ink)
-                    } else {
-                        title
-                    }
+        let row = HStack(spacing: AgentColumns.gap) {
+            Text(marker?.text ?? "")
+                .font(.system(size: 10))
+                .foregroundStyle(marker?.color ?? Nebula.body)
+                .frame(width: 10)
+            // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
+            if toolColor != nil { toolPill }
+            Group {
+                if showsQuit && armed {
+                    Text("Click again to quit \(AgentText.clean(processName))")
+                        .foregroundStyle(Nebula.ink)
+                } else {
+                    title
                 }
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if showsQuit { quitButton }
-                Text(ByteFormat.compact(chat.footprint))
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Nebula.body)
-                    .frame(width: 64, alignment: .trailing)
-                Text(measured ? Share.label(chat.compute(cores: section.cores)) : "—")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Nebula.body)
-                    .frame(width: 44, alignment: .trailing)
             }
-            .padding(.horizontal, 6)
+            .font(.system(size: 12))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if showsQuit { quitButton }
+            MetricColumn(text: ByteFormat.compact(chat.footprint), share: memoryShare,
+                         width: AgentColumns.memory, sorted: sort == .memory, tint: toolColor)
+            MetricColumn(text: measured ? Share.label(chat.compute(cores: section.cores)) : nil,
+                         share: chat.compute(cores: section.cores) / 100,
+                         width: AgentColumns.compute, sorted: sort == .compute, tint: toolColor)
         }
+        .padding(.horizontal, 6)
         .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.04)))
         if let path = chat.project?.path {
             row.help(AgentText.clean(path))
         } else {

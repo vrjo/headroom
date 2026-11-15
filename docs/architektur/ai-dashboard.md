@@ -59,7 +59,7 @@ und von `mbp` (nach M-N1), dazu das nächste Routing-Ziel (M-R1). Headroom wird 
 
 ## 4. Meilensteine
 
-Reihenfolge: **M-A1a → M-A1b → M-L1 → M-C1 → M-N1 → M-R1 → M-L2**.
+Reihenfolge: **M-A1a → M-A1b → M-A1c (Spalten, Karte `ai-dashboard-ma1c-karte.md`) → M-L1 → M-C1 → M-N1 → M-R1 → M-L2**.
 Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; M-N1 baut `AgentsView` um).
 
 ### M-A1a – Agenten messen (ohne Oberfläche) · Risiko: gering
@@ -129,6 +129,12 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
 - **Abnahme:** mit Headroom auf `mbp`: Abschnitt zeigt dessen Chats; Verbindung trennen → grau nach
   2 Abfragen, kein Zombie-`ssh`; Pflichttests Fernantwort/SSH/Zeit NETZ §5 grün.
 - **Kartenhinweise:** wie M-C1 (Opus hoch, Tests zuerst, `zweitblick` je Karte, Nutzer prüft am Gerät).
+  - Nutzerwunsch 2026-11-16: Übersicht über alle Rechner. Kopf mit Reitern „All · This Mac · ‹Rechner›“
+    (gespeichert); „All“ = eine gemeinsame Liste aller Chats, sortiert wie gewählt, mit Rechnername als
+    gedimmte Spalte; ein Rechner-Reiter = nur dessen Abschnitt. Höchstens 8 Zeilen je Ansicht, Rest „+ n more“.
+    Unter jedem Reiter eine 3-pt-Leiste, nach Chat-Anzahl je Werkzeug in dessen Farbe geteilt
+    (Claude/Codex/agy, Farben aus M-A1c `AgentToolColor`) – so sieht man auf einen Blick, was wo läuft.
+    Zeilen behalten Werkzeug-Pille und Balken in Werkzeugfarbe; Rechnername neutral grau.
   - Aus Review M-A1b K5: „nur lokal“ beim Quit erzwingt heute nur die View (`section.isLocal`);
     sobald Fernrechner-Abschnitte kommen, `onQuit` nur an die lokale Sektion geben oder
     `MonitorModel.quitLeftRunning` die Sektion prüfen lassen.

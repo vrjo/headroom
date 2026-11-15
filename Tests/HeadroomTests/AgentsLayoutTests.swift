@@ -52,7 +52,7 @@ final class AgentsLayoutTests: XCTestCase {
     func testLabelAndToolSuffix() {
         let claude = AgentsLayout.label(chat("a", project: "Shooter", title: "Physics tuning"))
         XCTAssertEqual(claude.main, "Shooter · Physics tuning")
-        XCTAssertNil(claude.tool)
+        XCTAssertEqual(claude.tool, "Claude")
 
         let codex = AgentsLayout.label(chat("b", project: "Shooter", title: "Shooter", kind: .chat(.codex)))
         XCTAssertEqual(codex.main, "Shooter")

@@ -69,14 +69,19 @@ Chats laufen wo, und wohin der Verteiler die nächste Aufgabe schickt.
 
 | Teil | Höhe | Inhalt |
 |---|---|---|
-| Kopf | 34 pt | Titel, rechts Umschalter Memory / Compute (gilt für beide Abschnitte, gespeichert) |
+| Kopf | 34 pt | Titel, rechts Spaltenköpfe „Memory“ / „Compute“ über den Zahlenspalten; Klick sortiert absteigend (gilt für alle Abschnitte, gespeichert) – seit M-A1c, ersetzt den Umschalter |
 | Rechner-Kopf | 34 pt | Name („This Mac“ / SSH-Hostname), zwei Punkte wie Menüleiste (`LoadColor`), Compute % = `max(cpuLoad, gpuLoad)`, RAM belegt/gesamt, Watt System |
 | Chat-Zeile | 28 pt | `●` busy / `○` idle / `◦` left running · „Projekt · Chat-Titel“ (hinten gekürzt) · RAM (Spalte 64 pt, rechtsbündig) · Compute (Spalte 44 pt) |
 | „+ n more“ | 28 pt | Summe aller nicht gezeigten Chats; nicht aufklappbar |
 | Apps | 22 pt | Grundlast der Programme (Claude, ChatGPT, Gemini), eine Zeile, nur wenn > 0 |
 | Fuß (Routing) | 40 pt fest | zwei Zeilen, §4 |
 
-- **Balken** hinter jeder Chat-Zeile wie in der Programmliste (neutral weiß, abgestufte Deckkraft):
+- **Seit M-A1c (Nutzerwunsch 2026-11-16) gilt `docs/architektur/ai-dashboard-ma1c-karte.md`:**
+  Memory und Compute je mit eigenem schmalen Balken unter der Zahl (beide immer sichtbar), Werkzeug
+  („Claude“, „Codex“, „agy“) als eigene gedimmte Spalte. Die zwei folgenden Punkte zu Balken und
+  Werkzeug-Kürzel sind damit überholt. Mit M-N1: Reiter „All · This Mac · ‹Rechner›“ im Kopf; „All“
+  zeigt alle Chats aller Rechner in einer Liste mit Rechnername je Zeile.
+- *(überholt)* **Balken** hinter jeder Chat-Zeile wie in der Programmliste (neutral weiß, abgestufte Deckkraft):
   Breite = sortierter Wert als Anteil am Rechner (RAM: Anteil am Gesamt-RAM; Compute: 0–100 %).
   Damit sind Balken beider Rechner direkt vergleichbar. Kein Hover-Wachsen (Regel PROJECT-STATE §3).
 - **Höchstens 8 Chat-Zeilen je Rechner**, Rest in „+ n more“. Sortierung absteigend nach gewählter

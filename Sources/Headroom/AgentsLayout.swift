@@ -87,11 +87,13 @@ enum AgentsLayout {
         } else {
             main = title
         }
+        // Werkzeug immer; nur „left running“ hat keins.
         let tool: String?
         switch chat.kind {
+        case .chat(.claude): tool = "Claude"
         case .chat(.codex): tool = "Codex"
         case .chat(.agy): tool = "agy"
-        default: tool = nil
+        case .leftRunning: tool = nil
         }
         return (main, tool)
     }
