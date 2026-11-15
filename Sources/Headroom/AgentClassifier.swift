@@ -1,0 +1,338 @@
+import Foundation
+import ProcessCore
+
+enum AgentTool: String, Equatable {
+    case claude, codex, agy
+}
+
+struct AgentChat: Equatable, Identifiable {
+    enum Kind: Equatable {
+        case chat(AgentTool)
+        case leftRunning
+    }
+
+    let id: String
+    let kind: Kind
+    let project: AgentProject?
+    let title: String
+    /// Nur Claude Code mit gültiger, zum Prozess passender Sitzungsdatei.
+    let status: AgentStatus?
+    let rootPID: pid_t
+    let rootStartMicroseconds: Int64
+    /// Aufsteigend.
+    let memberPIDs: [pid_t]
+    /// Summe `ri_phys_footprint` der Mitglieder.
+    let footprint: UInt64
+    /// Summe, roh wie `top`.
+    let cpuPercent: Double
+
+    /// E7: Anteil der ganzen Maschine, nicht eines Kerns.
+    func compute(cores: Int) -> Double {
+        Share.percent(cpuPercent: cpuPercent, cores: cores)
+    }
+}
+
+struct AgentApp: Equatable {
+    let name: String
+    let memberPIDs: [pid_t]
+    let footprint: UInt64
+    let cpuPercent: Double
+}
+
+struct AgentReport: Equatable {
+    /// Footprint absteigend, bei Gleichstand `id` aufsteigend.
+    var chats: [AgentChat]
+    /// Nach Name.
+    var apps: [AgentApp]
+    /// false im ersten Lauf einer `ProcessTable`: die CPU ist dort noch 0, nicht gemessen.
+    var cpuMeasured: Bool = true
+
+    var busyCount: Int { chats.filter { $0.status == .busy }.count }
+    /// Nur Chats – die App-Grundlast steht nicht im Summenwert des AI-Items.
+    var footprint: UInt64 { chats.reduce(0) { $0 + $1.footprint } }
+    var cpuPercent: Double { chats.reduce(0) { $0 + $1.cpuPercent } }
+}
+
+/// Teilt die Prozesse des eigenen Nutzers auf Chats und App-Grundlast auf (LITE §3).
+/// Reine Funktion über eine Liste: kein Dateizugriff außer über den injizierten `resolver`.
+enum AgentClassifier {
+    static let appNames: Set<String> = ["Claude", "ChatGPT", "Gemini", "Antigravity"]
+
+    private static let serverApp = "ChatGPT"
+    /// Systemdienste mit ppid 1 sind keine zurückgelassenen Entwicklerprozesse.
+    private static let systemPrefixes = ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"]
+
+    // MARK: Begriffe
+
+    private static func tool(of process: ProcessSnapshot) -> AgentTool? {
+        switch process.name {
+        case "claude": return .claude
+        case "agy": return .agy
+        // Das Codex-CLI aus der ChatGPT-App ist ein Server, kein eigener Chat (siehe isServer).
+        case "codex": return process.path.contains("/ChatGPT.app/") ? nil : .codex
+        default: return nil
+        }
+    }
+
+    /// Der Codex-Server der ChatGPT-App bedient alle Threads über einen Prozess. Darum
+    /// kann man Chats nur über das Arbeitsverzeichnis seiner Nachfahren trennen.
+    /// Nur Ordner, in denen ein Thread wirklich arbeitet, werden zum Projekt-Eimer eines Servers:
+    /// unter einem Benutzerordner (nicht der Home-Ordner selbst, nicht versteckt wie `~/.codex`)
+    /// oder ein Claude-Scratchpad. Helfer in `/Library`, `/` oder Plugin-Caches sind Grundlast der
+    /// App – gemessen 2026-11-16: sonst entsteht ein Schein-Projekt „Library“ mit 360 MB.
+    static func isProjectLocation(_ cwd: String) -> Bool {
+        if cwd.hasPrefix("/private/tmp/claude-") { return true }
+        let parts = cwd.split(separator: "/")
+        guard parts.count >= 3, parts[0] == "Users" else { return false }
+        return !parts[1].hasPrefix(".") && !parts[2].hasPrefix(".")
+    }
+
+    private static func isServer(_ process: ProcessSnapshot) -> Bool {
+        process.name == "codex" && process.path.contains("/ChatGPT.app/")
+    }
+
+    /// Erster Pfadteil, der auf `.app` endet (ohne Endung, Groß/klein genau).
+    private static func bundle(of process: ProcessSnapshot) -> String? {
+        for part in process.path.split(separator: "/") where part.hasSuffix(".app") {
+            return String(part.dropLast(4))
+        }
+        return nil
+    }
+
+    /// Kandidat für Regel 3 – ohne den cwd zu prüfen (den liest erst der Sampler).
+    private static func isOrphanCandidate(_ process: ProcessSnapshot) -> Bool {
+        guard process.ppid == 1, !process.path.isEmpty, !process.path.contains(".app/") else { return false }
+        return !systemPrefixes.contains { process.path.hasPrefix($0) }
+    }
+
+    private static func hasUsableCwd(_ process: ProcessSnapshot) -> String? {
+        guard let cwd = process.cwd, !cwd.isEmpty, cwd != "/" else { return nil }
+        return cwd
+    }
+
+    /// Nächste Wurzel oder nächster Codex-Server auf dem Weg über `ppid` nach oben
+    /// (der Prozess selbst eingeschlossen). Der Besucht-Satz bricht Zyklen ab.
+    private static func anchor(of process: ProcessSnapshot, in byPID: [pid_t: ProcessSnapshot]) -> ProcessSnapshot? {
+        var current = process
+        var visited = Set<pid_t>()
+        while visited.insert(current.pid).inserted {
+            if tool(of: current) != nil || isServer(current) { return current }
+            guard let parent = byPID[current.ppid] else { return nil }
+            current = parent
+        }
+        return nil
+    }
+
+    private static func byPID(_ processes: [ProcessSnapshot]) -> [pid_t: ProcessSnapshot] {
+        var result: [pid_t: ProcessSnapshot] = [:]
+        for process in processes { result[process.pid] = process }
+        return result
+    }
+
+    // MARK: Kandidaten
+
+    /// PIDs, deren cwd gebraucht wird. `proc_pidinfo(PROC_PIDVNODEPATHINFO)` ist der teuerste
+    /// Einzelaufruf – alle anderen Prozesse bleiben ungefragt.
+    static func cwdCandidates(in processes: [ProcessSnapshot]) -> Set<pid_t> {
+        let lookup = byPID(processes)
+        var result = Set<pid_t>()
+        for process in processes {
+            if tool(of: process) != nil {
+                result.insert(process.pid)
+            } else if isServer(process) {
+                continue
+            } else if let owner = anchor(of: process, in: lookup) {
+                // Nur Nachfahren eines Servers kommen hier an (Wurzeln gelten oben schon).
+                if isServer(owner) { result.insert(process.pid) }
+            } else if isOrphanCandidate(process) {
+                result.insert(process.pid)
+            }
+        }
+        return result
+    }
+
+    // MARK: Klassifizieren
+
+    private static func sums(_ members: [ProcessSnapshot]) -> (pids: [pid_t], footprint: UInt64, cpu: Double) {
+        var footprint: UInt64 = 0
+        var cpu = 0.0
+        for member in members {
+            footprint &+= member.footprint
+            cpu += member.cpuPercent
+        }
+        return (members.map(\.pid).sorted(), footprint, cpu)
+    }
+
+    static func classify(_ processes: [ProcessSnapshot], sessions: [pid_t: SessionFile],
+                         projectSlugs: Set<String>, resolver: ProjectResolver) -> AgentReport {
+        let lookup = byPID(processes)
+
+        // Wurzeln und ihre Projekte zuerst: Scratchpad-Ordner werden gegen sie aufgelöst.
+        // Zwei Durchgänge, weil eine Wurzel selbst im Scratchpad stehen kann.
+        let roots = processes.filter { tool(of: $0) != nil }.sorted { $0.pid < $1.pid }
+        var rootProjects: [pid_t: AgentProject] = [:]
+        var pendingScratch: [(ProcessSnapshot, String)] = []
+        for root in roots {
+            guard let cwd = hasUsableCwd(root) else { continue }
+            switch resolver.resolve(cwd) {
+            case .project(let project): rootProjects[root.pid] = project
+            case .scratchpad(let slug): pendingScratch.append((root, slug))
+            }
+        }
+        let directProjects = roots.compactMap { rootProjects[$0.pid] }
+        func scratchProject(_ slug: String) -> AgentProject {
+            for project in directProjects {
+                let projectSlug = ProjectResolver.slug(project.path)
+                if projectSlug == slug || slug.hasPrefix(projectSlug + "--claude-worktrees-") {
+                    return project
+                }
+            }
+            return AgentProject(path: "/private/tmp/claude-\(resolver.uid)/\(slug)", name: "scratchpad")
+        }
+        for (root, slug) in pendingScratch { rootProjects[root.pid] = scratchProject(slug) }
+
+        func project(forCwd cwd: String) -> AgentProject {
+            switch resolver.resolve(cwd) {
+            case .project(let project): return project
+            case .scratchpad(let slug): return scratchProject(slug)
+            }
+        }
+
+        // Zuordnung jedes Prozesses zu genau einem Ort (Regel 5: keine PID doppelt).
+        var rootMembers: [pid_t: [ProcessSnapshot]] = [:]
+        var serverGroups: [String: (project: AgentProject, members: [(process: ProcessSnapshot, server: ProcessSnapshot)])] = [:]
+        var appMembers: [String: [ProcessSnapshot]] = [:]
+        var unassigned: [ProcessSnapshot] = []
+
+        for process in processes {
+            guard let owner = anchor(of: process, in: lookup) else {
+                unassigned.append(process)
+                continue
+            }
+            if tool(of: owner) != nil {
+                // Regel 1: Mitglied der nächsten Wurzel.
+                rootMembers[owner.pid, default: []].append(process)
+            } else if process.pid == owner.pid {
+                // Regel 2: der Server selbst ist Grundlast der App, nicht eines Chats.
+                appMembers[serverApp, default: []].append(process)
+            } else if let cwd = hasUsableCwd(process), isProjectLocation(cwd) {
+                // Regel 2: ein Server bedient alle Threads, darum nach eigenem cwd teilen.
+                let found = project(forCwd: cwd)
+                var group = serverGroups[found.path] ?? (found, [])
+                group.members.append((process, owner))
+                serverGroups[found.path] = group
+            } else {
+                appMembers[serverApp, default: []].append(process)
+            }
+        }
+
+        // Regel 3: Waisen in einem bekannten Projekt. „Bekannt“ = Projekt einer Wurzel dieses
+        // Laufs oder ein Projekt, das Claude schon einmal geöffnet hatte (~/.claude/projects).
+        let knownPaths = Set(rootProjects.values.map(\.path))
+        var orphans: [pid_t: (process: ProcessSnapshot, project: AgentProject)] = [:]
+        for process in unassigned where isOrphanCandidate(process) {
+            guard let cwd = hasUsableCwd(process) else { continue }
+            let found = project(forCwd: cwd)
+            if knownPaths.contains(found.path) || projectSlugs.contains(ProjectResolver.slug(found.path)) {
+                orphans[process.pid] = (process, found)
+            }
+        }
+        var orphanMembers: [pid_t: [ProcessSnapshot]] = [:]
+        for process in unassigned {
+            if orphans[process.pid] != nil {
+                orphanMembers[process.pid, default: []].append(process)
+                continue
+            }
+            // Nachfahren einer Waise gehören zu ihr; sonst bleibt der Prozess bei Regel 4.
+            var current = process
+            var visited = Set<pid_t>()
+            var owner: pid_t?
+            while visited.insert(current.pid).inserted, let parent = lookup[current.ppid] {
+                if orphans[parent.pid] != nil { owner = parent.pid; break }
+                current = parent
+            }
+            if let owner {
+                orphanMembers[owner, default: []].append(process)
+            } else if let name = nearestBundle(of: process, in: lookup), appNames.contains(name) {
+                // Regel 4: übrige Prozesse zählen zur App ihres nächsten Bundles.
+                appMembers[name, default: []].append(process)
+            }
+            // Regel 5: alles andere fehlt im Bericht.
+        }
+
+        var chats: [AgentChat] = []
+
+        for root in roots {
+            guard let tool = tool(of: root), let members = rootMembers[root.pid] else { continue }
+            let total = sums(members)
+            let found = rootProjects[root.pid]
+            var status: AgentStatus?
+            var title: String?
+            if tool == .claude {
+                // Die Sitzungsdatei gilt nur mit passender Startzeit – sonst hat eine
+                // wiederverwendete PID die Datei eines längst beendeten Chats geerbt.
+                if let session = sessions[root.pid],
+                   session.matches(startedAtMicroseconds: root.identity.startedAtMicroseconds) {
+                    status = session.status
+                    title = session.title
+                }
+                if title == nil {
+                    if let cwd = hasUsableCwd(root) {
+                        title = AgentText.clean((cwd as NSString).lastPathComponent)
+                    }
+                    if title?.isEmpty ?? true { title = "Claude Code" }
+                }
+            } else {
+                title = found?.name ?? (tool == .codex ? "Codex" : "Antigravity")
+            }
+            chats.append(AgentChat(
+                id: "\(tool.rawValue):\(root.pid):\(root.identity.startedAtMicroseconds)",
+                kind: .chat(tool), project: found, title: title ?? "", status: status,
+                rootPID: root.pid, rootStartMicroseconds: root.identity.startedAtMicroseconds,
+                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu))
+        }
+
+        for group in serverGroups.values {
+            // Kleinste PID als Stellvertreter: stabil, solange der Chat lebt.
+            guard let first = group.members.min(by: { $0.process.pid < $1.process.pid }) else { continue }
+            let total = sums(group.members.map(\.process))
+            chats.append(AgentChat(
+                id: "codex:\(group.project.path)", kind: .chat(.codex), project: group.project,
+                title: group.project.name, status: nil,
+                rootPID: first.server.pid, rootStartMicroseconds: first.server.identity.startedAtMicroseconds,
+                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu))
+        }
+
+        for (pid, entry) in orphans {
+            guard let members = orphanMembers[pid] else { continue }
+            let total = sums(members)
+            let start = entry.process.identity.startedAtMicroseconds
+            chats.append(AgentChat(
+                id: "left:\(pid):\(start)", kind: .leftRunning, project: entry.project,
+                title: AgentText.clean("left running: \(entry.process.name)"), status: nil,
+                rootPID: pid, rootStartMicroseconds: start,
+                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu))
+        }
+
+        chats.sort { ($0.footprint, $1.id) > ($1.footprint, $0.id) }
+
+        let apps = appMembers.map { name, members -> AgentApp in
+            let total = sums(members)
+            return AgentApp(name: name, memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu)
+        }.sorted { $0.name < $1.name }
+
+        return AgentReport(chats: chats, apps: apps)
+    }
+
+    /// Bundle des nächsten Vorfahren (der Prozess selbst eingeschlossen), der eines hat.
+    private static func nearestBundle(of process: ProcessSnapshot, in lookup: [pid_t: ProcessSnapshot]) -> String? {
+        var current = process
+        var visited = Set<pid_t>()
+        while visited.insert(current.pid).inserted {
+            if let name = bundle(of: current) { return name }
+            guard let parent = lookup[current.ppid] else { return nil }
+            current = parent
+        }
+        return nil
+    }
+}

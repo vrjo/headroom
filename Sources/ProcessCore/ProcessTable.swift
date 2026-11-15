@@ -39,6 +39,20 @@ public struct ProcessSnapshot: Sendable {
     public var node: ProcessNode {
         ProcessNode(pid: pid, ppid: ppid, footprint: footprint, cpuPercent: cpuPercent)
     }
+
+    /// Öffentlich, damit Headroom die Snapshots mit nachgetragenem cwd neu bauen und Tests
+    /// feste Prozesslisten liefern können.
+    public init(identity: ProcessIdentity, ppid: pid_t, uid: uid_t, name: String, path: String,
+                cwd: String?, footprint: UInt64, cpuPercent: Double) {
+        self.identity = identity
+        self.ppid = ppid
+        self.uid = uid
+        self.name = name
+        self.path = path
+        self.cwd = cwd
+        self.footprint = footprint
+        self.cpuPercent = cpuPercent
+    }
 }
 
 /// Aufzählung und Messung der eigenen Prozesse. Logik aus `ProcessScanner` übernommen

@@ -1,0 +1,61 @@
+{
+  "herkunft": {
+      "erzeugt": "2026-11-16",
+      "50001": "Sat Nov 14 20:49:20 2026 | ps lstart Sat Nov 14 21:49:20 2026 (CET)",
+      "50002": "Sun Nov 15 22:10:12 2026 | ps lstart Sun Nov 15 23:10:12 2026 (CET)",
+      "50003": "Sun Nov 15 15:50:19 2026 | ps lstart Sun Nov 15 16:50:19 2026 (CET)"
+  },
+  "existing": ["/Users/test/Projects/Shooter/.git", "/Users/test/Projects/Sprachapp/.git", "/Users/test/Projects/Old/.git"],
+  "projectSlugs": ["-Users-test-Projects-Old"],
+  "starts": {"50001": 1794689360400000, "50002": 1794780612400000, "50003": 1794757819400000},
+  "scenarios": {
+    "claudeWithChildren": [
+      {"pid": 1000, "ppid": 1, "start": 1794600001000000, "name": "Claude", "path": "/Applications/Claude.app/Contents/MacOS/Claude", "cwd": null, "footprintMiB": 300, "cpu": 5},
+      {"pid": 1001, "ppid": 1000, "start": 1794600001001000, "name": "Claude Helper (Renderer)", "path": "/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)", "cwd": null, "footprintMiB": 500, "cpu": 10},
+      {"pid": 1010, "ppid": 1000, "start": 1794600001010000, "name": "disclaimer", "path": "/Applications/Claude.app/Contents/Helpers/disclaimer", "cwd": null, "footprintMiB": 1, "cpu": 0},
+      {"pid": 1020, "ppid": 1000, "start": 1794600001020000, "name": "disclaimer", "path": "/Applications/Claude.app/Contents/Helpers/disclaimer", "cwd": null, "footprintMiB": 1, "cpu": 0},
+      {"pid": 1030, "ppid": 1000, "start": 1794600001030000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": null, "footprintMiB": 40, "cpu": 1},
+      {"pid": 50001, "ppid": 1010, "start": 1794689360400000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Shooter/src/game", "footprintMiB": 150, "cpu": 20},
+      {"pid": 2001, "ppid": 50001, "start": 1794600002001000, "name": "zsh", "path": "/bin/zsh", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 2, "cpu": 0},
+      {"pid": 2002, "ppid": 2001, "start": 1794600002002000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 400, "cpu": 150},
+      {"pid": 2003, "ppid": 2002, "start": 1794600002003000, "name": "Google Chrome for Testing", "path": "/Users/test/Library/Caches/ms-playwright/chromium-1200/chrome-mac/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing", "cwd": null, "footprintMiB": 500, "cpu": 30},
+      {"pid": 50002, "ppid": 1020, "start": 1794780612400000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Sprachapp", "footprintMiB": 100, "cpu": 80},
+      {"pid": 3000, "ppid": 1, "start": 1794600003000000, "name": "Finder", "path": "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", "cwd": null, "footprintMiB": 60, "cpu": 0}
+    ],
+    "sessionMissingOrBroken": [
+      {"pid": 50004, "ppid": 1, "start": 1794600050004000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 90, "cpu": 0},
+      {"pid": 40001, "ppid": 1, "start": 1794600040001000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Sprachapp", "footprintMiB": 80, "cpu": 0}
+    ],
+    "pidReused": [
+      {"pid": 50003, "ppid": 1, "start": 1794761419400000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 70, "cpu": 0},
+      {"pid": 50001, "ppid": 1, "start": 1794689360400000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Downloads/tool", "footprintMiB": 30, "cpu": 0}
+    ],
+    "codexServer": [
+      {"pid": 4000, "ppid": 1, "start": 1794600004000000, "name": "ChatGPT", "path": "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "cwd": null, "footprintMiB": 200, "cpu": 2},
+      {"pid": 4010, "ppid": 4000, "start": 1794600004010000, "name": "codex", "path": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "cwd": "/", "footprintMiB": 50, "cpu": 1},
+      {"pid": 4011, "ppid": 4010, "start": 1794600004011000, "name": "zsh", "path": "/bin/zsh", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 3, "cpu": 0},
+      {"pid": 4012, "ppid": 4011, "start": 1794600004012000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Shooter/web", "footprintMiB": 120, "cpu": 40},
+      {"pid": 4013, "ppid": 4010, "start": 1794600004013000, "name": "zsh", "path": "/bin/zsh", "cwd": "/Users/test/Projects/Sprachapp", "footprintMiB": 3, "cpu": 0},
+      {"pid": 4014, "ppid": 4010, "start": 1794600004014000, "name": "python3", "path": "/usr/bin/python3", "cwd": null, "footprintMiB": 10, "cpu": 0},
+      {"pid": 4015, "ppid": 4010, "start": 1794600004015000, "name": "zsh", "path": "/bin/zsh", "cwd": "/private/tmp/claude-501/-Users-test-Projects-Shooter/x", "footprintMiB": 4, "cpu": 0},
+      {"pid": 4016, "ppid": 4010, "start": 1794600004016000, "name": "zsh", "path": "/bin/zsh", "cwd": "/private/tmp/claude-501/-Users-test-Projects-Nowhere/x", "footprintMiB": 5, "cpu": 0},
+      {"pid": 4020, "ppid": 4000, "start": 1794600004020000, "name": "Codex (Aperitif)", "path": "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/157.0.8103.78/Helpers/Codex (Aperitif).app/Contents/MacOS/Codex (Aperitif)", "cwd": null, "footprintMiB": 80, "cpu": 1},
+      {"pid": 4098, "ppid": 1, "start": 1794600004098000, "name": "Terminal", "path": "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", "cwd": null, "footprintMiB": 70, "cpu": 0},
+      {"pid": 4099, "ppid": 4098, "start": 1794600004099000, "name": "zsh", "path": "/bin/zsh", "cwd": "/Users/test", "footprintMiB": 2, "cpu": 0},
+      {"pid": 4100, "ppid": 4099, "start": 1794600004100000, "name": "codex", "path": "/opt/homebrew/bin/codex", "cwd": "/Users/test/Projects/Sprachapp", "footprintMiB": 40, "cpu": 5},
+      {"pid": 4101, "ppid": 4100, "start": 1794600004101000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Sprachapp", "footprintMiB": 60, "cpu": 10},
+      {"pid": 7000, "ppid": 1, "start": 1794600007000000, "name": "agy", "path": "/Users/test/.local/bin/agy", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 20, "cpu": 0},
+      {"pid": 7002, "ppid": 7000, "start": 1794600007002000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 30, "cpu": 3}
+    ],
+    "orphans": [
+      {"pid": 50001, "ppid": 1, "start": 1794689360400000, "name": "claude", "path": "/Users/test/Library/Application Support/Claude/claude-code/2.1.321/ddbdf2b334e1/claude.app/Contents/MacOS/claude", "cwd": "/Users/test/Projects/Shooter", "footprintMiB": 150, "cpu": 0},
+      {"pid": 6000, "ppid": 1, "start": 1794600006000000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Shooter/web", "footprintMiB": 58, "cpu": 0},
+      {"pid": 6001, "ppid": 6000, "start": 1794600006001000, "name": "esbuild", "path": "/Users/test/Projects/Shooter/node_modules/@esbuild/darwin-arm64/bin/esbuild", "cwd": "/Users/test/Projects/Shooter/web", "footprintMiB": 10, "cpu": 0},
+      {"pid": 6100, "ppid": 1, "start": 1794600006100000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Projects/Old", "footprintMiB": 25, "cpu": 0},
+      {"pid": 6200, "ppid": 1, "start": 1794600006200000, "name": "node", "path": "/opt/homebrew/bin/node", "cwd": "/Users/test/Downloads/x", "footprintMiB": 15, "cpu": 0},
+      {"pid": 6300, "ppid": 1, "start": 1794600006300000, "name": "cloudd", "path": "/System/Library/PrivateFrameworks/CloudDocsDaemon.framework/Versions/A/Support/cloudd", "cwd": null, "footprintMiB": 30, "cpu": 0},
+      {"pid": 6400, "ppid": 1, "start": 1794600006400000, "name": "Gemini", "path": "/Applications/Gemini.app/Contents/MacOS/Gemini", "cwd": null, "footprintMiB": 18, "cpu": 0},
+      {"pid": 6500, "ppid": 1, "start": 1794600006500000, "name": "python3", "path": "/opt/homebrew/bin/python3", "cwd": "/private/tmp/claude-501/-Users-test-Projects-Shooter/tmp", "footprintMiB": 12, "cpu": 0}
+    ]
+  }
+}

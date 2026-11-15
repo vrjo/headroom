@@ -212,6 +212,10 @@ final class MonitorModel: ObservableObject {
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
+    /// Zahl busy und Summen der Agenten; bleibt bei geschlossenem Dashboard erhalten.
+    @Published private(set) var agentSummary: AgentSummary?
+    /// Voller Bericht, nur bei offenem Dashboard gefüllt.
+    @Published private(set) var agentReport: AgentReport?
     private var highSince: [String: Date] = [:]
 
     @Published var expanded: Set<String> = []
@@ -343,6 +347,13 @@ final class MonitorModel: ObservableObject {
             updateBatteryReadout()
         }
     }
+    /// Das AI-Item in der Menüleiste. Aus: keine Agentenmessung.
+    @Published var showAIItem: Bool {
+        didSet {
+            defaults.set(showAIItem, forKey: "showAIItem")
+            updateAgentCadence()
+        }
+    }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
 
@@ -409,6 +420,10 @@ final class MonitorModel: ObservableObject {
 
     private var pressureTimer: Timer?
     private var processTimer: Timer?
+    private var agentSampler: AgentSampler?
+    private var agentTimer: Timer?
+    private var agentCadence = AgentCadence.off
+    private var agentsDashboardOpen = false
     private var isPopoverOpen = false
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
     /// existieren. Ein Zähler hält ihren Lebenszyklus ausgeglichen.
@@ -511,6 +526,7 @@ final class MonitorModel: ObservableObject {
         menuBarArrangement = defaults.stringArray(forKey: "menuBarArrangement") ?? []
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
+        showAIItem = defaults.object(forKey: "showAIItem") as? Bool ?? true
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
         dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
@@ -942,6 +958,55 @@ final class MonitorModel: ObservableObject {
         let span = highest - lowest
         guard span > 0 else { return points.map { _ in 0.5 } }
         return points.map { ($0 - lowest) / span }
+    }
+
+    // MARK: Agenten
+
+    func agentsDashboardOpened() {
+        agentsDashboardOpen = true
+        // Aus → an misst `updateAgentCadence` schon sofort; ein zweiter Lauf direkt danach wäre sinnlos.
+        let measuredByUpdate = agentCadence == .off && showAIItem
+        updateAgentCadence()
+        if !measuredByUpdate { tickAgents() }
+    }
+
+    func agentsDashboardClosed() {
+        agentsDashboardOpen = false
+        agentReport = nil
+        updateAgentCadence()
+    }
+
+    private func updateAgentCadence() {
+        let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen)
+        guard mode != agentCadence else { return }
+        let previous = agentCadence
+        agentCadence = mode
+
+        guard let interval = mode.interval else {
+            agentTimer?.invalidate()
+            agentTimer = nil
+            agentSampler?.stop()
+            agentSampler = nil
+            agentSummary = nil
+            agentReport = nil
+            return
+        }
+        if agentSampler == nil { agentSampler = AgentSampler() }
+        agentTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.tickAgents() }
+        }
+        timer.tolerance = mode.tolerance
+        agentTimer = timer
+        if previous == .off { tickAgents() }
+    }
+
+    private func tickAgents() {
+        guard let agentSampler else { return }
+        let result = agentSampler.run(keepReport: agentsDashboardOpen)
+        if agentSummary != result.summary { agentSummary = result.summary }
+        if agentReport != result.report { agentReport = result.report }
     }
 
     // MARK: Fenster

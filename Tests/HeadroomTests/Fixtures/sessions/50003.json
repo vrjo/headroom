@@ -1,0 +1,10 @@
+{
+  "pid": 50003,
+  "procStart": "Sun Nov 15 15:50:19 2026",
+  "startedAt": 1794757819659,
+  "status": "idle",
+  "name": "Chat C",
+  "cwd": "/Users/test/Projects/Shooter",
+  "entrypoint": "claude-desktop",
+  "kind": "interactive"
+}

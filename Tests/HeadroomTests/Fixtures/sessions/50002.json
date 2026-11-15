@@ -1,0 +1,10 @@
+{
+  "pid": 50002,
+  "procStart": "Sun Nov 15 22:10:12 2026",
+  "startedAt": 1794780612743,
+  "status": "busy",
+  "name": "Chat B",
+  "cwd": "/Users/test/Projects/Sprachapp",
+  "entrypoint": "claude-desktop",
+  "kind": "interactive"
+}

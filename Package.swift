@@ -14,7 +14,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Headroom",
-            dependencies: ["ChargeLimitShared"],
+            dependencies: ["ChargeLimitShared", "ProcessCore"],
             path: "Sources/Headroom"
         ),
         // Der privilegierte Helfer. Läuft als Root, kennt nur SMC und XPC.
@@ -24,7 +24,7 @@ let package = Package(
             path: "Sources/HeadroomChargeDaemon"
         ),
         // Reine Mess-Funktionen für die leichte Agenten-App. Kennt weder AppKit noch
-        // SwiftUI; „Headroom“ hängt (noch) nicht daran.
+        // SwiftUI; „Headroom“ und „Headroom Agents“ hängen daran.
         .target(
             name: "ProcessCore",
             path: "Sources/ProcessCore"
@@ -42,8 +42,9 @@ let package = Package(
         ),
         .testTarget(
             name: "HeadroomTests",
-            dependencies: ["Headroom", "ChargeLimitShared"],
-            path: "Tests/HeadroomTests"
+            dependencies: ["Headroom", "ChargeLimitShared", "ProcessCore"],
+            path: "Tests/HeadroomTests",
+            exclude: ["Fixtures"]
         )
     ]
 )
