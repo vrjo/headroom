@@ -33,10 +33,11 @@ App-Texte Englisch, Kommentare und Doku Deutsch.
 | Datei | Inhalt |
 |---|---|
 | `ai-dashboard.md` | Plan M-A1 … M-L2 (aktuell) |
+| `ai-dashboard-ma1a-*.md` | M-A1a Karten und Fix (erledigt) |
 | `headroom-netz-mf1-*.md` | M-F1 Karten und Review (erledigt) |
 
 ## Stand der Meilensteine
-M1 ✓ · M-F1 ✓ · M-P1 ✓ · M-T1 ✓ → **M-A1** → M-L1 → M-C1 → M-N1 → M-R1 → M-L2.
+M1 ✓ · M-F1 ✓ · M-P1 ✓ · M-T1 ✓ · M-A1a ✓ (e7eecb2) → **M-A1b** → M-L1 → M-C1 → M-N1 → M-R1 → M-L2.
 
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,

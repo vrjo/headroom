@@ -5,7 +5,7 @@ Stand 2026-11-15. Quelle der Anforderungen: `docs/CONCEPT-AI-DASHBOARD.md` (geht
 (Zuordnungsregeln). Dieser Plan legt nur fest, **wie** gebaut wird: Schnitt, Reihenfolge, Grenzen.
 Er wiederholt das Konzept nicht; Abschnittsnummern verweisen darauf (DASH §x, NETZ §x, LITE §x).
 
-Erledigt: M1, M-F1, M-P1 (`Share` in `Bands.swift:88`), M-T1 (Commit 45a94d7).
+Erledigt: M1, M-F1, M-P1 (`Share` in `Bands.swift:88`), M-T1 (Commit 45a94d7), M-A1a (Commit e7eecb2; Karten `ai-dashboard-ma1a-karten.md`, Fix `ai-dashboard-ma1a-fix.md`).
 
 ## 1. Ziel und Nicht-Ziele
 
