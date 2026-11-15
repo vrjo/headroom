@@ -92,7 +92,8 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
   30 s offen ohne Höhen- oder Reihenfolgesprung (Snapshot-Folge oder Zustandstest); Build ohne
   `HeadroomAgents`; Nutzer sieht AI-Item in der echten Menüleiste.
 - **Kartenhinweise:**
-  - Schnitt: K1 Metric + AI-Item + Klickweg (`MenuBarController.swift:563–612`) · K2 `AgentsView` +
+  - Schnitt: K1 Metric + AI-Item + Klickweg (`MenuBarController.swift:563–612`) + `updateAgentCadence()` in
+    `MonitorModel.start()` (in M-A1a bewusst weggelassen) · K2 `AgentsView` +
     Snapshots · K3 Settings/Explanation · K4 Abbau `HeadroomAgents` · **K5 Quit „left running“**
     (allein, Risiko-Muster: Test zuerst, `zweitblick`).
   - Harte Stellen: Höhe nur wachsen (`watchContentSize` in `TransientPanel.swift:200`, `screenListCeiling`
