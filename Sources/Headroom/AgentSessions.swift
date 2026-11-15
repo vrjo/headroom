@@ -98,16 +98,28 @@ struct SessionDirectory {
         return attributes?[.modificationDate] as? Date
     }
 
-    /// nil: fehlt, zu groß, unlesbar oder nicht passend. Die Größe wird vor dem Lesen geprüft
-    /// (damit eine riesige Datei nie in den Speicher kommt) und nach dem Lesen noch einmal
-    /// (sie kann zwischen Prüfung und Lesen gewachsen sein).
+    /// nil: fehlt, zu groß, unlesbar oder nicht passend. Die Datei wird ohne Symlink-Folgen
+    /// und ohne Blockieren geöffnet (ein Symlink auf `/dev/zero` oder eine FIFO würde sonst den
+    /// Hauptfaden anhalten); nur reguläre Dateien, höchstens `maxFileBytes` – eine Spur mehr
+    /// gelesen als erlaubt zeigt, dass die Datei zu groß ist, ohne sie ganz zu laden.
     func read(pid: pid_t) -> SessionFile? {
-        let fileURL = fileURL(pid: pid)
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
-              let size = attributes[.size] as? NSNumber,
-              size.intValue <= Self.maxFileBytes,
-              let data = try? Data(contentsOf: fileURL),
-              data.count <= Self.maxFileBytes else { return nil }
+        let descriptor = open(fileURL(pid: pid).path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size <= off_t(Self.maxFileBytes) else { return nil }
+
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while data.count <= Self.maxFileBytes {
+            let count = Darwin.read(descriptor, &buffer, min(buffer.count, Self.maxFileBytes + 1 - data.count))
+            if count < 0 { return nil }
+            if count == 0 { break }
+            data.append(buffer, count: count)
+        }
+        guard data.count <= Self.maxFileBytes else { return nil }
         return SessionFile.parse(data, expectedPID: pid)
     }
 }

@@ -993,11 +993,13 @@ final class MonitorModel: ObservableObject {
         }
         if agentSampler == nil { agentSampler = AgentSampler() }
         agentTimer?.invalidate()
-        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in self.tickAgents() }
         }
         timer.tolerance = mode.tolerance
+        // Ohne `.common` steht der Takt still, solange jemand die Liste scrollt.
+        RunLoop.main.add(timer, forMode: .common)
         agentTimer = timer
         if previous == .off { tickAgents() }
     }

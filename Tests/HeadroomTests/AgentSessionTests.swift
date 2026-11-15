@@ -62,6 +62,24 @@ final class AgentSessionTests: XCTestCase {
         XCTAssertEqual(directory.read(pid: 50008)?.title?.count, 60)
     }
 
+    func testSymlinkAndFifoAreNotRead() throws {
+        let temp = try makeTempDirectory()
+        let directory = SessionDirectory(url: temp)
+
+        // Symlink auf eine gültige Datei: wird nicht verfolgt.
+        let target = temp.appendingPathComponent("target.json")
+        try FileManager.default.copyItem(at: AgentFixtures.directory.fileURL(pid: 50001), to: target)
+        XCTAssertNotNil(SessionFile.parse(try Data(contentsOf: target), expectedPID: 50001))
+        try FileManager.default.createSymbolicLink(at: directory.fileURL(pid: 50001), withDestinationURL: target)
+        XCTAssertNil(directory.read(pid: 50001))
+
+        // FIFO: darf nicht blockieren.
+        XCTAssertEqual(mkfifo(directory.fileURL(pid: 50002).path, 0o600), 0)
+        let started = Date()
+        XCTAssertNil(directory.read(pid: 50002))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+    }
+
     func testOnlyPidJsonIsAddressed() throws {
         XCTAssertEqual(AgentFixtures.directory.fileURL(pid: 50001).lastPathComponent, "50001.json")
         // Neben der Fixture liegt eine .key-Datei; sie darf das Lesen nicht stören.

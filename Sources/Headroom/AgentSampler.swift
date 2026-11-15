@@ -44,6 +44,7 @@ enum AgentCadence: Equatable {
 /// Ein Besitzer, Hauptfaden. Hält die ProcessTable, solange er lebt (CPU-Vorlauf).
 final class AgentSampler {
     static let maxSessionReadsPerRun = 200
+    static let cwdRetryRuns = 4
 
     private let sessions: SessionDirectory
     private let projectsDirectory: URL
@@ -55,7 +56,8 @@ final class AgentSampler {
     /// cwd je Identität; Fehlschläge werden in `cwdMissing` gemerkt, damit nicht jeder Lauf
     /// den teuren Aufruf wiederholt.
     private var cwdCache: [ProcessCore.ProcessIdentity: String] = [:]
-    private var cwdMissing: Set<ProcessCore.ProcessIdentity> = []
+    /// Läufe seit dem Fehlschlag; nach `cwdRetryRuns` wird neu gefragt (cwd kann später lesbar sein).
+    private var cwdMissing: [ProcessCore.ProcessIdentity: Int] = [:]
     /// Sitzungsdatei je Identität samt mtime – neu gelesen nur bei geänderter mtime.
     private var sessionCache: [ProcessCore.ProcessIdentity: (mtime: Date, file: SessionFile?)] = [:]
     private var slugCache: (mtime: Date?, slugs: Set<String>)?
@@ -86,19 +88,27 @@ final class AgentSampler {
 
         // cwd nur für Kandidaten holen, je Identität einmal.
         let candidates = AgentClassifier.cwdCandidates(in: scanned)
+        // Nachfahren eines Codex-Servers wechseln mit `cd` das Projekt: bei offenem Dashboard
+        // jeden Lauf neu lesen. Wurzeln und der Rest bleiben gecacht.
+        let rereads = keepReport ? AgentClassifier.serverDescendants(in: scanned) : []
         var processes: [ProcessSnapshot] = []
         processes.reserveCapacity(scanned.count)
         for process in scanned {
             var cwd = process.cwd
             if cwd == nil, candidates.contains(process.pid) {
-                if let cached = cwdCache[process.identity] {
+                if let cached = cwdCache[process.identity], !rereads.contains(process.pid) {
                     cwd = cached
-                } else if !cwdMissing.contains(process.identity) {
+                } else if let misses = cwdMissing[process.identity], misses < Self.cwdRetryRuns {
+                    cwdMissing[process.identity] = misses + 1
+                } else {
                     if let fresh = currentDirectory(process.pid) {
                         cwdCache[process.identity] = fresh
+                        cwdMissing[process.identity] = nil
                         cwd = fresh
                     } else {
-                        cwdMissing.insert(process.identity)
+                        cwdMissing[process.identity] = 1
+                        // Eine alte Angabe nicht behalten, wenn der Prozess sie nicht mehr hergibt.
+                        cwdCache[process.identity] = nil
                     }
                 }
             }
@@ -120,7 +130,7 @@ final class AgentSampler {
         // Aufräumen: nur lebende Identitäten und gesehene cwds bleiben im Speicher.
         let alive = Set(processes.map(\.identity))
         cwdCache = cwdCache.filter { alive.contains($0.key) }
-        cwdMissing.formIntersection(alive)
+        cwdMissing = cwdMissing.filter { alive.contains($0.key) }
         sessionCache = sessionCache.filter { alive.contains($0.key) }
         resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
 
@@ -131,7 +141,7 @@ final class AgentSampler {
     func stop() {
         table = nil
         cwdCache = [:]
-        cwdMissing = []
+        cwdMissing = [:]
         sessionCache = [:]
         slugCache = nil
         resolver.retain(cwds: [])

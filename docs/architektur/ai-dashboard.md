@@ -101,6 +101,7 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
     nachbauen, nicht wiederverwenden;
     feste Breite des AI-Items für zwei Ziffern; Fernrechner-Abschnitt schon als leerer Platzhalter
     vorsehen? **Nein** – erst M-N1, aber die Ansicht nimmt eine Liste von Rechnern entgegen.
+  - Pfade (`AgentProject.path`, Tooltip, Reveal) nur über `AgentText.clean` anzeigen (Review M-A1a, Befund 6).
   - Tests zuerst: Snapshot-Fälle; K5: Beenden verweigert bei geänderter Startzeit, bei fremder UID,
     bei Agentenwurzel oder Chat-Mitglied (Neuklassifizierung beim Klick); Kinder der Waise bleiben.
   - Frei: Abstände innerhalb DASH §2.2-Höhen. Fest: Spaltenbreiten, max. 8 Zeilen, Sortierung, kein Icon.

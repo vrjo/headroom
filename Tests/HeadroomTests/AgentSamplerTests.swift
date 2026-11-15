@@ -133,6 +133,38 @@ final class AgentSamplerTests: XCTestCase {
         _ = sampler.run(keepReport: false)
         XCTAssertEqual(asked, [7000])
     }
+
+    func testFailedCwdIsRetriedAfterFourRuns() throws {
+        let sessions = try makeTempDirectory()
+        let projects = try makeTempDirectory()
+        let fake = [process(pid: 7000, ppid: 1, name: "claude", path: "/usr/local/bin/claude")]
+        var asked = 0
+        let sampler = sampler(sessions: sessions, projects: projects, scan: { _ in fake },
+                              currentDirectory: { _ in asked += 1; return nil })
+        for _ in 1...4 { _ = sampler.run(keepReport: false) }
+        XCTAssertEqual(asked, 1)
+        _ = sampler.run(keepReport: false)
+        XCTAssertEqual(asked, 2)
+    }
+
+    func testServerChildCwdIsReReadOnlyWithOpenDashboard() throws {
+        let sessions = try makeTempDirectory()
+        let projects = try makeTempDirectory()
+        let fake = [
+            process(pid: 7000, ppid: 1, name: "claude", path: "/usr/local/bin/claude"),
+            process(pid: 7200, ppid: 1, name: "codex", path: "/Applications/ChatGPT.app/Contents/Resources/codex"),
+            process(pid: 7201, ppid: 7200, name: "zsh", path: "/bin/zsh")
+        ]
+        func run(keepReport: Bool) -> [pid_t: Int] {
+            var asked: [pid_t: Int] = [:]
+            let sampler = sampler(sessions: sessions, projects: projects, scan: { _ in fake },
+                                  currentDirectory: { pid in asked[pid, default: 0] += 1; return "/Users/test/Projects/Shooter" })
+            for _ in 1...3 { _ = sampler.run(keepReport: keepReport) }
+            return asked
+        }
+        XCTAssertEqual(run(keepReport: true), [7000: 1, 7201: 3])
+        XCTAssertEqual(run(keepReport: false), [7000: 1, 7201: 1])
+    }
 }
 
 /// Handmessung für K4: nur mit HEADROOM_AGENTS_LIVE=1, sonst übersprungen.

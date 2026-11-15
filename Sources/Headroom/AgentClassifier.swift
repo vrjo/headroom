@@ -60,6 +60,9 @@ enum AgentClassifier {
 
     private static let serverApp = "ChatGPT"
     /// Systemdienste mit ppid 1 sind keine zurückgelassenen Entwicklerprozesse.
+    /// Terminal-Multiplexer sind nie „left running“: Sie laufen absichtlich mit ppid 1 weiter und
+    /// beherbergen Chats. Quit würde sonst (M-A1b) alle Chats darin mitbeenden.
+    private static let hostNames: Set<String> = ["tmux", "screen", "mosh-server", "zellij"]
     private static let systemPrefixes = ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"]
 
     // MARK: Begriffe
@@ -84,7 +87,8 @@ enum AgentClassifier {
         if cwd.hasPrefix("/private/tmp/claude-") { return true }
         let parts = cwd.split(separator: "/")
         guard parts.count >= 3, parts[0] == "Users" else { return false }
-        return !parts[1].hasPrefix(".") && !parts[2].hasPrefix(".")
+        // `~/Library` ist App-Datenablage (Application Support, Caches), nie ein Projekt.
+        return !parts[1].hasPrefix(".") && !parts[2].hasPrefix(".") && parts[2] != "Library"
     }
 
     private static func isServer(_ process: ProcessSnapshot) -> Bool {
@@ -101,7 +105,8 @@ enum AgentClassifier {
 
     /// Kandidat für Regel 3 – ohne den cwd zu prüfen (den liest erst der Sampler).
     private static func isOrphanCandidate(_ process: ProcessSnapshot) -> Bool {
-        guard process.ppid == 1, !process.path.isEmpty, !process.path.contains(".app/") else { return false }
+        guard process.ppid == 1, !process.path.isEmpty, !process.path.contains(".app/"),
+              !hostNames.contains(process.name) else { return false }
         return !systemPrefixes.contains { process.path.hasPrefix($0) }
     }
 
@@ -147,6 +152,16 @@ enum AgentClassifier {
             } else if isOrphanCandidate(process) {
                 result.insert(process.pid)
             }
+        }
+        return result
+    }
+
+    /// PIDs der Nachfahren eines Codex-Servers (ohne ihn selbst), die als Kandidaten gelten.
+    static func serverDescendants(in processes: [ProcessSnapshot]) -> Set<pid_t> {
+        let lookup = byPID(processes)
+        var result = Set<pid_t>()
+        for process in processes where tool(of: process) == nil && !isServer(process) {
+            if let owner = anchor(of: process, in: lookup), isServer(owner) { result.insert(process.pid) }
         }
         return result
     }
@@ -229,8 +244,24 @@ enum AgentClassifier {
         // Regel 3: Waisen in einem bekannten Projekt. „Bekannt“ = Projekt einer Wurzel dieses
         // Laufs oder ein Projekt, das Claude schon einmal geöffnet hatte (~/.claude/projects).
         let knownPaths = Set(rootProjects.values.map(\.path))
+        var children: [pid_t: [ProcessSnapshot]] = [:]
+        for process in processes { children[process.ppid, default: []].append(process) }
+        // Eine Waise mit einer Agenten-Wurzel oder einem Codex-Server unter sich beherbergt Chats
+        // (z. B. ein `node`, das eine Shell mit `claude` hält) und ist nie „left running“.
+        func hostsAgent(_ process: ProcessSnapshot) -> Bool {
+            var stack = [process]
+            var visited = Set<pid_t>()
+            while let current = stack.popLast() {
+                guard visited.insert(current.pid).inserted else { continue }
+                for child in children[current.pid] ?? [] {
+                    if tool(of: child) != nil || isServer(child) { return true }
+                    stack.append(child)
+                }
+            }
+            return false
+        }
         var orphans: [pid_t: (process: ProcessSnapshot, project: AgentProject)] = [:]
-        for process in unassigned where isOrphanCandidate(process) {
+        for process in unassigned where isOrphanCandidate(process) && !hostsAgent(process) {
             guard let cwd = hasUsableCwd(process) else { continue }
             let found = project(forCwd: cwd)
             if knownPaths.contains(found.path) || projectSlugs.contains(ProjectResolver.slug(found.path)) {

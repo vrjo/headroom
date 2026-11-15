@@ -141,6 +141,7 @@ final class AgentClassifierTests: XCTestCase {
         XCTAssertFalse(AgentClassifier.isProjectLocation("/"))
         XCTAssertFalse(AgentClassifier.isProjectLocation("/Users/test"))
         XCTAssertFalse(AgentClassifier.isProjectLocation("/Users/test/.codex/plugins/cache/x"))
+        XCTAssertFalse(AgentClassifier.isProjectLocation("/Users/test/Library/Application Support/X"))
     }
 
     func testStandaloneCodexIsItsOwnChat() throws {
@@ -192,6 +193,52 @@ final class AgentClassifierTests: XCTestCase {
         XCTAssertFalse(pids.contains(6200))
         XCTAssertFalse(pids.contains(6300))
         XCTAssertEqual(report.apps, [AgentApp(name: "Gemini", memberPIDs: [6400], footprint: mib(18), cpuPercent: 0)])
+    }
+
+    // MARK: Waisen, die Agenten beherbergen
+
+    private func snap(_ pid: pid_t, _ ppid: pid_t, _ name: String, _ path: String, cwd: String? = nil) -> ProcessSnapshot {
+        ProcessSnapshot(
+            identity: ProcessCore.ProcessIdentity(pid: pid, startedAtMicroseconds: 1_000_000),
+            ppid: ppid, uid: getuid(), name: name, path: path, cwd: cwd,
+            footprint: mib(10), cpuPercent: 1)
+    }
+
+    private let oldDir = "/Users/test/Projects/Old"
+
+    func testTmuxOrphanHostingAnAgentIsNotLeftRunning() throws {
+        let report = classify([
+            snap(8000, 1, "tmux", "/opt/homebrew/bin/tmux", cwd: oldDir),
+            snap(8001, 8000, "zsh", "/bin/zsh", cwd: oldDir),
+            snap(8002, 8001, "claude", "/usr/local/bin/claude", cwd: oldDir)
+        ])
+        XCTAssertFalse(report.chats.contains { $0.kind == .leftRunning })
+        XCTAssertFalse(allPIDs(report).contains(8000))
+        let chat = try chat("claude:8002:1000000", in: report)
+        XCTAssertEqual(chat.memberPIDs, [8002])
+    }
+
+    func testNodeOrphanHostingAnAgentIsNotLeftRunning() {
+        let report = classify([
+            snap(8100, 1, "node", "/usr/local/bin/node", cwd: oldDir),
+            snap(8101, 8100, "bash", "/bin/bash", cwd: oldDir),
+            snap(8102, 8101, "claude", "/usr/local/bin/claude", cwd: oldDir)
+        ])
+        XCTAssertFalse(report.chats.contains { $0.kind == .leftRunning })
+        XCTAssertEqual(report.chats.map { $0.rootPID }, [8102])
+    }
+
+    func testPlainNodeOrphanStaysLeftRunning() {
+        let report = classify([snap(8200, 1, "node", "/usr/local/bin/node", cwd: oldDir)])
+        XCTAssertEqual(report.chats.map { $0.kind }, [.leftRunning])
+    }
+
+    func testTerminalMultiplexersAreNeverLeftRunning() {
+        for name in ["tmux", "screen", "mosh-server", "zellij"] {
+            let report = classify([snap(8300, 1, name, "/opt/homebrew/bin/\(name)", cwd: oldDir)])
+            XCTAssertTrue(report.chats.isEmpty, name)
+            XCTAssertTrue(AgentClassifier.cwdCandidates(in: [snap(8300, 1, name, "/opt/homebrew/bin/\(name)")]).isEmpty, name)
+        }
     }
 
     // MARK: Hilfsfunktionen und Summen
