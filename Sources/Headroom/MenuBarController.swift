@@ -22,7 +22,6 @@ final class MenuBarController: NSObject, ObservableObject {
     private var temperatureItemInstallationAllowed = false
     private var wattsAccessibilityScheduled = false
     private var batteryAccessibilityScheduled = false
-    private var dotsAccessibilityScheduled = false
     private var temperatureAccessibilityScheduled = false
     /// Wann zuletzt ein eigenes Item entstand oder verschwand.
     ///
@@ -107,11 +106,12 @@ final class MenuBarController: NSObject, ObservableObject {
         super.init()
     }
 
-    /// Die Metriken in der Reihenfolge, in der sie in der Menüleiste stehen — dieselbe
-    /// wie im Schalter des Fensters. Punkte, Pfeil und Schalter sind damit immer
-    /// gleich sortiert, ohne dass es irgendwo doppelt festgelegt wäre.
-    private var activeMetrics: [Metric] {
-        model.metricOrder.filter { Metric.dotMetrics.contains($0) && model.showsDot(for: $0) }
+    /// Die Zellen der Punkte von links nach rechts. Im Stil „zwei Punkte" teilen sich
+    /// CPU und GPU eine Zelle; im Stil „drei Punkte" gilt die Reihenfolge des Fensters.
+    /// Punkte, Klickzonen und Pfeil lesen alle diese eine Stelle, damit nichts doppelt
+    /// festgelegt ist.
+    private var dotCells: [[Metric]] {
+        DotLayout.cells(style: model.dotStyle, order: model.metricOrder, visible: model.visibleDots)
     }
 
     // MARK: Aufbau
@@ -143,16 +143,22 @@ final class MenuBarController: NSObject, ObservableObject {
         }
 
         // Farben: nur der Zustand der Menüleiste, nicht das Modell.
-        model.menuBar.$dots
+        model.menuBar.$steps
             .dropFirst() // der Aufbau oben hat den aktuellen Wert bereits gezeichnet
-            .sink { [weak self] dots in self?.redraw(dots: dots) }
+            .sink { [weak self] steps in self?.redraw(steps: steps) }
+            .store(in: &watchers)
+
+        // Hover-Text und Bedienungshilfe: die Einzelwerte, die ein Punkt allein nicht nennt.
+        model.menuBar.$dotsTooltip
+            .dropFirst()
+            .sink { [weak self] text in self?.applyDotsTooltip(text) }
             .store(in: &watchers)
 
         // Sichtbarkeit der Punkte: ändert die Breite, also wird das Item neu gebaut.
         model.$visibleDots
             .dropFirst()
             .sink { [weak self] _ in
-                // Erst nach dem Durchlauf, sonst liest `activeMetrics` noch den alten
+                // Erst nach dem Durchlauf, sonst liest `dotCells` noch den alten
                 // Stand — die Veröffentlichung läuft `willSet`, nicht `didSet`.
                 DispatchQueue.main.async { self?.rebuildItem() }
             }
@@ -167,7 +173,22 @@ final class MenuBarController: NSObject, ObservableObject {
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    self.redraw(dots: self.model.menuBar.dots)
+                    self.redraw(steps: self.model.menuBar.steps)
+                    TransientPanel.shared.updateArrow(
+                        anchorScreenX: self.anchorScreenX(for: self.model.metric)
+                    )
+                }
+            }
+            .store(in: &watchers)
+
+        // Der Stil ändert Zahl und Breite der Zellen: das Item wird neu gebaut, und der
+        // Pfeil folgt der Zelle, in der die gezeigte Ansicht jetzt steht.
+        model.$dotStyle
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.rebuildItem()
                     TransientPanel.shared.updateArrow(
                         anchorScreenX: self.anchorScreenX(for: self.model.metric)
                     )
@@ -235,9 +256,9 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func checkDotsItem() {
-        let metrics = activeMetrics
-        guard !metrics.isEmpty else {
-            note("Punkte: keine aktive Metrik — genau hier würde das Item entfernt")
+        let cells = dotCells
+        guard !cells.isEmpty else {
+            note("Punkte: keine aktive Zelle — genau hier würde das Item entfernt")
             return
         }
         guard let item = dotsItem else {
@@ -274,7 +295,7 @@ final class MenuBarController: NSObject, ObservableObject {
         if hidden || rounds % 10 == 0 {
             note("""
                 Punkte: Breite \(Int(width)), x \(Int(x)), Länge \(Int(item.length)), \
-                Metriken \(metrics.count), sichtbar \(item.isVisible), \
+                Zellen \(cells.count), sichtbar \(item.isVisible), \
                 Leistenhöhe \(Int(NSStatusBar.system.thickness)), \
                 Bildschirme \(NSScreen.screens.count)\(hidden ? "  ← VERSTECKT" : "")
                 """)
@@ -300,9 +321,9 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func rebuildItem() {
-        let metrics = activeMetrics
-        note("Punkte neu aufgebaut: \(metrics.map(\.rawValue).joined(separator: ","))")
-        guard !metrics.isEmpty else {
+        let cells = dotCells
+        note("Punkte neu aufgebaut: \(cells.map { $0.map(\.rawValue).joined(separator: "+") }.joined(separator: ","))")
+        guard !cells.isEmpty else {
             // Kann über die Einstellungen nicht eintreten — der letzte Schalter ist
             // dort gesperrt. Hier trotzdem abgefangen: ein Programm, das nur in der
             // Menüleiste lebt, darf sich nicht selbst unerreichbar machen.
@@ -311,7 +332,7 @@ final class MenuBarController: NSObject, ObservableObject {
             return
         }
 
-        let length = StatusDot.cellWidth * CGFloat(metrics.count)
+        let length = StatusDot.cellWidth * CGFloat(cells.count)
         let item = dotsItem ?? makeItem(named: "dots", length: length)
         if item.length != length { item.length = length }
         item.button?.target = self
@@ -320,51 +341,31 @@ final class MenuBarController: NSObject, ObservableObject {
         // Ereignisses kommt — und weil der Rechtsklick sonst nie ankäme.
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         dotsItem = item
-        redraw(dots: model.menuBar.dots)
+        redraw(steps: model.menuBar.steps)
+        applyDotsTooltip(model.menuBar.dotsTooltip)
     }
 
-    private func redraw(dots: DotColors) {
+    private func redraw(steps: DotSteps) {
         guard let button = dotsItem?.button else { return }
-        let metrics = activeMetrics
-        button.image = StatusDot.image(for: metrics.map { level(of: $0, in: dots) })
-        scheduleDotsAccessibility()
+        // Im Stil „two“ wechseln cpu/gpu die Stufe, ohne dass sich die Rechenzelle ändert;
+        // der Cache liefert dann dasselbe Objekt, und es wird nichts neu gezeichnet.
+        let image = StatusDot.image(for: dotCells.map { step(of: $0, in: steps) })
+        if button.image !== image { button.image = image }
     }
 
-    private func scheduleDotsAccessibility() {
-        guard !dotsAccessibilityScheduled else { return }
-        dotsAccessibilityScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self else { return }
-            self.dotsAccessibilityScheduled = false
-            guard let button = self.dotsItem?.button else { return }
-            let dots = self.model.menuBar.dots
-            let metrics = self.activeMetrics
-            button.setAccessibilityLabel(self.accessibilityLabel(dots: dots, metrics: metrics))
-        }
+    /// Die Farbstufe einer Zelle: die Rechenzelle zeigt den Engpass aus CPU und GPU.
+    private func step(of cell: [Metric], in steps: DotSteps) -> Int? {
+        if cell == [.ram] { return steps.ram }
+        if cell == [.cpu] { return steps.cpu }
+        if cell == [.gpu] { return steps.gpu }
+        return steps.compute
     }
 
-    private func level(of metric: Metric, in dots: DotColors) -> PressureLevel {
-        switch metric {
-        case .ram: return dots.ram
-        case .cpu: return dots.cpu
-        case .gpu: return dots.gpu
-        case .energy, .battery, .thermal: return .normal   // haben keinen Punkt, siehe `Metric.dotMetrics`
-        }
-    }
-
-    private func accessibilityLabel(dots: DotColors, metrics: [Metric]) -> String {
-        let parts = metrics.map { metric -> String in
-            switch metric {
-            case .ram: return "RAM \(dots.ram.label.lowercased())"
-            // Als Band, nicht als Zahl: neu gesetzt wird die Beschriftung nur, wenn ein
-            // Punkt die Farbe wechselt — eine Prozentzahl stand dann stundenlang
-            // eingefroren da und wurde trotzdem vorgelesen.
-            case .cpu: return "CPU \(dots.cpu.label.lowercased())"
-            case .gpu: return "GPU \(dots.gpu.label.lowercased())"
-            case .energy, .battery, .thermal: return ""
-            }
-        }
-        return "Headroom — " + parts.joined(separator: ", ")
+    private func applyDotsTooltip(_ text: String) {
+        guard let button = dotsItem?.button else { return }
+        if button.toolTip != text { button.toolTip = text }
+        let label = "Headroom — " + text.replacingOccurrences(of: "\n", with: ", ")
+        if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
     }
 
     // MARK: Watt-Item
@@ -569,11 +570,17 @@ final class MenuBarController: NSObject, ObservableObject {
     /// Bedienungshilfen-Werkzeug den Knopf auslöst — bleibt es bei der zuletzt
     /// gewählten Metrik, statt willkürlich die erste zu nehmen.
     private func metric(at event: NSEvent?, in button: NSStatusBarButton) -> Metric {
-        let metrics = activeMetrics
-        guard let event, !metrics.isEmpty else { return model.metric }
+        let cells = dotCells
+        guard let event, !cells.isEmpty else { return model.metric }
         let x = button.convert(event.locationInWindow, from: nil).x
-        let index = min(max(Int(x / StatusDot.cellWidth), 0), metrics.count - 1)
-        return metrics[index]
+        let index = min(max(Int(x / StatusDot.cellWidth), 0), cells.count - 1)
+        return DotLayout.metric(
+            forCell: cells[index],
+            current: model.metric,
+            panelOpen: FloatingWindow.shared.isOpen || TransientPanel.shared.isOpen,
+            cpu: model.displayCPU / 100,
+            gpu: model.gpu.available ? model.displayGPU / 100 : nil
+        )
     }
 
     /// Die Verhaltensmatrix aus dem Konzept, an einer Stelle.
@@ -651,7 +658,7 @@ final class MenuBarController: NSObject, ObservableObject {
             return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
         }
         guard let button = dotsItem?.button, let window = button.window,
-              let index = activeMetrics.firstIndex(of: metric)
+              let index = DotLayout.cellIndex(of: metric, in: dotCells)
         else { return nil }
 
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))

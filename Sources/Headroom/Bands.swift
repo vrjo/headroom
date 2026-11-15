@@ -81,6 +81,193 @@ enum Band {
     }
 }
 
+// MARK: - Last-Farbverlauf der Punkte
+
+/// Farbverlauf der Punkte: Grün (0) → Gelb (0,6) → Rot (1), interpoliert in OKLab.
+///
+/// OKLab statt RGB, weil eine RGB-Mischung von Grün nach Rot in der Mitte trüb-bräunlich
+/// wird; in OKLab bleibt die wahrgenommene Helligkeit gleichmäßig und der Farbton wandert
+/// sauber durch Gelb.
+enum LoadColor {
+    struct RGB: Equatable { var r: Double; var g: Double; var b: Double }
+    struct Lab { var L: Double; var a: Double; var b: Double }
+
+    /// Anker in sRGB 0…1 — dieselben Zahlen wie `PressureLevel.nsColor` (HeadroomApp.swift),
+    /// damit die Ampelfarben und der Verlauf an den Eckpunkten übereinstimmen.
+    static let darkAnchors: [(load: Double, rgb: RGB)] = [
+        (0, RGB(r: 0.36, g: 0.94, b: 0.74)),
+        (0.6, RGB(r: 0.99, g: 0.80, b: 0.36)),
+        (1, RGB(r: 1.00, g: 0.45, b: 0.48))
+    ]
+    static let lightAnchors: [(load: Double, rgb: RGB)] = [
+        (0, RGB(r: 0.05, g: 0.58, b: 0.40)),
+        (0.6, RGB(r: 0.80, g: 0.50, b: 0.00)),
+        (1, RGB(r: 0.84, g: 0.16, b: 0.20))
+    ]
+
+    /// Farbe zu einer Last. Außerhalb von 0…1 und bei nicht endlichen Werten wird
+    /// geklemmt, damit ein Messausreißer nie eine Farbe außerhalb des Verlaufs erzeugt.
+    static func rgb(for load: Double, dark: Bool) -> RGB {
+        let anchors = dark ? darkAnchors : lightAnchors
+        let x = load.isFinite ? min(max(load, 0), 1) : 0
+        let (lower, upper) = x <= anchors[1].load ? (anchors[0], anchors[1]) : (anchors[1], anchors[2])
+        let t = (x - lower.load) / (upper.load - lower.load)
+        let a = oklab(lower.rgb)
+        let b = oklab(upper.rgb)
+        return rgb(Lab(L: a.L + (b.L - a.L) * t,
+                       a: a.a + (b.a - a.a) * t,
+                       b: a.b + (b.b - a.b) * t))
+    }
+
+    /// sRGB → linear → OKLab (Ottosson). Die Mischung muss im linearen Licht beginnen,
+    /// nicht im gammakodierten Wert.
+    static func oklab(_ c: RGB) -> Lab {
+        func linear(_ v: Double) -> Double {
+            v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let r = linear(c.r), g = linear(c.g), b = linear(c.b)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+        return Lab(L: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                   a: 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                   b: 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+    }
+
+    /// OKLab → linear → sRGB. Kanäle werden geklemmt, weil eine Mischung knapp außerhalb
+    /// des darstellbaren Bereichs landen kann.
+    static func rgb(_ lab: Lab) -> RGB {
+        let l = pow(lab.L + 0.3963377774 * lab.a + 0.2158037573 * lab.b, 3)
+        let m = pow(lab.L - 0.1055613458 * lab.a - 0.0638541728 * lab.b, 3)
+        let s = pow(lab.L - 0.0894841775 * lab.a - 1.2914855480 * lab.b, 3)
+        func encode(_ v: Double) -> Double {
+            let c = v <= 0.0031308 ? 12.92 * v : 1.055 * pow(v, 1 / 2.4) - 0.055
+            return min(max(c, 0), 1)
+        }
+        return RGB(r: encode(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+                   g: encode(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+                   b: encode(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s))
+    }
+}
+
+/// 32 Farbstufen; Stufe s steht für load = s / 31.
+///
+/// Endlich viele Stufen, damit die Menüleiste nur bei einem echten Stufenwechsel neu
+/// zeichnet und das Symbol-Cache klein bleibt.
+enum LoadStep {
+    static let count = 32
+
+    static func step(for load: Double) -> Int {
+        guard load.isFinite else { return 0 }
+        return Int((min(max(load, 0), 1) * Double(count - 1)).rounded())
+    }
+
+    static func load(of step: Int) -> Double {
+        Double(min(max(step, 0), count - 1)) / Double(count - 1)
+    }
+}
+
+/// Hysterese je Punkt: gegen Flackern bei konstanter Last.
+///
+/// Eine Last, die auf einer Stufengrenze liegt (10,5/31), würde sonst bei jedem Rauschen
+/// zwischen zwei Stufen springen und im Sekundentakt neu zeichnen. Kleine Abweichungen
+/// müssen deshalb drei Ticks lang gleich bleiben. Ein großer Abstand (mehr als 1,5 Stufen)
+/// gilt erst, wenn zwei Ticks in Folge in dieselbe Richtung abweichen: ein einzelner
+/// Ausreißer (CPU 6 % ↔ 12 % im Leerlauf) zeichnet nichts, ein echter Sprung kommt im
+/// zweiten Tick an.
+struct LoadStepTracker {
+    private(set) var shown: Int?
+    private var pending: Int?
+    private var pendingTicks = 0
+    /// Richtung (+1/−1) des vorigen Ticks, der weit von der angezeigten Stufe lag.
+    private var bigDirection: Int?
+
+    mutating func update(_ load: Double?) -> Int? {
+        guard let load, load.isFinite else {
+            shown = nil
+            resetPending()
+            return nil
+        }
+        let target = LoadStep.step(for: load)
+        let position = min(max(load, 0), 1) * Double(LoadStep.count - 1)
+        guard let current = shown else {
+            shown = target
+            resetPending()
+            return shown
+        }
+        if target == current {
+            resetPending()
+        } else if abs(position - Double(current)) > 1.5 {
+            let direction = position > Double(current) ? 1 : -1
+            if bigDirection == direction {
+                shown = target
+                resetPending()
+            } else {
+                resetPending()
+                bigDirection = direction
+            }
+        } else {
+            bigDirection = nil
+            if pending == target {
+                pendingTicks += 1
+            } else {
+                pending = target
+                pendingTicks = 1
+            }
+            if pendingTicks >= 3 {
+                shown = target
+                resetPending()
+            }
+        }
+        return shown
+    }
+
+    private mutating func resetPending() {
+        pending = nil
+        pendingTicks = 0
+        bigDirection = nil
+    }
+}
+
+/// Die Formeln aus dem Konzept §3a, ohne Zusammenlegen von RAM: jede Größe liefert ihre
+/// Last 0…1, damit der Verlauf überall dieselbe Skala benutzt.
+enum Load {
+    /// `usagePercent` ist bereits über alle Kerne gemittelt (0…100).
+    static func cpu(percent: Double) -> Double? {
+        guard percent.isFinite else { return nil }
+        return min(max(percent / 100, 0), 1)
+    }
+
+    /// Ohne GPU oder ohne Messwert gibt es keine Last — der Punkt wird grau, nicht grün.
+    static func gpu(percent: Double, available: Bool) -> Double? {
+        guard available, percent.isFinite else { return nil }
+        return min(max(percent / 100, 0), 1)
+    }
+
+    /// Belegter Speicher allein wird nie rot (höchstens 0,8): macOS füllt den Speicher
+    /// mit Cache, voll ist normal. Rot kommt nur vom Speicherdruck des Kernels.
+    static func ram(usedFraction: Double?, pressure: PressureLevel) -> Double {
+        let used = usedFraction.flatMap { $0.isFinite ? $0 : nil } ?? 0
+        let floor: Double
+        switch pressure {
+        case .normal: floor = 0
+        case .warning: floor = 0.85
+        case .critical: floor = 1.0
+        }
+        return max(min(max(used, 0), 1) * 0.8, floor)
+    }
+
+    /// Die Rechenzelle zeigt den Engpass: die höhere von CPU und GPU.
+    static func compute(cpu: Double?, gpu: Double?) -> Double? {
+        switch (cpu, gpu) {
+        case let (c?, g?): return max(c, g)
+        case let (c?, nil): return c
+        case let (nil, g?): return g
+        case (nil, nil): return nil
+        }
+    }
+}
+
 /// Ganzzahlige Anzeigen in der Menüleiste, mit Totzone.
 ///
 /// Watt und Grad teilen sich die Regel: gewechselt wird erst, wenn der Messwert weit

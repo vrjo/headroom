@@ -80,24 +80,51 @@ enum MenuBarImages {
 
 // MARK: - Punkte
 
+/// Die Verlaufsfarbe eines Punktes. Gleicher Konstruktor und gleiche Hell/Dunkel-Weiche
+/// wie `PressureLevel.nsColor`, damit Punkt und Fenster dieselbe Farbe tragen.
+extension LoadColor {
+    static func color(for load: Double) -> NSColor {
+        let dark = rgb(for: load, dark: true)
+        let light = rgb(for: load, dark: false)
+        let darkColor = NSColor(red: dark.r, green: dark.g, blue: dark.b, alpha: 1)
+        let lightColor = NSColor(red: light.r, green: light.g, blue: light.b, alpha: 1)
+        return NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+            return match == .darkAqua || match == .vibrantDark ? darkColor : lightColor
+        }
+    }
+}
+
 @MainActor
 enum StatusDot {
     /// Breite einer Punktzelle — zugleich die Breite der Klickzone in der Menüleiste.
     static let cellWidth: CGFloat = 13
 
-    /// Ein Bild je Farbkombination. Bei drei Punkten und drei Farben sind das
-    /// höchstens 27 Bilder à ~2 KB, und sie entstehen erst, wenn die Kombination
-    /// wirklich auftritt.
+    /// Höchstzahl gemerkter Bilder. Mit 32 Stufen je Punkt gäbe es theoretisch tausende
+    /// Kombinationen; im Alltag treten wenige auf, und die Grenze hält den Speicher
+    /// auch bei wild schwankender Last klein (34-MB-Lehre bei den Watt-Bildern).
+    static let cacheLimit = 64
+
     private static var cache: [String: NSImage] = [:]
+    /// Schlüssel, ältester zuerst — zum Verdrängen beim Überschreiten von `cacheLimit`.
+    private static var cacheOrder: [String] = []
 
-    static func image(for levels: [PressureLevel]) -> NSImage {
-        let key = levels.map { String($0.rawValue) }.joined(separator: "-") + MenuBarImages.cacheSuffix
-        if let cached = cache[key] { return cached }
+    /// `nil` heißt grau: kein Messwert für diesen Punkt.
+    static func image(for steps: [Int?]) -> NSImage {
+        let key = steps.map { $0.map(String.init) ?? "n" }.joined(separator: "-") + MenuBarImages.cacheSuffix
+        if let cached = cache[key] {
+            // Zuletzt benutzt nach hinten: so fliegt der am längsten ungebrauchte Eintrag zuerst.
+            if let position = cacheOrder.firstIndex(of: key) {
+                cacheOrder.remove(at: position)
+                cacheOrder.append(key)
+            }
+            return cached
+        }
 
-        let size = NSSize(width: cellWidth * CGFloat(levels.count), height: MenuBarImages.height)
+        let size = NSSize(width: cellWidth * CGFloat(steps.count), height: MenuBarImages.height)
         let image = NSImage(size: size, flipped: false) { rect in
             let diameter: CGFloat = 9
-            for (index, level) in levels.enumerated() {
+            for (index, step) in steps.enumerated() {
                 let centreX = cellWidth * (CGFloat(index) + 0.5)
                 let circle = NSRect(
                     x: centreX - diameter / 2,
@@ -105,7 +132,9 @@ enum StatusDot {
                     width: diameter,
                     height: diameter
                 )
-                level.nsColor.setFill()
+                let color = step.map { LoadColor.color(for: LoadStep.load(of: $0)) }
+                    ?? NSColor.tertiaryLabelColor
+                color.setFill()
                 NSBezierPath(ovalIn: circle).fill()
             }
             return true
@@ -113,6 +142,10 @@ enum StatusDot {
         // Ohne dies zwingt macOS das Symbol auf Monochrom und die Farbe verschwindet.
         image.isTemplate = false
         cache[key] = image
+        cacheOrder.append(key)
+        if cacheOrder.count > cacheLimit {
+            cache.removeValue(forKey: cacheOrder.removeFirst())
+        }
         return image
     }
 }

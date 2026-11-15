@@ -43,28 +43,43 @@ struct SettingsView: View {
                     }
 
                     group("MENU BAR") {
-                        // In der Reihenfolge, in der die Punkte tatsächlich stehen —
-                        // eine feste Liste hier hieße, dass die Schalter nach dem
-                        // Umsortieren anders sortiert sind als das, was sie schalten.
-                        ForEach(model.metricOrder.filter(Metric.dotMetrics.contains)) { metric in
-                            SettingRow(
-                                title: "\(metric.label) dot",
-                                note: dotNote(for: metric),
-                                divider: true
-                            ) {
-                                Switch(
-                                    isOn: Binding(
-                                        get: { model.showsDot(for: metric) },
-                                        set: { model.setDot(metric, visible: $0) }
-                                    ),
-                                    accent: accent,
-                                    // Der letzte verbliebene Punkt bleibt an: ohne Item
-                                    // in der Menüleiste wäre das Programm nicht mehr
-                                    // erreichbar.
-                                    enabled: model.showsDot(for: metric)
-                                        ? model.canHideDot(metric)
-                                        : true
-                                )
+                        SettingRow(
+                            title: "Status dots",
+                            note: "Two dots: memory on the left, compute — the busier of processor and graphics — on the right. Three dots: processor, graphics and memory each on their own.",
+                            divider: true
+                        ) {
+                            Segments(
+                                options: [("Two", DotStyle.two), ("Three", DotStyle.three)],
+                                selection: $model.dotStyle,
+                                accent: accent
+                            )
+                        }
+                        // Einzelschalter gibt es nur bei drei Punkten; bei zwei ist die
+                        // Aufteilung fest, ein Schalter dort würde nichts bewirken.
+                        if model.dotStyle == .three {
+                            // In der Reihenfolge, in der die Punkte tatsächlich stehen —
+                            // eine feste Liste hier hieße, dass die Schalter nach dem
+                            // Umsortieren anders sortiert sind als das, was sie schalten.
+                            ForEach(model.metricOrder.filter(Metric.dotMetrics.contains)) { metric in
+                                SettingRow(
+                                    title: "\(metric.label) dot",
+                                    note: dotNote(for: metric),
+                                    divider: true
+                                ) {
+                                    Switch(
+                                        isOn: Binding(
+                                            get: { model.showsDot(for: metric) },
+                                            set: { model.setDot(metric, visible: $0) }
+                                        ),
+                                        accent: accent,
+                                        // Der letzte verbliebene Punkt bleibt an: ohne Item
+                                        // in der Menüleiste wäre das Programm nicht mehr
+                                        // erreichbar.
+                                        enabled: model.showsDot(for: metric)
+                                            ? model.canHideDot(metric)
+                                            : true
+                                    )
+                                }
                             }
                         }
                         SettingRow(
@@ -76,7 +91,7 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "Chip temperature",
-                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit.",
+                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit. Off unless you switch it on.",
                             divider: true
                         ) {
                             Switch(isOn: $model.showTemperature, accent: accent)
@@ -256,9 +271,9 @@ struct SettingsView: View {
 
     private func dotNote(for metric: Metric) -> String {
         switch metric {
-        case .ram: return "Memory pressure — the value macOS itself uses to decide whether it must reclaim memory."
-        case .cpu: return "Processor load across all cores. Green below 60 %, amber to 85 %, then red."
-        case .gpu: return "Graphics load, on the same scale as the processor dot."
+        case .ram: return "Used memory and the pressure macOS reports. It turns red only under critical pressure, not because memory is full."
+        case .cpu: return "Processor load across all cores. The colour runs from green at idle through amber at 60 % to red at full load."
+        case .gpu: return "Graphics load, on the same colour scale as the processor dot."
         case .energy, .battery, .thermal: return ""
         }
     }

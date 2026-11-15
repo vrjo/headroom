@@ -93,15 +93,17 @@ enum SectionStart: String, CaseIterable, Identifiable {
     }
 }
 
-/// Die Farben der Menüleisten-Punkte, alle drei in einem Wert.
+/// Die Farbstufen (0…31) der Menüleisten-Punkte, alle vier Anzeigen in einem Wert.
 ///
-/// `Equatable`, damit die Zuweisung im Tick vergleichen kann: gemessen wird jede
-/// Sekunde, zugewiesen nur bei echter Änderung. Sonst zeichnete die Menüleiste rund um
-/// die Uhr im Sekundentakt neu, obwohl sich die Farben fast nie ändern.
-struct DotColors: Equatable {
-    var ram: PressureLevel = .normal
-    var cpu: PressureLevel = .normal
-    var gpu: PressureLevel = .normal
+/// `nil` heißt grau: kein Wert da (etwa keine Grafikeinheit). `Equatable`, damit die
+/// Zuweisung im Tick vergleichen kann: gemessen wird jede Sekunde, zugewiesen nur bei
+/// echter Änderung — sonst zeichnete die Menüleiste rund um die Uhr im Sekundentakt neu.
+struct DotSteps: Equatable {
+    var ram: Int? = 0
+    var cpu: Int? = 0
+    var gpu: Int? = 0
+    /// Der Engpass aus Prozessor und Grafik — der Punkt im Stil „zwei Punkte".
+    var compute: Int? = 0
 }
 
 /// Die zwei Zahlen des Watt-Items, gerundet wie sie dort stehen.
@@ -142,7 +144,10 @@ struct BatteryReadout: Equatable {
 /// Menüleiste beobachtet nur dieses, nie das gesamte Modell — sonst zöge jede Messung
 /// einen Neuaufbau der Symbole nach sich.
 final class MenuBarState: ObservableObject {
-    @Published fileprivate(set) var dots = DotColors()
+    /// Die Verlaufsfarben der Punkte als Stufen.
+    @Published fileprivate(set) var steps = DotSteps()
+    /// Hover-Text und Bedienungshilfe der Punkte: die Einzelwerte, die ein Punkt allein nicht nennt.
+    @Published fileprivate(set) var dotsTooltip = ""
     /// `nil`, wenn die Anzeige abgeschaltet ist oder der Mac keine Leistung meldet.
     @Published fileprivate(set) var watts: WattsReadout?
     /// `nil` ohne Akku oder bei abgeschalteter Anzeige.
@@ -330,11 +335,19 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(visibleDots.map(\.rawValue), forKey: "visibleDots") }
     }
 
+    /// Zwei oder drei Punkte in der Menüleiste. Die Einzelschalter in `visibleDots`
+    /// gelten nur im Stil `.three`.
+    @Published var dotStyle: DotStyle {
+        didSet { defaults.set(dotStyle.rawValue, forKey: "dotStyle") }
+    }
+
     /// Die Watt-Anzeige in der Menüleiste.
     @Published var showWatts: Bool {
         didSet { defaults.set(showWatts, forKey: "showWatts") }
     }
-    /// Die Temperatur in der Menüleiste.
+    /// Die Temperatur in der Menüleiste. **Nutzerentscheid: standardmäßig aus.** Wer sie
+    /// schon an hatte, wird einmalig auf aus gesetzt (`MenuBarDefaults.migrate`); wer sie
+    /// danach wieder einschaltet, behält sie.
     @Published var showTemperature: Bool {
         didSet {
             defaults.set(showTemperature, forKey: "showTemperature")
@@ -485,6 +498,7 @@ final class MonitorModel: ObservableObject {
         thermalSampler = ThermalSampler(smc: sharedSMC)
 
         Self.adoptLegacySettings()
+        MenuBarDefaults.migrate(defaults)
 
         notifyOnPressure = defaults.bool(forKey: "notifyOnPressure")
         showEverything = defaults.bool(forKey: "showEverything")
@@ -519,7 +533,8 @@ final class MonitorModel: ObservableObject {
         menuBarArrangement = defaults.stringArray(forKey: "menuBarArrangement") ?? []
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
-        showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? true
+        showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
+        dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
         // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
@@ -654,7 +669,7 @@ final class MonitorModel: ObservableObject {
         if cpuReading.measured {
             updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
         }
-        updateMenuBar(ram: fresh.level)
+        updateMenuBar(sample: fresh)
         updateWatts()
         // Auch im Takt, nicht nur bei Systemmeldungen: der Ladestand selbst ändert
         // sich langsam, die Flussrichtung aber sofort — bleibt sie stehen, zeigt die
@@ -734,12 +749,21 @@ final class MonitorModel: ObservableObject {
     private var recentCPU: [Double] = []
     private var recentGPU: [Double] = []
 
+    /// Je Punkt eine Hysterese gegen Flackern bei konstanter Last (siehe `LoadStepTracker`).
+    private var ramStep = LoadStepTracker()
+    private var cpuStep = LoadStepTracker()
+    private var gpuStep = LoadStepTracker()
+    private var computeStep = LoadStepTracker()
+
     /// Was Kopfzahlen und Punktfarben zeigen: das Mittel der letzten beiden Ticks.
     /// Das **Diagramm** greift weiter auf `sample` zu und zeichnet die ungeglätteten
     /// Sekundenwerte — die Kurve soll die Wahrheit zeigen; nur die Anzeigen, die man
     /// abliest, sollen nicht zittern.
     @Published private(set) var displayCPU: Double = 0
     @Published private(set) var displayGPU: Double = 0
+    /// Erst nach der ersten echten Prozessormessung gibt es Werte; davor zeigt die
+    /// Menüleiste „—“ und einen grauen Punkt statt einer erfundenen Null.
+    private var displayMeasured = false
 
     private func updateSmoothedReadings(cpu: Double, gpu: Double) {
         func push(_ value: Double, into buffer: inout [Double]) -> Double {
@@ -747,6 +771,7 @@ final class MonitorModel: ObservableObject {
             if buffer.count > Tuning.smoothingTicks { buffer.removeFirst() }
             return buffer.reduce(0, +) / Double(buffer.count)
         }
+        displayMeasured = true
         displayCPU = push(cpu, into: &recentCPU)
         displayGPU = push(gpu, into: &recentGPU)
     }
@@ -755,17 +780,29 @@ final class MonitorModel: ObservableObject {
     /// zeigte der eine Punkt `max(Druck, Wärme)`; jetzt sagen die Punkte „wie
     /// ausgelastet", und wie es dem Mac dabei geht, sagen die Thermal-Bänder hinter
     /// den Kurven im Fenster.
-    private func updateMenuBar(ram: PressureLevel) {
-        let next = DotColors(
-            ram: ram,
-            cpu: Band.level(for: displayCPU, current: menuBar.dots.cpu),
-            gpu: Band.level(for: displayGPU, current: menuBar.dots.gpu)
-        )
+    private func updateMenuBar(sample: MemorySample) {
         // Nur bei echter Änderung zuweisen: im Leerlauf zeichnet die Menüleiste damit
-        // gar nichts, obwohl jede Sekunde gemessen wird.
-        if menuBar.dots != next {
-            menuBar.dots = next
-        }
+        // gar nichts, obwohl jede Sekunde gemessen wird. CPU und GPU sind schon über
+        // `Tuning.smoothingTicks` gemittelt; RAM wird nicht zusätzlich geglättet — er ändert
+        // sich langsam, und die Hysterese der Stufen genügt.
+        let cpu = displayMeasured ? Load.cpu(percent: displayCPU) : nil
+        let gpu = displayMeasured ? Load.gpu(percent: displayGPU, available: self.gpu.available) : nil
+        let ram = Load.ram(usedFraction: sample.usedPercent / 100, pressure: sample.level)
+        let compute = Load.compute(cpu: cpu, gpu: gpu)
+        let nextSteps = DotSteps(
+            ram: ramStep.update(ram),
+            cpu: cpuStep.update(cpu),
+            gpu: gpuStep.update(gpu),
+            compute: computeStep.update(compute)
+        )
+        if menuBar.steps != nextSteps { menuBar.steps = nextSteps }
+        let nextTip = DotTooltip.text(
+            cpuPercent: displayMeasured ? displayCPU : nil,
+            gpuPercent: displayMeasured && self.gpu.available ? displayGPU : nil,
+            memoryPercent: sample.usedPercent,
+            pressure: sample.level
+        )
+        if menuBar.dotsTooltip != nextTip { menuBar.dotsTooltip = nextTip }
     }
 
     private func updateBatteryReadout() {

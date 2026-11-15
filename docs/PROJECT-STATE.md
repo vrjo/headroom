@@ -110,6 +110,17 @@ Consequence, found late: **the CPU/GPU curve is white with thermal bands behind 
 because its height is a quantity while its state is temperature — two dimensions. Only
 the RAM curve is stroked in traffic-light colours, because there height *is* the state.
 
+- **Menu bar dots flow, they do not step** (M-F1). Colour comes from `LoadColor` (OKLab between
+  the three traffic-light anchors at 0 / 0.6 / 1.0) in 32 steps with hysteresis
+  (`LoadStepTracker`: small changes need 3 equal ticks, a jump of more than 1.5 steps needs 2 ticks in the same direction). Mixing in RGB turns green-to-red muddy brown. Bright green means idle,
+  bright red means full — nothing else. `Band.level` stays for notifications only.
+- **Two dots by default: memory on the left, compute = max(CPU, GPU) on the right** (owner
+  decision 2026-11-15). Memory turns red only through
+  pressure, never through occupancy alone (100 % used = 0.8). "Three dots" keeps CPU, GPU and
+  memory separate.
+- **Chip temperature in the menu bar is off by default**, and existing installs were switched off
+  once (`MenuBarDefaults.migrate`, key `migratedTemperatureOff`). Turning it back on sticks.
+
 ### Layout stability
 
 - **All three metric views share one code path**, one section header, one hint row and
