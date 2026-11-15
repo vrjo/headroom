@@ -236,6 +236,8 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentSummary: AgentSummary?
     /// Voller Bericht, nur bei offenem Dashboard gefüllt.
     @Published private(set) var agentReport: AgentReport?
+    /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
+    @Published private(set) var agentReserve = AgentsReserve()
     private var highSince: [String: Date] = [:]
 
     @Published var expanded: Set<String> = []
@@ -373,6 +375,10 @@ final class MonitorModel: ObservableObject {
             defaults.set(showAIItem, forKey: "showAIItem")
             updateAgentCadence()
         }
+    }
+    /// Sortierung der Agentenliste im Dashboard.
+    @Published var agentSort: AgentSort {
+        didSet { defaults.set(agentSort.rawValue, forKey: "agentSort") }
     }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
@@ -542,6 +548,7 @@ final class MonitorModel: ObservableObject {
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         showAIItem = defaults.object(forKey: "showAIItem") as? Bool ?? true
+        agentSort = AgentSort(rawValue: defaults.string(forKey: "agentSort") ?? "") ?? .memory
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
         dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
@@ -981,6 +988,8 @@ final class MonitorModel: ObservableObject {
 
     func agentsDashboardOpened() {
         agentsDashboardOpen = true
+        // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
+        agentReserve = AgentsReserve()
         // Aus → an misst `updateAgentCadence` schon sofort; ein zweiter Lauf direkt danach wäre sinnlos.
         let measuredByUpdate = agentCadence == .off && showAIItem
         updateAgentCadence()
@@ -990,6 +999,7 @@ final class MonitorModel: ObservableObject {
     func agentsDashboardClosed() {
         agentsDashboardOpen = false
         applyAgents(summary: agentSummary, report: nil)
+        agentReserve = AgentsReserve()
         updateAgentCadence()
     }
 
@@ -1043,6 +1053,10 @@ final class MonitorModel: ObservableObject {
     private func applyAgents(summary: AgentSummary?, report: AgentReport?) {
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
+        if agentsDashboardOpen {
+            let next = agentReserve.grown(to: AgentsLayout.needed(for: report))
+            if next != agentReserve { agentReserve = next }
+        }
         let busy = summary?.busyCount
         if menuBar.aiBusy != busy { menuBar.aiBusy = busy }
     }

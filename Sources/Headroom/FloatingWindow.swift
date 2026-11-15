@@ -164,7 +164,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             model.$expanded.map { _ in () }.eraseToAnyPublisher(),
             model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
             model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
-            model.$groups.map { _ in () }.eraseToAnyPublisher()
+            model.$groups.map { _ in () }.eraseToAnyPublisher(),
+            model.$agentReserve.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in

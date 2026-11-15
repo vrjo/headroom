@@ -1,0 +1,125 @@
+import XCTest
+@testable import Headroom
+
+final class AgentsLayoutTests: XCTestCase {
+    private func mib(_ value: UInt64) -> UInt64 { value * 1_048_576 }
+
+    private func chat(_ id: String, project: String? = nil, title: String = "", kind: AgentChat.Kind = .chat(.claude),
+                      mib value: UInt64 = 100, cpu: Double = 0) -> AgentChat {
+        AgentChat(id: id, kind: kind,
+                  project: project.map { AgentProject(path: "/Users/test/\($0)", name: $0) },
+                  title: title, status: nil, rootPID: 1, rootStartMicroseconds: 1, memberPIDs: [1],
+                  footprint: mib(value), cpuPercent: cpu)
+    }
+
+    private func app(_ value: UInt64) -> AgentApp {
+        AgentApp(name: "Claude", memberPIDs: [9], footprint: mib(value), cpuPercent: 0)
+    }
+
+    func testSortMemoryAndCompute() {
+        let a = chat("A", mib: 300, cpu: 10)
+        let b = chat("B", mib: 500, cpu: 5)
+        let c = chat("C", mib: 100, cpu: 80)
+        XCTAssertEqual(AgentsLayout.sorted([a, b, c], by: .memory).map(\.id), ["B", "A", "C"])
+        XCTAssertEqual(AgentsLayout.sorted([a, b, c], by: .compute).map(\.id), ["C", "A", "B"])
+    }
+
+    func testTieBreaksByLabelThenId() {
+        let b = chat("1", project: "Shooter", title: "b", mib: 200)
+        let a = chat("2", project: "Shooter", title: "a", mib: 200)
+        let alpha = chat("3", title: "Alpha", mib: 200)
+        XCTAssertEqual(AgentsLayout.sorted([b, a, alpha], by: .memory).map(\.id), ["3", "2", "1"])
+
+        let x = chat("y", title: "Same", mib: 200)
+        let y = chat("x", title: "Same", mib: 200)
+        XCTAssertEqual(AgentsLayout.sorted([x, y], by: .memory).map(\.id), ["x", "y"])
+    }
+
+    func testPlanCapsAtEightWithMore() {
+        let chats = (1...12).map { chat("c\($0)", mib: UInt64(10 * $0), cpu: Double($0)) }
+        let plan = AgentsLayout.plan(chats, by: .memory, frozen: nil)
+        XCTAssertEqual(plan.rows.count, 8)
+        XCTAssertEqual(plan.rows.map(\.id), (5...12).reversed().map { "c\($0)" })
+        XCTAssertEqual(plan.more?.count, 4)
+        XCTAssertEqual(plan.more?.footprint, mib(10 + 20 + 30 + 40))
+        XCTAssertEqual(try XCTUnwrap(plan.more).cpuPercent, 1 + 2 + 3 + 4, accuracy: 1e-9)
+
+        let eight = AgentsLayout.plan(Array(chats.prefix(8)), by: .memory, frozen: nil)
+        XCTAssertEqual(eight.rows.count, 8)
+        XCTAssertNil(eight.more)
+    }
+
+    func testLabelAndToolSuffix() {
+        let claude = AgentsLayout.label(chat("a", project: "Shooter", title: "Physics tuning"))
+        XCTAssertEqual(claude.main, "Shooter · Physics tuning")
+        XCTAssertNil(claude.tool)
+
+        let codex = AgentsLayout.label(chat("b", project: "Shooter", title: "Shooter", kind: .chat(.codex)))
+        XCTAssertEqual(codex.main, "Shooter")
+        XCTAssertEqual(codex.tool, "Codex")
+
+        let agy = AgentsLayout.label(chat("c", title: "Antigravity", kind: .chat(.agy)))
+        XCTAssertEqual(agy.main, "Antigravity")
+        XCTAssertEqual(agy.tool, "agy")
+
+        let left = AgentsLayout.label(chat("d", project: "Shooter", title: "left running: node", kind: .leftRunning))
+        XCTAssertEqual(left.main, "Shooter · left running: node")
+        XCTAssertNil(left.tool)
+    }
+
+    func testNeededRows() {
+        XCTAssertEqual(AgentsLayout.needed(for: nil), AgentsReserve(rows: 1, appsLine: false))
+        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: [], apps: [])),
+                       AgentsReserve(rows: 1, appsLine: false))
+
+        let three = (1...3).map { chat("c\($0)") }
+        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: three, apps: [app(300)])),
+                       AgentsReserve(rows: 3, appsLine: true))
+
+        let twelve = (1...12).map { chat("c\($0)") }
+        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: twelve, apps: [])).rows, 9)
+    }
+
+    func testReserveOnlyGrowsOverThirtySeconds() {
+        let counts = [3, 5, 2, 12, 0, 4, 9, 1, 8, 3]
+        var reserve = AgentsReserve()
+        var rows: [Int] = []
+        var apps: [Bool] = []
+        for (index, count) in counts.enumerated() {
+            let chats = (0..<count).map { chat("c\($0)") }
+            // Apps abwechselnd an (gerader Takt) und aus.
+            let report = AgentReport(chats: chats, apps: index % 2 == 0 ? [app(300)] : [])
+            reserve = reserve.grown(to: AgentsLayout.needed(for: report))
+            rows.append(reserve.rows)
+            apps.append(reserve.appsLine)
+        }
+        XCTAssertEqual(rows, [3, 5, 5, 9, 9, 9, 9, 9, 9, 9])
+        XCTAssertEqual(apps, Array(repeating: true, count: 10))
+        XCTAssertEqual(rows, rows.sorted())
+    }
+
+    func testFrozenOrderHoldsWhilePointerInside() {
+        let first = ["A", "B", "C", "D"].enumerated().map { chat($1, mib: UInt64(400 - $0 * 100)) }
+        let frozen = AgentsLayout.ordered(first, by: .memory, frozen: nil).map(\.id)
+        XCTAssertEqual(frozen, ["A", "B", "C", "D"])
+
+        // Die Werte kehren sich um: sortiert wäre D, C, B, A.
+        var later = ["A", "B", "C", "D"].enumerated().map { chat($1, mib: UInt64(100 + $0 * 100)) }
+        XCTAssertEqual(AgentsLayout.sorted(later, by: .memory).map(\.id), ["D", "C", "B", "A"])
+        for _ in 2...4 {
+            XCTAssertEqual(AgentsLayout.ordered(later, by: .memory, frozen: frozen).map(\.id), ["A", "B", "C", "D"])
+        }
+
+        later.append(chat("E", mib: 1000))
+        XCTAssertEqual(AgentsLayout.ordered(later, by: .memory, frozen: frozen).map(\.id), ["A", "B", "C", "D", "E"])
+
+        later.removeAll { $0.id == "B" }
+        XCTAssertEqual(AgentsLayout.ordered(later, by: .memory, frozen: frozen).map(\.id), ["A", "C", "D", "E"])
+    }
+
+    func testMemoryHeader() {
+        let gib: Double = 1_073_741_824
+        XCTAssertEqual(AgentsLayout.memoryHeader(used: UInt64(11.2 * gib), total: UInt64(16 * gib)), "11.2 / 16 GB")
+        XCTAssertEqual(AgentsLayout.memoryHeader(used: mib(512), total: UInt64(8 * gib)), "0.5 / 8 GB")
+    }
+}
