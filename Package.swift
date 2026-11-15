@@ -23,6 +23,23 @@ let package = Package(
             dependencies: ["ChargeLimitShared"],
             path: "Sources/HeadroomChargeDaemon"
         ),
+        // Reine Mess-Funktionen für die leichte Agenten-App. Kennt weder AppKit noch
+        // SwiftUI; „Headroom“ hängt (noch) nicht daran.
+        .target(
+            name: "ProcessCore",
+            path: "Sources/ProcessCore"
+        ),
+        // Headroom Agents: reine AppKit-Menüleisten-App, bewusst ohne SwiftUI.
+        .executableTarget(
+            name: "HeadroomAgents",
+            dependencies: ["ProcessCore"],
+            path: "Sources/HeadroomAgents"
+        ),
+        .testTarget(
+            name: "ProcessCoreTests",
+            dependencies: ["ProcessCore"],
+            path: "Tests/ProcessCoreTests"
+        ),
         .testTarget(
             name: "HeadroomTests",
             dependencies: ["Headroom", "ChargeLimitShared"],
