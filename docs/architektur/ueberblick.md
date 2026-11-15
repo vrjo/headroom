@@ -16,7 +16,6 @@ App-Texte Englisch, Kommentare und Doku Deutsch.
 | `HeadroomChargeDaemon` | Root-Helfer für die Ladegrenze (SMC, XPC) |
 | `ChargeLimitShared` | XPC-Protokoll für beide |
 | `ProcessCore` | reine Prozessmessung ohne UI (Tabelle, Baum, Bytes) |
-| `HeadroomAgents` | M1-Testapp, entfällt in M-A1 |
 
 ## Bauen und prüfen
 - `./build.sh` → `Headroom.app`; `./package.sh` → DMG; Version in `VERSION`.

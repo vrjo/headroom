@@ -80,37 +80,4 @@ codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
 codesign --force --sign - "$APP/Contents/MacOS/Headroom"
 codesign --force --sign - "$APP"
 
-# Zweite App: Headroom Agents — reines AppKit, eigenes Bundle, eigene Kennung.
-AGENTS_APP="Headroom Agents.app"
-echo "==> Baue $AGENTS_APP…"
-rm -rf "$AGENTS_APP"
-mkdir -p "$AGENTS_APP/Contents/MacOS"
-cp .build/release/HeadroomAgents "$AGENTS_APP/Contents/MacOS/HeadroomAgents"
-
-cat > "$AGENTS_APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key>              <string>Headroom Agents</string>
-    <key>CFBundleDisplayName</key>       <string>Headroom Agents</string>
-    <key>CFBundleIdentifier</key>        <string>$BUNDLE_ID.agents</string>
-    <key>CFBundleExecutable</key>        <string>HeadroomAgents</string>
-    <key>CFBundlePackageType</key>       <string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key>           <string>$BUILD</string>
-    <key>LSMinimumSystemVersion</key>    <string>14.0</string>
-    <key>LSUIElement</key>               <true/>
-    <key>NSHumanReadableCopyright</key>  <string>MIT License</string>
-    <key>NSSupportsAutomaticTermination</key> <false/>
-    <key>NSSupportsSuddenTermination</key>    <false/>
-</dict>
-</plist>
-PLIST
-
-echo "==> Signiere $AGENTS_APP…"
-codesign --force --sign - "$AGENTS_APP/Contents/MacOS/HeadroomAgents"
-codesign --force --sign - "$AGENTS_APP"
-
 echo "==> Fertig: $(pwd)/$APP  (Version $VERSION)"
-echo "==> Fertig: $(pwd)/$AGENTS_APP"
