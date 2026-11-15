@@ -195,9 +195,10 @@ struct ExplanationView: View {
                         title: "What do CPU and GPU measure?",
                         text: """
                         **CPU** is the share of all cores' time spent working, 0–100 %. \
-                        In the program list, percentages are per core — a process \
-                        keeping two cores busy shows 200 %, the same convention `top` \
-                        and Activity Monitor use. A program flagged with an arrow has \
+                        100 % means the whole machine, all cores. The program list \
+                        uses the same scale, so one busy core on a ten-core Mac reads \
+                        10 % there — not the per-core figure `top` and Activity Monitor \
+                        show. A program flagged with an arrow has \
                         been holding at least one full core for three minutes without \
                         pause: short bursts are normal, a stuck loop is not.
 

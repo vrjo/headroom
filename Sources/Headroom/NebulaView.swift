@@ -396,7 +396,8 @@ private struct Header: View {
                     // Wer damals vorn lag, ist nicht aufgezeichnet — im Rückblick ein
                     // Strich statt des heutigen Spitzenreiters neben einer alten Zahl.
                     if index == nil, let top = model.visibleGroups.first {
-                        value("\(Int(top.cpu.rounded()))", "%", String(top.name.prefix(12)).uppercased(), usedTone)
+                        value(Share.figure(Share.percent(cpuPercent: top.cpu, cores: model.cpu.coreCount)), "%",
+                              String(top.name.prefix(12)).uppercased(), usedTone)
                     } else {
                         value("—", "", "TOP", usedTone)
                     }
@@ -1339,7 +1340,7 @@ private struct ProgramRow: View {
 
     private var valueText: String {
         model.metric == .cpu
-            ? String(format: "%.0f %%", group.cpu)
+            ? Share.label(Share.percent(cpuPercent: group.cpu, cores: model.cpu.coreCount))
             : ByteFormat.string(group.total)
     }
 

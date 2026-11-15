@@ -81,6 +81,33 @@ enum Band {
     }
 }
 
+// MARK: - Anteil am ganzen Rechner
+
+/// CPU je Prozess oder Programm als Anteil am **ganzen Rechner**: 100 % = alle Kerne.
+///
+/// `top` und die Aktivitätsanzeige zählen pro Kern (ein Kern voll = 100 %, auf zehn
+/// Kernen also bis 1000 %). Überall sonst in Headroom bedeutet 100 % den ganzen
+/// Rechner — diese Umrechnung gilt nur für die Anzeige, die Rohwerte bleiben unberührt.
+enum Share {
+    /// `cpuPercent` wie `top`, geteilt durch die Kernzahl, auf 0…100 begrenzt.
+    /// Eine Kernzahl unter 1 (noch nicht gemessen) zählt wie 1.
+    static func percent(cpuPercent: Double, cores: Int) -> Double {
+        guard cpuPercent.isFinite else { return 0 }
+        return min(max(cpuPercent / Double(max(cores, 1)), 0), 100)
+    }
+
+    /// Die Zahl ohne Einheit: ganzzahlig gerundet; alles über 0 und unter 0,5 heißt
+    /// „<1“, damit ein arbeitender Prozess nie wie ein ruhender aussieht.
+    static func figure(_ share: Double) -> String {
+        guard share.isFinite, share > 0 else { return "0" }
+        if share < 0.5 { return "<1" }
+        return String(Int(share.rounded()))
+    }
+
+    /// Anzeigetext, z. B. „12 %“ oder „<1 %“.
+    static func label(_ share: Double) -> String { figure(share) + " %" }
+}
+
 // MARK: - Last-Farbverlauf der Punkte
 
 /// Farbverlauf der Punkte: Grün (0) → Gelb (0,6) → Rot (1), interpoliert in OKLab.

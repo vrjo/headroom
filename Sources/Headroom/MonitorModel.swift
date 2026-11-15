@@ -1143,8 +1143,11 @@ final class MonitorModel: ObservableObject {
         case .cpu:
             // Systemprozesse gehören hier dazu — WindowServer und kernel_task sind
             // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
-            // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
-            return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
+            // Zehntelprozent des ganzen Rechners liegt, ist Rauschen und macht die
+            // Liste nur lang.
+            let cores = cpu.coreCount
+            return groups.filter { Share.percent(cpuPercent: $0.cpu, cores: cores) >= 0.1 }
+                .sorted { $0.cpu > $1.cpu }
         case .gpu, .energy, .battery, .thermal:
             // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
             // preis — es gäbe keine ehrliche Liste, also gibt es keine.
