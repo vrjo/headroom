@@ -129,6 +129,9 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
 - **Abnahme:** mit Headroom auf `mbp`: Abschnitt zeigt dessen Chats; Verbindung trennen → grau nach
   2 Abfragen, kein Zombie-`ssh`; Pflichttests Fernantwort/SSH/Zeit NETZ §5 grün.
 - **Kartenhinweise:** wie M-C1 (Opus hoch, Tests zuerst, `zweitblick` je Karte, Nutzer prüft am Gerät).
+  - Aus Review M-A1b K5: „nur lokal“ beim Quit erzwingt heute nur die View (`section.isLocal`);
+    sobald Fernrechner-Abschnitte kommen, `onQuit` nur an die lokale Sektion geben oder
+    `MonitorModel.quitLeftRunning` die Sektion prüfen lassen.
   Am Gerät klären: Sitzungsdatei bei `target ssh` (DASH §9). Zurück zum Nutzer: Installation auf `mbp`
   (scp/launchctl) braucht seine Bestätigung.
 

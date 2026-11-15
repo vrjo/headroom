@@ -79,6 +79,17 @@ final class AgentSampler {
     var isTableAlive: Bool { table != nil }
 
     func run(keepReport: Bool) -> (summary: AgentSummary, report: AgentReport?) {
+        let result = measure(keepReport: keepReport)
+        return (result.0, keepReport ? result.1 : nil)
+    }
+
+    /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.
+    func runForQuit() -> (summary: AgentSummary, report: AgentReport, processes: [ProcessSnapshot]) {
+        let result = measure(keepReport: true)
+        return (result.0, result.1, result.2)
+    }
+
+    private func measure(keepReport: Bool) -> (AgentSummary, AgentReport, [ProcessSnapshot]) {
         // Ohne Vorlauf liefert die Tabelle CPU 0 – der Lauf meldet das als „nicht gemessen“.
         let firstRun = table == nil
         let table = self.table ?? ProcessTable()
@@ -134,7 +145,7 @@ final class AgentSampler {
         sessionCache = sessionCache.filter { alive.contains($0.key) }
         resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
 
-        return (AgentSummary(report: report), keepReport ? report : nil)
+        return (AgentSummary(report: report), report, processes)
     }
 
     /// Tabelle und alle Zwischenspeicher weg (AI-Item aus).

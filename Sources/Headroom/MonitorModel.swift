@@ -238,6 +238,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentReport: AgentReport?
     /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
     @Published private(set) var agentReserve = AgentsReserve()
+    /// AgentChat.id der „left running“-Zeile, die auf den zweiten Klick wartet (Quit).
+    @Published private(set) var armedLeftRunning: String?
+    private var leftRunningArming = LeftRunningQuit.Arming()
     private var highSince: [String: Date] = [:]
 
     @Published var expanded: Set<String> = []
@@ -1000,6 +1003,9 @@ final class MonitorModel: ObservableObject {
         agentsDashboardOpen = false
         applyAgents(summary: agentSummary, report: nil)
         agentReserve = AgentsReserve()
+        // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.
+        leftRunningArming.reset()
+        armedLeftRunning = nil
         updateAgentCadence()
     }
 
@@ -1032,8 +1038,38 @@ final class MonitorModel: ObservableObject {
 
     private func tickAgents() {
         guard let agentSampler else { return }
+        // Abgelaufene Scharfschaltung nicht mehr anzeigen (der nächste Klick wäre ohnehin wieder der erste).
+        if armedLeftRunning != nil,
+           let armedAt = leftRunningArming.at,
+           Date().timeIntervalSince(armedAt) >= Tuning.forceArmWindow {
+            leftRunningArming.reset()
+            armedLeftRunning = nil
+        }
         let result = agentSampler.run(keepReport: agentsDashboardOpen)
         applyAgents(summary: result.summary, report: result.report)
+    }
+
+    /// Quit an einer „left running“-Zeile (DASH §2.2): zwei Klicks, dann frisch messen, prüfen, SIGTERM
+    /// nur an die Waisen-PID. Kinder und Chats sind nie Ziel; im Zweifel passiert nichts.
+    func quitLeftRunning(_ chat: AgentChat) {
+        guard chat.kind == .leftRunning, let agentSampler else { return }
+        guard leftRunningArming.press(id: chat.id, now: Date()) else {
+            armedLeftRunning = chat.id
+            return
+        }
+        armedLeftRunning = nil
+        let fresh = agentSampler.runForQuit()
+        applyAgents(summary: fresh.summary, report: fresh.report)
+        let verdict = LeftRunningQuit.check(chat, fresh: fresh.report, processes: fresh.processes, ownUID: getuid())
+        guard case .quit(let entry) = verdict else { return }
+        _ = scanner.terminate(entry, style: .graceful)
+        // Nachschau: die Zeile verschwindet, sobald die Waise weg ist.
+        Task { @MainActor [weak self] in
+            for delay in [0.4, 1.2] {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                self?.tickAgents()
+            }
+        }
     }
 
     /// Das Dashboard gilt als offen, wenn die Blase steht, „AI“ gewählt ist und die

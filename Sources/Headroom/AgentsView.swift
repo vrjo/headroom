@@ -26,7 +26,7 @@ struct AgentsDashboard: View {
     let sort: AgentSort
     let reserve: AgentsReserve
     var armedID: String? = nil
-    /// nil → kein Quit-Knopf (bis K5).
+    /// nil → kein Quit-Knopf.
     var onQuit: ((AgentChat) -> Void)? = nil
     var onSettings: () -> Void = {}
     var onExplain: () -> Void = {}
@@ -45,7 +45,7 @@ struct AgentsDashboard: View {
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
                     section: section, sort: sort, reserve: reserve, frozen: frozenOrder,
-                    onFreeze: { frozenOrder = $0 }
+                    armedID: armedID, onQuit: onQuit, onFreeze: { frozenOrder = $0 }
                 )
             }
             footer
@@ -126,6 +126,8 @@ private struct AgentHostSectionView: View {
     let sort: AgentSort
     let reserve: AgentsReserve
     let frozen: [String]?
+    let armedID: String?
+    let onQuit: ((AgentChat) -> Void)?
     let onFreeze: ([String]?) -> Void
 
     private static let rowHeight: CGFloat = 28
@@ -144,7 +146,7 @@ private struct AgentHostSectionView: View {
             hostHeader
             VStack(spacing: 0) {
                 ForEach(Array(plan.rows.enumerated()), id: \.element.id) { _, chat in
-                    AgentChatRow(chat: chat, section: section, sort: sort)
+                    AgentChatRow(chat: chat, section: section, sort: sort, armedID: armedID, onQuit: onQuit)
                 }
                 if let more = plan.more { moreRow(more) }
                 if let report = section.report, report.chats.isEmpty {
@@ -251,6 +253,8 @@ private struct AgentChatRow: View {
     let chat: AgentChat
     let section: AgentHostSection
     let sort: AgentSort
+    let armedID: String?
+    let onQuit: ((AgentChat) -> Void)?
 
     private var share: Double {
         switch sort {
@@ -278,6 +282,38 @@ private struct AgentChatRow: View {
         return main + Text(" · " + tool).foregroundStyle(Nebula.mute)
     }
 
+    private var armed: Bool { armedID == chat.id }
+
+    /// Name des übrig gebliebenen Prozesses: der Teil nach „left running: “ (Titel stammt vom Klassifizierer).
+    private var processName: String {
+        let prefix = "left running: "
+        return chat.title.hasPrefix(prefix) ? String(chat.title.dropFirst(prefix.count)) : chat.title
+    }
+
+    /// Quit gibt es nur lokal und nur an „left running“ – Chats beendet Headroom nie.
+    private var showsQuit: Bool {
+        section.isLocal && chat.kind == .leftRunning && onQuit != nil
+    }
+
+    private var quitButton: some View {
+        Button { onQuit?(chat) } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.48))
+                .frame(width: 19, height: 19)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.white.opacity(armed ? 0.22 : 0.10))
+                )
+                // Die Trefferfläche ist größer als das Feld, wie beim Beenden-Knopf der Programmliste.
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Quit this leftover process (SIGTERM). Its child processes keep running.")
+        .accessibilityLabel("Quit")
+    }
+
     var body: some View {
         let measured = section.report?.cpuMeasured ?? false
         let row = ZStack {
@@ -288,12 +324,19 @@ private struct AgentChatRow: View {
                     .font(.system(size: 10))
                     .foregroundStyle(marker?.color ?? Nebula.body)
                     .frame(width: 10)
-                title
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Hier sitzt der Quit-Knopf der „left running“-Zeilen (K5).
+                Group {
+                    if showsQuit && armed {
+                        Text("Click again to quit \(AgentText.clean(processName))")
+                            .foregroundStyle(Nebula.ink)
+                    } else {
+                        title
+                    }
+                }
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if showsQuit { quitButton }
                 Text(ByteFormat.compact(chat.footprint))
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(Nebula.body)
@@ -324,6 +367,8 @@ struct AgentsView: View {
             sections: [localSection],
             sort: model.agentSort,
             reserve: model.agentReserve,
+            armedID: model.armedLeftRunning,
+            onQuit: { model.quitLeftRunning($0) },
             onSettings: { model.page = .settings },
             onExplain: explain,
             onSort: { model.agentSort = $0 }
