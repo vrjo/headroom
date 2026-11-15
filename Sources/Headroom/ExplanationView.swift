@@ -219,6 +219,19 @@ struct ExplanationView: View {
                         thermal state is shown separately in the temperature view.
                         """
                     )
+
+                    Topic(
+                        title: "What does the AI dashboard show?",
+                        text: """
+                        One row per chat: a Claude Code session, a Codex project or an Antigravity agent, \
+                        with every process it started. Memory and compute are shares of the whole Mac, \
+                        like everywhere else here. The number in the menu bar counts Claude Code chats \
+                        that are working right now; Codex and Antigravity do not report that. \
+                        GPU per chat is not shown — macOS does not expose it per process. \
+                        “Left running” is a leftover process, such as a dev server, still sitting in one of \
+                        your projects after its chat ended. Only those can be quit here, with two clicks.
+                        """
+                    )
                 }
                 .padding(.bottom, 8)
             }

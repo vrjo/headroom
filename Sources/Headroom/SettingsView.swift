@@ -98,9 +98,16 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "Battery percentage",
-                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view."
+                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view.",
+                            divider: true
                         ) {
                             Switch(isOn: $model.showBattery, accent: accent)
+                        }
+                        SettingRow(
+                            title: "AI agents",
+                            note: "Shows how many Claude Code chats are working right now. Click it for the agents dashboard. Off: Headroom does not look for agents at all."
+                        ) {
+                            Switch(isOn: $model.showAIItem, accent: accent)
                         }
                         if model.dotsHidden {
                             // Sagen, statt raten lassen: die Punkte sind nicht abgestürzt,
