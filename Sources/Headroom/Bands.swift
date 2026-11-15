@@ -46,9 +46,6 @@ enum Tuning {
     /// So lange ist ein Programm nach der freundlichen Bitte „scharf“: der nächste
     /// Klick erzwingt. Danach ist ein Klick wieder eine Bitte.
     static let forceArmWindow: TimeInterval = 30
-    /// Kleinere Gruppen landen nicht in der Zeitreise. Dieselbe Schwelle wie beim
-    /// Leak-Radar: darunter bewegt sich nichts, was einen Sprung erklären könnte.
-    static let timelineMinimumBytes: UInt64 = 10 * 1024 * 1024
 }
 
 /// Auslastung in Prozent → Ampelband, mit Hysterese.

@@ -38,9 +38,8 @@ struct NebulaSurface: View {
         }
     }
 
-    /// Die Zahl neben dem Abschnittstitel — in der Zeitreise die der damaligen Liste.
+    /// Die Zahl neben dem Abschnittstitel.
     private var sectionCount: String? {
-        if let timeline = model.timeline { return "\(timeline.rows.count)" }
         return model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)"
     }
 
@@ -361,13 +360,11 @@ private struct Aurora: View {
 
 private struct Header: View {
     @ObservedObject var model: MonitorModel
-    /// Nur der flüchtige Zeiger. Der festgehaltene Moment gehört dem Modell — als
-    /// `@State` ging er verloren, sobald die Ansicht neu entstand (Einstellungen,
-    /// Anheften), während die Liste weiter die Vergangenheit zeigte.
+    /// Der überfahrene Punkt des Diagramms; die Kopfzahlen lesen ihre Werte dort.
     @State private var hoverIndex: Int?
 
-    /// Welcher Punkt gerade gilt: festgehalten oder überfahren.
-    private var index: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
+    /// Welcher Punkt gerade gilt: der überfahrene.
+    private var index: Int? { hoverIndex }
 
     private var accent: Color { Nebula.accent(model.stateLevel) }
     /// Im Rückblick trägt die RAM-Zahl die Farbe ihres damaligen Zustands.
@@ -461,12 +458,10 @@ private struct Header: View {
                 }
             }
             .frame(height: 116)
-            // Ein Wechsel der Ansicht oder ein gelöster Moment nimmt den alten Zeiger
-            // mit. Sonst stand in der neuen Ansicht ein Wert von vor Minuten als Kopfzahl,
-            // und in TEMP tauchte eine Markierung auf, sobald die Aufzeichnung den alten
-            // Index erreichte.
+            // Ein Wechsel der Ansicht nimmt den alten Zeiger mit. Sonst stand in der
+            // neuen Ansicht ein Wert von vor Minuten als Kopfzahl, und in TEMP tauchte
+            // eine Markierung auf, sobald die Aufzeichnung den alten Index erreichte.
             .onChange(of: model.metric) { _, _ in hoverIndex = nil }
-            .onChange(of: model.pinned) { _, pinned in if !pinned { hoverIndex = nil } }
             // Nur bei Leistung und Temperatur: 0 bis 100 versteht sich von selbst,
             // 0 bis 20 Watt nicht. Die Zahl steht in der oberen Ecke der Fläche, klein
             // genug, um die Kurve nicht zu stören.
@@ -585,7 +580,7 @@ private struct Header: View {
             if seconds < 5 { stamp = "now" }
             else if seconds < 60 { stamp = "\(seconds) s ago" }
             else { stamp = "\(seconds / 60):\(String(format: "%02d", seconds % 60)) min ago" }
-            return model.pinned ? "\(stamp) · held" : stamp
+            return stamp
         }
         switch model.metric {
         case .ram:
@@ -799,26 +794,22 @@ private struct Trace: View {
                     guideline.addLine(to: CGPoint(x: x(marker), y: size.height))
                     context.stroke(
                         guideline,
-                        with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)),
-                        lineWidth: model.pinned ? 1.2 : 0.7
+                        with: .color(.white.opacity(0.40)),
+                        lineWidth: 0.7
                     )
                 }
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                guard !model.pinned else { return }
                 switch phase {
                 case .active(let location):
                     let fromRight = (geometry.size.width - location.x) / step
                     let index = model.history.count - 1 - Int(fromRight.rounded())
                     hoverIndex = model.history.indices.contains(index) ? index : nil
-                    model.inspect(index: hoverIndex)
                 case .ended:
                     hoverIndex = nil
-                    model.inspect(index: nil)
                 }
             }
-            .onTapGesture { model.togglePin(at: hoverIndex) }
         }
     }
 }
@@ -1175,26 +1166,7 @@ private struct ProgramList: View {
                 } else if model.metric == .energy || model.metric == .battery {
                     EnergyPanel(model: model)
                 } else {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if let timeline = model.timeline {
-                        ForEach(timeline.rows) { row in
-                            HistoryRow(row: row, largest: timeline.rows.first?.bytes ?? 1)
-                            // Aufgeklappte Verläufe bleiben stehen, auch während oben
-                            // über die Zeitleiste gefahren wird. Sie verschwinden zu
-                            // lassen, sobald man das Diagramm berührt, nahm einem
-                            // genau die Ansicht weg, die man gerade vergleichen will.
-                            if model.expanded.contains(row.id) {
-                                DetailChart(
-                                    points: model.detailSeries[row.id] ?? [],
-                                    color: row.isDominant ? Nebula.alert : .white
-                                )
-                                .frame(height: 86)
-                                .padding(.leading, 26)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 8)
-                            }
-                        }
-                    } else {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(orderedGroups) { group in
                             ProgramRow(model: model, group: group, largest: largest)
                             // Speicherverläufe gehören in die RAM-Ansicht. In der CPU-Liste
@@ -1205,7 +1177,6 @@ private struct ProgramList: View {
                             }
                         }
                     }
-                }
                 }
             }
             // **Keine Rollbalken.** Sie sagen nichts, was der Inhalt nicht schon zeigt,
@@ -1244,12 +1215,6 @@ private struct ProgramList: View {
     private var largest: UInt64 { max(model.visibleGroups.first?.total ?? 1, 1) }
 
     private var hint: String {
-        if let timeline = model.timeline {
-            // Liegt der nächste Schnappschuss merklich daneben, sagt die Zeile das,
-            // statt eine Genauigkeit vorzutäuschen.
-            let gap = Int(timeline.gap.rounded())
-            return gap > 5 ? "Order at the nearest record, \(gap) s away" : "Order at the selected moment"
-        }
         switch model.metric {
         case .cpu: return "Sorted by current CPU · since last scan"
         case .gpu: return "As reported by the graphics driver"
@@ -1316,8 +1281,7 @@ private struct ProgramRow: View {
     let largest: UInt64
     @State private var hovering = false
 
-    /// Beide Zeilenarten teilen sie sich, damit der Balken beim Wechsel zwischen
-    /// Gegenwart und Vergangenheit exakt gleich hoch bleibt.
+    /// Feste Zeilenhöhe: der Balken bleibt bei jedem Listenwechsel exakt gleich hoch.
     static let rowHeight: CGFloat = 34
 
     private var verdict: LeakVerdict? { model.verdicts[group.id] }
@@ -1429,70 +1393,6 @@ private struct ProgramRow: View {
         }
     }
 
-}
-
-/// A row from the past — no quit button, since the process IDs are stale.
-private struct HistoryRow: View {
-    let row: TimelineRow
-    let largest: UInt64
-
-    private var tone: Color { row.isDominant ? Nebula.alert : .white }
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            ShareBar(
-                share: Double(row.bytes) / Double(max(largest, 1)),
-                tone: tone,
-                flagged: row.isDominant
-            )
-                .opacity(row.isGone ? 0.5 : 1)
-
-            HStack(spacing: 9) {
-                Spacer().frame(width: 9)
-                if let icon = row.icon {
-                    Image(nsImage: icon).resizable().frame(width: 19, height: 19)
-                        .opacity(row.isGone ? 0.45 : 1)
-                } else {
-                    Image(systemName: "terminal").font(.system(size: 12))
-                        .foregroundStyle(Nebula.mute).frame(width: 19)
-                }
-
-                Text(row.name)
-                    .font(.system(size: 13))
-                    .foregroundStyle(row.isGone ? Nebula.body : Nebula.ink)
-                    .lineLimit(1)
-
-                if row.isGone {
-                    Text("quit")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Nebula.body)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Color.white.opacity(0.09), in: Capsule())
-                }
-
-                // Die Veränderung steht direkt hinter dem Namen, nicht am rechten
-                // Rand: dort klebte sie an der Gesamtgröße und die beiden Zahlen
-                // ließen sich kaum auseinanderhalten.
-                if abs(row.delta) >= 8 * 1024 * 1024 {
-                    Text((row.delta > 0 ? "+" : "−") + ByteFormat.string(UInt64(abs(row.delta))))
-                        .font(.system(size: 10, weight: row.isDominant ? .semibold : .regular).monospacedDigit())
-                        .foregroundStyle(row.isDominant ? Nebula.alert : Nebula.body)
-                        .padding(.leading, 2)
-                }
-
-                Spacer(minLength: 8)
-
-                Text(ByteFormat.string(row.bytes))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(row.isGone ? Nebula.body : Nebula.ink)
-                    .frame(width: 66, alignment: .trailing)
-
-                Spacer().frame(width: 26)
-            }
-            .padding(.horizontal, 8)
-        }
-        .frame(height: ProgramRow.rowHeight)
-    }
 }
 
 private struct Detail: View {

@@ -153,69 +153,6 @@ final class DisplayLogicTests: XCTestCase {
     }
 }
 
-final class TimelineTests: XCTestCase {
-    @MainActor
-    func testGroupingChangeDoesNotCreateFalseEventOrDelta() {
-        let recorder = TimelineRecorder()
-        recorder.minimumSpacing = 0
-        recorder.window = 600
-        let base = Date()
-
-        recorder.record([group(bytes: 100 * 1024 * 1024)], context: "plain", at: base)
-        recorder.record(
-            [group(bytes: 400 * 1024 * 1024)],
-            context: "merged",
-            at: base.addingTimeInterval(1)
-        )
-        XCTAssertTrue(recorder.events.isEmpty)
-
-        let state = recorder.state(
-            at: base.addingTimeInterval(1),
-            liveIDs: ["sample"],
-            liveContext: "merged"
-        )
-        XCTAssertEqual(state?.rows.first?.delta, 0)
-        XCTAssertEqual(state?.rows.first?.isGone, false)
-
-        // Aus einem anderen Kontext aufgezeichnet: „beendet“ lässt sich dann nicht sagen.
-        let foreign = recorder.state(
-            at: base.addingTimeInterval(1),
-            liveIDs: [],
-            liveContext: "plain"
-        )
-        XCTAssertEqual(foreign?.rows.first?.isGone, false)
-
-        recorder.record(
-            [group(bytes: 700 * 1024 * 1024)],
-            context: "merged",
-            at: base.addingTimeInterval(2)
-        )
-        XCTAssertEqual(recorder.events.count, 1)
-    }
-
-    @MainActor
-    private func group(bytes: UInt64) -> AppGroup {
-        let identity = ProcessIdentity(pid: 99_999, startedAtMicroseconds: 1)
-        let entry = ProcessEntry(
-            identity: identity,
-            name: "Sample",
-            path: "/tmp/sample",
-            footprint: bytes,
-            cpuPercent: 0,
-            uid: getuid(),
-            ppid: 1,
-            killable: true
-        )
-        return AppGroup(
-            id: "sample",
-            name: "Sample",
-            bundleURL: nil,
-            processes: [entry],
-            icon: nil
-        )
-    }
-}
-
 final class LeakRadarTests: XCTestCase {
     /// Die Zusammenfassung nach Hersteller ändert, was eine Gruppe ist — ihre Reihen
     /// dürfen sich nicht vermischen.

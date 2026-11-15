@@ -78,11 +78,6 @@ grow *steadily* rather than fluctuate get flagged: *743 MB → 1.03 GB in 3 h*. 
 view has its own counterpart: a program holding a full core for three minutes without
 pause is flagged as a runaway.
 
-**⏱ Scrub back in time**
-Hover the chart and the list below reorders itself to the state at that moment —
-including programs that have since quit. Click to hold it. Nothing else on macOS does
-this.
-
 **⚡️ Two-stage quit**
 Quit a whole app group or a single helper. The first click asks every app in the row
 politely, so each can still show its save dialog; click the X again within half a
@@ -168,8 +163,8 @@ The things nobody asks for but everybody feels:
 - **Bars never change size on hover.** An early version brightened the whole bar; the
   faint left end became visible and the bar *looked* longer though its width never
   moved. Only the visible end brightens now.
-- **Rows are pinned to one height**, so bars stay identical when the list switches
-  between live and historical view.
+- **Rows are pinned to one height**, so bars stay identical whenever the list
+  changes.
 - **Three colours, three roles.** State is the traffic-light colour, quantity is
   neutral white, warning is one amber. Colour that means nothing is noise.
 - **Historical rows have no quit button.** Their process IDs are stale, and PIDs get
@@ -312,13 +307,13 @@ Mac's management controller carries 2158 keys and not one of them reports it.
 <details>
 <summary><b>What is stored, and where?</b></summary><br>
 
-Four files in `~/Library/Application Support/Headroom/`, all on this Mac:
+Three files in `~/Library/Application Support/Headroom/`, all on this Mac:
 
 - `pressure.json` — the system curves: memory, processor, graphics, power, battery and
   temperature per sample;
-- `history.json` and `timeline.json` — memory per program, keyed by bundle identifier
-  or process name, with the program's display name. Together they show which programs
-  ran when, within the window you chose;
+- `history.json` — memory per program, keyed by bundle identifier or process name,
+  with the program's display name. It shows which programs ran when, within the window
+  you chose;
 - `menubar.log` — a short diagnostic log of the menu bar items.
 
 No document names, no window titles, no network. Everything is capped at the history
@@ -334,7 +329,6 @@ over. The charge-limit helper keeps its settings in
 | Menu bar pressure indicator | ✅ | ❌ | Sometimes |
 | Groups helpers under their app | ✅ | Partly | ❌ |
 | Memory leak detection | ✅ | ❌ | ❌ |
-| Historical scrubbing | ✅ | ❌ | ❌ |
 | Survives restart | ✅ | ❌ | — |
 | Power draw in watts | ✅ | ❌ | ❌ |
 | Own footprint | **27 MB** | ~150 MB | Varies |
@@ -342,9 +336,9 @@ over. The charge-limit helper keeps its settings in
 
 ## Contributing
 
-Issues and pull requests welcome. The codebase is about 12,400 lines of Swift with no
+Issues and pull requests welcome. The codebase is about 12,000 lines of Swift with no
 dependencies, heavily commented — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process
-grouping, the leak radar and time travel actually work.
+grouping and the leak radar actually work.
 
 ## License
 

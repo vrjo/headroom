@@ -182,7 +182,6 @@ final class MonitorModel: ObservableObject {
     @Published var metric: Metric {
         didSet {
             defaults.set(metric.rawValue, forKey: "metric")
-            releaseTimeline()
             refreshProcesses()
             updateThermalTrace()
         }
@@ -220,26 +219,6 @@ final class MonitorModel: ObservableObject {
     /// Ampelfarbe der gerade gezeigten Ansicht: Speicherdruck im RAM-Modus,
     /// Wärmezustand bei Prozessor und Grafik.
     var stateLevel: PressureLevel { metric == .ram ? sample.level : thermal }
-
-    // MARK: Zeitreise
-
-    /// Gesetzt, solange ein vergangener Zeitpunkt betrachtet wird. Die Liste zeigt dann
-    /// den damaligen Stand statt des aktuellen.
-    @Published private(set) var timeline: TimelineState?
-    /// Festgehalten per Klick — sonst würde der Stand verschwinden, sobald die Maus das
-    /// Diagramm verlässt, und man käme gar nicht bis zur Liste.
-    @Published private(set) var pinned = false
-    /// Der betrachtete Moment als **Zeitpunkt**, nicht als Position im Verlauf. Ein
-    /// Index wanderte mit jedem neuen Messpunkt um eine Stelle weiter, sobald der
-    /// Verlauf voll war — ein festgehaltener Moment lief langsam in die Gegenwart.
-    private var inspectedTime: Date?
-
-    /// Wo der festgehaltene Moment gerade im Verlauf steht. Das Diagramm zeichnet
-    /// seine Markierung daran, der Kopf liest seine Zahlen dort.
-    var pinnedIndex: Int? {
-        guard pinned, let time = inspectedTime else { return nil }
-        return history.lastIndex { $0.time <= time }
-    }
 
     // MARK: Einstellungen
 
@@ -425,7 +404,6 @@ final class MonitorModel: ObservableObject {
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
     private let radar = LeakRadar()
-    private let recorder = TimelineRecorder()
     private let notifier = Notifier()
     private let defaults = UserDefaults.standard
 
@@ -545,7 +523,6 @@ final class MonitorModel: ObservableObject {
 
         sample = sampler.sample()
         history = Self.loadHistory()
-        recorder.load()
         notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
         if notifyOnPressure { notifier.requestAuthorization() }
@@ -865,13 +842,6 @@ final class MonitorModel: ObservableObject {
         if current != next { menuBar.watts = next }
     }
 
-    /// Unter welchen Bedingungen gruppiert wurde. Schnappschüsse aus verschiedenen
-    /// Kontexten sind nicht vergleichbar.
-    private var groupingContext: String {
-        let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
-        return "system:\(includeSystem)-team:\(mergeByTeamID)"
-    }
-
     private var radarContext: String { "team:\(mergeByTeamID)" }
 
     func refreshProcesses() {
@@ -910,17 +880,6 @@ final class MonitorModel: ObservableObject {
         // Programme werden mit und ohne Systemprozesse gleich gruppiert; trennte man
         // auch danach, verlöre jede aufgeklappte Zeile in der CPU-Ansicht ihren Verlauf.
         radar.record(scanned, context: radarContext)
-        // Aufgezeichnet wird, was die RAM-Liste zeigen kann — nicht die rund 300
-        // Hintergrunddienste, die sie standardmäßig ausblendet. Das machte jeden
-        // Schnappschuss zehnmal größer und die Zeitreise-Liste unlesbar.
-        recorder.record(
-            scanned.filter { (showEverything || !$0.isSystem) && $0.total >= Tuning.timelineMinimumBytes },
-            context: groupingContext
-        )
-        // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
-        // kann sich ändern, wenn inzwischen ein Programm verschwunden ist.
-        if pinned { refreshTimeline() }
-
         var freshVerdicts: [String: LeakVerdict] = [:]
         var freshLines: [String: [Double]] = [:]
         var freshDetails: [String: [HistoryPoint]] = [:]
@@ -960,15 +919,13 @@ final class MonitorModel: ObservableObject {
         if runaways != fresh { runaways = fresh }
     }
 
-    /// Beide Aufzeichnungen einmal je Minute sichern. Nur beim regulären Beenden zu
-    /// speichern reicht nicht: ein Abschuss, ein Absturz oder eine Abmeldung ließe die
-    /// Zeitreise mit einer Lücke zurück — und das Hauptdiagramm käme von der Platte
-    /// zurück, ohne dass es dazu Schnappschüsse gäbe.
+    /// Den Verlauf einmal je Minute sichern. Nur beim regulären Beenden zu speichern
+    /// reicht nicht: ein Abschuss, ein Absturz oder eine Abmeldung ließe das
+    /// Hauptdiagramm mit einer Lücke zurück.
     private func persistIfDue() {
         guard Date().timeIntervalSince(lastPersist) > 60 else { return }
         lastPersist = Date()
         Self.saveHistory(history)
-        recorder.save()
     }
 
     /// Der jüngste Abschnitt des Verlaufs, auf 0…1 gestaucht. Der Maßstab ist die
@@ -987,71 +944,6 @@ final class MonitorModel: ObservableObject {
         return points.map { ($0 - lowest) / span }
     }
 
-    // MARK: Zeitreise
-
-    /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
-    func inspect(index: Int?) {
-        // Die Zeitreise-Liste ist eine Speicheraufzeichnung; in den anderen
-        // Ansichten zeigt das Überfahren nur die Werte im Kopf.
-        guard metric == .ram else { return }
-        let time = index.flatMap { history.indices.contains($0) ? history[$0].time : nil }
-        guard !pinned, inspectedTime != time else { return }
-        inspectedTime = time
-        refreshTimeline()
-    }
-
-    /// Klick auf das Diagramm hält den Zeitpunkt fest, erneuter Klick löst ihn.
-    func togglePin(at index: Int?) {
-        guard metric == .ram else { return }
-        if pinned {
-            releaseTimeline()
-        } else if let index, history.indices.contains(index) {
-            inspectedTime = history[index].time
-            pinned = true
-            // Wer einen Zeitpunkt festhält, will die Liste sehen.
-            programsExpanded = true
-            refreshTimeline()
-        }
-    }
-
-    func releaseTimeline() {
-        pinned = false
-        inspectedTime = nil
-        timeline = nil
-    }
-
-    private func refreshTimeline() {
-        guard let time = inspectedTime else {
-            timeline = nil
-            return
-        }
-        // Ist der Moment aus dem Fenster gefallen, gibt es ihn nicht mehr zu zeigen.
-        if let first = history.first, time < first.time {
-            releaseTimeline()
-            return
-        }
-        timeline = recorder.state(
-            at: time,
-            liveIDs: Set(groups.map(\.id)),
-            liveContext: groupingContext
-        )
-    }
-
-    /// Positionen der auffälligen Sprünge, umgerechnet auf Punkte des Diagramms.
-    var eventMarkers: [(index: Int, event: TimelineEvent)] {
-        guard !history.isEmpty else { return [] }
-        return recorder.events.compactMap { event in
-            var best = 0
-            var smallest = Double.greatestFiniteMagnitude
-            for (index, sample) in history.enumerated() {
-                let distance = abs(sample.time.timeIntervalSince(event.time))
-                if distance < smallest { smallest = distance; best = index }
-            }
-            // Nur markieren, wenn der Sprung wirklich im gezeigten Fenster liegt.
-            return smallest <= 3 ? (best, event) : nil
-        }
-    }
-
     // MARK: Fenster
 
     func popoverOpened() {
@@ -1068,14 +960,10 @@ final class MonitorModel: ObservableObject {
         updateThermalTrace()
     }
 
-    /// Übernimmt das eingestellte Fenster in alle drei Aufzeichnungen und wirft
+    /// Übernimmt das eingestellte Fenster in beide Aufzeichnungen und wirft
     /// sofort weg, was jetzt zu alt ist.
     private func applyHistorySpan() {
         radar.retention = min(historySpan.seconds, LeakRadar.hardLimit)
-        recorder.window = historySpan.seconds + 60
-        // Knapp unter dem Scan-Abstand gedeckelt: bei vier Stunden wäre der Punktabstand
-        // 32 s, gescannt wird alle 30 s — jeder zweite Scan fiel weg.
-        recorder.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
         trimHistory()
         Self.saveHistory(history)
     }
@@ -1124,10 +1012,8 @@ final class MonitorModel: ObservableObject {
         // nächste Klick sonst ein SIGKILL, obwohl er wie ein normales Beenden aussah.
         disarmAll()
         updateThermalTrace()
-        releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
         Self.saveHistory(history)
-        recorder.save()
         radar.flush()
     }
 
@@ -1425,7 +1311,6 @@ final class MonitorModel: ObservableObject {
 
     func flushPersistence() {
         Self.saveHistory(history)
-        recorder.save(synchronously: true)
         radar.flush()
     }
 

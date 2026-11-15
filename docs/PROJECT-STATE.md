@@ -13,8 +13,7 @@ is repaired but has not run yet.
 ## 1. What this is
 
 A macOS menu bar app: a coloured dot showing memory pressure, and a popover with
-RAM / CPU / GPU views, a per-program list, memory-leak detection and the ability to
-scrub back through history.
+RAM / CPU / GPU views, a per-program list and memory-leak detection.
 
 - **Language of the app UI: English.** Every user-facing string.
 - **Language of code comments and this doc: German.** Deliberate — the owner reads
@@ -26,7 +25,7 @@ scrub back through history.
 
 | | |
 |---|---|
-| Source | `Sources/Headroom/` (27 files), `Sources/HeadroomChargeDaemon/` (4), `Sources/ChargeLimitShared/` (1) — about 12,400 lines |
+| Source | `Sources/Headroom/` (26 files), `Sources/HeadroomChargeDaemon/` (4), `Sources/ChargeLimitShared/` (1) — about 12,000 lines |
 | Tests | `Tests/HeadroomTests/` — `swift test`; snapshot renderer opt-in, see `SnapshotTests.swift` |
 | Version | `VERSION` — read by `build.sh` and `package.sh` |
 | Build | `./build.sh` → `Headroom.app` (env `VERSION`, default 1.0.0) |
@@ -37,7 +36,7 @@ scrub back through history.
 | Tap | `github.com/vrjo/homebrew-tap` — **public** |
 | Release | `v1.0.0` with DMG + SHA256, built by CI |
 | CI | `.github/workflows/release.yml` — builds and attaches on `v*` tag |
-| User data | `~/Library/Application Support/Headroom/` — three JSON files |
+| User data | `~/Library/Application Support/Headroom/` — two JSON files (`pressure.json`, `history.json`) plus a log |
 
 ### Source map
 
@@ -57,7 +56,6 @@ scrub back through history.
 | `Bands.swift` | `Tuning` constants, load bands, watt deadband — no dependencies, testable alone |
 | `ProcessScanner.swift` | Process enumeration, grouping cascade, per-process CPU/RAM, terminate |
 | `LeakRadar.swift` | Per-group history on disk (1/min), linear regression, leak verdicts |
-| `Timeline.swift` | Fine-grained in-memory+disk snapshots for time travel, jump attribution |
 | `NebulaView.swift` | The whole main surface: header, chart, list, GPU panel, footer |
 | `SettingsView.swift`, `ExplanationView.swift`, `SharedViews.swift`, `PopoverView.swift`, `FloatingWindow.swift`, `Notifier.swift` | as named |
 
@@ -126,8 +124,7 @@ the RAM curve is stroked in traffic-light colours, because there height *is* the
 - **All three metric views share one code path**, one section header, one hint row and
   one region height (computed from the RAM list). Any view that gets its own branch
   will drift and the window will resize on switch — this happened twice.
-- **Rows are pinned to `rowHeight = 34`** in both live and historical form, so the bars
-  never change height.
+- **Rows are pinned to `rowHeight = 34`**, so the bars never change height.
 - **Bars never change width or height on hover**; only the *right end* of the gradient
   brightens. Brightening the left end makes the bar look longer.
 - **The resize grabber measures in `.global` coordinates** and tells `FloatingWindow`

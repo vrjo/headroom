@@ -219,17 +219,6 @@ struct ExplanationView: View {
                         thermal state is shown separately in the temperature view.
                         """
                     )
-
-                    Topic(
-                        title: "Going back in time",
-                        text: """
-                        Point at the chart and the list below shows the state at that \
-                        moment, reordered by what each program used then — including \
-                        programs that have since quit, marked accordingly. Click to hold \
-                        the moment so you can move the pointer down to the list; click \
-                        again to return to live.
-                        """
-                    )
                 }
                 .padding(.bottom, 8)
             }

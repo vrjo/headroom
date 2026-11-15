@@ -1,6 +1,6 @@
 # Architecture
 
-About 12,400 lines of Swift, no dependencies. This document covers the parts where the
+About 12,000 lines of Swift, no dependencies. This document covers the parts where the
 obvious implementation is wrong.
 
 ## Reading memory
@@ -69,46 +69,34 @@ The path condition carries the weight: without it, menu bar apps like Stats or
 Rectangle would be filtered too. Finder, Preview, Terminal and System Settings survive
 because they are `.regular`. Result: 293 groups become 24.
 
-## History, in two tiers
+## History
 
-**Coarse tier** (`history.json`) — one sample per group every `max(15 s, span/60)`,
-on disk, only the group's own processes. Feeds the leak radar and the per-program
-detail chart. A leak needs steady growth in *both* halves of its latest unbroken run;
-a single step, or two flat stretches around a sleep, is not one.
+`history.json` — one sample per group every `max(15 s, span/60)`, on disk, only the
+group's own processes. Feeds the leak radar and the per-program detail chart. A leak
+needs steady growth in *both* halves of its latest unbroken run; a single step, or two
+flat stretches around a sleep, is not one.
 
-**Fine tier** (`timeline.json`) — a snapshot of every group the RAM list can show
-(10 MB and up) at the chart's own resolution, encoded and written off the main thread. Needed because the chart samples far more often than once a minute, so
-hovering an arbitrary point would otherwise have no matching data.
-
-Both are capped by one setting (15 min – 4 h) and pruned, not just hidden. The system
+It is capped by one setting (15 min – 4 h) and pruned, not just hidden. The system
 memory chart is persisted too (`pressure.json`) — without it the chart returned full
-after a restart while the fine tier was empty, and time travel silently did nothing.
+after a restart.
 
-`pressure.json` and `timeline.json` are saved every 60 seconds and `history.json`
-every five minutes, not only on quit: a crash or a logout would otherwise leave a gap.
-A clock set back drops everything that would now lie in the future, in all three.
+`pressure.json` is saved every 60 seconds and `history.json` every five minutes, not
+only on quit: a crash or a logout would otherwise leave a gap. A clock set back drops
+everything that would now lie in the future, in both.
 
 New fields are added as optionals, and older files load unchanged. Verified by
 stripping `watts`, `dcInWatts` and `batteryPercent` from a 392-point `pressure.json`
 and starting on it: the app came up, and the power and battery curves began where the
 measurements begin instead of drawing a floor of zeros nobody recorded.
 
+An old `timeline.json` from earlier versions is no longer read or written; it can be
+deleted by hand.
+
 ### Leak radar
 
 A least-squares regression over each group's history. A group is flagged when the
 slope exceeds 40 MB/h with r² above 0.5, over at least 15 minutes, at a size above
 150 MB. That separates steady growth from ordinary fluctuation.
-
-### Time travel
-
-Hovering the chart maps the sample's timestamp to the nearest fine-tier snapshot and
-rebuilds the program list as it stood then, including programs that have since quit.
-If the nearest snapshot is more than 120 s away, nothing is shown — better empty than
-plausibly wrong.
-
-Step changes are attributed to a single program only when it moved at least 120 MB
-**and** accounts for at least 35 % of all movement in that step. Otherwise it was many
-programs at once and naming one would be a guess.
 
 ## Interface
 
