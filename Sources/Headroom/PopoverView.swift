@@ -12,11 +12,15 @@ struct PopoverView: View {
         ZStack {
             switch model.page {
             case .main:
-                NebulaSurface(
-                    model: model,
-                    floating: floating,
-                    explain: { model.page = .explanation }
-                )
+                if model.metric == .agents {
+                    AgentsView(model: model, explain: { model.page = .explanation })
+                } else {
+                    NebulaSurface(
+                        model: model,
+                        floating: floating,
+                        explain: { model.page = .explanation }
+                    )
+                }
             case .settings:
                 SettingsView(model: model, back: { model.page = .main })
             case .explanation:

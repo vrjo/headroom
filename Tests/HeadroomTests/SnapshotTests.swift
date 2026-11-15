@@ -73,6 +73,68 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// Das Dashboard „This Mac“ in allen Zuständen – feste Chats, ohne Modell und ohne Home.
+    @MainActor
+    func testRenderAgentsDashboard() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+
+        let gib: UInt64 = 1_073_741_824
+        let mib: UInt64 = 1_048_576
+        func chat(_ id: String, _ kind: AgentChat.Kind, project: String?, title: String, status: AgentStatus?,
+                  mib size: UInt64, cpu: Double) -> AgentChat {
+            AgentChat(id: id, kind: kind,
+                      project: project.map { AgentProject(path: "/Users/test/\($0)", name: $0) },
+                      title: title, status: status, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
+                      footprint: size * mib, cpuPercent: cpu)
+        }
+        let three = [
+            chat("a", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy, mib: 1400, cpu: 310),
+            chat("b", .chat(.codex), project: "Sprachapp", title: "Add vocabulary list", status: .idle, mib: 820, cpu: 4),
+            chat("c", .chat(.agy), project: "Hermes", title: "Hermes", status: nil, mib: 530, cpu: 0)
+        ]
+        let leftRunning = chat("d", .leftRunning, project: "Shooter", title: "vite", status: nil, mib: 260, cpu: 12)
+        let names = ["Shooter", "Sprachapp", "Hermes"]
+        let tools: [AgentChat.Kind] = [.chat(.claude), .chat(.codex), .chat(.agy)]
+        var twelve: [AgentChat] = []
+        for index in 0..<12 {
+            let title = "Session \(index + 1) with a rather long title that gets cut"
+            let status: AgentStatus = index % 2 == 0 ? .busy : .idle
+            twelve.append(chat("m\(index)", tools[index % 3], project: names[index % 3], title: title,
+                               status: status, mib: UInt64(1800 - index * 110), cpu: Double((index * 53) % 400)))
+        }
+        let apps = [AgentApp(name: "Claude", memberPIDs: [9], footprint: 640 * mib, cpuPercent: 3),
+                    AgentApp(name: "ChatGPT", memberPIDs: [10], footprint: 410 * mib, cpuPercent: 1)]
+
+        func section(_ report: AgentReport?) -> AgentHostSection {
+            AgentHostSection(id: "local", name: "This Mac", isLocal: true, ramStep: 14, computeStep: 22,
+                             computePercent: 41, usedBytes: 11 * gib + gib / 5, totalBytes: 16 * gib,
+                             watts: 33, cores: 10, report: report)
+        }
+        func dashboard(_ report: AgentReport?, sort: AgentSort = .memory, rows: Int,
+                       armedID: String? = nil, onQuit: ((AgentChat) -> Void)? = nil) -> some View {
+            AgentsDashboard(sections: [section(report)], sort: sort,
+                            reserve: AgentsReserve(rows: rows, appsLine: true),
+                            armedID: armedID, onQuit: onQuit)
+                .background(Nebula.void)
+                .environment(\.colorScheme, .dark)
+        }
+
+        try render(dashboard(AgentReport(chats: [], apps: []), rows: 4), name: "agents-empty", into: output)
+        try render(dashboard(nil, rows: 4), name: "agents-pending", into: output)
+        try render(dashboard(AgentReport(chats: three, apps: apps), rows: 4), name: "agents-3", into: output)
+        let big = AgentReport(chats: twelve, apps: apps)
+        try render(dashboard(big, rows: 9), name: "agents-12-memory", into: output)
+        try render(dashboard(big, sort: .compute, rows: 9), name: "agents-12-compute", into: output)
+        let left = AgentReport(chats: three + [leftRunning], apps: apps)
+        try render(dashboard(left, rows: 5, onQuit: { _ in }), name: "agents-left-running", into: output)
+        try render(dashboard(left, rows: 5, armedID: "d", onQuit: { _ in }),
+                   name: "agents-left-running-armed", into: output)
+    }
+
     /// Vierfach vergrößert auf Leistenhintergrund, damit man die Farbe beurteilen kann.
     @MainActor
     private func writeDots(_ image: NSImage, dark: Bool, to path: String) throws {
