@@ -34,6 +34,7 @@ struct NebulaSurface: View {
         case .energy: return "Power"
         case .battery: return "Battery"
         case .thermal: return "Temperature"
+        case .agents: return "AI agents"
         case .ram, .cpu: return "Programs"
         }
     }
@@ -398,7 +399,7 @@ private struct Header: View {
                     } else {
                         value("—", "", "TOP", usedTone)
                     }
-                case .gpu:
+                case .gpu, .agents:
                     // Beide Zahlen im selben Format; die absoluten Größen stehen
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
                     value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
@@ -610,7 +611,7 @@ private struct Header: View {
                 ? "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E"
                 : "\(model.cpu.coreCount) cores"
             return String(format: "load %.1f · %@", model.cpu.load, cores)
-        case .gpu:
+        case .gpu, .agents:
             guard model.gpu.available else { return "no GPU statistics" }
             return "\(ByteFormat.string(model.gpu.memoryUsed)) of \(ByteFormat.string(model.gpu.memoryAllocated))"
         }
@@ -687,7 +688,7 @@ private struct Trace: View {
                 case .cpu:
                     mainValue = { $0.cpuPercent }
                     levelOf = { $0.thermal }
-                case .gpu:
+                case .gpu, .agents:
                     mainValue = { $0.gpuPercent }
                     levelOf = { $0.thermal }
                 case .energy:
@@ -1217,7 +1218,7 @@ private struct ProgramList: View {
     private var hint: String {
         switch model.metric {
         case .cpu: return "Sorted by current CPU · since last scan"
-        case .gpu: return "As reported by the graphics driver"
+        case .gpu, .agents: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
         case .energy: return "As reported by the system management controller"
         case .battery: return "As reported by the battery itself"
@@ -1241,7 +1242,7 @@ private struct ProgramList: View {
 /// Bei erkanntem Wachstum trägt der Balken denselben Bernsteinton wie der Pfeil — aber
 /// kräftiger. Bei 5 bis 22 Prozent Deckkraft las sich die Farbe schlicht nicht als
 /// Warnung, sondern wie ein etwas anderes Grau.
-private struct ShareBar: View {
+struct ShareBar: View {
     let share: Double
     let tone: Color
     var flagged = false

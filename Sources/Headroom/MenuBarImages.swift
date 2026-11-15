@@ -270,3 +270,43 @@ enum BatteryImage {
         return image
     }
 }
+
+// MARK: - AI
+
+/// „AI" und daneben die Zahl der arbeitenden Chats.
+///
+/// Neutral, nicht farbig: die Zahl ist eine Menge, und ob viele Chats arbeiten, ist
+/// weder gut noch schlecht. Als Vorlage gezeichnet färbt AppKit sie wie die Uhr.
+/// Feste Breite für zwei Ziffern, linksbündig — so wandert nichts links davon, wenn
+/// die Zahl von 9 auf 10 springt.
+@MainActor
+enum AIItemImage {
+    private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
+
+    /// Ohne Zahl bei nil und 0; über 99 bleibt es bei 99, mehr passt nicht in die Breite.
+    nonisolated static func text(busy: Int?) -> String {
+        guard let busy, busy > 0 else { return "AI" }
+        return "AI \(min(busy, 99))"
+    }
+
+    static let width: CGFloat = ceil(
+        MenuBarImages.width(of: "AI 88", attributes: [.font: font])
+    ) + 2
+
+    /// Ohne Bildspeicher — siehe `WattsImage`.
+    static func image(busy: Int?) -> NSImage {
+        let text = text(busy: busy)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: NSColor.black
+        ]
+        let image = NSImage(
+            size: NSSize(width: width, height: MenuBarImages.height), flipped: false
+        ) { rect in
+            let baseline = (rect.height - font.capHeight) / 2
+            MenuBarImages.draw(text, at: NSPoint(x: 0, y: baseline), attributes: attributes)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+}

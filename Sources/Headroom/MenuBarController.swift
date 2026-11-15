@@ -15,11 +15,13 @@ final class MenuBarController: NSObject, ObservableObject {
     private var wattsItem: NSStatusItem?
     private var batteryItem: NSStatusItem?
     private var temperatureItem: NSStatusItem?
+    private var aiItem: NSStatusItem?
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
     private var wattsItemInstallationAllowed = false
     private var batteryItemInstallationAllowed = false
     private var temperatureItemInstallationAllowed = false
+    private var aiItemInstallationAllowed = false
     private var wattsAccessibilityScheduled = false
     private var batteryAccessibilityScheduled = false
     private var temperatureAccessibilityScheduled = false
@@ -141,6 +143,14 @@ final class MenuBarController: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
             self?.rebuildItem()
         }
+        // Als **letztes** anlegen: AppKit merkt sich Positionen nach der Reihenfolge der
+        // Entstehung (siehe `makeItem`). So behalten die vier bestehenden Items ihre
+        // Plätze, und das neue erscheint links der Punkte.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            guard let self else { return }
+            self.aiItemInstallationAllowed = true
+            self.rebuildAIItem()
+        }
 
         // Farben: nur der Zustand der Menüleiste, nicht das Modell.
         model.menuBar.$steps
@@ -204,6 +214,16 @@ final class MenuBarController: NSObject, ObservableObject {
         model.$showWatts
             .dropFirst()
             .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildWattsItem() } }
+            .store(in: &watchers)
+
+        model.$showAIItem
+            .dropFirst()
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildAIItem() } }
+            .store(in: &watchers)
+
+        model.menuBar.$aiBusy
+            .dropFirst()
+            .sink { [weak self] busy in self?.redrawAI(busy) }
             .store(in: &watchers)
 
         model.menuBar.$battery
@@ -316,7 +336,7 @@ final class MenuBarController: NSObject, ObservableObject {
     private var healedThisEpisode = false
 
     private func isStatusWindow(_ window: NSWindow) -> Bool {
-        [dotsItem, wattsItem, temperatureItem, batteryItem]
+        [dotsItem, wattsItem, temperatureItem, batteryItem, aiItem]
             .contains { $0?.isVisible == true && $0?.button?.window === window }
     }
 
@@ -552,6 +572,40 @@ final class MenuBarController: NSObject, ObservableObject {
         select(metric: .battery)
     }
 
+    // MARK: AI-Item
+
+    private func rebuildAIItem() {
+        // Immer anlegen, auch bei ausgeschaltetem Item (dann unsichtbar): ein später
+        // entstehendes Item stünde sonst an einer anderen Stelle der Leiste.
+        if aiItem == nil {
+            let item = makeItem(named: "ai", length: AIItemImage.width)
+            item.button?.target = self
+            item.button?.action = #selector(aiClicked)
+            item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            aiItem = item
+        }
+        redrawAI(model.menuBar.aiBusy)
+    }
+
+    private func redrawAI(_ busy: Int?) {
+        guard aiItemInstallationAllowed || aiItem != nil else { return }
+        guard let item = aiItem, let button = item.button else { return }
+        setItem(item, visible: model.showAIItem)
+        button.image = AIItemImage.image(busy: busy)
+        let text = busy.map { $0 > 0 ? "\($0) AI chats working" : "AI agents" } ?? "AI agents"
+        button.setAccessibilityLabel("Headroom — \(text)")
+        button.toolTip = text
+    }
+
+    @objc private func aiClicked() {
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu(on: aiItem)
+            return
+        }
+        select(metric: .agents)
+    }
+
     // MARK: Klicks
 
     @objc private func itemClicked() {
@@ -750,6 +804,7 @@ final class MenuBarController: NSObject, ObservableObject {
         case .energy: return wattsItem
         case .battery: return batteryItem
         case .thermal: return temperatureItem
+        case .agents: return aiItem
         case .ram, .cpu, .gpu: return nil
         }
     }

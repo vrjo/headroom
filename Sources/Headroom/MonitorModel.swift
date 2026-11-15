@@ -9,10 +9,11 @@ enum Page { case main, settings, explanation }
 /// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
 /// Gestaltung und — wo es sie gibt — die Programmliste.
 enum Metric: String, CaseIterable, Identifiable {
-    case ram, cpu, gpu, energy, battery, thermal
+    case ram, cpu, gpu, energy, battery, thermal, agents
     var id: String { rawValue }
     var label: String {
         switch self {
+        case .agents: return "AI"
         // „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
         case .energy: return "POWER"
         // Kurz, weil sechs Segmente in 384 Punkte müssen.
@@ -25,6 +26,22 @@ enum Metric: String, CaseIterable, Identifiable {
     /// Ampelband — sie bekommt ein eigenes Item mit Zahlen, weil „viel Watt" für sich
     /// genommen weder gut noch schlecht ist.
     static let dotMetrics: [Metric] = [.ram, .cpu, .gpu]
+
+    /// Alle Ansichten mit Segment im Fenster. Das Dashboard „AI agents“ ist kein
+    /// Segment: sieben passen nicht in 384 Punkte, und `metricOrder` steuert auch die
+    /// Punkte in der Menüleiste. Es wird über sein eigenes Item geöffnet.
+    static let windowMetrics: [Metric] = [.ram, .cpu, .gpu, .energy, .battery, .thermal]
+
+    /// Prüft eine gespeicherte Reihenfolge: Unbekanntes, Doppeltes und „agents“ fallen
+    /// weg, fehlende Ansichten kommen hinten an.
+    static func sanitizedOrder(_ stored: [String]) -> [Metric] {
+        var order: [Metric] = []
+        for metric in stored.compactMap(Metric.init(rawValue:))
+        where windowMetrics.contains(metric) && !order.contains(metric) {
+            order.append(metric)
+        }
+        return order + windowMetrics.filter { !order.contains($0) }
+    }
 }
 
 /// Ein Punkt der feinen Temperatur-Aufzeichnung.
@@ -154,6 +171,8 @@ final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var battery: BatteryReadout?
     /// `nil`, wenn die Anzeige aus ist oder der Mac keine Sensoren meldet.
     @Published fileprivate(set) var temperature: TemperatureReadout?
+    /// Zahl der arbeitenden KI-Chats fürs AI-Item; `nil` = keine Messung.
+    @Published fileprivate(set) var aiBusy: Int?
 }
 
 @MainActor
@@ -176,7 +195,7 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var detailSeries: [String: [HistoryPoint]] = [:]
     /// Welche Seite das Fenster zeigt. Im Modell, damit das schwebende Panel und das
     /// Menüleisten-Fenster denselben Zustand teilen.
-    @Published var page: Page = .main
+    @Published var page: Page = .main { didSet { syncAgentsDashboard() } }
 
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
@@ -184,6 +203,7 @@ final class MonitorModel: ObservableObject {
             defaults.set(metric.rawValue, forKey: "metric")
             refreshProcesses()
             updateThermalTrace()
+            syncAgentsDashboard()
         }
     }
 
@@ -517,12 +537,7 @@ final class MonitorModel: ObservableObject {
         // hinzukommende siebte Ansicht erscheint dadurch von selbst, statt an einer
         // alten Liste hängenzubleiben — und eine von Hand verdorbene Ablage kann keine
         // Ansicht verschwinden lassen.
-        var order: [Metric] = []
-        for metric in (defaults.array(forKey: "metricOrder") as? [String] ?? [])
-            .compactMap(Metric.init(rawValue:)) where !order.contains(metric) {
-            order.append(metric)
-        }
-        metricOrder = order + Metric.allCases.filter { !order.contains($0) }
+        metricOrder = Metric.sanitizedOrder(defaults.array(forKey: "metricOrder") as? [String] ?? [])
         menuBarArrangement = defaults.stringArray(forKey: "menuBarArrangement") ?? []
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
@@ -581,6 +596,8 @@ final class MonitorModel: ObservableObject {
         scheduleProcessTimer(interval: backgroundScanInterval)
         tickPressure()
         refreshProcesses()
+        // Ab Programmstart messen, solange das AI-Item an ist (sonst bliebe die Zahl leer).
+        updateAgentCadence()
     }
 
     private func scheduleProcessTimer(interval: TimeInterval) {
@@ -972,7 +989,7 @@ final class MonitorModel: ObservableObject {
 
     func agentsDashboardClosed() {
         agentsDashboardOpen = false
-        agentReport = nil
+        applyAgents(summary: agentSummary, report: nil)
         updateAgentCadence()
     }
 
@@ -987,8 +1004,7 @@ final class MonitorModel: ObservableObject {
             agentTimer = nil
             agentSampler?.stop()
             agentSampler = nil
-            agentSummary = nil
-            agentReport = nil
+            applyAgents(summary: nil, report: nil)
             return
         }
         if agentSampler == nil { agentSampler = AgentSampler() }
@@ -1007,8 +1023,28 @@ final class MonitorModel: ObservableObject {
     private func tickAgents() {
         guard let agentSampler else { return }
         let result = agentSampler.run(keepReport: agentsDashboardOpen)
-        if agentSummary != result.summary { agentSummary = result.summary }
-        if agentReport != result.report { agentReport = result.report }
+        applyAgents(summary: result.summary, report: result.report)
+    }
+
+    /// Das Dashboard gilt als offen, wenn die Blase steht, „AI“ gewählt ist und die
+    /// Hauptseite zeigt — daran hängt der 3-s-Takt.
+    static func agentsDashboardVisible(surfaceOpen: Bool, metric: Metric, page: Page) -> Bool {
+        surfaceOpen && metric == .agents && page == .main
+    }
+
+    private func syncAgentsDashboard() {
+        let visible = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        guard visible != agentsDashboardOpen else { return }
+        if visible { agentsDashboardOpened() } else { agentsDashboardClosed() }
+    }
+
+    /// Einzige Stelle, die Summe, Bericht und die Zahl im Item setzt — und nur bei
+    /// Änderung, damit gleiche Messungen keine Ansicht neu zeichnen.
+    private func applyAgents(summary: AgentSummary?, report: AgentReport?) {
+        if agentSummary != summary { agentSummary = summary }
+        if agentReport != report { agentReport = report }
+        let busy = summary?.busyCount
+        if menuBar.aiBusy != busy { menuBar.aiBusy = busy }
     }
 
     // MARK: Fenster
@@ -1025,6 +1061,7 @@ final class MonitorModel: ObservableObject {
         scheduleProcessTimer(interval: foregroundScanInterval)
         refreshProcesses()
         updateThermalTrace()
+        syncAgentsDashboard()
     }
 
     /// Übernimmt das eingestellte Fenster in beide Aufzeichnungen und wirft
@@ -1082,6 +1119,7 @@ final class MonitorModel: ObservableObject {
         scheduleProcessTimer(interval: backgroundScanInterval)
         Self.saveHistory(history)
         radar.flush()
+        syncAgentsDashboard()
     }
 
     // MARK: Liste
@@ -1101,7 +1139,7 @@ final class MonitorModel: ObservableObject {
             let cores = cpu.coreCount
             return groups.filter { Share.percent(cpuPercent: $0.cpu, cores: cores) >= 0.1 }
                 .sorted { $0.cpu > $1.cpu }
-        case .gpu, .energy, .battery, .thermal:
+        case .gpu, .energy, .battery, .thermal, .agents:
             // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
             // preis — es gäbe keine ehrliche Liste, also gibt es keine.
             return []

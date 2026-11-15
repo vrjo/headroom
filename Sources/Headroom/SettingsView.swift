@@ -274,7 +274,7 @@ struct SettingsView: View {
         case .ram: return "Used memory and the pressure macOS reports. It turns red only under critical pressure, not because memory is full."
         case .cpu: return "Processor load across all cores. The colour runs from green at idle through amber at 60 % to red at full load."
         case .gpu: return "Graphics load, on the same colour scale as the processor dot."
-        case .energy, .battery, .thermal: return ""
+        case .energy, .battery, .thermal, .agents: return ""
         }
     }
 
