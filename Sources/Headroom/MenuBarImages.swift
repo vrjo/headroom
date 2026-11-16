@@ -106,6 +106,7 @@ enum StatusDot {
     static let cacheLimit = 64
 
     private static var cache: [String: NSImage] = [:]
+    static var cachedCount: Int { cache.count }
     /// Schlüssel, ältester zuerst — zum Verdrängen beim Überschreiten von `cacheLimit`.
     private static var cacheOrder: [String] = []
 

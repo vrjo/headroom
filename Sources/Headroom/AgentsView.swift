@@ -18,6 +18,8 @@ struct AgentHostSection: Identifiable, Equatable {
     let cores: Int
     /// nil → die erste Antwort steht aus.
     let report: AgentReport?
+    var remoteRows: [RemoteAgentRow]? = nil
+    var notice: String? = nil
 }
 
 /// Form des Statuspunkts (Ziel 1): arbeitet/wartet = Scheibe, idle = Ring, left running = Quadrat.
@@ -345,6 +347,7 @@ private struct AgentHostSectionView: View {
                 VStack(spacing: 0) {
                     ForEach(rows) { row in
                         switch row {
+                        case .remote: EmptyView()
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
                                          expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle)

@@ -1,4 +1,5 @@
 import Foundation
+import HeadroomQueryCore
 
 // M-A1e: Gruppen, Zeilen und Aufklappen (R6, R12).
 
@@ -36,11 +37,13 @@ struct AgentGroupMemory {
 }
 
 enum AgentRow: Equatable, Identifiable {
+    case remote(RemoteAgentRow)
     case chat(AgentChat)
     case agent(chatID: String, SubagentInfo)
     case more(chatID: String, count: Int)
     var id: String {
         switch self {
+        case .remote(let row): return row.id
         case .chat(let chat): return chat.id
         case .agent(let chatID, let agent): return "\(chatID)/agent/\(agent.id)"
         case .more(let chatID, _): return "\(chatID)/more"
@@ -190,4 +193,33 @@ enum AgentsLayout {
         let totalText = String(format: "%.0f", locale: locale, Double(total) / gib)
         return "\(usedText) / \(totalText) GB"
     }
+}
+
+// K1d: Schnittstellen für K6; nur die Speicherschlüssel sind bereits vollständig.
+struct RemoteAgentRow: Equatable, Identifiable {
+    let id: String
+    let host: String
+    let agent: RemoteAgent
+}
+
+enum AgentsTab: Equatable { case all, local, host(String) }
+
+extension AgentsLayout {
+    static let maxAllRows = 8
+    static let tabBarHeight: Double = 30
+    static func remoteRows(alias: String, snapshot: RemoteSnapshot?) -> [RemoteAgentRow] { return [] }
+    static func tabs(enabledHosts: [String]) -> [AgentsTab] { return [] }
+    static func selectedTab(stored: String, enabledHosts: [String]) -> AgentsTab { return .all }
+    static func storageKey(_ tab: AgentsTab) -> String {
+        switch tab {
+        case .all: return "all"
+        case .local: return "local"
+        case .host(let alias): return "host:\(alias)"
+        }
+    }
+    static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow],
+                        frozen: [String]?) -> (rows: [AgentRow], more: Int) { return (rows: [], more: 0) }
+    static func toolCounts(local: [AgentChat], remote: [RemoteAgentRow]) -> [(tool: AgentTool, count: Int)] { return [] }
+    static func quitTarget(_ row: AgentRow, isLocal: Bool) -> AgentChat? { return nil }
+    static func needed(visibleRows: Int, appsLine: Bool) -> AgentsReserve { return AgentsReserve() }
 }
