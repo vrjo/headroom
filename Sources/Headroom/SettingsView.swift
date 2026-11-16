@@ -121,6 +121,23 @@ struct SettingsView: View {
                             .padding(.top, 14)
                     }
 
+                    group("REMOTE") {
+                        if model.availableRemoteHosts.isEmpty {
+                            Hint("No hosts in ~/.ssh/config. Add a Host entry there, then reopen Settings.")
+                        }
+                        ForEach(model.availableRemoteHosts, id: \.self) { alias in
+                            RemoteHostSetting(model: model, alias: alias)
+                        }
+                        if model.remoteItemsYielded {
+                            Hint("Remote Macs are hidden in the menu bar to make room for Headroom's dots. Switch a Mac off and on again to retry.")
+                                .padding(.top, 10)
+                        }
+                        Hint("Headroom must be installed and running on that Mac.")
+                            .padding(.top, 10)
+                        Hint("Headroom runs ssh <host> with your ssh config. It only reads figures, it never changes anything there.")
+                            .padding(.top, 10)
+                    }
+
                     group("DISPLAY") {
                         SettingRow(
                             title: "Details panel",
@@ -261,7 +278,7 @@ struct SettingsView: View {
                     }
 
                     group("PRIVACY") {
-                        Hint("Nothing leaves this Mac. The program contains no networking code. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
+                        Hint("Nothing leaves this Mac. The program contains no networking code. Remote (off unless you switch a Mac on) starts /usr/bin/ssh to read figures from that Mac. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
                     }
                 }
                 .padding(.bottom, 10)
@@ -274,6 +291,7 @@ struct SettingsView: View {
         .frame(width: 384, height: 580)
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
+        .onAppear { model.reloadAvailableRemoteHosts() }
     }
 
     private func dotNote(for metric: Metric) -> String {
@@ -370,11 +388,86 @@ struct SettingsView: View {
 
 // MARK: - Bausteine
 
+// Entwürfe gehören zum Alias, damit Status-Updates keine ungespeicherte Eingabe ersetzen.
+private struct RemoteHostSetting: View {
+    @ObservedObject var model: MonitorModel
+    let alias: String
+    @State private var advancedOpen = false
+    @State private var pathDraft: String?
+    @State private var pathInvalid = false
+
+    private var active: Bool { model.remoteHosts.contains(alias) }
+    private var state: RemoteHostState? { model.remoteStates.first { $0.alias == alias } }
+    private var savedPath: String { model.remoteHostPaths[alias] ?? RemoteHostList.defaultRemotePath }
+
+    private var statusNote: String {
+        let status: String
+        if state?.status == .ok {
+            status = "Connected"
+        } else if let state = state, let failure = state.failure {
+            status = RemoteMonitor.causeText(failure, alias: alias, everSucceeded: state.everSucceeded)
+        } else {
+            status = "Waiting for first answer…"
+        }
+        return status + (state?.reuseOff == true ? " — connection reuse off (home folder path too long)" : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingRow(title: alias, note: statusNote, divider: true, connected: state?.status == .ok) {
+                Switch(
+                    isOn: Binding(
+                        get: { active },
+                        set: { model.setRemoteHost(alias, enabled: $0) }
+                    ),
+                    accent: Nebula.control,
+                    enabled: active || model.remoteHosts.count < RemoteHostList.maxHosts
+                )
+            }
+            if active {
+                DisclosureGroup(isExpanded: $advancedOpen) {
+                    SettingRow(title: "Path on that Mac", note: "Press Enter to save.") {
+                        TextField("Path on that Mac", text: Binding(
+                            get: { pathDraft ?? savedPath },
+                            set: {
+                                pathDraft = $0
+                                pathInvalid = !RemoteHostList.isValidRemotePath($0)
+                            }
+                        ))
+                        .font(.system(size: 11, design: .monospaced))
+                        .textFieldStyle(.plain)
+                        .padding(4)
+                        .frame(width: 220)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(pathInvalid ? Color(red: 1, green: 0.45, blue: 0.48) : Nebula.hair)
+                        }
+                        .onSubmit {
+                            // Nur das Modell darf speichern; ein abgelehnter Entwurf bleibt sichtbar.
+                            pathInvalid = !model.setRemotePath(pathDraft ?? savedPath, for: alias)
+                            if !pathInvalid { pathDraft = nil }
+                        }
+                        .accessibilityLabel("Path on \(alias)")
+                    }
+                    .padding(.top, 8)
+                } label: {
+                    Text("Advanced")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Nebula.body)
+                }
+                .tint(Nebula.body)
+                .padding(.bottom, 12)
+            }
+        }
+    }
+}
+
 /// Titel links, Bedienelement rechts, darunter die Folge in einer Zeile.
 private struct SettingRow<Control: View>: View {
     let title: String
     let note: String
     var divider = false
+    var connected = false
     @ViewBuilder let control: Control
 
     var body: some View {
@@ -386,13 +479,22 @@ private struct SettingRow<Control: View>: View {
                 Spacer(minLength: 8)
                 control
             }
-            Text(note)
-                .font(.system(size: 12))
-                .foregroundStyle(Nebula.mute)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(1)
-                .padding(.top, 3)
-                .padding(.trailing, 40)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                if connected {
+                    let green = LoadColor.rgb(for: 0, dark: true)
+                    Circle()
+                        .fill(Color(red: green.r, green: green.g, blue: green.b))
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                }
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1)
+            }
+            .padding(.top, 3)
+            .padding(.trailing, 40)
             if divider {
                 Rectangle().fill(Nebula.hair).frame(height: 1).padding(.vertical, 11)
             }
