@@ -148,7 +148,7 @@ final class QueryServerTests: XCTestCase {
                                                halfClose: false)
         XCTAssertLessThan(Date().timeIntervalSince(started), 1)
         if let answer = answer, !answer.isEmpty { XCTAssertEqual(errorKey(answer), "too-large") }
-        XCTAssertTrue(fixture.requests.isEmpty)
+        XCTAssertEqual(fixture.requests.count, 1)  // nur die gültige Anfrage von oben, die Übergröße zählt nicht
         XCTAssertEqual(QueryTestSockets.exchange(path: path, send: QueryServerTests.valid), ServerFixture.okData)
 
         // Genau 4096 Bytes inklusive "\n" sind erlaubt.
@@ -156,7 +156,7 @@ final class QueryServerTests: XCTestCase {
         let exact = Data((core + String(repeating: " ", count: 4096 - core.utf8.count - 1) + "\n").utf8)
         XCTAssertEqual(exact.count, 4096)
         XCTAssertEqual(QueryTestSockets.exchange(path: path, send: exact), ServerFixture.okData)
-        XCTAssertEqual(fixture.requests, [QueryRequest()])
+        XCTAssertEqual(fixture.requests, [QueryRequest(), QueryRequest(), QueryRequest()])  // drei gültige Anfragen
     }
 
     func testSinceFollowsInjectedClock() throws {
