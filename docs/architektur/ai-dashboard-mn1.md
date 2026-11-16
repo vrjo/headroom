@@ -125,7 +125,7 @@ Verletzung → `nil` plus Grund (`RemoteFailure.badResponse`), **nie** Absturz, 
 
 1. Größe: gelesen werden höchstens `maxResponseBytes + 1`; mehr → verwerfen (und `ssh` beenden, nicht weiterlesen).
 2. Genau **eine** Zeile (kein `\n` vor dem Ende, kein zweites Objekt); leer → verwerfen.
-3. Tiefe: gleiche Klammerbremse wie `QueryRequest.parse` (≤ 64), dann `JSONSerialization`; Wurzel muss ein Objekt sein.
+3. Tiefe: Schachtelungstiefe außerhalb von Strings ≤ 64 (nicht die Klammerzählung von `QueryRequest.parse`, die alle Klammern zählt; Karten-Abweichung 2), dann `JSONSerialization`; Wurzel muss ein Objekt sein.
 4. `error`-Antwort (`{"error":…,"v":1}`) → eigener Fehlerzweig mit dem Code als **Enum** (unbekannter Code → `unknown`).
    `headroom-query` schreibt sie mit **Exit 1** auf stdout (`QueryClient.swift`); darum wird stdout bei Exit **0 und 1**
    dekodiert (Review 12), bei jedem anderen Exit-Code nie.
