@@ -25,6 +25,11 @@ struct AgentChat: Equatable, Identifiable {
     let footprint: UInt64
     /// Summe, roh wie `top`.
     let cpuPercent: Double
+    /// M-A1d, gesetzt vom Sampler nur bei offenem Dashboard. Enum/sortierte Namen, keine Zeitstempel:
+    /// AgentChat ist Equatable und treibt das Neuzeichnen – nichts darf je Lauf flackern.
+    var activity: AgentActivity? = nil
+    var role: AgentRole? = nil
+    var agents: [String] = []      // laufende Subagenten (agentType, bereinigt), sortiert
 
     /// E7: Anteil der ganzen Maschine, nicht eines Kerns.
     func compute(cores: Int) -> Double {

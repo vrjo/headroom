@@ -33,6 +33,8 @@ struct SessionFile: Equatable {
     let procStart: String?
     let status: AgentStatus?
     let title: String?
+    /// Nur wenn TranscriptDirectory.isSafeID – sonst nil. Wird nie angezeigt.
+    var sessionId: String? = nil
 
     /// Einmal angelegt: ein DateFormatter kostet bei jeder Erzeugung merklich.
     private static let procStartFormatter: DateFormatter = {
