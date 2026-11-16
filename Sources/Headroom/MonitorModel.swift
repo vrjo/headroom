@@ -497,6 +497,8 @@ final class MonitorModel: ObservableObject {
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
     /// existieren. Ein Zähler hält ihren Lebenszyklus ausgeglichen.
     private var openSurfaceCount = 0
+    /// M-L2: gibt nach dem Schließen und kurz nach dem Start zerstückelten Heap zurück.
+    private let memoryRelief = MemoryRelief()
     private var lastPersist = Date.distantPast
 
     /// So viele Punkte hat das Diagramm, unabhängig vom eingestellten Rückblick.
@@ -626,6 +628,7 @@ final class MonitorModel: ObservableObject {
         remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
         updateRemoteDemand()
         start()
+        memoryRelief.schedule(after: MemoryRelief.delayAfterLaunch)
     }
 
     // MARK: Takt
@@ -1239,6 +1242,7 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount += 1
         guard openSurfaceCount == 1 else { return }
         isPopoverOpen = true
+        memoryRelief.cancel()
         switch sectionStart {
         case .remember: break
         case .collapsed: programsExpanded = false
@@ -1306,6 +1310,7 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         radar.flush()
         syncAgentsDashboard()
+        memoryRelief.schedule(after: MemoryRelief.delayAfterClose)
     }
 
     // MARK: Liste
