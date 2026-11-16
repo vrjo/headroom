@@ -20,6 +20,14 @@ struct AgentHostSection: Identifiable, Equatable {
     let report: AgentReport?
 }
 
+/// M-A1e K1c: Gerüst des pulsierenden Statuspunkts (E26, R10). Inhalt (`apply`) kommt in K4a2.
+final class PulseLayerView: NSView {
+    static let animationKey = "pulse"
+    let dot = CALayer()
+
+    func apply(pulsing: Bool, color: NSColor, reduceMotion: Bool) {}
+}
+
 /// Rein, ohne Modell – für Snapshots und den Höhentest.
 struct AgentsDashboard: View {
     let sections: [AgentHostSection]

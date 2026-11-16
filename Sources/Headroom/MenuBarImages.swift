@@ -273,6 +273,13 @@ enum BatteryImage {
 
 // MARK: - AI
 
+/// M-A1e K1c: Arbeitende Chats und Subagenten für die Menüleiste (R7).
+struct AIWorking: Equatable {
+    let chats: Int
+    let subagents: Int
+    var total: Int { chats + subagents }
+}
+
 /// „AI" und daneben die Zahl der arbeitenden Chats.
 ///
 /// Neutral, nicht farbig: die Zahl ist eine Menge, und ob viele Chats arbeiten, ist
@@ -288,6 +295,11 @@ enum AIItemImage {
         guard let busy, busy > 0 else { return "AI" }
         return "AI \(min(busy, 99))"
     }
+
+    // Gerüst K1c, Inhalt K4a1: Stubs neben den alten busy:-Funktionen.
+    nonisolated static func text(_ working: AIWorking?) -> String { "" }
+    nonisolated static func tooltip(_ working: AIWorking?) -> String { "" }
+    static func image(_ working: AIWorking?) -> NSImage { NSImage() }
 
     static let width: CGFloat = ceil(
         MenuBarImages.width(of: "AI 88", attributes: [.font: font])

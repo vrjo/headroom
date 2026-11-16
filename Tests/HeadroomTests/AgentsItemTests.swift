@@ -2,19 +2,29 @@ import XCTest
 @testable import Headroom
 
 final class AgentsItemTests: XCTestCase {
-    func testItemText() {
-        XCTAssertEqual(AIItemImage.text(busy: nil), "AI")
-        XCTAssertEqual(AIItemImage.text(busy: 0), "AI")
-        XCTAssertEqual(AIItemImage.text(busy: 3), "AI 3")
-        XCTAssertEqual(AIItemImage.text(busy: 12), "AI 12")
-        XCTAssertEqual(AIItemImage.text(busy: 120), "AI 99")
+    func testItemTextCounts() {
+        XCTAssertEqual(AIItemImage.text(nil), "AI")
+        XCTAssertEqual(AIItemImage.text(AIWorking(chats: 0, subagents: 0)), "AI")
+        XCTAssertEqual(AIItemImage.text(AIWorking(chats: 1, subagents: 0)), "1 agent")
+        XCTAssertEqual(AIItemImage.text(AIWorking(chats: 2, subagents: 3)), "5 agents")
+        XCTAssertEqual(AIItemImage.text(AIWorking(chats: 100, subagents: 20)), "99 agents")
     }
 
     @MainActor
-    func testItemWidthHoldsTwoDigits() {
-        for busy in [nil, 1, 88, 120] as [Int?] {
-            XCTAssertEqual(AIItemImage.image(busy: busy).size.width, AIItemImage.width, "busy \(String(describing: busy))")
+    func testItemWidthFixed() {
+        for working in [nil, AIWorking(chats: 1, subagents: 0), AIWorking(chats: 99, subagents: 0)] as [AIWorking?] {
+            XCTAssertEqual(AIItemImage.image(working).size.width, AIItemImage.width, "working \(String(describing: working))")
         }
+        let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
+        XCTAssertGreaterThanOrEqual(AIItemImage.width, MenuBarImages.width(of: "99 agents", attributes: [.font: font]))
+    }
+
+    func testTooltip() {
+        XCTAssertEqual(AIItemImage.tooltip(nil), "AI agents")
+        XCTAssertEqual(AIItemImage.tooltip(AIWorking(chats: 0, subagents: 0)), "AI agents")
+        XCTAssertEqual(AIItemImage.tooltip(AIWorking(chats: 2, subagents: 3)), "2 chats · 3 subagents working")
+        XCTAssertEqual(AIItemImage.tooltip(AIWorking(chats: 1, subagents: 1)), "1 chat · 1 subagent working")
+        XCTAssertEqual(AIItemImage.tooltip(AIWorking(chats: 0, subagents: 2)), "0 chats · 2 subagents working")
     }
 
     func testDashboardIsNotASegment() {

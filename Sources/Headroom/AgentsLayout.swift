@@ -8,6 +8,26 @@ struct AgentRowsPlan: Equatable {
     let rows: [AgentChat]
 }
 
+// M-A1e K1c: Gerüst für Gruppen, Zeilen und Aufklappen (R6, R12). Nur Typen und Stubs, die Logik kommt in K4a1/K4b.
+
+enum AgentGroup: Int, Comparable {
+    case working, waiting, idle, leftRunning
+    static func < (l: Self, r: Self) -> Bool { l.rawValue < r.rawValue }
+}
+
+struct AgentGroupMemory {
+    static let holdSeconds: TimeInterval = 10
+    /// R6: working sofort; zurück erst nach holdSeconds ohne „working-Signal“. Vergisst ids, die fehlen.
+    mutating func groups(for chats: [AgentChat], now: Date) -> [String: AgentGroup] { [:] }
+}
+
+enum AgentRow: Equatable, Identifiable {
+    case chat(AgentChat)
+    case agent(chatID: String, SubagentInfo)
+    case more(chatID: String, count: Int)
+    var id: String { "" }   // Stub: chat.id · "<chatID>/agent/<id>" · "<chatID>/more"
+}
+
 /// Reservierte Höhe eines Abschnitts. Wächst, solange das Dashboard offen ist, nie zurück:
 /// Sonst spränge die Blase, sobald ein Chat endet (PROJECT-STATE §3).
 struct AgentsReserve: Equatable {
@@ -25,6 +45,20 @@ struct AgentsReserve: Equatable {
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {
     static let rowHeight: Double = 40
+    static let maxAgentRows = 8
+    static let loadBlockHeight: Double = 60
+
+    static func signal(_ chat: AgentChat) -> AgentGroup { .idle }                     // Gruppe ohne Hysterese
+
+    static func rows(_ chats: [AgentChat], groups: [String: AgentGroup], expanded: Set<String>,
+                     frozen: [String]?) -> [AgentRow] { [] }
+
+    static func detail(_ chat: AgentChat, cores: Int) -> String { "" }
+
+    static func agentDetail(_ agent: SubagentInfo) -> String { "" }
+
+    /// R12: behält nur ids von Chats in `chats` mit runningAgents > 0 (Review 9).
+    static func pruneExpanded(_ expanded: Set<String>, chats: [AgentChat]) -> Set<String> { expanded }
 
     static func sorted(_ chats: [AgentChat], by sort: AgentSort) -> [AgentChat] {
         chats.sorted { lhs, rhs in
@@ -55,7 +89,7 @@ enum AgentsLayout {
         AgentRowsPlan(rows: ordered(chats, by: sort, frozen: frozen))
     }
 
-    static func needed(for report: AgentReport?) -> AgentsReserve {
+    static func needed(for report: AgentReport?, expanded: Set<String> = []) -> AgentsReserve {
         guard let report else { return AgentsReserve(rows: 1, appsLine: false) }
         let appsLine = report.apps.reduce(0) { $0 + $1.footprint } > 0
         return AgentsReserve(rows: max(1, report.chats.count), appsLine: appsLine)
