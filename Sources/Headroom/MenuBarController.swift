@@ -16,6 +16,8 @@ final class MenuBarController: NSObject, ObservableObject {
     private var batteryItem: NSStatusItem?
     private var temperatureItem: NSStatusItem?
     private var aiItem: NSStatusItem?
+    private var remoteItems: [NSStatusItem] = []
+    private var lastDrawKey: [RemoteDrawKey?] = Array(repeating: nil, count: RemoteSlots.count)
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
     private var wattsItemInstallationAllowed = false
@@ -119,38 +121,55 @@ final class MenuBarController: NSObject, ObservableObject {
     // MARK: Aufbau
 
     func install() {
-        // Reihenfolge zählt: macOS reiht ein neues Item **links** vom vorhandenen ein.
-        // Damit die Punkte links und die Watt rechts stehen — wie im Konzept skizziert —
-        // muss das Watt-Item zuerst entstehen. Umgekehrt ausprobiert stand es links.
-        // Wo beide am Ende landen, entscheidet ohnehin der Benutzer per Cmd-Ziehen.
-        // Rechts nach links anlegen: macOS reiht jedes neue Item **links** vom
-        // vorhandenen ein. Gewünscht ist Punkte · Watt · Temperatur · Batterie.
-        // Jede vollständig eingerichtete Schaltfläche bekommt einen eigenen kurzen
-        // AppKit-Durchgang. Mehrere Statusfenster zugleich einzufügen, zu beschriften
-        // und zu vermessen erzeugte unter macOS eine Layout-Rekursion.
-        batteryItemInstallationAllowed = true
-        rebuildBatteryItem()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+        // Fern zuerst, rechts nach links; jedes Item bekommt einen eigenen AppKit-Durchgang.
+        for (offset, slot) in RemoteSlots.creationOrder.enumerated() {
+            let installRemote: @MainActor @Sendable () -> Void = { [weak self] in
+                guard let self else { return }
+                let item = self.makeItem(named: "remote.\(slot)")
+                self.setItem(item, visible: false)
+                item.button?.target = self
+                item.button?.action = #selector(self.remoteClicked(_:))
+                item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+                self.remoteItems.append(item)
+                self.redrawRemoteItems()
+            }
+            if offset == 0 { installRemote() }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + Double(offset) * 0.35, execute: installRemote) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
+            guard let self else { return }
+            self.batteryItemInstallationAllowed = true
+            self.rebuildBatteryItem()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
             guard let self else { return }
             self.temperatureItemInstallationAllowed = true
             self.rebuildTemperatureItem()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.75) { [weak self] in
             guard let self else { return }
             self.wattsItemInstallationAllowed = true
             self.rebuildWattsItem()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) { [weak self] in
             self?.rebuildItem()
         }
-        // Als **letztes** anlegen: AppKit merkt sich Positionen nach der Reihenfolge der
-        // Entstehung (siehe `makeItem`). So behalten die vier bestehenden Items ihre
-        // Plätze, und das neue erscheint links der Punkte.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.45) { [weak self] in
             guard let self else { return }
             self.aiItemInstallationAllowed = true
             self.rebuildAIItem()
         }
+
+        // Veröffentlichungen laufen vor willSet; erst danach den gemeinsamen Stand lesen.
+        model.$remoteStates.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.redrawRemoteItems() }
+        }.store(in: &watchers)
+        model.$remoteHosts.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.redrawRemoteItems() }
+        }.store(in: &watchers)
+        model.$remoteItemsYielded.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.redrawRemoteItems() }
+        }.store(in: &watchers)
 
         // Farben: nur der Zustand der Menüleiste, nicht das Modell.
         model.menuBar.$steps
@@ -170,7 +189,10 @@ final class MenuBarController: NSObject, ObservableObject {
             .sink { [weak self] _ in
                 // Erst nach dem Durchlauf, sonst liest `dotCells` noch den alten
                 // Stand — die Veröffentlichung läuft `willSet`, nicht `didSet`.
-                DispatchQueue.main.async { self?.rebuildItem() }
+                DispatchQueue.main.async {
+                    self?.rebuildItem()
+                    self?.invalidateRemoteCells()
+                }
             }
             .store(in: &watchers)
 
@@ -184,6 +206,7 @@ final class MenuBarController: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.redraw(steps: self.model.menuBar.steps)
+                    self.invalidateRemoteCells()
                     TransientPanel.shared.updateArrow(
                         anchorScreenX: self.anchorScreenX(for: self.model.metric)
                     )
@@ -199,6 +222,7 @@ final class MenuBarController: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.rebuildItem()
+                    self.invalidateRemoteCells()
                     TransientPanel.shared.updateArrow(
                         anchorScreenX: self.anchorScreenX(for: self.model.metric)
                     )
@@ -254,10 +278,12 @@ final class MenuBarController: NSObject, ObservableObject {
             }
         }
         // Beim Start erst nach AppKits eigener Wiederherstellung der gespeicherten
-        // Status-Item-Positionen und der fünfsekündigen Churn-Sperre lesen. Die
-        // Fensterrahmen während dieses Layouts abzufragen kann einen verschachtelten
+        // Status-Item-Positionen und der Churn-Sperre lesen: fünf Sekunden nach der
+        // letzten Item-Anlage bei 2,45 s endet sie bei 7,45 s. Start bei 7,25 s plus
+        // 0,35 s in scheduleAdopt ergibt 7,60 s und damit 0,15 s Reserve.
+        // Fensterrahmen während des Layouts abzufragen kann einen verschachtelten
         // Layout-Durchgang auslösen.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7.25) { [weak self] in
             self?.scheduleAdopt()
         }
 
@@ -321,6 +347,12 @@ final class MenuBarController: NSObject, ObservableObject {
                 """)
         }
         guard hidden else { return }
+        if !model.remoteItemsYielded && remoteItems.contains(where: { $0.isVisible }) {
+            for item in remoteItems { setItem(item, visible: false) }
+            model.remoteItemsYielded = true
+            note("Punkte: versteckt — Fern-Items weichen")
+            return
+        }
 
         // Neu anlegen hilft gegen einen Aussetzer, nicht gegen Platzmangel — also
         // **einmal** je Episode, nicht alle zwei Minuten aufs Neue.
@@ -336,7 +368,7 @@ final class MenuBarController: NSObject, ObservableObject {
     private var healedThisEpisode = false
 
     private func isStatusWindow(_ window: NSWindow) -> Bool {
-        [dotsItem, wattsItem, temperatureItem, batteryItem, aiItem]
+        ([dotsItem, wattsItem, temperatureItem, batteryItem, aiItem] + remoteItems.map { Optional($0) })
             .contains { $0?.isVisible == true && $0?.button?.window === window }
     }
 
@@ -603,6 +635,49 @@ final class MenuBarController: NSObject, ObservableObject {
             showMenu(on: aiItem)
             return
         }
+        select(metric: .agents)
+    }
+
+    // MARK: Fern-Items
+
+    private func invalidateRemoteCells() {
+        lastDrawKey = Array(repeating: nil, count: RemoteSlots.count)
+        redrawRemoteItems()
+    }
+
+    private func redrawRemoteItems() {
+        let assignment = RemoteSlots.assignment(enabled: model.remoteHosts)
+        let cells = dotCells
+        for (slot, item) in zip(RemoteSlots.creationOrder, remoteItems) {
+            guard let alias = assignment[slot] else {
+                setItem(item, visible: false)
+                continue
+            }
+            let state = model.remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias)
+            guard let button = item.button else { continue }
+            let key = RemoteMenuBar.drawKey(cells: cells, state: state)
+            if lastDrawKey[slot] != key {
+                let image = RemoteMenuBar.image(cells: cells, state: state)
+                button.image = image
+                if item.length != image.size.width { item.length = image.size.width }
+                lastDrawKey[slot] = key
+            }
+            let text = RemoteMenuBar.tooltip(state)
+            if button.toolTip != text { button.toolTip = text }
+            if button.accessibilityLabel() != text { button.setAccessibilityLabel(text) }
+            setItem(item, visible: !model.remoteItemsYielded)
+        }
+    }
+
+    @objc private func remoteClicked(_ sender: NSStatusBarButton) {
+        guard let (slot, item) = zip(RemoteSlots.creationOrder, remoteItems).first(where: { $0.1.button === sender }),
+              let alias = RemoteSlots.assignment(enabled: model.remoteHosts)[slot] else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp
+            || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            showMenu(on: item)
+            return
+        }
+        model.agentsTab = AgentsLayout.storageKey(.host(alias))
         select(metric: .agents)
     }
 

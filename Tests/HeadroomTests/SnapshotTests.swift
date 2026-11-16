@@ -264,4 +264,31 @@ final class SnapshotTests: XCTestCase {
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
+
+    /// Feste Fernwerte in allen Zuständen, ohne Modell und ohne Home.
+    @MainActor
+    func testRenderRemoteGroup() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let cells = DotLayout.cells(style: .two, order: [.ram, .cpu, .gpu], visible: [.ram, .cpu, .gpu])
+        for (name, status) in [("ok", RemoteStatus.ok), ("stale", .stale), ("offline", .offline), ("unknown", .unknown)] {
+            for incoming in [true, false] {
+                let state = RemoteHostState(alias: "mbp", status: status, snapshot: .init(
+                    host: "synthetic", receivedAt: Date(timeIntervalSince1970: 0), clockDiffers: false,
+                    system: .init(cpuPct: 240, gpuPct: 65, cores: 8,
+                                  ramUsed: 8_589_934_592, ramTotal: 17_179_869_184,
+                                  pressure: 1, swapUsed: 0, watts: 32.6, dcInWatts: incoming ? 123 : nil),
+                    agents: nil, apps: nil
+                ))
+                for (appearance, dark) in [("dark", true), ("light", false)] {
+                    try writeDots(RemoteMenuBar.image(cells: cells, state: state), dark: dark,
+                                  to: "\(output)/remote-\(name)-\(incoming ? "dc-in" : "system")-\(appearance).png")
+                }
+            }
+        }
+    }
+
 }
