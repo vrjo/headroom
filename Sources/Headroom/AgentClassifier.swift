@@ -29,7 +29,6 @@ struct AgentChat: Equatable, Identifiable {
     /// AgentChat ist Equatable und treibt das Neuzeichnen – nichts darf je Lauf flackern.
     var activity: AgentActivity? = nil
     var role: AgentRole? = nil
-    var agents: [String] = []      // laufende Subagenten (agentType, bereinigt), sortiert
     var model: ModelInfo? = nil            // Hauptchat, nur offenes Dashboard (E20)
     var runningAgents = 0                  // laufende Subagenten, auch bei geschlossenem Dashboard (E23, R3)
     var subagents: [SubagentInfo] = []     // nur offenes Dashboard, sortiert (type, id)

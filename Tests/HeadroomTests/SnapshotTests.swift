@@ -85,20 +85,18 @@ final class SnapshotTests: XCTestCase {
         let gib: UInt64 = 1_073_741_824
         let mib: UInt64 = 1_048_576
         func chat(_ id: String, _ kind: AgentChat.Kind, project: String?, title: String, status: AgentStatus?,
-                  mib size: UInt64, cpu: Double, activity: AgentActivity? = nil, role: AgentRole? = nil,
-                  agents: [String] = []) -> AgentChat {
+                  mib size: UInt64, cpu: Double, activity: AgentActivity? = nil, role: AgentRole? = nil) -> AgentChat {
             var chat = AgentChat(id: id, kind: kind,
                                  project: project.map { AgentProject(path: "/Users/test/\($0)", name: $0) },
                                  title: title, status: status, rootPID: 100, rootStartMicroseconds: 1,
                                  memberPIDs: [100], footprint: size * mib, cpuPercent: cpu)
             chat.activity = activity
             chat.role = role
-            chat.agents = agents
             return chat
         }
         let three = [
             chat("a", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy, mib: 1400, cpu: 310,
-                 activity: .testing, role: .main, agents: ["umsetzer", "zweitblick"]),
+                 activity: .testing, role: .main),
             chat("b", .chat(.codex), project: "Sprachapp", title: "Add vocabulary list", status: .idle, mib: 820, cpu: 4,
                  activity: .building),
             chat("c", .chat(.agy), project: "Hermes", title: "Hermes", status: nil, mib: 530, cpu: 0)
@@ -189,6 +187,17 @@ final class SnapshotTests: XCTestCase {
                 .background(Nebula.void)
                 .environment(\.colorScheme, .dark), name: name, into: output)
         }
+        // Last-Block (K4c): alle drei Zeilen gefüllt, und vor der ersten Messung (load == nil).
+        let load = AgentLoad(
+            claudeCPU: 31, claudeGPU: 18,
+            claudeParts: [LoadPart(label: "window", percent: 13), LoadPart(label: "Testing (Sprachapp)", percent: 4)],
+            chatsCPU: 4,
+            chatParts: [LoadPart(label: "vitest · Sprachapp", percent: 3),
+                        LoadPart(label: "swift-build · Shooter", percent: 1)],
+            other: [LoadPart(label: "WindowServer", percent: 7), LoadPart(label: "heat", percent: 8)],
+            system: 14)
+        try render(dashboard(AgentReport(chats: three, apps: apps, load: load), rows: 4), name: "agents-load", into: output)
+        try render(dashboard(AgentReport(chats: three, apps: apps), rows: 4), name: "agents-load-pending", into: output)
         PulseLayerView.reduceMotionOverride = true
         defer { PulseLayerView.reduceMotionOverride = nil }
         try render(dashboard(statusReport, rows: 5, groups: statusGroups, onQuit: { _ in }),

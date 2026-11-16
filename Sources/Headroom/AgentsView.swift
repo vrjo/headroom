@@ -339,6 +339,7 @@ private struct AgentHostSectionView: View {
         let slots = AgentsLayout.slots(reserve: reserve, used: used)
         VStack(spacing: 0) {
             hostHeader
+            if section.isLocal { loadBlock }
             // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
@@ -416,6 +417,56 @@ private struct AgentHostSectionView: View {
                 .foregroundStyle(Nebula.body)
         }
         .frame(height: 34)
+    }
+
+    // MARK: Last-Block
+
+    /// Wohin die Last geht: Claude, Chats, Other. Immer genau `loadBlockHeight` (6 + 3 × 16 + 6), auch ohne Messwerte,
+    /// damit nichts springt, wenn `load` eintrifft.
+    private var loadBlock: some View {
+        let load = section.report?.load
+        let claudeValue = load.map { load -> String in
+            var text = Share.label(load.claudeCPU) + " CPU"
+            if let gpu = load.claudeGPU { text += " · " + Share.label(gpu) + " GPU" }
+            return text
+        }
+        let claudeParts = load?.claudeParts.map { "\($0.label) \(Share.label($0.percent))" }.joined(separator: " · ")
+        // Chats: die Tätigkeit steht im Namen des Teils, der Wert davor ist die Summe.
+        let chatParts = load?.chatParts.map(\.label).joined(separator: ", ")
+        var other: [String] = []
+        if let system = load?.system { other.append("System " + Share.label(system)) }
+        other += load?.other.map { "\($0.label) \(Share.label($0.percent))" } ?? []
+        return VStack(spacing: 0) {
+            loadLine("Claude", value: load == nil ? "—" : claudeValue, parts: claudeParts)
+            loadLine("Chats", value: load.map { Share.label($0.chatsCPU) } ?? "—", parts: chatParts)
+            loadLine("Other", value: nil, parts: load == nil ? "—" : (other.isEmpty ? "—" : other.joined(separator: " · ")))
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .frame(height: CGFloat(AgentsLayout.loadBlockHeight))
+    }
+
+    private func loadLine(_ name: String, value: String?, parts: String?) -> some View {
+        HStack(spacing: 6) {
+            Text(name)
+                .font(.system(size: 11))
+                .foregroundStyle(Nebula.body)
+                .frame(width: 48, alignment: .leading)
+            if let value {
+                Text(value)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Nebula.ink)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            Text(parts ?? "")
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 16)
     }
 
     // MARK: Zeilen

@@ -457,6 +457,9 @@ final class MonitorModel: ObservableObject {
     private var processTimer: Timer?
     private var agentSampler: AgentSampler?
     private var agentTimer: Timer?
+    /// Systemprozesse aus dem letzten `top`-Scan mit Systemwerten (K4c); das Dashboard braucht sie nur für „Other“.
+    private var systemLoads: [SystemLoad] = []
+    private var systemLoadsAt: TimeInterval?
     private var agentCadence = AgentCadence.off
     private var agentsDashboardOpen = false
     private var isPopoverOpen = false
@@ -903,6 +906,12 @@ final class MonitorModel: ObservableObject {
             systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
         )
         groups = scanned
+        // K4c: Wer die Systemprozesse mitgemessen hat, gibt sie dem Dashboard weiter – ohne eigenen Scan.
+        if includeSystem {
+            systemLoads = scanned.flatMap(\.processes).filter { !$0.killable }
+                .map { SystemLoad(pid: $0.pid, name: $0.name, cpuPercent: $0.cpuPercent) }
+            systemLoadsAt = ProcessInfo.processInfo.systemUptime
+        }
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
         let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
@@ -1065,7 +1074,10 @@ final class MonitorModel: ObservableObject {
             leftRunningArming.reset()
             armedLeftRunning = nil
         }
-        let result = agentSampler.run(keepReport: agentsDashboardOpen, expanded: expandedAgentChats)
+        // Systemwerte nur, solange sie frisch sind (≤ 30 s); sonst rechnet „Other“ ohne sie.
+        var system: [SystemLoad] = []
+        if let at = systemLoadsAt, ProcessInfo.processInfo.systemUptime - at <= 30 { system = systemLoads }
+        let result = agentSampler.run(keepReport: agentsDashboardOpen, expanded: expandedAgentChats, system: system)
         applyAgents(summary: result.summary, report: result.report)
     }
 

@@ -153,7 +153,6 @@ final class AgentSamplerActivityTests: XCTestCase {
         let result = try chat(setup)
         XCTAssertEqual(result.activity, .waitingForUser)
         XCTAssertEqual(result.role, .main)
-        XCTAssertEqual(result.agents, [])
     }
 
     func testUnsafeSessionIdIsNeverUsed() throws {
