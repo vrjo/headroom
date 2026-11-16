@@ -263,7 +263,7 @@ struct TranscriptDirectory {
     static let maxMetaFiles = 32
     static let maxMetaBytes = 65_536
     static let maxSubagentListing = 16_384
-    static let runningWindow: TimeInterval = 120
+    static let runningWindow: TimeInterval = 300
     let url: URL
 
     /// [A-Za-z0-9_-]{1,64}, nur ASCII.
@@ -341,7 +341,12 @@ struct TranscriptDirectory {
         guard Self.isSafeSlug(slug), Self.isSafeID(sessionId),
               Self.realDirectory(slugFolder(slug).path),
               let file = transcriptURL(slug: slug, sessionId: sessionId) else { return nil }
-        let descriptor = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        return Self.tail(of: file.path)
+    }
+
+    /// Die letzten `tailBytes` einer regulären Datei; die Pfadteile hat der Aufrufer schon geprüft.
+    private static func tail(of path: String) -> TranscriptTail? {
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
 
@@ -368,17 +373,91 @@ struct TranscriptDirectory {
     /// Wie runningSubagents, aber ids aus `skip` ohne lstat überspringen und alles Gelesene zurückgeben.
     func scanSubagents(slug: String, sessionId: String, ids: [String], skip: Set<String>, now: Date,
                        memory: inout SubagentMemory) -> SubagentScan {
-        SubagentScan()
+        var scan = SubagentScan()
+        guard Self.isSafeSlug(slug), Self.isSafeID(sessionId),
+              subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return scan }
+        let folder = subagentsFolder(slug: slug, sessionId: sessionId)
+
+        // a) + b) Unsichere, übersprungene und beendete ids ohne lstat auslassen, übrige nach jsonl-Alter einteilen.
+        var fresh: [(id: String, modified: Date)] = []
+        var seen = Set<String>()
+        for id in ids where Self.isSafeID(id) && !skip.contains(id) && !memory.finished.contains(id)
+            && seen.insert(id).inserted {
+            let path = folder.appendingPathComponent("agent-\(id).jsonl", isDirectory: false).path
+            scan.lstats += 1
+            guard let info = Self.lstatInfo(path, kind: S_IFREG) else {
+                // Die Datei fehlt (oder ist keine reguläre): Der Aufrufer darf die id vergessen.
+                scan.missing.append(id)
+                continue
+            }
+            let modified = Self.modificationDate(info)
+            // Eine mtime in der Zukunft (Uhr, touch) darf nicht dauerhaft „laufend“ machen: nur ab -5 s Toleranz.
+            let age = now.timeIntervalSince(modified)
+            if age > -5 && age < Self.runningWindow {
+                fresh.append((id, modified))
+            } else if age > -5 {
+                scan.expired.append(id)
+            }
+        }
+        fresh.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.id < $1.id }
+
+        // c) meta.json: Gedächtnis vor Lesen, Lesevorgänge begrenzt.
+        var running: [SubagentInfo] = []
+        for entry in fresh {
+            let path = folder.appendingPathComponent("agent-\(entry.id).meta.json", isDirectory: false).path
+            guard let stamp = Self.fileStamp(path) else { continue }
+            if let known = memory.metas[entry.id], known.stamp == stamp {
+                running.append(SubagentInfo(id: entry.id, type: known.name, description: known.description,
+                                            model: known.model))
+                continue
+            }
+            guard scan.metaReads < Self.maxMetaFiles else { continue }
+            scan.metaReads += 1
+            guard let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
+            if object["finished"] as? Bool == true {
+                memory.finished.insert(entry.id)
+                memory.metas[entry.id] = nil
+                continue
+            }
+            // Nur Strukturfelder; Modell und Stufe sofort auf feste Formen (E20, E21).
+            let model = ModelInfo(model: ModelName.display(object["model"] as? String),
+                                  effort: ModelName.effort(object["effort"]))
+            let meta = SubagentMeta(stamp: stamp,
+                                    name: AgentActivityRules.agentName(object["agentType"] as? String),
+                                    description: AgentActivityRules.agentDescription(object["description"] as? String),
+                                    model: model.model == nil && model.effort == nil ? nil : model)
+            memory.metas[entry.id] = meta
+            running.append(SubagentInfo(id: entry.id, type: meta.name, description: meta.description,
+                                        model: meta.model))
+        }
+
+        // d) Das Gedächtnis wächst nicht über die Ordnerliste hinaus.
+        let known = Set(ids)
+        memory.finished = memory.finished.filter { known.contains($0) }
+        memory.metas = memory.metas.filter { known.contains($0.key) }
+        scan.running = running.sorted { $0.type != $1.type ? $0.type < $1.type : $0.id < $1.id }
+        return scan
     }
 
     /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.jsonl, regulär → Stempel.
     func agentStamp(slug: String, sessionId: String, id: String) -> FileStamp? {
-        nil
+        guard let path = agentPath(slug: slug, sessionId: sessionId, id: id) else { return nil }
+        return Self.fileStamp(path)
     }
 
     /// Letzte tailBytes von agent-<id>.jsonl, gleiche Regeln wie readTail.
     func agentTail(slug: String, sessionId: String, id: String) -> TranscriptTail? {
-        nil
+        guard let path = agentPath(slug: slug, sessionId: sessionId, id: id) else { return nil }
+        return Self.tail(of: path)
+    }
+
+    /// Pfad der Agent-Datei, wenn slug, sessionId und id sicher sind und alle drei Ordnerebenen echte Ordner.
+    private func agentPath(slug: String, sessionId: String, id: String) -> String? {
+        guard Self.isSafeSlug(slug), Self.isSafeID(sessionId), Self.isSafeID(id),
+              subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return nil }
+        return subagentsFolder(slug: slug, sessionId: sessionId)
+            .appendingPathComponent("agent-\(id).jsonl", isDirectory: false).path
     }
 
     /// lstat url/<slug>/<sessionId>/subagents: alle drei Ebenen echte Ordner → mtime; sonst nil.
@@ -417,52 +496,8 @@ struct TranscriptDirectory {
     /// maxMetaFiles Lesevorgänge je Aufruf.
     func runningSubagents(slug: String, sessionId: String, ids: [String], now: Date,
                           memory: inout SubagentMemory) -> [String] {
-        guard Self.isSafeSlug(slug), Self.isSafeID(sessionId),
-              subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return [] }
-        let folder = subagentsFolder(slug: slug, sessionId: sessionId)
-
-        // a) + b) Unsichere und beendete ids ohne lstat überspringen, übrige auf frische jsonl filtern.
-        var fresh: [(id: String, modified: Date)] = []
-        var seen = Set<String>()
-        for id in ids where Self.isSafeID(id) && !memory.finished.contains(id) && seen.insert(id).inserted {
-            let path = folder.appendingPathComponent("agent-\(id).jsonl", isDirectory: false).path
-            guard let info = Self.lstatInfo(path, kind: S_IFREG) else { continue }
-            let modified = Self.modificationDate(info)
-            // Eine mtime in der Zukunft (Uhr, touch) darf nicht dauerhaft „laufend“ machen: nur ab -5 s Toleranz.
-            let age = now.timeIntervalSince(modified)
-            if age > -5 && age < Self.runningWindow { fresh.append((id, modified)) }
-        }
-        fresh.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.id < $1.id }
-
-        // c) meta.json: Gedächtnis vor Lesen, Lesevorgänge begrenzt.
-        var names: [String] = []
-        var reads = 0
-        for entry in fresh {
-            let path = folder.appendingPathComponent("agent-\(entry.id).meta.json", isDirectory: false).path
-            guard let stamp = Self.fileStamp(path) else { continue }
-            if let known = memory.metas[entry.id], known.stamp == stamp {
-                names.append(known.name)
-                continue
-            }
-            guard reads < Self.maxMetaFiles else { continue }
-            reads += 1
-            guard let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
-                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
-            if object["finished"] as? Bool == true {
-                memory.finished.insert(entry.id)
-                memory.metas[entry.id] = nil
-                continue
-            }
-            let name = AgentActivityRules.agentName(object["agentType"] as? String)
-            memory.metas[entry.id] = SubagentMeta(stamp: stamp, name: name)
-            names.append(name)
-        }
-
-        // d) Das Gedächtnis wächst nicht über die Ordnerliste hinaus.
-        let known = Set(ids)
-        memory.finished = memory.finished.filter { known.contains($0) }
-        memory.metas = memory.metas.filter { known.contains($0.key) }
-        return names.sorted()
+        scanSubagents(slug: slug, sessionId: sessionId, ids: ids, skip: [], now: now, memory: &memory)
+            .running.map(\.type).sorted()
     }
 
     /// Wie `SessionDirectory.read`: ohne Symlink-Folgen und ohne Blockieren, nur reguläre Dateien;
