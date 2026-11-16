@@ -1,0 +1,47 @@
+======================================================================
+Headroom [30606]: 64-bit    Footprint: 46089128 B (16384 bytes per page)
+======================================================================
+
+      Dirty         Clean   Reclaimable    Regions    Category
+        ---           ---           ---        ---    ---
+ 30261248 B           0 B           0 B         36    MALLOC_SMALL
+  3325952 B           0 B           0 B        153    CG image
+  2301555 B           0 B           0 B        865    __DATA_DIRTY
+  1815997 B           0 B           0 B        959    __DATA
+  1097728 B           0 B           0 B         12    MALLOC metadata
+   917504 B           0 B           0 B         22    Owned physical footprint (unmapped) (graphics)
+   819200 B           0 B           0 B         49    IOAccelerator (graphics)
+   770048 B           0 B           0 B          1    libdispatch
+   704512 B           0 B           0 B         26    stack
+   656296 B           0 B           0 B          1    page table
+   544745 B           0 B           0 B        625    __AUTH
+   491520 B           0 B           0 B         26    untagged (VM_ALLOCATE)
+   491520 B           0 B           0 B         52    Owned physical footprint (unmapped)
+   302111 B           0 B           0 B       2509    unused dyld shared cache area
+   294912 B           0 B           0 B          1    MALLOC_TINY
+   294912 B           0 B           0 B         16    CoreAnimation
+   262144 B           0 B           0 B          2    Accelerate image backing stores
+   180224 B           0 B           0 B         11    CoreGraphics
+   114688 B           0 B           0 B       1008    __AUTH_CONST
+   114632 B           0 B           0 B          2    __TPRO_CONST
+    81920 B           0 B           0 B          8    IOKit
+    65536 B       65536 B           0 B       1016    __DATA_CONST
+    65536 B           0 B           0 B          2    IOAccelerator
+    32768 B           0 B           0 B          1    Activity Tracing
+    32768 B           0 B           0 B          2    ColorSync
+    16384 B           0 B           0 B          1    tag 22
+    16384 B           0 B           0 B          1    os_alloc_once
+    16384 B           0 B           0 B          1    Foundation
+        0 B    15712256 B           0 B         75    mapped file
+        0 B     3997696 B           0 B       1038    __TEXT
+        0 B       32768 B           0 B          6    __LINKEDIT
+        0 B           0 B           0 B          1    __FONT_DATA
+        0 B           0 B           0 B          3    IOSurface
+        0 B           0 B           0 B          1    __CTF
+        ---           ---           ---        ---    ---
+ 46089128 B    19808256 B           0 B       8534    TOTAL
+
+Auxiliary data:
+    phys_footprint: 46121896 B
+    phys_footprint_peak: 115344296 B
+

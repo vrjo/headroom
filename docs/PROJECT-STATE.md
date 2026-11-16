@@ -156,7 +156,9 @@ the RAM curve is stroked in traffic-light colours, because there height *is* the
 - **No per-tab browser memory** and **no per-process GPU** — macOS exposes neither
   publicly. Both are stated in the UI instead of being guessed.
 - The app contains **no networking code at all**. `grep -r URLSession Sources/` returns
-  nothing, and that claim is in the README.
+  nothing, and that claim is in the README. Headroom sends nothing to any server. Remote
+  (off unless you switch a Mac on) starts `/usr/bin/ssh` to read figures from that Mac,
+  and your other Macs can read this Mac's figures the same way with `headroom-query`.
 
 ## 4. Performance envelope
 

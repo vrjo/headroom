@@ -1,0 +1,45 @@
+======================================================================
+Headroom [1912]: 64-bit    Footprint: 36 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  24 MB        0 B      1264 KB         28    MALLOC_SMALL
+2232 KB        0 B          0 B        865    __DATA_DIRTY
+2016 KB        0 B          0 B        100    CG image
+1707 KB        0 B          0 B        959    __DATA
+1040 KB        0 B          0 B         12    MALLOC metadata
+ 641 KB        0 B          0 B          1    page table
+ 608 KB        0 B          0 B         26    stack
+ 608 KB        0 B          0 B          1    libdispatch
+ 532 KB        0 B          0 B        625    __AUTH
+ 512 KB        0 B          0 B         32    Owned physical footprint (unmapped)
+ 480 KB        0 B          0 B         26    untagged (VM_ALLOCATE)
+ 336 KB        0 B          0 B         19    CoreAnimation
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 265 KB        0 B          0 B       2509    unused dyld shared cache area
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1008    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          5    CoreGraphics
+  64 KB      64 KB          0 B       1016    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          4    IOKit
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          2    IOAccelerator (graphics)
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      11 MB          0 B         69    mapped file
+    0 B    2048 KB          0 B       1038    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  36 MB      13 MB      1264 KB       8367    TOTAL
+
+Auxiliary data:
+    phys_footprint: 36 MB
+    phys_footprint_peak: 42 MB
+

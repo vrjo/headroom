@@ -113,7 +113,9 @@ nothing honest to link to.
 
 **🔒 Zero data collection**
 The app contains no networking code at all — not disabled, absent. Verify it yourself:
-`grep -r URLSession Sources/` returns nothing.
+`grep -r URLSession Sources/` returns nothing. Headroom sends nothing to any server.
+Remote (off unless you switch a Mac on) starts `/usr/bin/ssh` to read figures from that
+Mac, and your other Macs can read this Mac's figures the same way with `headroom-query`.
 
 ## How lightweight, exactly
 
