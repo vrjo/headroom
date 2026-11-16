@@ -18,7 +18,12 @@ Rohdaten: `docs/architektur/messung-ml1/` (`reihe.csv`, je Messpunkt `*-vmmap.tx
 | t0 (Start + ~40 s) | 11:50:07 | 31,8 | 31,9 | 69,8 | 1,2 |
 | t+5 min (geschlossen) | 11:55:05 | 24,9 | 32,0 | 69,0 | 0,7 |
 | Dashboard offen | – | – | – | – | – |
-| t+1 h geschlossen | – | – | – | – | – |
+| t+1 h geschlossen (Dashboard war zwischendurch offen, ~35 Chats) | 12:49:57 | **54,4** | **162,2** | 38,9 | 0,0 |
+
+**1-h-Wert verfehlt das Ziel (≤ 30 MB, Spitze ≤ 60 MB).** Zwischen t5min und t1h hat der Nutzer das Dashboard mit
+~35 Chats geöffnet. Danach: `MALLOC_SMALL` 38,4 MB dirty bei nur ~14 MB lebendem Heap (Zerstückelung nach der
+Spitze), `non-object` 2,3 → 5,3 MB, `Swift Metadata` 0,57 → 1,65 MB, `CG image` 2,3 → 6,1 MB. Die Spitze 162 MB
+entsteht beim offenen Dashboard; Ursache offen → Diagnose vor M-A1e (siehe `ai-dashboard.md` M-A1e K0).
 
 MB = MiB; Footprint = `phys_footprint` aus `footprint -f bytes` (Spitze: `phys_footprint_peak`). Die Spitze 32,0 ist der Start-Spitzenwert, kein späterer Ausschlag.
 

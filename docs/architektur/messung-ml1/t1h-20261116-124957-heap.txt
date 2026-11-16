@@ -1,0 +1,1601 @@
+Process:         Headroom [76714]
+Path:            /Users/USER/Documents/*/Headroom.app/Contents/MacOS/Headroom
+Load Address:    0x1027ac000
+Identifier:      com.headroom.app
+Version:         1.3.0 (87)
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  launchd [1]
+Target Type:     live task
+
+Date/Time:       2026-11-16 12:49:59.505 +0100
+Launch Time:     2026-11-16 11:49:27.282 +0100
+OS Version:      macOS 26.6.1 (25G76)
+Report Version:  7
+Analysis Tool:   /usr/bin/heap
+
+Physical footprint:         54.4M
+Physical footprint (peak):  162.2M
+Idle exit:                  untracked
+----
+
+Process 76714: 6 zones
+
+All zones: 83416 nodes malloced - Sizes: 144KB[1] 80KB[3] 64KB[2] 48KB[12] 28KB[2] 24KB[9] 20KB[9] 16KB[156] 14KB[5] 12KB[8] 10KB[60] 8KB[53] 7KB[8] 6KB[21] 5KB[49] 4KB[63] 3.5KB[128] 3KB[66] 2.5KB[143] 2KB[230] 1.75KB[116] 1.5KB[51] 1.25KB[282] 1KB[174] 896[200] 768[712] 640[304] 512[218] 448[342] 384[484] 348[1] 320[1148] 278[1] 256[508] 224[941] 192[1069] 160[1998] 151[10] 144[1] 132[1] 128[3295] 112[5193] 107[2] 106[1] 104[22] 100[11] 97[1] 96[2748] 92[2] 88[11] 84[2] 80[4360] 76[3] 72[1] 68[8] 65[5] 64[9488] 63[16] 60[23] 58[1] 56[14] 55[4] 52[3] 48[17528] 47[1] 44[24] 41[2] 40[78] 39[5] 36[15] 35[2] 33[5] 32[23522] 31[22] 28[170] 27[1] 24[48] 21[1] 20[11] 18[9] 17[5] 16[6763] 15[1] 14[1] 13[32] 12[68] 9[10] 8[191] 5[1] 4[94] 2[1] 1[2] 
+
+Found:  1318 ObjC classes  1194 Swift classes  129 C++ classes  237 CFTypes
+Type names for non-objects could be derived from allocation backtraces if the process used MallocStackLogging
+
+-----------------------------------------------------------------------
+All zones: 83416 nodes (14928504 bytes)
+
+   COUNT      BYTES       AVG   CLASS_NAME                                        TYPE    BINARY
+   =====      =====       ===   ==========                                        ====    ======
+   24439    5317060     217.6   non-object                                                
+     106    1649280   15559.2   Swift Metadata                                    C       libswiftCore.dylib
+    3313    1038448     313.4   NSMutableDictionary (Storage)                     C       CoreFoundation
+   14181    1037552      73.2   CFString                                          ObjC    CoreFoundation
+    1724     662272     384.1   Class.methodCache._buckets (bucket_t)             C       libobjc.A.dylib
+       8     393216   49152.0   MTLResourceList                                   ObjC    Metal
+       5     246016   49203.2   Swift._DictionaryStorage<Swift.String, Swift.String>  Swift   libswiftCore.dylib
+    2624     233760      89.1   NSMutableArray (Storage)                          C       CoreFoundation
+      40     165632    4140.8   Swift._ContiguousArrayStorage<SwiftUI.PlatformItemList.Item>  Swift   libswiftCore.dylib
+     298     147168     493.9   CFDictionary (Value Storage)                      C       CoreFoundation
+      37     144864    3915.2   CFData (Bytes Storage)                            C       CoreFoundation
+    1345     142848     106.2   Swift.StringStorage                               Swift   libswiftCore.dylib
+    4128     132096      32.0   Class.data (class_rw_t)                           C       libobjc.A.dylib
+    2695     129360      48.0   NSMutableArray                                    ObjC    CoreFoundation
+      91     110400    1213.2   Swift._ContiguousArrayStorage<Headroom.LeakRadar.(Point in $1028eb96c)>  Swift   libswiftCore.dylib
+    3429     109728      32.0   NSMutableDictionary                               ObjC    CoreFoundation
+     277     100544     363.0   CFData                                            ObjC    CoreFoundation
+     889      99568     112.0   SVGAttribute                                      C++     CoreSVG
+       2      98304   49152.0   Swift._DictionaryStorage<Headroom.ProcessIdentity, Swift.String>  Swift   libswiftCore.dylib
+     298      95360     320.0   CGImage                                           CFType  CoreGraphics
+     286      92368     323.0   NSDictionary                                      ObjC    CoreFoundation
+     281      89920     320.0   CGDataProvider                                    CFType  CoreGraphics
+       1      81920   81920.0   Swift._ContiguousArrayStorage<Headroom.MemorySample>  Swift   libswiftCore.dylib
+      95      76240     802.5   CFDictionary (Weak Key Storage)                   C       CoreFoundation
+     203      70928     349.4   CFDictionary (Key Storage)                        C       CoreFoundation
+    1037      58304      56.2   NSPathStore2                                      ObjC    Foundation
+       9      46080    5120.0   AGX::HAL200::VertexProgramVariant                 C++     AGXMetalG16G_B0
+     420      40592      96.6   NSURL                                             ObjC    CoreFoundation
+     238      38080     160.0   CGPath                                            CFType  CoreGraphics
+     218      37968     174.2   Swift._ContiguousArrayStorage<Headroom.ProcessEntry>  Swift   libswiftCore.dylib
+      74      36608     494.7   NSData                                            ObjC    Foundation
+     270      34560     128.0   NSSnapshotContextSignature                        ObjC    AppKit
+     662      33536      50.7   __NSMallocBlock__                                 ObjC    libsystem_blocks.dylib
+       9      32256    3584.0   AGX::HAL200::BackgroundObjectProgramVariant       C++     AGXMetalG16G_B0
+     232      29696     128.0   NSMapTable                                        ObjC    Foundation
+       1      28672   28672.0   Swift._DictionaryStorage<ProcessCore.ProcessIdentity, ProcessCore.ProcessTable.(Static in $1028ecad4)>  Swift   libswiftCore.dylib
+     889      28448      32.0   SVGAttribute                                      CFType  <unknown>
+      91      27872     306.3   Swift._ContiguousArrayStorage<Swift.Double>       Swift   libswiftCore.dylib
+     420      26880      64.0   SVGPathCommand                                    C++     CoreSVG
+     509      26640      52.3   Closure context (unknown layout)                  Swift   <unknown>
+      40      25600     640.0   NSCTFont                                          ObjC    UIFoundation
+       1      24576   24576.0   Swift._DictionaryStorage<Headroom.ProcessIdentity, (stamp: Foundation.Date, nanoseconds: Swift.UInt64, percent: Swift.Double)>  Swift   libswiftCore.dylib
+       1      24576   24576.0   Swift._DictionaryStorage<ProcessCore.ProcessIdentity, (stamp: Foundation.Date, nanoseconds: Swift.UInt64, percent: Swift.Double)>  Swift   libswiftCore.dylib
+       1      24576   24576.0   Swift._DictionaryStorage<Swift.Int32, (memory: Swift.UInt64, cpu: Swift.Double)>  Swift   libswiftCore.dylib
+       1      24576   24576.0   Swift._DictionaryStorage<Swift.Int32, Headroom.ProcessIdentity>  Swift   libswiftCore.dylib
+       1      24576   24576.0   __NSFontExtraData._glyphAdvancementCache (double[])  C       UIFoundation
+     360      23040      64.0   CFDictionary                                      ObjC    CoreFoundation
+     143      22880     160.0   NSImage                                           ObjC    AppKit
+     248      21632      87.2   NSSet                                             ObjC    CoreFoundation
+     270      21600      80.0   NSCGImageSnapshotRep                              ObjC    AppKit
+     167      21376     128.0   dispatch_queue_t (serial)                         ObjC    libdispatch.dylib
+      55      21120     384.0   IOGPUMetalPooledResource                          ObjC    IOGPU
+      65      20800     320.0   NSCache._cache (struct cache_s)                   C       CoreFoundation
+       5      20480    4096.0   @autoreleasepool content                          C       libobjc.A.dylib
+       1      20480   20480.0   AGXG16GDevice._impl (malloc)                      C       AGXMetalG16G_B0
+       1      20480   20480.0   Swift._ContiguousArrayStorage<Headroom.AppGroup>  Swift   libswiftCore.dylib
+     222      20352      91.7   NSMapTable (Key Storage)                          C       Foundation
+      88      19712     224.0   CFBundle                                          CFType  CoreFoundation
+     298      19664      66.0   Closure context                                   Swift   <unknown>
+     603      19296      32.0   NSNumber                                          ObjC    CoreFoundation
+     289      18496      64.0   OS_os_log                                         ObjC    libsystem_trace.dylib
+     207      18400      88.9   NSMapTable (Value Storage)                        C       Foundation
+     163      18256     112.0   BSObjCValue                                       ObjC    BaseBoard
+     244      17328      71.0   Class.data.methods.lists (method_list_t)          C       libobjc.A.dylib
+     205      16400      80.0   SVGAttributeMap                                   C++     CoreSVG
+     380      16048      42.2   NSArray                                           ObjC    CoreFoundation
+      71      15904     224.0   URLParseInfo                                      Swift   Foundation
+       6      15360    2560.0   icu::DecimalFormatSymbols                         C++     libicucore.A.dylib
+       3      15360    5120.0   AGX::HAL200::ComputeProgramVariant                C++     AGXMetalG16G_B0
+       3      15360    5120.0   AGX::HAL200::FragmentProgramVariant               C++     AGXMetalG16G_B0
+     313      15024      48.0   Class.data.extended (class_rw_ext_t)              C       libobjc.A.dylib
+     323      14832      45.9   NSConcreteValue                                   ObjC    Foundation
+      31      13888     448.0   _NSViewLayoutAux                                  ObjC    AppKit
+     420      13440      32.0   SVGPathCommand                                    CFType  <unknown>
+      54      13296     246.2   Class.data.methods (method_array_t)               C       libobjc.A.dylib
+     149      13200      88.6   CFArray                                           ObjC    CoreFoundation
+     219      13152      60.1   CFString (Storage)                                C       CoreFoundation
+      34      13056     384.0   SVGShapeNode                                      C++     CoreSVG
+       5      12800    2560.0   CUIThemeDataEffectPreset                          ObjC    CoreUI
+     174      12352      71.0   CFSet (Value Storage)                             C       CoreFoundation
+      10      11584    1158.4   Swift._SetStorage<Swift.String>                   Swift   libswiftCore.dylib
+      15      11520     768.0   vImageConverterRef                                CFType  libCGInterfaces.dylib
+     177      11328      64.0   NSAccessibilityAttributeAccessorInfo              ObjC    AppKit
+      35      11264     321.8   xpc_connection_t                                  ObjC    libxpc.dylib
+      12      10752     896.0   TTenuousComponentFont                             C++     CoreText
+      92      10672     116.0   Swift._ContiguousArrayStorage<(Swift.Int, SwiftUI.TypeConformance<SwiftUI.ViewDescriptor>)>  Swift   libswiftCore.dylib
+      20      10240     512.0   TFPFont                                           C++     libFontParser.dylib
+      10      10240    1024.0   _CUIInternalLinkRendition                         ObjC    CoreUI
+       1      10240   10240.0   Swift._DictionaryStorage<Swift.Int32, Swift.Int32>  Swift   libswiftCore.dylib
+       1      10240   10240.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.ConditionalTypeDescriptor<SwiftUI.ViewDescriptor>>  Swift   libswiftCore.dylib
+       1      10240   10240.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.DynamicPropertyCache.Fields>  Swift   libswiftCore.dylib
+       1      10240   10240.0   Swift._DictionaryStorage<Swift.String, (id: Swift.String, name: Swift.String, url: Foundation.URL)>  Swift   libswiftCore.dylib
+      92       9968     108.3   CGColor                                           CFType  CoreGraphics
+      25       9600     384.0   _CUIThemeSVGRendition                             ObjC    CoreUI
+     117       9360      80.0   Class.data.readonly (class_ro_t)                  C       libobjc.A.dylib
+      72       9216     128.0   dispatch_source_t                                 ObjC    libdispatch.dylib
+       3       9216    3072.0   CFRunLoop                                         CFType  CoreFoundation
+     189       9072      48.0   CFSet                                             ObjC    CoreFoundation
+      20       8960     448.0   _MTLFunctionInternal                              ObjC    Metal
+      20       8928     446.4   Swift._ContiguousArrayStorage<SwiftUI.CommandsList.Item>  Swift   libswiftCore.dylib
+      69       8832     128.0   SVGPaint                                          C++     CoreSVG
+      37       8800     237.8   NSHashTable (Weak Object Storage)                 C       Foundation
+     270       8640      32.0   NSCustomReleaseData                               ObjC    AppKit
+      73       8176     112.0   CUIRenditionKey                                   ObjC    CoreUI
+      31       7936     256.0   NSExtraMIData                                     ObjC    AppKit
+      70       7840     112.0   FBSSetting                                        ObjC    FrontBoardServices
+      35       7840     224.0   icu::UnicodeSet                                   C++     libicucore.A.dylib
+       5       7680    1536.0   AGXG16GFamilyVertexProgram                        ObjC    AGXMetalG16G_B0
+      23       7360     320.0   SVGRootNode                                       C++     CoreSVG
+     112       7168      64.0   NSISRestrictedToZeroMarkerVariable                ObjC    CoreAutoLayout
+       2       7168    3584.0   AGX::HAL200::BlitComputeProgramVariant            C++     AGXMetalG16G_B0
+       2       7168    3584.0   Swift._DictionaryStorage<Swift.String, __C.NSImage>  Swift   libswiftCore.dylib
+       1       7168    7168.0   Swift._DictionaryStorage<Swift.String, Swift.Array<Headroom.LeakRadar.(Point in $1028eb96c)>>  Swift   libswiftCore.dylib
+       1       7168    7168.0   Swift._DictionaryStorage<Swift.String, Swift.Array<Headroom.LeakRadar.(Point in $1028eb96c)>>._seed (malloc)          libswiftCore.dylib
+      20       6592     329.6   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.(AnyTrackedValue in $23dee7d14)>  Swift   libswiftCore.dylib
+     205       6560      32.0   SVGAttributeMap                                   CFType  <unknown>
+      82       6560      80.0   NSBundle                                          ObjC    Foundation
+      40       6400     160.0   __NSFontExtraData                                 ObjC    UIFoundation
+      10       6400     640.0   CUICommonAssetStorage                             ObjC    CoreUI
+       9       6384     709.3   NSArray (Storage)                                 C       CoreFoundation
+       6       6144    1024.0   NSWindowAuxiliary                                 ObjC    AppKit
+       1       6144    6144.0   _MTLDeviceFeatureQueries                          ObjC    Metal
+     124       5952      48.0   NSISVariableObservation                           ObjC    CoreAutoLayout
+     185       5920      32.0   NSKeyValueDependency                              ObjC    AppKit
+      37       5920     160.0   dispatch_mach_t                                   ObjC    libdispatch.dylib
+      13       5824     448.0   AGXBuffer                                         ObjC    AGXMetalG16G_B0
+       9       5760     640.0   Foundation.LockedState<Foundation._LocaleICU.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+      51       5712     112.0   NSKeyValueSlowMutableCollectionGetter             ObjC    Foundation
+      71       5680      80.0   _SwiftURL                                         Swift   Foundation
+     130       5616      43.2   NSMutableSet (Storage)                            C       CoreFoundation
+      69       5520      80.0   NSCustomImageRep                                  ObjC    AppKit
+      68       5440      80.0   NSAutoresizingMaskLayoutConstraint                ObjC    CoreAutoLayout
+       3       5376    1792.0   AGXG16GFamilyFragmentProgram                      ObjC    AGXMetalG16G_B0
+      16       5312     332.0   ColorSyncProfile                                  CFType  ColorSync
+      66       5280      80.0   NSLayoutConstraint                                ObjC    CoreAutoLayout
+      23       5152     224.0   SVGNode                                           C++     CoreSVG
+      40       5120     128.0   CFPrefsPlistSource                                ObjC    CoreFoundation
+      20       5120     256.0   CGCMSConverter                                    CFType  CoreGraphics
+       8       5120     640.0   NSStatusBarShadowView                             ObjC    AppKit
+       5       5120    1024.0   CGDisplayList                                     CFType  CoreGraphics
+       1       5120    5120.0   CUIDesignLibraryCatalog                           ObjC    CoreUI
+     116       5104      44.0   __NSExactBlockVariable__                          ObjC    libsystem_blocks.dylib
+      26       4992     192.0   CA::Render::Image                                 C++     QuartzCore
+      37       4976     134.5   Swift._ContiguousArrayStorage<SwiftUI.(AnyViewTrait in $23dec2b34)>  Swift   libswiftCore.dylib
+      44       4928     112.0   IOGPUMetalResourcePool                            ObjC    IOGPU
+      44       4928     112.0   IOGPUMetalResourcePool._resourceArgs (struct IOGPUNewResourceArgs)  C       IOGPU
+      25       4800     192.0   SwiftUIMenuItem                                   Swift   SwiftUI
+      55       4768      86.7   Swift._ContiguousArrayStorage<SwiftUI.DynamicPropertyCache.Field>  Swift   libswiftCore.dylib
+       6       4592     765.3   NSConcreteMutableData (Bytes Storage)             C       Foundation
+     285       4560      16.0   NSArray                                           ObjC    CoreFoundation
+      28       4480     160.0   CUIVectorGlyphLayer                               ObjC    CoreUI
+      20       4480     224.0   CFRunLoopMode                                     CFType  CoreFoundation
+      10       4480     448.0   CUICommonAssetStorage._header (struct _carheader)  C       CoreUI
+     139       4448      32.0   NSMutableSet                                      ObjC    CoreFoundation
+      54       4320      80.0   dispatch_group_t                                  ObjC    libdispatch.dylib
+      52       4160      80.0   _NSBPlistMappedData                               ObjC    Foundation
+      64       4096      64.0   Swift._ContiguousArrayStorage<Swift.Optional<Swift.Int>>  Swift   libswiftCore.dylib
+      16       4096     256.0   CUINamedVectorGlyph                               ObjC    CoreUI
+       1       4096    4096.0   AGXG16GFamilyRenderPipeline                       ObjC    AGXMetalG16G_B0
+       1       4096    4096.0   NSATSGlyphStorage._advances (struct CGSize)       C       UIFoundation
+      25       4000     160.0   SVGPath                                           C++     CoreSVG
+      62       3968      64.0   NSISRestrictedToNonNegativeVariable               ObjC    CoreAutoLayout
+      62       3968      64.0   NSISUnrestrictedVariable                          ObjC    CoreAutoLayout
+      18       3968     220.4   Swift._ContiguousArrayStorage<Swift.String>       Swift   libswiftCore.dylib
+      25       3936     157.4   NSMapTable (Weak Value Storage)                   C       Foundation
+      40       3840      96.0   SwiftUI.MutableBox<SwiftUI.CachedEnvironment>     Swift   SwiftUI
+      12       3840     320.0   CAContext._impl (malloc)                          C       QuartzCore
+      10       3840     384.0   CUICommonAssetStorage._facetKeysdb (malloc)       C       CoreUI
+      10       3840     384.0   CUICommonAssetStorage._imagedb (malloc)           C       CoreUI
+       6       3840     640.0   TSplicedFont                                      C++     CoreText
+       3       3840    1280.0   icu::SharedDateFormatSymbols                      C++     libicucore.A.dylib
+      59       3776      64.0   SwiftUI.FontBox<SwiftUI.Font.SystemProvider>      Swift   SwiftUI
+      47       3760      80.0   NSPointerArray                                    ObjC    Foundation
+      46       3680      80.0   NSRLEArray.theList (struct _NSRefCountedRunArray)  C       Foundation
+      19       3648     192.0   CFRunLoopSource                                   CFType  CoreFoundation
+       8       3584     448.0   _CUIThemePixelRendition                           ObjC    CoreUI
+       1       3584    3584.0   AGX::HAL200::ClearVisibilityVertexProgramVariant  C++     AGXMetalG16G_B0
+       1       3584    3584.0   AGX::HAL200::DummyFeedbackFragmentProgramVariant  C++     AGXMetalG16G_B0
+       1       3584    3584.0   AGX::HAL200::PassthroughVertexProgramVariant      C++     AGXMetalG16G_B0
+       1       3584    3584.0   Swift._DictionaryStorage<Swift.String, Swift.Array<Swift.Double>>  Swift   libswiftCore.dylib
+       6       3536     589.3   NSHashTable (Object Storage)                      C       Foundation
+       9       3456     384.0   CUICommonAssetStorage._bitmapKeydb (malloc)       C       CoreUI
+       9       3456     384.0   CUICommonAssetStorage._colordb (malloc)           C       CoreUI
+      43       3440      80.0   NSHashTable                                       ObjC    Foundation
+       3       3328    1109.3   AGX::EndOfTileProgramKey                          C++     AGXMetalG16G_B0
+      56       3264      58.3   Class (objc_class)                                C       libobjc.A.dylib
+      50       3200      64.0   NSKeyValueDependencyInfo                          ObjC    AppKit
+      18       3200     177.8   CGImageProvider                                   CFType  CoreGraphics
+       5       3200     640.0   NSNextStepFrame                                   ObjC    AppKit
+       5       3200     640.0   NSStatusBarButton                                 ObjC    AppKit
+       5       3200     640.0   NSStatusBarContentView                            ObjC    AppKit
+       5       3200     640.0   NSView                                            ObjC    AppKit
+      65       3120      48.0   NSCache                                           ObjC    CoreFoundation
+      16       3072     192.0   SwiftUI.DynamicContainer._ItemInfo<SwiftUI.DynamicLayoutViewAdaptor>  Swift   SwiftUI
+       6       3072     512.0   NSOperationQueue                                  ObjC    Foundation
+       1       3072    3072.0   AGXG16GDevice                                     ObjC    AGXMetalG16G_B0
+       1       3072    3072.0   AGXG16GDevice._buffer_suballocator (struct IOGPUMetalSuballocator)  C       AGXMetalG16G_B0
+       1       3072    3072.0   Swift._ContiguousArrayStorage<SwiftUI.ObjectCache<SwiftUI.Font.(FontCache in $23dec0eb8).Key, __C.CTFontRef>.(Item in $23dee9e64)<>>  Swift   libswiftCore.dylib
+       1       3072    3072.0   Swift._DictionaryStorage<SwiftUI.NamedImage.VectorKey, SwiftUI.NamedImage.(VectorInfo in $23ded2c70)>  Swift   libswiftCore.dylib
+      92       2944      32.0   NSMethodSignature                                 ObjC    CoreFoundation
+      92       2944      32.0   NSMethodSignature._frameDescriptor (struct NSMethodFrameDescriptor)  C       CoreFoundation
+      13       2912     224.0   NSRecursiveLock                                   ObjC    Foundation
+      22       2816     128.0   CFPrefsManagedSource                              ObjC    CoreFoundation
+      42       2688      64.0   NSLayoutDimension                                 ObjC    CoreAutoLayout
+      28       2688      96.0   ColorSyncTRC                                      CFType  ColorSync
+       6       2688     448.0   NSISEngine                                        ObjC    CoreAutoLayout
+      55       2640      48.0   BSKeyedSettings                                   ObjC    BaseBoard
+      33       2640      80.0   NSKeyValueSlowSetter                              ObjC    Foundation
+      65       2600      40.0   SwiftUI.ViewList                                  Swift   SwiftUI
+      80       2560      32.0   SVGNode                                           CFType  <unknown>
+      20       2560     128.0   CFPrefsSuiteSearchListSource                      ObjC    CoreFoundation
+      20       2560     128.0   OS_dispatch_queue_runloop                         ObjC    libdispatch.dylib
+      16       2560     160.0   NSXPCConnection                                   ObjC    Foundation
+       8       2560     320.0   icu::number::impl::ConstantMultiFieldModifier     C++     libicucore.A.dylib
+       5       2560     512.0   ViewGraph                                         Swift   SwiftUICore
+       4       2560     640.0   NSStatusBarWindow                                 ObjC    AppKit
+       1       2560    2560.0   MonitorModel                                      Swift   Headroom
+       1       2560    2560.0   Swift._DictionaryStorage<ProcessCore.ProcessIdentity, Swift.String>  Swift   libswiftCore.dylib
+       1       2560    2560.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.TupleTypeDescription<SwiftUI.ViewDescriptor>>  Swift   libswiftCore.dylib
+      15       2400     160.0   ColorSyncTransform                                CFType  ColorSync
+      15       2400     160.0   ColorSyncTransformIterator                        CFType  ColorSync
+      44       2304      52.4   Swift._ContiguousArrayStorage<Swift.AnyObject>    Swift   libswiftCore.dylib
+      36       2304      64.0   BSObjCMethod                                      ObjC    BaseBoard
+      30       2304      76.8   _NSKVODeallocSentinel                             ObjC    Foundation
+       3       2304     768.0   AGX::BackgroundObjectProgramKey                   C++     AGXMetalG16G_B0
+       2       2304    1152.0   AGX::HAL200::Texture                              C++     AGXMetalG16G_B0
+      71       2272      32.0   Foundation.LockedState<Swift.Optional<Swift.AnyObject>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+      71       2272      32.0   Foundation.LockedState<Swift.Optional<__C.NSURL>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+      71       2272      32.0   _SwiftURL.ResourceInfo                            Swift   Foundation
+      70       2240      32.0   BSIntegerMap                                      ObjC    BaseBoard
+      28       2240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Bool>  Swift   libswiftCore.dylib
+      10       2240     224.0   SwiftUI.(DynamicViewList in $23dee23a8)<Swift.Optional<SwiftUI.Divider>>  Swift   SwiftUI
+       5       2240     448.0   AGXG16GFamilyBuffer                               ObjC    AGXMetalG16G_B0
+       5       2240     448.0   SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>  Swift   SwiftUI
+     139       2224      16.0   NSImageArrayRepProvider                           ObjC    AppKit
+      69       2208      32.0   SVGPaint                                          CFType  <unknown>
+      31       2208      71.2   NSDictionary (Storage)                            C       CoreFoundation
+      34       2176      64.0   _NSAutoresizingMaskXAxisAnchor                    ObjC    CoreAutoLayout
+      34       2176      64.0   _NSAutoresizingMaskYAxisAnchor                    ObjC    CoreAutoLayout
+      66       2112      32.0   NSKeyValueDependencyContext                       ObjC    AppKit
+      32       2112      66.0   NSPointerArray (Object Storage)                   C       Foundation
+      11       2112     192.0   NSTimer                                           ObjC    CoreFoundation
+      26       2080      80.0   NSKeyValueMethodGetter                            ObjC    Foundation
+      20       2080     104.0   SwiftUI.(BaseViewList in $23ded3518).Init         Swift   SwiftUI
+      43       2064      48.0   CALayerArray                                      ObjC    QuartzCore
+      64       2048      32.0   NSTaggedPointerStringCStringContainer             ObjC    CoreFoundation
+      64       2048      32.0   __NSObserver                                      ObjC    Foundation
+      32       2048      64.0   NSISRestrictedToNonNegativeMarkerVariableToBeMinimized  ObjC    CoreAutoLayout
+      32       2048      64.0   NSISRestrictedToNonNegativeVariableToBeMinimized  ObjC    CoreAutoLayout
+       1       2048    2048.0   Swift._DictionaryStorage<Swift.String, Headroom.ProjectResolution>  Swift   libswiftCore.dylib
+      63       2016      32.0   NSConcreteAttributedString                        ObjC    Foundation
+       9       2016     224.0   _LocaleICU                                        Swift   Foundation
+      10       1984     198.4   NSMapTable (Weak Key Storage)                     C       Foundation
+      10       1920     192.0   SwiftUI.(DynamicViewList in $23dee23a8)<SwiftUI.AnyView>  Swift   SwiftUI
+       5       1920     384.0   FileImportExportBridge                            Swift   SwiftUI
+       5       1920     384.0   NSStatusBarButtonCell                             ObjC    AppKit
+      26       1904      73.2   Swift HeapGenericLocalVariable                    C       libswiftCore.dylib
+      59       1888      32.0   AGSubgraph                                        CFType  AttributeGraph
+      26       1888      72.6   CGRegion                                          CFType  CoreGraphics
+      23       1840      80.0   SVGDocument                                       C++     CoreSVG
+      19       1824      96.0   CGColorSpace                                      CFType  CoreGraphics
+      56       1792      32.0   BSMutableIntegerMap                               ObjC    BaseBoard
+      56       1792      32.0   NSConcreteData                                    ObjC    Foundation
+      14       1792     128.0   CGFont                                            CFType  CoreGraphics
+      14       1792     128.0   NSMachPort                                        ObjC    CoreFoundation
+       8       1792     224.0   icu::OlsonTimeZone                                C++     libicucore.A.dylib
+       7       1792     256.0   _NSMenuImpl                                       ObjC    AppKit
+       2       1792     896.0   icu::RuleBasedBreakIterator::BreakCache           C++     libicucore.A.dylib
+       1       1792    1792.0   ImmersiveSpaceAuthority                           Swift   SwiftUI
+       1       1792    1792.0   Swift._ContiguousArrayStorage<SwiftUI.ObjectCache<(extension in SwiftUI):SwiftUI.Color.ResolvedHDR, __C.CGColorRef>.(Item in $23dee9e64)<>>  Swift   libswiftCore.dylib
+       1       1792    1792.0   Swift._DictionaryStorage<__C.AGWeakAttribute, (mutation: SwiftUI.ObservationGraphMutation, accessList: Observation.ObservationTracking._AccessList)>  Swift   libswiftCore.dylib
+       1       1792    1792.0   _LSDatabase                                       ObjC    LaunchServices
+     111       1776      16.0   NSSet                                             ObjC    CoreFoundation
+      22       1760      80.0   IFImageSpecification                              ObjC    IconFoundation
+      36       1728      48.0   NSViewBackingLayer                                ObjC    AppKit
+      18       1728      96.0   ModifiedViewList.ListModifier                     Swift   SwiftUICore
+       9       1728     192.0   CUIRenditionMetrics                               ObjC    CoreUI
+      31       1712      55.2   NSArray._list (id[])                              C       CoreFoundation
+      15       1680     112.0   FBSSceneObserver                                  ObjC    FrontBoardServices
+      21       1648      78.5   CUINamedRenditionInfo._bitmap (malloc)            C       CoreUI
+      10       1600     160.0   FBSScene                                          ObjC    FrontBoardServices
+      10       1600     160.0   NSMenuItem                                        ObjC    AppKit
+      10       1600     160.0   SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Item<>  Swift   SwiftUI
+       5       1600     320.0   IOGPUMetalResource                                ObjC    IOGPU
+       5       1600     320.0   NSButtonAppearanceBasedVisualProvider             ObjC    AppKit
+       7       1568     224.0   TTrueTypeDataForkFont                             C++     libFontParser.dylib
+       8       1536     192.0   CFXNotificationRegistrar                          CFType  CoreFoundation
+       6       1536     256.0   NSISObjectiveLinearExpression._priorityMap (struct)  C       CoreAutoLayout
+       1       1536    1536.0   Swift._ContiguousArrayStorage<SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.CGColorRef>.(Item in $23dee9e64)<>>  Swift   libswiftCore.dylib
+       1       1536    1536.0   Swift._ContiguousArrayStorage<SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.NSObject>.(Item in $23dee9e64)<>>  Swift   libswiftCore.dylib
+       1       1536    1536.0   Swift._DictionaryStorage<ProcessCore.ProcessIdentity, (mtime: Foundation.Date, file: Swift.Optional<Headroom.SessionFile>)>  Swift   libswiftCore.dylib
+       1       1536    1536.0   llvm::DenseMap<TypeNameCacheKey, std::pair<const char *, size_t>>  C++     libswiftCore.dylib
+      19       1520      80.0   NSKeyValueUndefinedSetter                         ObjC    Foundation
+      22       1504      68.4   Swift._ContiguousArrayStorage<SwiftUI.PreferencesOutputs.(KeyValue in $23dedc158)>  Swift   libswiftCore.dylib
+      31       1488      48.0   _NSTrackingAreaAKViewHelper                       ObjC    AppKit
+      15       1440      96.0   ColorSyncMatrix                                   CFType  ColorSync
+       9       1440     160.0   CFRunLoopObserver                                 CFType  CoreFoundation
+      22       1408      64.0   CFBag                                             CFType  CoreFoundation
+      29       1392      48.0   NSKeyValueUnnestedProperty                        ObjC    Foundation
+      18       1344      74.7   dispatch_data_t                                   ObjC    libdispatch.dylib
+      17       1312      77.2   NSColorSpaceColor                                 ObjC    AppKit
+      27       1296      48.0   NSMutableCharacterSet                             ObjC    CoreFoundation
+      20       1280      64.0   NSXPCInterface                                    ObjC    Foundation
+      16       1280      80.0   CUIVectorGlyphPath                                ObjC    CoreUI
+      16       1280      80.0   Swift._ContiguousArrayStorage<SwiftUI._ViewList_ID.Explicit>  Swift   libswiftCore.dylib
+      16       1280      80.0   _NSXPCConnectionExportedObjectTable               ObjC    Foundation
+      10       1280     128.0   CFPrefsSearchListSource                           ObjC    CoreFoundation
+      10       1280     128.0   CG::DisplayListEntryStateDrawing                  C++     CoreGraphics
+      10       1280     128.0   Swift._ContiguousArrayStorage<(list: SwiftUI.ViewList, attribute: AttributeGraph.Attribute<SwiftUI.ViewList>)>  Swift   libswiftCore.dylib
+       8       1280     160.0   CG::DisplayListEntryRects                         C++     CoreGraphics
+       5       1280     256.0   GestureNodeCoordinator                            Swift   Gestures
+       5       1280     256.0   NSKVONotifying_NSSceneStatusItem                  ObjC    AppKit
+       5       1280     256.0   NSTextFieldCell                                   ObjC    AppKit
+       5       1280     256.0   _CUIThemeEffectRendition                          ObjC    CoreUI
+       4       1280     320.0   CGContextDelegate                                 CFType  CoreGraphics
+       4       1280     320.0   icu::GregorianCalendar                            C++     libicucore.A.dylib
+       1       1280    1280.0   AGXG16GFamilyCommandQueue                         ObjC    AGXMetalG16G_B0
+       1       1280    1280.0   RB::Device                                        C++     RenderBox
+      19       1216      64.0   NSLayoutXAxisAnchor                               ObjC    CoreAutoLayout
+      19       1216      64.0   NSLayoutYAxisAnchor                               ObjC    CoreAutoLayout
+      25       1200      48.0   NSKeyValueObservance                              ObjC    Foundation
+      18       1152      64.0   Combine.PublishedSubject<Swift.Bool>              Swift   Combine
+      12       1152      96.0   NSLock                                            ObjC    Foundation
+       6       1152     192.0   TTrueTypeScaler                                   C++     libFontParser.dylib
+      17       1136      66.8   Swift._ContiguousArrayStorage<(Swift.Int, SwiftUI.TypeConformance<SwiftUI.StyleContextDescriptor>)>  Swift   libswiftCore.dylib
+      14       1120      80.0   NSISInlineStorageVariable                         ObjC    CoreAutoLayout
+       7       1120     160.0   _CFPasteboardEntry                                ObjC    CoreFoundation
+       7       1120     160.0   std::__shared_ptr_emplace<AGX::HAL200::Sampler>   C++     AGXMetalG16G_B0
+       5       1120     224.0   AppKitMainMenuItem                                Swift   SwiftUI
+       5       1120     224.0   MainMenuItemHost                                  Swift   SwiftUI
+       5       1120     224.0   SwiftUI.DynamicContainerInfo<SwiftUI.DynamicLayoutViewAdaptor>  Swift   SwiftUI
+       5       1120     224.0   dispatch_workloop_t                               ObjC    libdispatch.dylib
+      33       1056      32.0   NSDictionary                                      ObjC    CoreFoundation
+      13       1040      80.0   AnyCancellable                                    Swift   Combine
+      32       1024      32.0   _NSXPCConnectionClassCache                        ObjC    Foundation
+       8       1024     128.0   CGColorTransformCache                             CFType  CoreGraphics
+       8       1024     128.0   CSIHelper                                         ObjC    CoreUI
+       2       1024     512.0   _CTNativeGlyphStorage                             ObjC    CoreText
+       1       1024    1024.0   AGX::BlitComputeProgramKey                        C++     AGXMetalG16G_B0
+       1       1024    1024.0   AGX::BlitFragmentProgramKey                       C++     AGXMetalG16G_B0
+       1       1024    1024.0   icu::DateFormatSymbols                            C++     libicucore.A.dylib
+       9       1008     112.0   CGColorTransform                                  CFType  CoreGraphics
+       9       1008     112.0   CUIRenditionSliceInformation                      ObjC    CoreUI
+      31        992      32.0   NSArray                                           ObjC    CoreFoundation
+      20        960      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Bool>>  Swift   libswiftCore.dylib
+      12        960      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Double>  Swift   libswiftCore.dylib
+      12        960      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Bool>  Swift   libswiftCore.dylib
+      10        960      96.0   CUIStructuredThemeStore                           ObjC    CoreUI
+      10        960      96.0   NSContentSizeLayoutConstraint                     ObjC    CoreAutoLayout
+       6        960     160.0   IOGPUMetalDeviceShmem                             ObjC    IOGPU
+       6        960     160.0   NSParagraphStyleExtraData                         ObjC    UIFoundation
+       6        960     160.0   NSViewBackingLayerContents                        Swift   AppKit
+       6        960     160.0   NSViewHierarchyLock                               ObjC    AppKit
+       6        960     160.0   _NSTrackingAreaAKManager                          ObjC    AppKit
+       6        960     160.0   dispatch_mach_msg_t                               ObjC    libdispatch.dylib
+       6        960     160.0   icu::DecimalFormat                                C++     libicucore.A.dylib
+       5        960     192.0   NSDragDestination                                 ObjC    AppKit
+       5        960     192.0   TGlyphOutlineDictionaryCache<unsigned short, 64ul, 512ul>  C++     libFontParser.dylib
+      12        928      77.3   Swift._ContiguousArrayStorage<SwiftUI.PreferenceKey.Protocol>  Swift   libswiftCore.dylib
+      19        912      48.0   std::__shared_ptr_pointer<CGSBacktrace*, void (*)(CGSBacktrace*)>  C++     SkyLight
+      28        896      32.0   Swift weak reference storage                      C       libswiftCore.dylib
+       7        896     128.0   NSISObjectiveLinearExpression._constant (struct)  C       CoreAutoLayout
+       4        896     224.0   BSXPCServiceConnection                            ObjC    BoardServices
+       4        896     224.0   CFAllocator                                       CFType  CoreFoundation
+       2        896     448.0   AGXG16GFamilyVisibleFunctionTable                 ObjC    AGXMetalG16G_B0
+       2        896     448.0   icu::RuleBasedBreakIterator                       C++     libicucore.A.dylib
+       1        896     896.0   AGXG16GFamilyBinaryArchive                        ObjC    AGXMetalG16G_B0
+       1        896     896.0   NSATSGlyphStorage._runs (struct)                  C       UIFoundation
+       1        896     896.0   Swift._ContiguousArrayStorage<ModelCatalog.UseCaseIdentifier.Metadata.Enablement.Criteria>  Swift   libswiftCore.dylib
+       1        896     896.0   Swift._ContiguousArrayStorage<SwiftUI.SceneList.Item>  Swift   libswiftCore.dylib
+       1        896     896.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.TypeConformance<SwiftUI.(RemovableAttributeDescriptor in $23dedf8b0)>>  Swift   libswiftCore.dylib
+       1        896     896.0   Swift._DictionaryStorage<Swift.String, __C.NSApplicationSceneHandler & Swift.AnyObject>  Swift   libswiftCore.dylib
+      55        880      16.0   NSMutableSet.cow (struct __cow_state_t)           C       CoreFoundation
+      16        880      55.0   xpc_dictionary_t (Storage)                        C       libxpc.dylib
+       4        880     220.0   Swift._SetStorage<Combine.ObservableObjectPublisher.(Conduit in $1a5f628d8)>  Swift   libswiftCore.dylib
+       9        864      96.0   CUICatalog                                        ObjC    CoreUI
+      15        832      55.5   NSPointerArray (Weak Object Storage)              C       Foundation
+       6        816     136.0   Swift._DictionaryStorage<SwiftUI.(ConstantKey in $23deda130), __C.AGAttribute>  Swift   libswiftCore.dylib
+      25        800      32.0   SVGPath                                           CFType  <unknown>
+      10        800      80.0   FBSSceneClientSettings                            ObjC    FrontBoardServices
+      10        800      80.0   FBSSceneSettings                                  ObjC    FrontBoardServices
+      10        800      80.0   SwiftUI.(DynamicViewList in $23dee23a8)<Swift.Optional<SwiftUI.Divider>>.Item<>  Swift   SwiftUI
+      10        800      80.0   SwiftUI.(DynamicViewList in $23dee23a8)<SwiftUI.AnyView>.Item<>  Swift   SwiftUI
+       5        800     160.0   LSNotificationReceiverRef                         CFType  LaunchServices
+       5        800     160.0   icu::SimpleTimeZone                               C++     libicucore.A.dylib
+       5        800     160.0   std::__shared_ptr_emplace<CG::DisplayListShape>   C++     CoreGraphics
+      24        768      32.0   NSDisplayCycleObserver                            ObjC    AppKit
+      16        768      48.0   _NSXPCConnectionImportInfo                        ObjC    Foundation
+      16        768      48.0   _NSXPCConnectionRequestedReplies                  ObjC    Foundation
+      16        768      48.0   _ViewList_SubgraphRelease                         Swift   SwiftUICore
+       8        768      96.0   NSMutableParagraphStyle                           ObjC    UIFoundation
+       8        768      96.0   xpc_dictionary_t                                  ObjC    libxpc.dylib
+       6        768     128.0   dispatch_queue_t (concurrent)                     ObjC    libdispatch.dylib
+       4        768     192.0   BSXPCServiceConnectionEventHandler                ObjC    BoardServices
+       4        768     192.0   CFPasteboard                                      CFType  CoreFoundation
+       4        768     192.0   CGContext                                         CFType  CoreGraphics
+       4        768     192.0   NSSymbolImageRep                                  ObjC    AppKit
+       4        768     192.0   _NSThreadData                                     ObjC    Foundation
+       3        768     256.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<SwiftUI.OpenURLAction>>  Swift   SwiftUI
+       1        768     768.0   AGX::BlitFastClearProgramKey                      C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::BlitSparseProgramKey                         C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::BlitVertexFastClearProgramKey                C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::BlitVertexProgramKey                         C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::ComputeControlFlowPredicateProgramKey        C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::PassthroughObjectProgramKey                  C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::TessellationObjectProgramKey                 C++     AGXMetalG16G_B0
+       1        768     768.0   AGX::TileDispatchVertexProgramKey                 C++     AGXMetalG16G_B0
+       1        768     768.0   LibraryWithData                                   C++     Metal
+       1        768     768.0   LibraryWithFile                                   C++     Metal
+       1        768     768.0   NSVisualEffectView                                ObjC    AppKit
+       1        768     768.0   Swift._DictionaryStorage<Foundation.LocaleCache.State.IdentifierAndPrefs, Foundation._NSSwiftLocale>  Swift   libswiftCore.dylib
+       3        752     250.7                                                     Swift   SwiftUICore
+      23        736      32.0   SVGDocument                                       CFType  <unknown>
+       9        720      80.0   CA::Render::Filter                                C++     QuartzCore
+       9        720      80.0   dispatch_semaphore_t                              ObjC    libdispatch.dylib
+      44        704      16.0   NSRLEArray                                        ObjC    Foundation
+      11        704      64.0   SwiftUI.(AtomicBuffer in $23def14ec)<SwiftUI.(TrackerData in $23dee8070)>  Swift   SwiftUI
+       5        704     140.8   CFMessagePort                                     CFType  CoreFoundation
+      21        672      32.0   CUINamedRenditionInfo                             ObjC    CoreUI
+       7        672      96.0   AGGraphStorage                                    CFType  AttributeGraph
+       7        672      96.0   NSClassicMapTable                                 ObjC    Foundation
+       6        672     112.0   _CUIThemeFacetCacheKey                            ObjC    CoreUI
+       4        672     168.0   Swift._DictionaryStorage<Swift.UInt32, Swift.Int>  Swift   libswiftCore.dylib
+       3        672     224.0   NSStringDrawingContext                            ObjC    UIFoundation
+       4        656     164.0   Swift._DictionaryStorage<Swift.Int, SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Item<>>  Swift   libswiftCore.dylib
+      10        640      64.0   CUICoreThemeRenderer                              C++     CoreUI
+      10        640      64.0   CUINamedLookup                                    ObjC    CoreUI
+      10        640      64.0   FBSSceneIdentityToken                             ObjC    FrontBoardServices
+       5        640     128.0   NSButtonBezelConfiguration                        ObjC    AppKit
+       5        640     128.0   Swift._ContiguousArrayStorage<(Swift.Int, SwiftUI.TypeConformance<SwiftUI.CommandsDescriptor>)>  Swift   libswiftCore.dylib
+       5        640     128.0   SwiftUI.ViewGraphFeatureBuffer.(_VTable in $23def5bf4)<SwiftUI.FocusViewGraph>  Swift   SwiftUI
+       5        640     128.0   THVARTable                                        C++     libFontParser.dylib
+       4        640     160.0   NSCompositeAppearance                             ObjC    AppKit
+       4        640     160.0   Swift._ContiguousArrayStorage<SwiftUI.LocalizedStringKey.FormatArgument>  Swift   libswiftCore.dylib
+       4        640     160.0   Swift._DictionaryStorage<__C.NSAttributedStringKey, __C.NSObject>  Swift   libswiftCore.dylib
+       4        640     160.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(ContainerShapeKey in $23dee4af8)>>  Swift   SwiftUI
+       2        640     320.0   SCClientSession                                   C++     CarbonCore
+       1        640     640.0   AGXG16GFamilyTexture                              ObjC    AGXMetalG16G_B0
+       1        640     640.0   CFDateFormatter                                   CFType  CoreFoundation
+       1        640     640.0   NSCustomToolTipDrawView                           ObjC    AppKit
+       1        640     640.0   NSExtraLMData                                     ObjC    UIFoundation
+       1        640     640.0   NSKVONotifying_NSNextStepFrame                    ObjC    AppKit
+       1        640     640.0   NSKVONotifying_NSStatusBarWindow                  ObjC    AppKit
+       1        640     640.0   NSToolTipPanel                                    ObjC    AppKit
+       1        640     640.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.TupleTypeDescription<SwiftUI.StyleContextDescriptor>>  Swift   libswiftCore.dylib
+       1        640     640.0   Swift._DictionaryStorage<Swift.String, Foundation._LocaleProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        640     640.0   TBaseFont                                         C++     CoreText
+      13        624      48.0   MTLFunctionConstantInternal                       ObjC    Metal
+      10        624      62.4   CUICommonAssetStorage._keyfmt (struct _renditionkeyfmt)  C       CoreUI
+      38        608      16.0   CTFeatureSetting                                  ObjC    CoreText
+      37        592      16.0   NSMutableDictionary.cow (struct __cow_state_t)    C       CoreFoundation
+      18        576      32.0   CGDisplayMode                                     CFType  SkyLight
+      18        576      32.0   NSKeyValueObservationInfo                         ObjC    Foundation
+      12        576      48.0   CAHostingToken                                    ObjC    QuartzCore
+      12        576      48.0   NSKeyValueContainerClass                          ObjC    Foundation
+      12        576      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Double>>  Swift   libswiftCore.dylib
+       6        576      96.0   NSISEngine._rowTables (malloc)                    C       CoreAutoLayout
+       6        576      96.0   NSKeyValueMethodSetter                            ObjC    Foundation
+       6        576      96.0   Swift._ContiguousArrayStorage<SwiftUI.(AppKitMenuEffect in $1c6655418)>  Swift   libswiftCore.dylib
+       7        560      80.0   LocalizedTextStorage                              Swift   SwiftUICore
+       7        560      80.0   NSISObjectiveLinearExpression                     ObjC    CoreAutoLayout
+       7        560      80.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Swift.Bool>  Swift   libswiftCore.dylib
+       7        560      80.0   std::__shared_ptr_emplace<AGX::FunctionTableSet<AGXG16GFamilyUserIntersectionFunctionTable>>  C++     AGXMetalG16G_B0
+       7        560      80.0   std::__shared_ptr_emplace<AGX::FunctionTableSet<AGXG16GFamilyVisibleFunctionTable>>  C++     AGXMetalG16G_B0
+       5        560     112.0   NSHostedViewScene                                 ObjC    AppKit
+       5        560     112.0   NSViewBackingLayerContents.ContentLayer           Swift   AppKit
+       5        560     112.0   Swift._DictionaryStorage<AppKit.DisplayList, AppKit.Region>  Swift   libswiftCore.dylib
+      33        528      16.0   NSDictionary.cow (struct __cow_state_t)           C       CoreFoundation
+      16        512      32.0   SwiftUI.(_AnyHashableBox in $23dec11f4)<Swift.Int>  Swift   SwiftUI
+      16        512      32.0   SwiftUI.(_AnyHashableBox in $23dec11f4)<SwiftUI.UniqueID>  Swift   SwiftUI
+      16        512      32.0   _NSXPCConnectionExpectedReplies                   ObjC    Foundation
+       8        512      64.0   CALayerArray._ivars (struct)                      C       QuartzCore
+       8        512      64.0   CG::DisplayListResourceClip                       C++     CoreGraphics
+       2        512     256.0   Swift._DictionaryStorage<__C.NSAttributedStringKey, Any>  Swift   libswiftCore.dylib
+       1        512     512.0   AGXG16GFamilyBinaryArchive._airntObjectList (vector<MTLAirNTObject *>)  C++     AGXMetalG16G_B0
+       1        512     512.0   CABackingStore                                    CFType  QuartzCore
+       1        512     512.0   SecKeychainItemExtendedAttributes                 CFType  Security
+       1        512     512.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.AnyAccessibilityPropertiesEntry>  Swift   libswiftCore.dylib
+      15        480      32.0   CALayer                                           ObjC    QuartzCore
+      10        480      48.0   NSSceneSession                                    ObjC    AppKit
+      10        480      48.0   Swift._ContiguousArrayStorage<AttributeGraph.Attribute<SwiftUI.ViewList>>  Swift   libswiftCore.dylib
+      10        480      48.0   Swift._ContiguousArrayStorage<Foundation.Data>    Swift   libswiftCore.dylib
+      10        480      48.0   Swift._ContiguousArrayStorage<Swift.Unmanaged<SwiftUI.(DynamicViewList in $23dee23a8)<Swift.Optional<SwiftUI.Divider>>.Item<>>>  Swift   libswiftCore.dylib
+      10        480      48.0   Swift._ContiguousArrayStorage<Swift.Unmanaged<SwiftUI.(DynamicViewList in $23dee23a8)<SwiftUI.AnyView>.Item<>>>  Swift   libswiftCore.dylib
+      10        480      48.0   Swift._ContiguousArrayStorage<SwiftUI.UniqueID>   Swift   libswiftCore.dylib
+      10        480      48.0   SwiftUI.ColorBox<SwiftUI.ResolvedColorProvider>   Swift   SwiftUI
+       6        480      80.0   AGXG16GFamilyDepthStencilState                    ObjC    AGXMetalG16G_B0
+       6        480      80.0   BSProtobufSchema                                  ObjC    BaseBoard
+       6        480      80.0   NSISEngine._colTables (malloc)                    C       CoreAutoLayout
+       6        480      80.0   NSWindowTitleController                           ObjC    AppKit
+       6        480      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(StyleInput in $23dedce84)<SwiftUI.PrimitiveButtonStyleConfiguration>>  Swift   SwiftUI
+       6        480      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.FocusStoreInputKey>  Swift   SwiftUI
+       6        480      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.FocusedValuesInputKey>  Swift   SwiftUI
+       6        480      80.0   __NSFontTypefaceInfo                              ObjC    UIFoundation
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<(extension in SwiftUI):SwiftUI._GraphInputs.(ImageRepresentationKey in $23deb81ec)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<(extension in SwiftUI):SwiftUI._GraphInputs.(NamedImageRepresentationKey in $23deb8210)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<(extension in SwiftUI):SwiftUI._GraphInputs.(PlatformHiddenRepresentationKey in $23ded5130)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<(extension in SwiftUI):SwiftUI._GraphInputs.(SpacerRepresentationKey in $23dec1540)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<(extension in SwiftUI):SwiftUI._GraphInputs.(TextRepresentationKey in $23dec610c)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.StyleContextInput>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI._GraphInputs.(DividerRepresentationKey in $1c661da38)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI._GraphInputs.(DynamicHiddenRepresentationKey in $1c6653abc)>  Swift   SwiftUI
+       5        480      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI._GraphInputs.(ViewThatFitsRepresentationKey in $1c662bd44)>  Swift   SwiftUI
+       3        480     160.0   CGSEventAppendix                                  CFType  CoreGraphics
+      14        448      32.0   SwiftUI.FontBox<SwiftUI.Font.StaticModifierProvider<SwiftUI.Font.MonospacedDigitModifier>>  Swift   SwiftUI
+       7        448      64.0   CFBasicHash                                       CFType  Foundation
+       7        448      64.0   pthread_mutex_t                                   C       libpthread.dylib
+       5        448      89.6   Swift._ContiguousArrayStorage<(SwiftUI.EnvironmentValues) -> SwiftUI.PlatformItemList.Item>  Swift   libswiftCore.dylib
+       4        448     112.0   HIDEvent                                          ObjC    IOKit
+       1        448     448.0   CTRun                                             CFType  CoreText
+       1        448     448.0   NSCGSWindow                                       ObjC    AppKit
+       1        448     448.0   NSDocumentController                              ObjC    AppKit
+       1        448     448.0   NSWorkspaceNotificationCenter                     ObjC    AppKit
+       1        448     448.0   ResolvedStyledText.StringDrawing                  Swift   SwiftUICore
+       1        448     448.0   icu::SimpleDateFormat                             C++     libicucore.A.dylib
+       1        448     448.0   icu::number::impl::MutablePatternModifier         C++     libicucore.A.dylib
+       1        448     448.0   icu::number::impl::ParsedPatternInfo              C++     libicucore.A.dylib
+       9        432      48.0   NSArray                                           ObjC    CoreFoundation
+       9        432      48.0   NSDynamicSystemColor                              ObjC    AppKit
+      26        416      16.0   Class.data.protocols.lists (protocol_list_t)      C       libobjc.A.dylib
+       5        400      80.0   Combine.PublishedSubject<Swift.Double>            Swift   Combine
+       5        400      80.0   Combine.PublishedSubject<Swift.Optional<Swift.String>>  Swift   Combine
+       5        400      80.0   NSStatusItemScene                                 ObjC    AppKit
+       5        400      80.0   Swift.Optional<SwiftUI.FocusItem>                 Swift   libswiftCore.dylib
+       5        400      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.LayoutDirection>  Swift   libswiftCore.dylib
+       5        400      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(FocusedItemInputKey in $1c664cfb0)>  Swift   SwiftUI
+       5        400      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(SourceInput in $1c66573c4)<SwiftUI.ButtonStyleConfiguration.Label>>  Swift   SwiftUI
+       5        400      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(InternalNavigationEnabledKey in $1c6663884)>>  Swift   SwiftUI
+       5        400      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.ViewListOptionsInput>  Swift   SwiftUI
+       5        400      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI._GraphInputs.(IsFocusSystemEnabledKey in $1c660e204)>  Swift   SwiftUI
+       5        400      80.0   SwiftUIMenu                                       Swift   SwiftUI
+       5        400      80.0   _NSGFGestureEnvironment                           ObjC    AppKit
+      12        384      32.0   OS_xpc_mach_send                                  ObjC    libxpc.dylib
+       9        384      42.7   Class.data.protocols (protocol_array_t)           C       libobjc.A.dylib
+       8        384      48.0   CFBasicHash                                       CFType  CoreFoundation
+       8        384      48.0   CG::DisplayListResourceColor                      C++     CoreGraphics
+       8        384      48.0   CGColorTransformBase                              CFType  CoreGraphics
+       8        384      48.0   NSColorSpace                                      ObjC    AppKit
+       8        384      48.0   xpc_string_t                                      ObjC    libxpc.dylib
+       6        384      64.0   BSAuditToken                                      ObjC    BaseBoard
+       6        384      64.0   NSKeyValueDependencyInfo._classInfo (struct NSDPClassInfo)  C       AppKit
+       6        384      64.0   NSKeyValueObservation.Helper                      Swift   Foundation
+       6        384      64.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<CoreGraphics.CGFloat>>  Swift   SwiftUI
+       4        384      96.0   icu::NumberingSystem                              C++     libicucore.A.dylib
+       3        384     128.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<Swift.Optional<SwiftUI.AppIntentExecutor>>>  Swift   SwiftUI
+       2        384     192.0   NSEvent                                           ObjC    AppKit
+       2        384     192.0   NSEvent._eventRef (malloc)                        C       AppKit
+       2        384     192.0   NSParagraphArbitrator                             ObjC    UIFoundation
+       1        384     384.0   ..NSKVONotifying_SwiftUI.AppKitApplication        Swift   SwiftUI
+       1        384     384.0   AGXG16GFamilyBinaryArchive._airntOffsetToIndexMap (struct)  C       AGXMetalG16G_B0
+       1        384     384.0   AGXG16GFamilyBinaryArchive._reflectionsIndex (struct)  C       AGXMetalG16G_B0
+       1        384     384.0   CUICommonAssetStorage._appearancedb (malloc)      C       CoreUI
+       1        384     384.0   CUICommonAssetStorage._localizationdb (malloc)    C       CoreUI
+       1        384     384.0   ChargeLimitClient                                 Swift   Headroom
+       1        384     384.0   NSCoreTypesetter._reserved (malloc)               C       UIFoundation
+       1        384     384.0   NSDocumentRevisionsController                     ObjC    AppKit
+       1        384     384.0   NSLayoutManager                                   ObjC    UIFoundation
+       1        384     384.0   NSMenuBarTrackingSession                          ObjC    AppKit
+       1        384     384.0   ScreenProviderCoordinator                         Swift   AppKit
+       1        384     384.0   ScrollEnvironmentStorage                          Swift   SwiftUI
+       1        384     384.0   Security::CssmClient::CssmImpl                    C++     Security
+       1        384     384.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, Swift.UInt>  Swift   libswiftCore.dylib
+       1        384     384.0   Swift._DictionaryStorage<Swift.String, Swift.Bool>  Swift   libswiftCore.dylib
+       1        384     384.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.StaticIf<SwiftUI.StyleContextAcceptsPredicate<SwiftUI.AccessibilityRepresentableStyleContext>, SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.PrimitiveButtonStyleConfiguration.Label>, SwiftUI.(NavigationDisclosureEnvironmentModifier in $1c6616a18)>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>>, SwiftUI.AccessibilityButtonModifier<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.PrimitiveButtonStyleConfiguration.Label>, SwiftUI.(NavigationDisclosureEnvironmentModifier in $1c6616a18)>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>>>.(Representable in $1c6611398)<>>, SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.PrimitiveButtonStyleConfiguration.Label>, SwiftUI.(NavigationDisclosureEnvironmentModifier in $1c6616a18)>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>>, SwiftUI.AccessibilityAttachmentModifier>>, SwiftUI.KeyboardShortcutBindingBehavior<SwiftUI.PrimitiveButtonStyleConfiguration.Label>>, SwiftUI.StaticIf<SwiftUI.StyleContextAcceptsPredicate<SwiftUI.TextInputSuggestionsContext>, SwiftUI.DefinesSearchCompletionModifier, SwiftUI.EmptyModifier>>, SwiftUI.ViewInputFlagModifier<SwiftUI.TextSelectionForbidden>>, SwiftUI.(AllowsWindowActivationEventsModifier in $1c65fb830).Dynamic>, SwiftUI.StaticIf<SwiftUI.VisualizeViewsEnabled, SwiftUI.(ButtonStyleDebugOverlayModifier in $1c6661d0c), SwiftUI.EmptyModifier>>  Swift   SwiftUI
+       1        384     384.0   SwiftUI.TupleCommandContent<(SwiftUI.CommandGroup<SwiftUI.ResponderLink>, SwiftUI.CommandGroup<SwiftUI.ExternalMenu>, SwiftUI.CommandGroup<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>>, SwiftUI.CommandGroup<SwiftUI.ResponderLink>, SwiftUI.CommandGroup<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>>)>  Swift   SwiftUI
+       1        384     384.0   _CSStore                                          ObjC    CoreServicesStore
+      11        352      32.0   PropertyList.Tracker                              Swift   SwiftUICore
+       7        336      48.0   CA::Render::String                                C++     QuartzCore
+       7        336      48.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Combine.Published<Swift.Bool>>  Swift   libswiftCore.dylib
+       3        336     112.0   Combine.Subscribers.Sink<Swift.Bool, Swift.Never>  Swift   Combine
+       3        336     112.0   SwiftUI.(AnyViewStorage in $23dee6e74)<SwiftUI.ModifiedContent<SwiftUI.ResponderLink, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>>  Swift   SwiftUI
+       3        336     112.0   _NSStdIOFileHandle                                ObjC    Foundation
+       5        325      65.0   SwiftUI.(ContainerShapeEnvironment in $23dee4ab0)  Swift   SwiftUI
+      10        320      32.0   CG::DisplayListResourceColorSpace                 C++     CoreGraphics
+      10        320      32.0   CUICFType                                         CFType  CoreUI
+      10        320      32.0   FBSSceneClientIdentity                            ObjC    FrontBoardServices
+      10        320      32.0   FBSSceneDefinition                                ObjC    FrontBoardServices
+      10        320      32.0   FBSSceneIdentity                                  ObjC    FrontBoardServices
+      10        320      32.0   NSDictionary                                      ObjC    CoreFoundation
+      10        320      32.0   NSSceneConfiguration                              ObjC    AppKit
+      10        320      32.0   Swift.BridgingBufferStorage                       Swift   libswiftCore.dylib
+      10        320      32.0   Swift.SwiftDeferredNSArray                        Swift   libswiftCore.dylib
+      10        320      32.0   SwiftUI.MutableBox<Swift.Array<Swift.Unmanaged<SwiftUI.(DynamicViewList in $23dee23a8)<Swift.Optional<SwiftUI.Divider>>.Item<>>>>  Swift   SwiftUI
+      10        320      32.0   SwiftUI.MutableBox<Swift.Array<Swift.Unmanaged<SwiftUI.(DynamicViewList in $23dee23a8)<SwiftUI.AnyView>.Item<>>>>  Swift   SwiftUI
+      10        320      32.0   _NSSwiftLocale                                    Swift   Foundation
+      10        320      32.0   std::__shared_ptr_pointer<CG::DisplayListEntry const*, std::shared_ptr<CG::DisplayListEntry const>::__shared_ptr_default_delete<CG::DisplayListEntry const, CG::DisplayListEntry const>>  C++     CoreGraphics
+      10        320      32.0   std::__shared_ptr_pointer<CG::DisplayListEntryStateDrawing*, std::shared_ptr<CG::DisplayListEntryStateDrawing const>::__shared_ptr_default_delete<CG::DisplayListEntryStateDrawing const, CG::DisplayListEntryStateDrawing>>  C++     CoreGraphics
+      10        320      32.0   std::__shared_ptr_pointer<CG::DisplayListResourceColorSpace*, std::shared_ptr<CG::DisplayListResourceColorSpace>::__shared_ptr_default_delete<CG::DisplayListResourceColorSpace, CG::DisplayListResourceColorSpace>>  C++     CoreGraphics
+       5        320      64.0   BSObjCProtocol                                    ObjC    BaseBoard
+       5        320      64.0   ExclusionPool                                     Swift   Gestures
+       5        320      64.0   GestureNodeCoordinatorShim                        Swift   Gestures
+       5        320      64.0   IOGPUMetalDeviceShmemPool                         ObjC    IOGPU
+       5        320      64.0   NSControlAuxiliary                                ObjC    AppKit
+       5        320      64.0   SwiftUI.ModifiedContent<SwiftUI.MainMenuItem.Content, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>  Swift   SwiftUI
+       4        320      80.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Swift.Optional<Swift.String>>  Swift   libswiftCore.dylib
+       4        320      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.GPUSampler.Reading>  Swift   libswiftCore.dylib
+       4        320      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.Metric>  Swift   libswiftCore.dylib
+       4        320      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Set<Swift.String>>  Swift   libswiftCore.dylib
+       4        320      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.ColorScheme>  Swift   libswiftCore.dylib
+       4        320      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<(extension in SwiftUI):SwiftUI.EnvironmentValues.(CorePlatfromProvidersDefinitionKey in $23dec8d14)>>  Swift   SwiftUI
+       4        320      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(HasSystemOpenURLActionKey in $23dec03dc)>>  Swift   SwiftUI
+       2        320     160.0   CG::DisplayListEntryImage                         C++     CoreGraphics
+       2        320     160.0   MTLCompilerFSCache                                C++     Metal
+       2        320     160.0   NSVibrantDarkAppearance                           ObjC    AppKit
+       2        320     160.0   NSVibrantLightAppearance                          ObjC    AppKit
+       2        320     160.0   Swift._ContiguousArrayStorage<AppKit.ScreenDisplay>  Swift   libswiftCore.dylib
+       2        320     160.0   Swift._DictionaryStorage<__C.NSFontDescriptorFeatureKey, Swift.Int>  Swift   libswiftCore.dylib
+       2        320     160.0   SwiftUI.(ResolvedTextFilter in $23dec87c0)        Swift   SwiftUI
+       2        320     160.0   _CalendarGregorian                                Swift   Foundation
+       1        320     320.0   AppManager                                        Swift   AppIntents
+       1        320     320.0   CGSWindow                                         CFType  SkyLight
+       1        320     320.0   CTLine                                            CFType  CoreText
+       1        320     320.0   Combine.PublishedSubject<Headroom.BatterySampler.Reading>  Swift   Combine
+       1        320     320.0   Combine.PublishedSubject<Headroom.MemorySample>   Swift   Combine
+       1        320     320.0   MTLCompilerScheduler                              C++     Metal
+       1        320     320.0   NSKVONotifying__WMWindow                          ObjC    WindowManagement
+       1        320     320.0   NSMenuBarImpl                                     ObjC    AppKit
+       1        320     320.0   NSScreen                                          ObjC    AppKit
+       1        320     320.0   Security::CssmClient::ModuleImpl                  C++     Security
+       1        320     320.0   Swift._ContiguousArrayStorage<Swift.Bool>         Swift   libswiftCore.dylib
+       1        320     320.0   Swift._ContiguousArrayStorage<SwiftUI.AlignmentID.Protocol>  Swift   libswiftCore.dylib
+       1        320     320.0   Swift._DictionaryStorage<Swift.String, Any>       Swift   libswiftCore.dylib
+       1        320     320.0   Swift._DictionaryStorage<Swift.String, Foundation._NSSwiftLocale>  Swift   libswiftCore.dylib
+       1        320     320.0   Swift._DictionaryStorage<SwiftUI.CUIDesignLibraryCacheKey, SwiftUI.CUIDesignLibraryCacheKey.Entry>  Swift   libswiftCore.dylib
+       1        320     320.0   Swift._DictionaryStorage<SwiftUI.MainMenuItem.Identifier, Swift.Array<SwiftUI.(AppKitMenuEffect in $1c6655418)>>  Swift   libswiftCore.dylib
+       1        320     320.0   Swift._SetStorage<Swift.OpaquePointer>            Swift   libswiftCore.dylib
+       1        320     320.0   Swift._SetStorage<__C.FBSScene>                   Swift   libswiftCore.dylib
+       1        320     320.0   Swift._SetStorage<__C.NSScene>                    Swift   libswiftCore.dylib
+       1        320     320.0   Swift._SetStorage<__C.NSSceneSession>             Swift   libswiftCore.dylib
+       1        320     320.0   SwiftUI.MutableBox<SwiftUI.AccessibilityAttachment>  Swift   SwiftUI
+       1        320     320.0   _FileCache                                        CFType  CoreServicesInternal
+       1        320     320.0   __NSATSStringSegment                              ObjC    UIFoundation
+       1        320     320.0   __NSAppKitThreadSpecificData                      ObjC    AppKit
+      39        312       8.0   SwiftUI.PlatformItemList                          Swift   SwiftUI
+       7        304      43.4   NSMethodSignature._typeString (char[])            C       CoreFoundation
+       6        304      50.7   Swift._ContiguousArrayStorage<SwiftUI.CachedEnvironment.(MapItem in $23deddacc)>  Swift   libswiftCore.dylib
+      18        288      16.0   Combine.PublishedSubject<Swift.Bool>.lock (malloc)          Combine
+      18        288      16.0   NSAccessibilityAttributeValueContainer            ObjC    AppKit
+       6        288      48.0   CAFilter                                          ObjC    QuartzCore
+       6        288      48.0   NSConcreteMutableData                             ObjC    Foundation
+       6        288      48.0   cacheStrike                                       C++     libFontParser.dylib
+       3        288      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Bool>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Bool, Swift.Never>>  Swift   Combine
+       3        288      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(LocaleKey in $23deed2e0)>>  Swift   SwiftUI
+       5        280      56.0   SwiftUI.ForEach<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>  Swift   SwiftUI
+      17        272      16.0   NSMutableArray.cow (struct __cow_state_t)         C       CoreFoundation
+      17        272      16.0   SwiftUI.EnvironmentValues                         Swift   SwiftUI
+       3        272      90.7   xpc_pipe_t                                        ObjC    libxpc.dylib
+       3        264      88.0   SwiftUI.ModifiedContent<SwiftUI.ResponderLink, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>  Swift   SwiftUI
+       8        256      32.0   CAPortalLayer                                     ObjC    QuartzCore
+       8        256      32.0   CFNotificationCenter                              CFType  CoreFoundation
+       8        256      32.0   NSWeakObjectValue                                 ObjC    Foundation
+       8        256      32.0   std::__shared_ptr_pointer<CG::DisplayListEntryStateFill*, std::shared_ptr<CG::DisplayListEntryStateFill const>::__shared_ptr_default_delete<CG::DisplayListEntryStateFill const, CG::DisplayListEntryStateFill>>  C++     CoreGraphics
+       8        256      32.0   std::__shared_ptr_pointer<CG::DisplayListResourceClip*, std::shared_ptr<CG::DisplayListResourceClip>::__shared_ptr_default_delete<CG::DisplayListResourceClip, CG::DisplayListResourceClip>>  C++     CoreGraphics
+       8        256      32.0   std::__shared_ptr_pointer<CG::DisplayListResourceColor*, std::shared_ptr<CG::DisplayListResourceColor>::__shared_ptr_default_delete<CG::DisplayListResourceColor, CG::DisplayListResourceColor>>  C++     CoreGraphics
+       8        256      32.0   xpc_string_t (Storage)                            C       libxpc.dylib
+       5        256      51.2   Swift._ContiguousArrayStorage<Swift.UInt8>        Swift   libswiftCore.dylib
+       4        256      64.0   CA::Render::Timing                                C++     QuartzCore
+       4        256      64.0   NSAttributeDictionary                             ObjC    UIFoundation
+       4        256      64.0   _CFPasteboardCache                                ObjC    CoreFoundation
+       4        256      64.0   _NSAxisAlignedVolumeColorGamut                    ObjC    AppKit
+       2        256     128.0   TFileDataReference                                C++     libFontParser.dylib
+       1        256     256.0   AGXG16GDevice._supportedGPUFamilies (vector<MTLGPUFamily>)  C++     AGXMetalG16G_B0
+       1        256     256.0   AppGraph                                          Swift   SwiftUI
+       1        256     256.0   BatterySampler                                    Swift   Headroom
+       1        256     256.0   NSATSGlyphStorage                                 ObjC    UIFoundation
+       1        256     256.0   Swift._DictionaryStorage<Swift.Int, Observation.ObservationRegistrar.(State in $2951b0570).Observation>  Swift   libswiftCore.dylib
+       1        256     256.0   SwiftUI.(AnyViewStorage in $23dee6e74)<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.Text>, SwiftUI._EnvironmentKeyWritingModifier<Swift.Optional<SwiftUI.KeyboardShortcut>>>, SwiftUI.ViewInputFlagModifier<SwiftUI.HasKeyboardShortcut>>, SwiftUI._TraitWritingModifier<SwiftUI.KeyboardShortcutPickerOptionTraitKey>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>>  Swift   SwiftUI
+       1        256     256.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<Swift.Bool>>  Swift   SwiftUI
+       1        256     256.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<Swift.Optional<SwiftUI.Color>>>  Swift   SwiftUI
+       1        256     256.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.Text>, SwiftUI._EnvironmentKeyWritingModifier<Swift.Optional<SwiftUI.KeyboardShortcut>>>, SwiftUI.ViewInputFlagModifier<SwiftUI.HasKeyboardShortcut>>, SwiftUI._TraitWritingModifier<SwiftUI.KeyboardShortcutPickerOptionTraitKey>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>  Swift   SwiftUI
+       6        240      40.0   SwiftUI.(UnwrapConditional in $23debafa8)<SwiftUI.ViewDescriptor, Swift.Optional<SwiftUI.Divider>, SwiftUI.Divider>  Swift   SwiftUI
+       5        240      48.0   FailureDependencyGraph                            Swift   Gestures
+       5        240      48.0   NSAccessibilityMockStatusBarItem                  ObjC    AppKit
+       5        240      48.0   NSStatusItemNavigationController                  ObjC    AppKit
+       5        240      48.0   NSSymbolEffectOptions                             ObjC    Symbols
+       5        240      48.0   Observation._ManagedCriticalState<Observation.ObservationRegistrar.(State in $2951b0570)>.(LockedBuffer in $2951b040c)<>  Swift   libswiftObservation.dylib
+       5        240      48.0   Swift._ContiguousArrayStorage<__C.NSObject & Swift.AnyObject>  Swift   libswiftCore.dylib
+       5        240      48.0   SwiftUI.(AnyViewStorage in $23dee6e74)<SwiftUI.ModifiedContent<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>>  Swift   SwiftUI
+       5        240      48.0   SwiftUI.DynamicContainer.Info                     Swift   SwiftUI
+       5        240      48.0   SwiftUI.MainMenuItemHost.RootView                 Swift   SwiftUI
+       3        240      80.0   CUIThemeFacet                                     ObjC    CoreUI
+       3        240      80.0   Combine.PublishedSubject<Swift.Set<Swift.String>>  Swift   Combine
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, ChargeLimitShared.ChargeLimitState>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Headroom.DotSteps>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Swift.Optional<Headroom.WattsReadout>>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.CPUSampler.Reading>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.HistorySpan>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.MemorySample>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.Page>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, CoreGraphics.CGFloat>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.Font>>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.KeyboardShortcut>>  Swift   libswiftCore.dylib
+       3        240      80.0   Swift._ContiguousArrayStorage<(tag: Swift.Int, links: SwiftUI._DynamicPropertyBuffer)>  Swift   libswiftCore.dylib
+       3        240      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(StyleableViewContextInput in $23dedcfdc)>  Swift   SwiftUI
+       3        240      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.HasKeyboardShortcut>  Swift   SwiftUI
+       2        240     120.0   Swift._ContiguousArrayStorage<Swift.UInt32>       Swift   libswiftCore.dylib
+       7        224      32.0   CA::Render::KeyValue                              C++     QuartzCore
+       3        224      74.7   Swift._ContiguousArrayStorage<Swift.String.Index>  Swift   libswiftCore.dylib
+       2        224     112.0   NSToolTip                                         ObjC    AppKit
+       2        224     112.0   SLSSkyLightEventAuthenticationMessage             ObjC    SkyLight
+       2        224     112.0   Swift._DictionaryStorage<Foundation.Locale.IdentifierType, Swift.String>  Swift   libswiftCore.dylib
+       1        224     224.0   AgentSampler                                      Swift   Headroom
+       1        224     224.0   HIApplication                                     C++     HIToolbox
+       1        224     224.0   MenuBarState                                      Swift   Headroom
+       1        224     224.0   NSATSTypesetter                                   ObjC    UIFoundation
+       1        224     224.0   NSCGSWindow._deviceID (malloc)                    C       AppKit
+       1        224     224.0   NSScreenManager                                   Swift   AppKit
+       1        224     224.0   Swift._DictionaryStorage<Swift.Int32, AppKit.ScreenMenuBar>  Swift   libswiftCore.dylib
+       1        224     224.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.TupleTypeDescription<SwiftUI.CommandsDescriptor>>  Swift   libswiftCore.dylib
+       1        224     224.0   Swift._DictionaryStorage<Swift.String, Foundation._TimeZoneProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        224     224.0   SwiftUI.WithCommandFlag<SwiftUI.TupleCommandContent<(SwiftUI.CommandGroup<SwiftUI.CoreSceneCommands.(CloseWindowButtons in $1c6605340)>, SwiftUI.CommandGroup<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>>, SwiftUI.CommandGroup<SwiftUI.ResponderLink>)>>  Swift   SwiftUI
+       1        224     224.0   TLocalFontRegistryImp                             C++     libFontRegistry.dylib
+       1        224     224.0   TTrueTypeFontLongDataHandler                      C++     libFontParser.dylib
+       1        224     224.0   TransientPanel                                    Swift   Headroom
+       1        224     224.0   WMWindowPropertySnapshot                          ObjC    WindowManagement
+       1        224     224.0   _CSIRenditionBlockData                            ObjC    CoreUI
+       1        224     224.0   _CUIRawDataRendition                              ObjC    CoreUI
+       1        224     224.0   _NSATSTypesetterGuts._typesetterAuxiliary (struct)  C       UIFoundation
+       6        216      36.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.(StyleBodyAccessor in $23dedd000)<SwiftUI.ResolvedDivider, SwiftUI.DividerStyleModifier<SwiftUI.PlainDividerStyle>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       2        214     107.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ResolvedButtonStyle, SwiftUI.(StaticSourceWriter in $1c66571e8)<SwiftUI.ButtonStyleConfiguration.Label, SwiftUI.StaticIf<SwiftUI.(ButtonScrollEdgeEffectTaggingFeature in $1c6634a9c), SwiftUI.ModifiedContent<SwiftUI.PrimitiveButtonStyleConfiguration.Label, SwiftUI.(ScrollEdgeEffectTagModifier in $1c6634a78)>, SwiftUI.PrimitiveButtonStyleConfiguration.Label>>>, SwiftUI.StaticIf<SwiftUI.StyleContextAcceptsPredicate<SwiftUI.ToolbarStyleContext>, SwiftUI.ToolbarStyleContextModifier, SwiftUI.EmptyModifier>>  Swift   SwiftUI
+      16        208      13.0   SwiftUI.(ViewListTransition in $23ded08b8)<SwiftUI.OpacityTransition>  Swift   SwiftUI
+      13        208      16.0   AnyCancellable.lock (malloc)                              Combine
+      13        208      16.0   Combine.PublishedSubject<Swift.Bool>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Bool>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Bool, Swift.Never>>>.downstreamLock (malloc)          Combine
+      13        208      16.0   Combine.PublishedSubject<Swift.Bool>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Bool>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Bool, Swift.Never>>>.lock (malloc)          Combine
+       3        208      69.3   Swift._ContiguousArrayStorage<AttributeGraph.WeakAttribute<SwiftUI.CommandsList>>  Swift   libswiftCore.dylib
+      16        192      12.0   SwiftUI.(DynamicViewPhase in $23decf094)          Swift   SwiftUI
+      12        192      16.0   CAContext                                         ObjC    QuartzCore
+      12        192      16.0   NSRegion                                          Swift   AppKit
+       6        192      32.0   BSZeroingWeakReference                            ObjC    BaseBoard
+       6        192      32.0   CA::Render::Vector                                C++     QuartzCore
+       6        192      32.0   LSASN                                             CFType  LaunchServices
+       6        192      32.0   NSISEngine._engineVarTable (struct)               C       CoreAutoLayout
+       6        192      32.0   NSISEngine._variablesObservations (struct NSISObjectTable)  C       CoreAutoLayout
+       6        192      32.0   SwiftUI.ColorBox<SwiftUI.Color.OpacityColor>      Swift   SwiftUI
+       6        192      32.0   SwiftUI.FocusedValues                             Swift   SwiftUI
+       6        192      32.0   _CGFontCacheKey                                   ObjC    CoreText
+       6        192      32.0   std::__shared_ptr_pointer<MCacheData*, std::shared_ptr<MCacheData>::__shared_ptr_default_delete<MCacheData, MCacheData>>  C++     libFontParser.dylib
+       4        192      48.0   BSObjCIvar                                        ObjC    BaseBoard
+       4        192      48.0   Foundation.LockedState<Foundation._NSSwiftTimeZone.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       4        192      48.0   NSImageSymbolRepProvider                          ObjC    AppKit
+       4        192      48.0   ObservableObjectPublisher                         Swift   Combine
+       4        192      48.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Combine.Published<Swift.Optional<Swift.String>>>  Swift   libswiftCore.dylib
+       4        192      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.GPUSampler.Reading>>  Swift   libswiftCore.dylib
+       4        192      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.Metric>>  Swift   libswiftCore.dylib
+       4        192      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Set<Swift.String>>>  Swift   libswiftCore.dylib
+       4        192      48.0   _NSStateMarker                                    ObjC    AppKit
+       3        192      64.0   Combine.PublishedSubject<Swift.Bool>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Bool>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Bool, Swift.Never>>>  Swift   Combine
+       3        192      64.0   NSHashTable.slice.internalProps (struct NSSliceInternalProperties)  C       Foundation
+       3        192      64.0   NSMenu                                            ObjC    AppKit
+       3        192      64.0   NSThread                                          ObjC    Foundation
+       3        192      64.0   NSXPCListener                                     ObjC    Foundation
+       3        192      64.0   Swift.KeyPath<__C.NSWorkspace, Swift.Bool>        Swift   libswiftCore.dylib
+       3        192      64.0   Swift.SharedStringStorage                         Swift   libswiftCore.dylib
+       3        192      64.0   SwiftUI.(EnumVTable in $23dec9384)<SwiftUI.ButtonAction>  Swift   SwiftUI
+       2        192      96.0   BSXPCServiceConnectionMessage                     ObjC    BoardServices
+       2        192      96.0   CSSearchableIndex                                 ObjC    CoreSpotlight
+       2        192      96.0   MTLBinaryEntry                                    ObjC    Metal
+       2        192      96.0   NSKeyValueShareableObservationInfoKey             ObjC    Foundation
+       2        192      96.0   NSWindowLayout                                    ObjC    AppKit
+       2        192      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.ButtonStyleInput>  Swift   SwiftUI
+       2        192      96.0   _MTLLibrary._cacheEntry (struct MTLLibraryContainer)  C       Metal
+       1        192     192.0   AGXG16GFamilyBinaryArchive._airntBinaryList (struct)  C       AGXMetalG16G_B0
+       1        192     192.0   AGXG16GFamilyBinaryArchive._executableFileIndex (struct)  C       AGXMetalG16G_B0
+       1        192     192.0   AGXG16GFamilyBinaryArchive._specializedLibraryCache (struct)  C       AGXMetalG16G_B0
+       1        192     192.0   AGXG16GFamilySampler                              ObjC    AGXMetalG16G_B0
+       1        192     192.0   CFStorage                                         CFType  CoreFoundation
+       1        192     192.0   Combine.PublishedSubject<Headroom.PowerSampler.Reading>  Swift   Combine
+       1        192     192.0   NSAutoFillHeuristicController                     ObjC    AppKit
+       1        192     192.0   NSCoreTypesetter                                  ObjC    UIFoundation
+       1        192     192.0   Swift._DictionaryStorage<SwiftUI.SceneList.Namespace, SwiftUI.SceneList>  Swift   libswiftCore.dylib
+       1        192     192.0   Swift._SetStorage<Combine.AnyCancellable>         Swift   libswiftCore.dylib
+       1        192     192.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.(FocusedDisplayKey in $1c6635508)>>  Swift   SwiftUI
+       1        192     192.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ResolvedButtonStyle, SwiftUI.(StaticSourceWriter in $1c66571e8)<SwiftUI.ButtonStyleConfiguration.Label, SwiftUI.StaticIf<SwiftUI.(ButtonScrollEdgeEffectTaggingFeature in $1c6634a9c), SwiftUI.ModifiedContent<SwiftUI.Text, SwiftUI.(ScrollEdgeEffectTagModifier in $1c6634a78)>, SwiftUI.Text>>>, SwiftUI.StaticIf<SwiftUI.StyleContextAcceptsPredicate<SwiftUI.ToolbarStyleContext>, SwiftUI.ToolbarStyleContextModifier, SwiftUI.EmptyModifier>>  Swift   SwiftUI
+       1        192     192.0   _NSAutomaticFocusRingState                        ObjC    AppKit
+      21        168       8.0   SwiftUI.CommandsList                              Swift   SwiftUI
+       5        165      33.0   SwiftUI.RootContainerShape                        Swift   SwiftUI
+      10        160      16.0   (extension in SwiftUI):SwiftUI._ViewListOutputs.(ApplyModifiers in $23ded3548)  Swift   SwiftUICore
+      10        160      16.0   SwiftUI.(ForEachChild in $23deee448)<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>  Swift   SwiftUI
+       5        160      32.0   CABasicAnimation                                  ObjC    QuartzCore
+       5        160      32.0   CATintedImage                                     ObjC    QuartzCore
+       5        160      32.0   ExclusionRelationCache                            Swift   Gestures
+       5        160      32.0   Foundation.(_MutablePairHandle in $1923d3464)<__C.NSIndexSet, __C.NSMutableIndexSet>  Swift   Foundation
+       5        160      32.0   MainMenuNavigationBridge                          Swift   SwiftUI
+       5        160      32.0   MenuHoverDelegate                                 Swift   SwiftUI
+       5        160      32.0   NSConcreteValue.typeInfo (malloc)                 C       Foundation
+       5        160      32.0   NSDisplayCyclePhase                               ObjC    AppKit
+       5        160      32.0   NSHostedViewSceneAccessibilityTokens              ObjC    AppKit
+       5        160      32.0   NSMutableOrderedSet                               ObjC    CoreFoundation
+       5        160      32.0   NSUUID                                            Swift   Foundation
+       5        160      32.0   ObservationRegistrar.Extent                       Swift   libswiftObservation.dylib
+       5        160      32.0   RunLoopUpdateDriver                               Swift   Gestures
+       5        160      32.0   SwiftUI.ViewSize                                  Swift   SwiftUI
+       5        160      32.0   xpc_endpoint_t                                    ObjC    libxpc.dylib
+       2        160      80.0   BSServiceInitiatingConnection                     ObjC    BoardServices
+       2        160      80.0   CSRequestQueue                                    ObjC    CoreSpotlight
+       2        160      80.0   Combine.PublishedSubject<Swift.Optional<Swift.Int>>  Swift   Combine
+       2        160      80.0   MTLBinaryKey._id (malloc)                         C       Metal
+       2        160      80.0   NSImageSymbolConfiguration                        ObjC    AppKit
+       2        160      80.0   NSKeyValueNestedProperty                          ObjC    Foundation
+       2        160      80.0   NSKeyValueUndefinedGetter                         ObjC    Foundation
+       2        160      80.0   NSTrackingArea                                    ObjC    AppKit
+       2        160      80.0   Swift.BridgingHashBuffer                          Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Headroom.ChargeLimitClient.Installation>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.FloatingWindow, Swift.Bool>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Swift.Optional<Headroom.BatteryReadout>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Swift.Optional<Headroom.TemperatureReadout>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Swift.Optional<Swift.Int>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Swift.String>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.AgentSort>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.AgentsReserve>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.BatterySampler.Reading>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.DotStyle>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.FrequencySampler.Reading>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.PowerSampler.Reading>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.PressureLevel>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.SectionStart>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Headroom.ThermalSampler.Reading>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Array<Headroom.MemorySample>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Array<Headroom.Metric>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Array<Headroom.ThermalPoint>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Dictionary<Swift.String, Headroom.LeakVerdict>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Dictionary<Swift.String, Swift.Array<Swift.Double>>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Dictionary<Swift.String, Swift.Double>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Optional<Headroom.AgentReport>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Optional<Swift.String>>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.ReferenceWritableKeyPath<Headroom.TransientPanel, Swift.Bool>  Swift   libswiftCore.dylib
+       2        160      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<Swift.Int>>  Swift   libswiftCore.dylib
+       2        160      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(BodyInput in $23deba1d4)<SwiftUI.PlaceholderContentView<SwiftUI.OpacityTransition>>>  Swift   SwiftUI
+       2        160      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(BodyInput in $23deba1d4)<SwiftUI._ViewModifier_Content<SwiftUI.PrimitiveButtonStyleContainerModifier<SwiftUI.PlatformFallbackButtonStyle>>>>  Swift   SwiftUI
+       2        160      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(BodyInput in $23deba1d4)<SwiftUI._ViewModifier_Content<SwiftUI.PrimitiveButtonStyleContainerModifier<SwiftUI.PlatformItemListButtonStyle>>>>  Swift   SwiftUI
+       2        160      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(StyleInput in $23dedce84)<SwiftUI.ResolvedCustomButtonMenu.Configuration>>  Swift   SwiftUI
+       2        160      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.TextSelectionForbidden>  Swift   SwiftUI
+       2        160      80.0   _WMWindowShadowProperties                         ObjC    WindowManagement
+       2        160      80.0   __DataStorage                                     Swift   Foundation
+       1        160     160.0   AppWindowsController                              Swift   SwiftUI
+       1        160     160.0   Combine.PublishedSubject<Headroom.ThermalSampler.Reading>  Swift   Combine
+       1        160     160.0   FBSWorkspaceScenesClient                          ObjC    FrontBoardServices
+       1        160     160.0   MTLPipelineDataCache                              C++     Metal
+       1        160     160.0   NSAquaAppearance                                  ObjC    AppKit
+       1        160     160.0   NSCGSDisplay                                      ObjC    AppKit
+       1        160     160.0   NSDarkAquaAppearance                              ObjC    AppKit
+       1        160     160.0   NSSystemAppearance                                ObjC    AppKit
+       1        160     160.0   PLClientLogger                                    ObjC    PowerLog
+       1        160     160.0   ProcessScanner                                    Swift   Headroom
+       1        160     160.0   RBSConnection                                     ObjC    RunningBoardServices
+       1        160     160.0   Security::SharedMemoryClient                      C++     Security
+       1        160     160.0   Swift._ContiguousArrayStorage<(key: SwiftUI._ShapeStyle_Pack.Key, style: SwiftUI._ShapeStyle_Pack.Style)>  Swift   libswiftCore.dylib
+       1        160     160.0   Swift._DictionaryStorage<Swift.AnyKeyPath, Swift.Set<Swift.Int>>  Swift   libswiftCore.dylib
+       1        160     160.0   SwiftUI.(BindKeyboardShortcutItems in $1c6658c2c)<SwiftUI.PrimitiveButtonStyleConfiguration.Label>  Swift   SwiftUI
+       1        160     160.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.StaticIf<SwiftUI._SemanticFeature<SwiftUI.Semantics_v4_4>, SwiftUI.LabelGroup<SwiftUI.PrimitiveButtonStyleConfiguration.Label>, SwiftUI.PrimitiveButtonStyleConfiguration.Label>, SwiftUI.OnPlatformContainerSelectionModifier>, SwiftUI.PlatformButtonActionModifier>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>>  Swift   SwiftUI
+       1        160     160.0   SwiftUI.TupleCommandContent<(SwiftUI.CommandGroup<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>>, SwiftUI.CommandGroup<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>>)>  Swift   SwiftUI
+       1        160     160.0   WindowTabIndexer                                  Swift   AppKit
+       6        144      24.0   SwiftUI.FocusStore                                Swift   SwiftUI
+       3        144      48.0   BSServiceInterface                                ObjC    BoardServices
+       3        144      48.0   BSStackFrameInfo                                  ObjC    BaseBoard
+       3        144      48.0   BSXPCServiceConnectionEndpoint                    ObjC    BoardServices
+       3        144      48.0   CA::Render::Array                                 C++     QuartzCore
+       3        144      48.0   MTLResourceListPool                               ObjC    Metal
+       3        144      48.0   NSAutoreleasePool                                 ObjC    Foundation
+       3        144      48.0   NSHashTable.slice.personalityProps (struct NSSliceExternalPersonalityProperties)  C       Foundation
+       3        144      48.0   NSUserDefaults                                    ObjC    CoreFoundation
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Combine.Published<ChargeLimitShared.ChargeLimitState>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Headroom.DotSteps>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Swift.Optional<Headroom.WattsReadout>>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.CPUSampler.Reading>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.HistorySpan>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.MemorySample>>  Swift   libswiftCore.dylib
+       3        144      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.Page>>  Swift   libswiftCore.dylib
+       3        144      48.0   _TimeZoneICU                                      Swift   Foundation
+       3        144      48.0   icu::UVector                                      C++     libicucore.A.dylib
+       3        144      48.0   xpc_array_t                                       ObjC    libxpc.dylib
+       8        128      16.0   CG::DisplayListEntryStateFill                     C++     CoreGraphics
+       8        128      16.0   NSArray.cow (struct __cow_state_t)                C       CoreFoundation
+       4        128      32.0   BSServiceDispatchQueue                            ObjC    BoardServices
+       4        128      32.0   CFUUID                                            CFType  CoreFoundation
+       4        128      32.0   NSNotificationCenter                              ObjC    Foundation
+       4        128      32.0   _FPMetadata                                       ObjC    libFontParser.dylib
+       4        128      32.0   _NSMenuImpl.sidebandUpdaters (struct NSMenuUpdaterInfo_t)  C       AppKit
+       4        128      32.0   _NSSimpleLRUCache                                 ObjC    AppKit
+       4        128      32.0   _NSSimpleLRUCacheKeyValuePair                     ObjC    AppKit
+       4        128      32.0   _NSSwiftTimeZone                                  Swift   Foundation
+       4        128      32.0   icu::SharedNumberFormat                           C++     libicucore.A.dylib
+       2        128      64.0   BSMachPortTaskNameRight                           ObjC    BaseBoard
+       2        128      64.0   CFPrefsSource                                     ObjC    CoreFoundation
+       2        128      64.0   CG::DisplayListResourceImage                      C++     CoreGraphics
+       2        128      64.0   RBSInheritance                                    ObjC    RunningBoardServices
+       2        128      64.0   Swift.KeyPath<__C.NSApplication, Swift.Optional<__C.NSWindow>>  Swift   libswiftCore.dylib
+       2        128      64.0   Swift._ContiguousArrayStorage<SwiftUI.DynamicPropertyCache.TaggedFields>  Swift   libswiftCore.dylib
+       2        128      64.0   _MTLLibrary                                       ObjC    Metal
+       2        128      64.0   icu::UnicodeString                                C++     libicucore.A.dylib
+       1        128     128.0   AGXG16GFamilyBinaryArchive._airntPipelineList (vector<MTLPipelineNTObject *>)  C++     AGXMetalG16G_B0
+       1        128     128.0   AppViewBridgeAggregator                           Swift   AppIntents
+       1        128     128.0   CGSConnection                                     CFType  SkyLight
+       1        128     128.0   Combine.PublishedSubject<Headroom.CPUSampler.Reading>  Swift   Combine
+       1        128     128.0   Combine.PublishedSubject<Headroom.DotSteps>       Swift   Combine
+       1        128     128.0   Foundation.LockedState<Foundation.TimeZoneCache.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1        128     128.0   FrequencySampler                                  Swift   Headroom
+       1        128     128.0   MenuBarController                                 Swift   Headroom
+       1        128     128.0   NSCGSCAWindowBackingStore                         ObjC    AppKit
+       1        128     128.0   NSDiagnosticsHandler._path (char[])               C       AppKit
+       1        128     128.0   NSDiagnosticsHandler._title (char[])              C       AppKit
+       1        128     128.0   NSMenuBarPresentationInstance                     ObjC    AppKit
+       1        128     128.0   NSMenuSelectionRect                               ObjC    AppKit
+       1        128     128.0   SLSSkyLightMouseEventAuthenticationMessage        ObjC    SkyLight
+       1        128     128.0   SLSTransaction                                    CFType  SkyLight
+       1        128     128.0   Swift._ContiguousArrayStorage<SwiftUI.DisplayProxy>  Swift   libswiftCore.dylib
+       1        128     128.0   Swift._DictionaryStorage<Swift.Int, Foundation._TimeZoneProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        128     128.0   Swift._DictionaryStorage<Swift.String, Foundation._NSSwiftTimeZone>  Swift   libswiftCore.dylib
+       1        128     128.0   Swift._DictionaryStorage<Swift.String, SwiftUI.AppearanceWidgetAssetCache>  Swift   libswiftCore.dylib
+       5        120      24.0   AttributeGraph.Map<SwiftUI.EnvironmentValues, SwiftUI.LayoutDirection>  Swift   AttributeGraph
+       5        120      24.0   SwiftUI.ContainerShapeTransform                   Swift   SwiftUI
+       5        120      24.0   SwiftUI.ModifiedContent<SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>  Swift   SwiftUI
+       1        112     112.0   AppDelegate                                       Swift   SwiftUI
+       1        112     112.0   AppManager.TypeCache                              Swift   AppIntents
+       1        112     112.0   BSXPCServiceConnectionProxy<FBSWorkspaceServiceClientInterface>  ObjC    BoardServices
+       1        112     112.0   BSXPCServiceConnectionProxy<WMXPCServerInterface>  ObjC    BoardServices
+       1        112     112.0   Combine.PublishedSubject<ChargeLimitShared.ChargeLimitState>  Swift   Combine
+       1        112     112.0   Combine.PublishedSubject<Headroom.FrequencySampler.Reading>  Swift   Combine
+       1        112     112.0   Combine.PublishedSubject<Headroom.GPUSampler.Reading>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Headroom.DotSteps, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Headroom.DotStyle, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Headroom.Metric, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Array<Headroom.Metric>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.BatteryReadout>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.TemperatureReadout>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.WattsReadout>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Optional<Swift.Int>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.Set<Headroom.Metric>, Swift.Never>  Swift   Combine
+       1        112     112.0   Combine.Subscribers.Sink<Swift.String, Swift.Never>  Swift   Combine
+       1        112     112.0   IIOXPCClient                                      C++     ImageIO
+       1        112     112.0   LeakRadar                                         Swift   Headroom
+       1        112     112.0   NSATSLineFragment                                 ObjC    UIFoundation
+       1        112     112.0   NSApplicationFunctionRowController                ObjC    AppKit
+       1        112     112.0   NSISLinearExpression                              ObjC    CoreAutoLayout
+       1        112     112.0   NSToolTipManager                                  ObjC    AppKit
+       1        112     112.0   RBSProcessHandle                                  ObjC    RunningBoardServices
+       1        112     112.0   Swift._ContiguousArrayStorage<Headroom.ThermalPoint>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<Foundation.Calendar.Identifier, Foundation._CalendarProtocol & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<Swift.Int, Foundation._NSSwiftTimeZone>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<Swift.ObjectIdentifier, SwiftUI.WeakBox<Swift.AnyObject>>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<SwiftUI.AnyAppearanceWidget, Swift.Dictionary<Swift.String, Any>>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<SwiftUI.AnyAppearanceWidget, SwiftUI.Image>  Swift   libswiftCore.dylib
+       1        112     112.0   Swift._DictionaryStorage<SwiftUI.Solarium.EnablementIdiom, (SwiftUI.Solarium.EnablementLevel, SwiftUI.Solarium.EnablementCriteria)>  Swift   libswiftCore.dylib
+       1        112     112.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(ButtonKeyboardShortcutKey in $1c6658b8c)>>  Swift   SwiftUI
+       1        112     112.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.(WindowToolbarConfigurationKey in $1c664e390)>>  Swift   SwiftUI
+       1        112     112.0   _CFXPreferences                                   ObjC    CoreFoundation
+       1        112     112.0   _CTSplicedFontKey                                 ObjC    CoreText
+       1        112     112.0   _NSATSTypesetterGuts                              ObjC    UIFoundation
+       1        106     106.0   SwiftUI.ModifiedContent<SwiftUI.ResolvedButtonStyle, SwiftUI.ButtonStyleModifier<SwiftUI.DefaultButtonStyle>>  Swift   SwiftUI
+       5        100      20.0   SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Evictor<>  Swift   SwiftUI
+       5        100      20.0   SwiftUI._SafeAreaInsetsModifier.(Transform in $23def2f70)  Swift   SwiftUI
+       1         97      97.0   Swift.Optional<SwiftUI.DisplayProxy>              Swift   libswiftCore.dylib
+       6         96      16.0   CABasicAnimation._attr (malloc)                   C       QuartzCore
+       6         96      16.0   NSCGSDockMessageHandlers                          ObjC    AppKit
+       6         96      16.0   NSKVOForwarder                                    ObjC    AppKit
+       6         96      16.0   NSKeyValueObservation.Helper.lock (malloc)                Foundation
+       6         96      16.0   SLSEventAuthenticationMessageVersionedPID         ObjC    SkyLight
+       6         96      16.0   _NSKeyValueObservation                            Swift   Foundation
+       3         96      32.0   AGXG16GFamilyComputeOrFragmentOrTileProgram       ObjC    AGXMetalG16G_B0
+       3         96      32.0   CGEvent                                           CFType  SkyLight
+       3         96      32.0   CSCustomAttributeKey                              ObjC    CoreSpotlight
+       3         96      32.0   Foundation.LockedState<Foundation._TimeZoneICU.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       3         96      32.0   Foundation.LockedState<Swift.UnsafePointer<Swift.Optional<Swift.UnsafeMutableRawPointer>>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       3         96      32.0   NSHIObject                                        ObjC    HIToolbox
+       3         96      32.0   NSHashTable.slice.acquisitionProps (struct NSSliceExternalAcquisitionProperties)  C       Foundation
+       3         96      32.0   NSOrderedSet                                      ObjC    CoreFoundation
+       3         96      32.0   SLSEventAuthenticationMessageEventType            ObjC    SkyLight
+       3         96      32.0   _StringBreadcrumbs                                Swift   libswiftCore.dylib
+       3         96      32.0   icu::SharedCalendar                               C++     libicucore.A.dylib
+       2         96      48.0   BSProcessHandle                                   ObjC    BaseBoard
+       2         96      48.0   BSXPCCoder                                        ObjC    BaseBoard
+       2         96      48.0   BSXPCServiceConnectionChildContext                ObjC    BoardServices
+       2         96      48.0   BSXPCServiceConnectionPeer                        ObjC    BoardServices
+       2         96      48.0   BSXPCServiceConnectionRootClientContext           ObjC    BoardServices
+       2         96      48.0   NSCursor                                          ObjC    AppKit
+       2         96      48.0   RBSAssertionIdentifier                            ObjC    RunningBoardServices
+       2         96      48.0   RBSTarget                                         ObjC    RunningBoardServices
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Combine.Published<Headroom.ChargeLimitClient.Installation>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.FloatingWindow, Combine.Published<Swift.Bool>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Swift.Optional<Headroom.BatteryReadout>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Swift.Optional<Headroom.TemperatureReadout>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Swift.Optional<Swift.Int>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MenuBarState, Combine.Published<Swift.String>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.AgentSort>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.AgentsReserve>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.BatterySampler.Reading>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.DotStyle>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.FrequencySampler.Reading>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.PowerSampler.Reading>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.PressureLevel>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.ThermalSampler.Reading>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Array<Headroom.MemorySample>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Array<Headroom.Metric>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Array<Headroom.ThermalPoint>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Dictionary<Swift.String, Headroom.LeakVerdict>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Dictionary<Swift.String, Swift.Array<Swift.Double>>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Dictionary<Swift.String, Swift.Double>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Optional<Headroom.AgentReport>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Optional<Swift.String>>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.ReferenceWritableKeyPath<Headroom.TransientPanel, Combine.Published<Swift.Bool>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift.WritableKeyPath<Swift.Int, Swift.Int>       Swift   libswiftCore.dylib
+       2         96      48.0   Swift._ContiguousArrayStorage<Swift.Dictionary<__C.NSAttributedStringKey, __C.NSObject>>  Swift   libswiftCore.dylib
+       2         96      48.0   Swift._SwiftDeferredNSDictionary<__C.NSFontDescriptorFeatureKey, Swift.Int>  Swift   libswiftCore.dylib
+       2         96      48.0   SwiftUI.(_AppearanceWidgetBoxImpl in $23dee2778)<SwiftUI.DisclosureTriangleWidgetDefinition>  Swift   SwiftUI
+       2         96      48.0   _NSCGSWindowOrderingProperties                    ObjC    AppKit
+       2         96      48.0   _NSFocusStackElement                              ObjC    AppKit
+       2         96      48.0   _TimeZoneGMTICU                                   Swift   Foundation
+       2         96      48.0   __NSSwiftData                                     Swift   Foundation
+       2         96      48.0   std::__shared_ptr_emplace<WS::Shmem>              C++     SkyLight
+       1         96      96.0   CFNumberFormatter                                 CFType  CoreFoundation
+       1         96      96.0   CGEventSource                                     CFType  SkyLight
+       1         96      96.0   CGNotificationCenter                              CFType  CoreGraphics
+       1         96      96.0   Combine.PublishedSubject<Swift.Optional<Headroom.AgentReport>>  Swift   Combine
+       1         96      96.0   Combine.PublishedSubject<Swift.Optional<Headroom.AgentSummary>>  Swift   Combine
+       1         96      96.0   Combine.PublishedSubject<Swift.Optional<Headroom.TemperatureReadout>>  Swift   Combine
+       1         96      96.0   Combine.PublishedSubject<Swift.Optional<Headroom.WattsReadout>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Headroom.DotSteps>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotSteps, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Headroom.DotStyle>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotStyle, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Headroom.Metric>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.Metric, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Array<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Array<Headroom.Metric>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.BatteryReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.BatteryReadout>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.TemperatureReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.TemperatureReadout>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.WattsReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.WattsReadout>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Swift.Int>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Swift.Int>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.Set<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Set<Headroom.Metric>, Swift.Never>>  Swift   Combine
+       1         96      96.0   Combine.Publishers.Drop<Combine.Published<Swift.String>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.String, Swift.Never>>  Swift   Combine
+       1         96      96.0   HIEventDispatcher                                 C++     HIToolbox
+       1         96      96.0   HIEventMonitor                                    C++     HIToolbox
+       1         96      96.0   NSCGSWindowCornerImageMask                        ObjC    AppKit
+       1         96      96.0   NSDisplayCyclePhaseCollection                     ObjC    AppKit
+       1         96      96.0   NSDockTile                                        ObjC    AppKit
+       1         96      96.0   NSIdRunStorage                                    ObjC    UIFoundation
+       1         96      96.0   NSParagraphStyle                                  ObjC    UIFoundation
+       1         96      96.0   NSPasteboard                                      ObjC    AppKit
+       1         96      96.0   RBSMacAppProcessIdentity                          ObjC    RunningBoardServices
+       1         96      96.0   Swift._SetStorage<SwiftUI.HashableWeakBox<Swift.AnyObject>>  Swift   libswiftCore.dylib
+       1         96      96.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(AccessibilitySettingsDefinitionKey in $23decf1cc)>>  Swift   SwiftUI
+       1         96      96.0   _LSDefaults                                       ObjC    LaunchServices
+       1         96      96.0   _NSConcreteUserNotificationCenter                 ObjC    Foundation
+      10         90       9.0   SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>  Swift   SwiftUI
+      11         88       8.0   SwiftUI.PreferenceKeys                            Swift   SwiftUI
+      11         88       8.0   SwiftUI.Time                                      Swift   SwiftUI
+       1         88      88.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Settings<SwiftUI.EmptyView>.RootViewScene<>, SwiftUI.WindowToolbarStyleModifier<SwiftUI.SettingsWindowToolbarStyle>>, SwiftUI.CommandsModifier<SwiftUI.TupleCommandContent<(Swift.Optional<SwiftUI.CoreSceneCommands>, SwiftUI.CommandGroup<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.SettingsLink<SwiftUI.DefaultSettingsLinkLabel>, SwiftUI._EnvironmentKeyWritingModifier<Swift.Optional<SwiftUI.KeyboardShortcut>>>, SwiftUI.ViewInputFlagModifier<SwiftUI.HasKeyboardShortcut>>, SwiftUI._TraitWritingModifier<SwiftUI.KeyboardShortcutPickerOptionTraitKey>>, SwiftUI.StaticIf<SwiftUI.InvertedViewInputPredicate<SwiftUI._SemanticFeature<SwiftUI.Semantics_v5>>, SwiftUI.(SettingsSelectorModifier in $1c65f44ac), SwiftUI.EmptyModifier>>>)>>>  Swift   SwiftUI
+       1         88      88.0   SwiftUI.ModifiedContent<SwiftUI.Settings<SwiftUI.EmptyView>, SwiftUI.CommandsModifier<SwiftUI.CommandGroup<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.Button<SwiftUI.Text>, SwiftUI._EnvironmentKeyWritingModifier<Swift.Optional<SwiftUI.KeyboardShortcut>>>, SwiftUI.ViewInputFlagModifier<SwiftUI.HasKeyboardShortcut>>, SwiftUI._TraitWritingModifier<SwiftUI.KeyboardShortcutPickerOptionTraitKey>>>>>  Swift   SwiftUI
+       5         85      17.0   SwiftUI._VStackLayout                             Swift   SwiftUI
+      10         80       8.0   SwiftUI._ViewList_Group.Init                      Swift   SwiftUI
+       5         80      16.0   Combine.PublishedSubject<Swift.Double>.lock (malloc)          Combine
+       5         80      16.0   Combine.PublishedSubject<Swift.Optional<Swift.String>>.lock (malloc)          Combine
+       5         80      16.0   NSStatusItemAuxiliaryViewSceneDelegate            ObjC    AppKit
+       5         80      16.0   NSStatusItemAuxiliaryViewSceneSpecification       ObjC    AppKit
+       5         80      16.0   NSStatusItemSceneSpecification                    ObjC    AppKit
+       5         80      16.0   Swift unowned reference storage                   C       libswiftCore.dylib
+       5         80      16.0   SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Init<>  Swift   SwiftUI
+       5         80      16.0   SwiftUI.LayoutComputer                            Swift   SwiftUI
+       5         80      16.0   SwiftUI.PlatformItemGroup<SwiftUI.PlatformItemListBuilder.Partial>.(PlatformItemListRepresentation in $1c663943c)<>  Swift   SwiftUI
+       5         80      16.0   SwiftUI._SafeAreaInsetsModifier                   Swift   SwiftUI
+       5         80      16.0   SwiftUI._SafeAreaInsetsModifier.(Insets in $23def2f4c)  Swift   SwiftUI
+       5         80      16.0   __C.CGPoint                                       Swift   SwiftUICore
+       1         80      80.0   AFPreferences                                     ObjC    AssistantServices
+       1         80      80.0   BSRBSService                                      ObjC    BoardServices
+       1         80      80.0   CUIRuntimeStatistics                              ObjC    CoreUI
+       1         80      80.0   ColorSyncCMM                                      CFType  ColorSync
+       1         80      80.0   Combine.PublishedSubject<CoreGraphics.CGFloat>    Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Headroom.AgentsReserve>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Headroom.ChargeLimitClient.Installation>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Array<Headroom.AppGroup>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Array<Headroom.MemorySample>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Array<Headroom.Metric>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Array<Headroom.ThermalPoint>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Headroom.LeakVerdict>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Array<Headroom.HistoryPoint>>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Array<Swift.Double>>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Double>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Optional<Headroom.BatteryReadout>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Set<Headroom.Metric>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.Set<Headroom.ProcessIdentity>>  Swift   Combine
+       1         80      80.0   Combine.PublishedSubject<Swift.String>            Swift   Combine
+       1         80      80.0   FBSWorkspace                                      ObjC    FrontBoardServices
+       1         80      80.0   FloatingWindow                                    Swift   Headroom
+       1         80      80.0   Foundation.LockedState<Foundation._NSSwiftProcessInfo.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         80      80.0   IFIconSpecification                               ObjC    IconFoundation
+       1         80      80.0   ISVariantIconSpecification                        ObjC    IconFoundation
+       1         80      80.0   MTLCompiler                                       ObjC    Metal
+       1         80      80.0   NSIdRunStorage._runs (struct _NSRunBlock)         C       UIFoundation
+       1         80      80.0   OS_voucher                                        ObjC    libdispatch.dylib
+       1         80      80.0   ScreenEDRCache                                    Swift   AppKit
+       1         80      80.0   ScreenLocalization                                Swift   AppKit
+       1         80      80.0   Security::LoadableBundle                          C++     Security
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.ArrowPosition, CoreGraphics.CGFloat>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Swift.Optional<Swift.Int>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Array<Headroom.AppGroup>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Dictionary<Swift.String, Swift.Array<Headroom.HistoryPoint>>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Optional<Headroom.AgentSummary>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Set<Headroom.Metric>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Swift.Set<Headroom.ProcessIdentity>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<SwiftUI.ScrollEnvironmentStorage, Swift.Optional<SwiftUI.ScrollEnvironmentTransform>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.ReferenceWritableKeyPath<SwiftUI.ScrollEnvironmentStorage, SwiftUI.ScrollEnvironmentProperties>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Dictionary<SwiftUI.SceneID, SwiftUI.KeyboardShortcut>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<CoreGraphics.CGFloat>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<Swift.Bool>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.AnyShapeStyle>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.Color>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.RefreshAction>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.TriggerSubmitAction>>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.ControlSize>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.LazySubviewMinorSizingConfiguration>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.OpenSettingsAction>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.PaletteSelectionEffect>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.SpringLoadingBehavior>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.Text.TruncationMode>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.ToolbarItemPlacement.Role>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift.WritableKeyPath<SwiftUI.EnvironmentValues, SwiftUI.Visibility>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift._ContiguousArrayStorage<AppIntents.UndoManagerProvider>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift._ContiguousArrayStorage<SwiftUI.(AnyTrackedValue in $23dee7d14)>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift._ContiguousArrayStorage<SwiftUI.AnyAccessibilityAction>  Swift   libswiftCore.dylib
+       1         80      80.0   Swift._SetStorage<Headroom.Metric>                Swift   libswiftCore.dylib
+       1         80      80.0   Swift._SetStorage<Swift.ObjectIdentifier>         Swift   libswiftCore.dylib
+       1         80      80.0   Swift._SetStorage<__C.AGAttribute>                Swift   libswiftCore.dylib
+       1         80      80.0   SwiftUI.(AnyViewStorage in $23dee6e74)<SwiftUI.ModifiedContent<SwiftUI.ExternalMenu, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(AllowsWindowActivationEventsInput in $1c65fb958)>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.(BodyInput in $23deba1d4)<SwiftUI._ViewModifier_Content<SwiftUI.OnPlatformContainerSelectionModifier>>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<(extension in SwiftUI):SwiftUI.EnvironmentValues.(__Key_glassDiffusion in $23dedee68)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(AllowsWindowActivationEventsKey in $1c65fb854)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(DefaultFontKey in $23deed41c)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(DefaultForegroundStyleKey in $23ded459c)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(DynamicTypeSizeKey in $23dedb100)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(ReduceDesktopTintingKey in $23deed614)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.(SystemAccentValueKey in $23debad98)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.(DisplaysKey in $1c66354e4)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.(SceneKeyboardShortcutsKey in $1c6658bcc)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.(WindowsControllerKey in $1c6628244)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.EnvironmentValues.MaxAllowedDynamicRangeKey>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.ScenePhaseKey>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.EnvironmentPropertyKey<SwiftUI.SidebarRowSize.(Key in $1c6626824)>>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.(TypedElement in $23dee7e24)<SwiftUI.PrimarySceneSummariesInputKey>  Swift   SwiftUI
+       1         80      80.0   SwiftUI.ImageProviderBox<SwiftUI.Image.(CGImageProvider in $23ded1a5c)>  Swift   SwiftUI
+       1         80      80.0   TGlobalFontRegistryImp                            C++     libFontRegistry.dylib
+       1         80      80.0   _NSCoreTypesetterLayoutCache                      ObjC    UIFoundation
+       1         80      80.0   std::__shared_ptr_emplace<TCharStreamCFAttrString>  C++     CoreText
+       6         72      12.0   SwiftUI.(StaticBody in $23decc8b0)<SwiftUI.(StyleBodyAccessor in $23dedd000)<SwiftUI.ResolvedDivider, SwiftUI.DividerStyleModifier<SwiftUI.DefaultDividerStyle>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       4         64      16.0   ObservableObjectPublisher.lock (malloc)                   Combine
+       4         64      16.0   _CFPasteboardWeakRef                              ObjC    CoreFoundation
+       4         64      16.0   _NSTimerBlockTarget                               ObjC    Foundation
+       3         64      21.3   CUIThemeFacet._renditionKeyList (struct _renditionkeytoken)  C       CoreUI
+       2         64      32.0   BSServiceConnectionEndpoint                       ObjC    BoardServices
+       2         64      32.0   CABackdropLayer                                   ObjC    QuartzCore
+       2         64      32.0   CUIDesignColor                                    ObjC    CoreUI
+       2         64      32.0   FSNode                                            ObjC    LaunchServices
+       2         64      32.0   NSTextTab                                         ObjC    UIFoundation
+       2         64      32.0   NSThreadSafeClassCache                            ObjC    AppKit
+       2         64      32.0   NSXPCListenerEndpoint                             ObjC    Foundation
+       2         64      32.0   TFontPathIndex                                    C++     libFontRegistry.dylib
+       2         64      32.0   TSMInputSource                                    CFType  HIToolbox
+       2         64      32.0   _CUISubrangeData                                  ObjC    CoreUI
+       2         64      32.0   _NSLocalEventObserver                             ObjC    AppKit
+       2         64      32.0   __DataStorage._bytes (malloc)                             Foundation
+       2         64      32.0   std::__shared_ptr_pointer<CG::DisplayListResourceImage*, std::shared_ptr<CG::DisplayListResourceImage>::__shared_ptr_default_delete<CG::DisplayListResourceImage, CG::DisplayListResourceImage>>  C++     CoreGraphics
+       1         64      64.0   AFPreferencesNotificationCenter                   ObjC    AssistantServices
+       1         64      64.0   AFSiriAvailability                                ObjC    AssistantServices
+       1         64      64.0   AGXG16GDevice._libraryBuilder (malloc)            C       AGXMetalG16G_B0
+       1         64      64.0   BSServiceMainRunLoopQueue                         ObjC    BoardServices
+       1         64      64.0   CSIndexConnection                                 ObjC    CoreSpotlight
+       1         64      64.0   CSPowerLog                                        ObjC    CoreSpotlight
+       1         64      64.0   Combine.PublishedSubject<Headroom.AgentSort>      Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.DotSteps>.Conduit<Combine.Publishers.Drop<Combine.Published<Headroom.DotSteps>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotSteps, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.DotStyle>       Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.DotStyle>.Conduit<Combine.Publishers.Drop<Combine.Published<Headroom.DotStyle>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotStyle, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.HistorySpan>    Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.Metric>         Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.Metric>.Conduit<Combine.Publishers.Drop<Combine.Published<Headroom.Metric>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.Metric, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.Page>           Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.PressureLevel>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Headroom.SectionStart>   Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Array<Headroom.Metric>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Array<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Array<Headroom.Metric>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Optional<Headroom.BatteryReadout>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.BatteryReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.BatteryReadout>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Optional<Headroom.TemperatureReadout>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.TemperatureReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.TemperatureReadout>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Optional<Headroom.WattsReadout>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.WattsReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.WattsReadout>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Optional<Swift.Int>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Optional<Swift.Int>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Swift.Int>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.Set<Headroom.Metric>>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.Set<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Set<Headroom.Metric>, Swift.Never>>>  Swift   Combine
+       1         64      64.0   Combine.PublishedSubject<Swift.String>.Conduit<Combine.Publishers.Drop<Combine.Published<Swift.String>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.String, Swift.Never>>>  Swift   Combine
+       1         64      64.0   EventLoopTimer                                    CFType  HIToolbox
+       1         64      64.0   Foundation.LockedState<Foundation.LocaleCache.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         64      64.0   IOSurfaceNotifier                                 CFType  IOSurface
+       1         64      64.0   ISDefaults                                        ObjC    IconServices
+       1         64      64.0   ISIconManager                                     ObjC    IconServices
+       1         64      64.0   ISURLResourcePropertySpecification                ObjC    IconServices
+       1         64      64.0   IntelligenceCollectionListener                    Swift   UIIntelligenceSupport
+       1         64      64.0   LSSharedMemoryRef                                 CFType  LaunchServices
+       1         64      64.0   MTLIOAccelService                                 ObjC    Metal
+       1         64      64.0   MTLIOAccelServiceGlobalContext                    ObjC    Metal
+       1         64      64.0   MTLLoadedFile                                     ObjC    Metal
+       1         64      64.0   MTLLoader                                         ObjC    Metal
+       1         64      64.0   MTLLoader._global (malloc)                        C       Metal
+       1         64      64.0   MemorySampler                                     Swift   Headroom
+       1         64      64.0   NSAffineTransform                                 ObjC    Foundation
+       1         64      64.0   NSDateFormatter                                   ObjC    Foundation
+       1         64      64.0   NSDockConnection                                  ObjC    AppKit
+       1         64      64.0   NSExtraLMData._glyphTree (struct)                 C       UIFoundation
+       1         64      64.0   NSExtraLMData._layoutTree (struct)                C       UIFoundation
+       1         64      64.0   NSHelpManager                                     ObjC    AppKit
+       1         64      64.0   NSRunLoop                                         ObjC    CoreFoundation
+       1         64      64.0   NSSet (Storage)                                   C       CoreFoundation
+       1         64      64.0   NSStorage                                         ObjC    UIFoundation
+       1         64      64.0   NSSystemStatusBar                                 ObjC    AppKit
+       1         64      64.0   NamedImage.Cache                                  Swift   SwiftUICore
+       1         64      64.0   Notifier                                          Swift   Headroom
+       1         64      64.0   RB::Buffer                                        C++     RenderBox
+       1         64      64.0   RBSProcessBundle                                  ObjC    RunningBoardServices
+       1         64      64.0   RemoteCacheable                                   C++     CarbonCore
+       1         64      64.0   SCService                                         C++     CarbonCore
+       1         64      64.0   Swift.KeyPath<(offset: Swift.Int, element: Headroom.AgentChat), Swift.String>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<(offset: Swift.Int, element: Headroom.AgentHostSection), Swift.String>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<SwiftUI.EnvironmentValues, CoreGraphics.CGFloat>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<SwiftUI.EnvironmentValues, Swift.Bool>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.ButtonRepeatTiming>>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<SwiftUI.EnvironmentValues, SwiftUI.DismissSearchAccessoryAction>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift.KeyPath<__C._WMWindow, Swift.Optional<__C._WMWindowTilingState>>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift._ContiguousArrayStorage<GenerativeModels.FoundationModelsCompatibilityVersionsInfo.Version>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift._ContiguousArrayStorage<Swift.Array<Swift.UInt8>>  Swift   libswiftCore.dylib
+       1         64      64.0   Swift._ContiguousArrayStorage<SwiftUI.PlatformAccessibilitySettingsDefinition.(Entry in $23decf1f0)>  Swift   libswiftCore.dylib
+       1         64      64.0   SwiftUI.(BoxVTable in $23dec92c0)<SwiftUI.(EnvironmentBox in $23deda8a8)<Swift.Dictionary<SwiftUI.SceneID, SwiftUI.KeyboardShortcut>>>  Swift   SwiftUI
+       1         64      64.0   SwiftUI.ImageProviderBox<SwiftUI.Image.ResizableProvider>  Swift   SwiftUI
+       1         64      64.0   SwiftUI.ModifiedContent<SwiftUI.ExternalMenu, SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>>  Swift   SwiftUI
+       1         64      64.0   TSMInputMethodInstance                            CFType  HIToolbox
+       1         64      64.0   ThermalSampler                                    Swift   Headroom
+       1         64      64.0   WMClientWindowManager                             ObjC    WindowManagement
+       1         64      64.0   _CFXPreferencesHandle                             ObjC    CoreFoundation
+       1         64      64.0   _NSDocumentRecentItemsMenuController              ObjC    AppKit
+       1         64      64.0   _NSMainThread                                     ObjC    Foundation
+       1         64      64.0   _NSSwiftProcessInfo                               Swift   Foundation
+       1         64      64.0   _NSWMWindowTilingStateController                  Swift   AppKit
+       1         64      64.0   __NSBundleTables                                  ObjC    Foundation
+       1         64      64.0   icu::UnifiedCache                                 C++     libicucore.A.dylib
+       1         64      64.0   std::__shared_ptr_emplace<FrameworkConfiguration>  C++     CoreAnalytics
+       1         64      64.0   std::__shared_ptr_emplace<std::unordered_map<MTLUINT256_t, NSObject<OS_dispatch_data>*, UnorderedContainerHash, UnorderedContainerHash>>  C++     Metal
+       5         60      12.0   SwiftUI.ForEachState<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Info<>  Swift   SwiftUI
+       2         56      28.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.ViewBodyAccessor<SwiftUI.Button<SwiftUI.PrimitiveButtonStyleConfiguration.Label>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       6         48       8.0   SwiftUI.Divider.(Child in $1c661da14)             Swift   SwiftUI
+       6         48       8.0   SwiftUI.PreferenceValues                          Swift   SwiftUI
+       6         48       8.0   SwiftUI.Transaction                               Swift   SwiftUI
+       3         48      16.0   CAFilter._attr (malloc)                           C       QuartzCore
+       3         48      16.0   Combine.PublishedSubject<Swift.Set<Swift.String>>.lock (malloc)          Combine
+       3         48      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Bool>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Bool, Swift.Never>>.lock (malloc)          Combine
+       3         48      16.0   Combine.Subscribers.Sink<Swift.Bool, Swift.Never>.lock (malloc)          Combine
+       3         48      16.0   NSCountedSet                                      ObjC    Foundation
+       3         48      16.0   NSOrderedSet.cow (struct __cow_state_t)           C       CoreFoundation
+       3         48      16.0   SwiftUI.ResponderLink.(PlatformItemRepresentation in $1c663caf4)  Swift   SwiftUI
+       3         48      16.0   xpc_array_t (Storage)                             C       libxpc.dylib
+       1         48      48.0   AGX::HAL200::EncoderComputeServiceCDMSubstreamProcessor  C++     AGXMetalG16G_B0
+       1         48      48.0   AGXG16GDevice._commandBufferStoragePool (struct IOGPUMetalCommandBufferStoragePool)  C       AGXMetalG16G_B0
+       1         48      48.0   AppKitAccessibilitySettingsDefinition             Swift   SwiftUI
+       1         48      48.0   CPUSampler                                        Swift   Headroom
+       1         48      48.0   FBSWorkspaceScenesClientIdentifier                ObjC    FrontBoardServices
+       1         48      48.0   Foundation.LockedState<Foundation._NSSwiftProcessInfo.GlobalState>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         48      48.0   Foundation.LockedState<Foundation._ProcessInfo.State>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         48      48.0   Foundation.LockedState<Swift.Optional<Foundation._CalendarProtocol & Swift.AnyObject>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         48      48.0   Foundation.LockedState<Swift.Optional<Foundation._LocaleProtocol & Swift.AnyObject>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         48      48.0   Foundation.LockedState<Swift.Optional<Swift.String>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         48      48.0   GlobalEnvironment                                 Swift   SwiftUI
+       1         48      48.0   IFImage                                           ObjC    IconFoundation
+       1         48      48.0   IOReportSubscription                              CFType  libIOReport.dylib
+       1         48      48.0   ISIconCache                                       ObjC    IconServices
+       1         48      48.0   ISStore                                           ObjC    IconServices
+       1         48      48.0   ISStoreIndex                                      ObjC    IconServices
+       1         48      48.0   LNAppConnectionListener                           ObjC    AppIntents
+       1         48      48.0   MTLCaptureScope                                   ObjC    Metal
+       1         48      48.0   MTLIOAccelService._notifyPort (struct IONotificationPort)  C       Metal
+       1         48      48.0   MTLIOAccelServiceGlobalContext._deviceNotifyPort (struct IONotificationPort)  C       Metal
+       1         48      48.0   NSApplicationSceneWorkspace                       ObjC    AppKit
+       1         48      48.0   NSAttributedStringMarkdownParsingOptions          ObjC    Foundation
+       1         48      48.0   NSCGSDisplayConfiguration                         ObjC    AppKit
+       1         48      48.0   NSCGSScreenDisplaySetProvider                     Swift   AppKit
+       1         48      48.0   NSCGSScreenEDRProvider                            Swift   AppKit
+       1         48      48.0   NSConcretePointerFunctions                        ObjC    Foundation
+       1         48      48.0   NSCoreDragManager                                 ObjC    AppKit
+       1         48      48.0   NSCustomDynamicColor                              ObjC    AppKit
+       1         48      48.0   NSDiagnosticsHandler                              ObjC    AppKit
+       1         48      48.0   NSDictationManager                                ObjC    AppKit
+       1         48      48.0   NSError                                           ObjC    Foundation
+       1         48      48.0   NSKeyValueShareableObservanceKey                  ObjC    Foundation
+       1         48      48.0   NSMenuKeyCache                                    Swift   AppKit
+       1         48      48.0   NSTempAttributeDictionary                         ObjC    UIFoundation
+       1         48      48.0   NSTermOfAddress                                   ObjC    Foundation
+       1         48      48.0   NSUserDefaults.Global                             Swift   GenerativeModelsFoundation
+       1         48      48.0   NSWMStageInfo                                     ObjC    AppKit
+       1         48      48.0   NSWMWindowCoordinator                             ObjC    AppKit
+       1         48      48.0   NSWindowAnchorInfo                                ObjC    AppKit
+       1         48      48.0   ObservationCenter                                 Swift   SwiftUICore
+       1         48      48.0   ProcessTable                                      Swift   Headroom
+       1         48      48.0   ProjectResolver                                   Swift   Headroom
+       1         48      48.0   RBSService                                        ObjC    RunningBoardServices
+       1         48      48.0   Security::KeychainCore::CCallbackMgr              C++     Security
+       1         48      48.0   Swift.ManagedBuffer<AppKit.NSWMDeferredTransactionQueue.(State in $1953cbb28), __C.os_unfair_lock_s>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ManagedBuffer<Foundation.Calendar, __C.os_unfair_lock_s>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ManagedBuffer<UIIntelligenceSupport.IntelligenceCollectionCoordinator.(State in $286e64fb4), __C.os_unfair_lock_s>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.ArrowPosition, Combine.Published<CoreGraphics.CGFloat>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.ChargeLimitClient, Combine.Published<Swift.Optional<Swift.Int>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Headroom.SectionStart>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Array<Headroom.AppGroup>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Dictionary<Swift.String, Swift.Array<Headroom.HistoryPoint>>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Optional<Headroom.AgentSummary>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Set<Headroom.Metric>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.ReferenceWritableKeyPath<Headroom.MonitorModel, Combine.Published<Swift.Set<Headroom.ProcessIdentity>>>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift.WritableKeyPath<SwiftUI.Namespace.ID, Swift.Int>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift._ContiguousArrayStorage<AppIntents.AppViewBridge & Swift.AnyObject>  Swift   libswiftCore.dylib
+       1         48      48.0   Swift._ContiguousArrayStorage<Headroom.Metric>    Swift   libswiftCore.dylib
+       1         48      48.0   Swift._ContiguousArrayStorage<__C.NSScreen>       Swift   libswiftCore.dylib
+       1         48      48.0   SwiftUI.(AtomicBuffer in $23def14ec)<(extension in SwiftUI):SwiftUI.Transaction.(PendingListeners in $23deba988)>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.(AtomicBuffer in $23def14ec)<SwiftUI.ObjectCache<(extension in SwiftUI):SwiftUI.Color.ResolvedHDR, __C.CGColorRef>.(Data in $23dee9e08)<>>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.(AtomicBuffer in $23def14ec)<SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.CGColorRef>.(Data in $23dee9e08)<>>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.(AtomicBuffer in $23def14ec)<SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.NSObject>.(Data in $23dee9e08)<>>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.(AtomicBuffer in $23def14ec)<SwiftUI.ObjectCache<SwiftUI.Font.(FontCache in $23dec0eb8).Key, __C.CTFontRef>.(Data in $23dee9e08)<>>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.FontBox<SwiftUI.Font.TextStyleProvider>   Swift   SwiftUI
+       1         48      48.0   SwiftUI.ObjectCache<(extension in SwiftUI):SwiftUI.Color.ResolvedHDR, __C.CGColorRef>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.CGColorRef>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.ObjectCache<SwiftUI.Color.Resolved, __C.NSObject>  Swift   SwiftUI
+       1         48      48.0   SwiftUI.ObjectCache<SwiftUI.Font.(FontCache in $23dec0eb8).Key, __C.CTFontRef>  Swift   SwiftUI
+       1         48      48.0   TFileFragmentCache                                C++     libFontParser.dylib
+       1         48      48.0   UMUserManager                                     ObjC    UserManagement
+       1         48      48.0   UNUserNotificationCenter                          ObjC    UserNotifications
+       1         48      48.0   UNUserNotificationServiceConnection               ObjC    UserNotifications
+       1         48      48.0   _NSServicesPrincipalMenuUpdater                   ObjC    AppKit
+       1         48      48.0   _SwiftUIProxyImage                                ObjC    SwiftUICore
+       1         48      48.0   icu::Locale                                       C++     libicucore.A.dylib
+       1         48      48.0   icu::number::impl::AdoptingSignumModifierStore    C++     libicucore.A.dylib
+       1         41      41.0   SwiftUI.(ChildEnvironment in $23dec0158)<Swift.Optional<SwiftUI.KeyboardShortcut>>  Swift   SwiftUI
+       1         41      41.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI._ViewModifier_Content<SwiftUI.PrimitiveButtonStyleContainerModifier<SwiftUI.PlatformItemListButtonStyle>>, SwiftUI.ButtonStyleModifier<SwiftUI.PlatformItemListButtonStyle>>, SwiftUI.(ButtonStyleWriter in $1c661a234)<SwiftUI.PlatformItemListButtonStyle>>, SwiftUI.CustomButtonMenuStyleWriter<SwiftUI.ButtonMenuStyle.Automatic>>  Swift   SwiftUI
+       5         40       8.0   Swift.Dictionary<SwiftUI.EventID, SwiftUI.EventType>  Swift   libswiftCore.dylib
+       5         40       8.0   SwiftUI.(ForEachList in $23deee18c)<Swift.Range<Swift.Int>, Swift.Int, SwiftUI.TupleView<(SwiftUI.AnyView, Swift.Optional<SwiftUI.Divider>)>>.Init<>  Swift   SwiftUI
+       5         40       8.0   SwiftUI._GestureInputs.InheritedPhase             Swift   SwiftUI
+       1         36      36.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.(StyleBodyAccessor in $23dedd000)<SwiftUI.ResolvedButtonStyle, SwiftUI.ButtonStyleModifier<SwiftUI.PlatformItemListButtonStyle>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       2         32      16.0   (inout SwiftUI.CommandsList) -> ()                Swift   <unknown>
+       2         32      16.0   Combine.PublishedSubject<Swift.Optional<Swift.Int>>.lock (malloc)          Combine
+       2         32      16.0   MTLBinaryKey                                      ObjC    Metal
+       2         32      16.0   NSMutableOrderedSet.cow (struct __cow_state_t)    C       CoreFoundation
+       2         32      16.0   NSMutableRLEArray                                 ObjC    Foundation
+       2         32      16.0   NSObject                                          ObjC    libobjc.A.dylib
+       2         32      16.0   _BridgedURL                                       Swift   Foundation
+       1         32      32.0   AFInstanceInfo                                    ObjC    AssistantServices
+       1         32      32.0   AFSystemAssistantExperienceStatusManager          ObjC    AssistantServices
+       1         32      32.0   AGXG16GFamilyBinaryArchive._airntFromDescriptorFunctionList (vector<MTLAirNTObject *>)  C++     AGXMetalG16G_B0
+       1         32      32.0   AppAppKitBridge                                   Swift   _AppIntents_AppKit
+       1         32      32.0   AppKitAccessibilityNotificationBridge             Swift   SwiftUI
+       1         32      32.0   AppKitDockMenu                                    Swift   SwiftUI
+       1         32      32.0   AppManagerXPCCache                                Swift   AppIntents
+       1         32      32.0   AppMenuBarExtrasController                        Swift   SwiftUI
+       1         32      32.0   AppModalDialogsController                         Swift   SwiftUI
+       1         32      32.0   AppearanceWidgetAssetCache                        Swift   SwiftUICore
+       1         32      32.0   ArrowPosition                                     Swift   Headroom
+       1         32      32.0   AvailabilityNotificationObservation               Swift   GenerativeModels
+       1         32      32.0   BSMachServiceAliases                              ObjC    BaseBoard
+       1         32      32.0   BSServiceCompoundQueue                            ObjC    BoardServices
+       1         32      32.0   BSServiceInitiatingConnectionMultiplexer          ObjC    BoardServices
+       1         32      32.0   BSServiceQuality                                  ObjC    BoardServices
+       1         32      32.0   BSServicesConfiguration                           ObjC    BoardServices
+       1         32      32.0   CAChameleonLayer                                  ObjC    QuartzCore
+       1         32      32.0   CAMediaTimingFunctionBuiltin                      ObjC    QuartzCore
+       1         32      32.0   CATransition                                      ObjC    QuartzCore
+       1         32      32.0   CFMainExecutor                                    Swift   libswift_Concurrency.dylib
+       1         32      32.0   FBSSceneHostHandle                                ObjC    FrontBoardServices
+       1         32      32.0   FBSWorkspaceCoupler                               ObjC    FrontBoardServices
+       1         32      32.0   Foundation.LockedState<Swift.Dictionary<Foundation.Calendar.Identifier, Foundation._CalendarProtocol & Swift.AnyObject>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         32      32.0   Foundation.LockedState<Swift.Optional<Foundation._NSSwiftLocale>>.(_Buffer in $1923dd314)<>  Swift   Foundation
+       1         32      32.0   GPUSampler                                        Swift   Headroom
+       1         32      32.0   GenerativeModelsAvailability.Notifications        Swift   GenerativeModels
+       1         32      32.0   HostingViewRegistry                               Swift   SwiftUI
+       1         32      32.0   IOGPUMemoryInfo                                   ObjC    IOGPU
+       1         32      32.0   ISIconFactory                                     ObjC    IconServices
+       1         32      32.0   IntelligenceCollectionCoordinator                 Swift   UIIntelligenceSupport
+       1         32      32.0   LNProcessInstanceRegistryClient                   ObjC    AppIntents
+       1         32      32.0   MTLCaptureManager                                 ObjC    Metal
+       1         32      32.0   MTLLoadedFileContentsWrapper                      ObjC    Metal
+       1         32      32.0   MenuItemCallback                                  Swift   SwiftUI
+       1         32      32.0   NSAccessibilityMenuExtrasMenuBar                  ObjC    AppKit
+       1         32      32.0   NSAccessibilityNotificationTable                  ObjC    AppKit
+       1         32      32.0   NSApplicationIntelligence                         Swift   AppKit
+       1         32      32.0   NSCGSWindowBackingStoreLayer                      ObjC    AppKit
+       1         32      32.0   NSConcreteMutableAttributedString                 ObjC    Foundation
+       1         32      32.0   NSCoreDockScreenDockProvider                      Swift   AppKit
+       1         32      32.0   NSFileManager                                     ObjC    Foundation
+       1         32      32.0   NSFocusStack                                      ObjC    AppKit
+       1         32      32.0   NSIndexPath                                       ObjC    Foundation
+       1         32      32.0   NSKVONotifying_NSSystemAppearanceProxy            ObjC    AppKit
+       1         32      32.0   NSLifeguard                                       ObjC    AppKit
+       1         32      32.0   NSMenuBarDisplayManager                           ObjC    AppKit
+       1         32      32.0   NSMenuBarWindowManager                            ObjC    AppKit
+       1         32      32.0   NSMenuKEUniquer                                   ObjC    AppKit
+       1         32      32.0   NSMutableIndexSet                                 ObjC    Foundation
+       1         32      32.0   NSScreenLayout                                    ObjC    AppKit
+       1         32      32.0   NSSet                                             ObjC    CoreFoundation
+       1         32      32.0   NSToolTipStringDrawingLayoutManager               ObjC    AppKit
+       1         32      32.0   NSUIActivityManager                               ObjC    AppKit
+       1         32      32.0   NSVBHostAppAuxiliaryConnection                    ObjC    ViewBridge
+       1         32      32.0   PowerSampler                                      Swift   Headroom
+       1         32      32.0   RBDevice                                          ObjC    RenderBox
+       1         32      32.0   RBSProcessIdentifier                              ObjC    RunningBoardServices
+       1         32      32.0   RBSProcessInstance                                ObjC    RunningBoardServices
+       1         32      32.0   RBSWorkloop                                       ObjC    RunningBoardServices
+       1         32      32.0   SLSIconAppearanceConfiguration                    ObjC    SkyLight
+       1         32      32.0   SMAppService                                      ObjC    ServiceManagement
+       1         32      32.0   SMCReader                                         Swift   Headroom
+       1         32      32.0   Swift.ManagedBuffer<GenerativeModels.GenerativeModelsAvailability.HardwareEligibilityCache, __C.os_unfair_lock_s>  Swift   libswiftCore.dylib
+       1         32      32.0   SwiftUI.(AccessibilityChildBehaviorBox in $1c6661568)<SwiftUI.AccessibilityChildBehavior.Combine>  Swift   SwiftUI
+       1         32      32.0   SwiftUI.(AtomicBuffer in $23def14ec)<__C.NSStringDrawingContext>  Swift   SwiftUI
+       1         32      32.0   SwiftUI.(ShapeStyleBox in $23dec76b4)<SwiftUI.HierarchicalShapeStyle>  Swift   SwiftUI
+       1         32      32.0   SwiftUI.ColorBox<SwiftUI.SystemColorType>         Swift   SwiftUI
+       1         32      32.0   SwiftUI.FallbackDelegateBox<Headroom.AppDelegate>  Swift   SwiftUI
+       1         32      32.0   SwiftUI.MutableBox<Swift.Dictionary<Swift.ObjectIdentifier, SwiftUI.DynamicPropertyCache.Fields>>  Swift   SwiftUI
+       1         32      32.0   SwiftUI.ThreadSpecific<SwiftUI.ObservationCenter>  Swift   SwiftUI
+       1         32      32.0   TFontFamilyNameIndex                              C++     libFontRegistry.dylib
+       1         32      32.0   TFontFullNameIndex                                C++     libFontRegistry.dylib
+       1         32      32.0   TFontPostScriptNameAliasesIndex                   C++     libFontRegistry.dylib
+       1         32      32.0   TFontPostScriptNameIndex                          C++     libFontRegistry.dylib
+       1         32      32.0   TextDrawingContext                                Swift   SwiftUICore
+       1         32      32.0   UndoManagerCache                                  Swift   AppIntents
+       1         32      32.0   XTFontStaticRegistry                              ObjC    libFontRegistry.dylib
+       1         32      32.0   _CSStore2DataContainer                            ObjC    CoreServicesStore
+       1         32      32.0   _DispatchWorkItem                                 Swift   libswiftDispatch.dylib
+       1         32      32.0   _LSDServiceDomain                                 ObjC    LaunchServices
+       1         32      32.0   _MTLPipelineCache                                 ObjC    Metal
+       1         32      32.0   _NSCGSWindowLocalOrderingState                    ObjC    AppKit
+       1         32      32.0   _NSCGSWindowOrdering                              ObjC    AppKit
+       1         32      32.0   _NSDisplayOperationStack                          ObjC    AppKit
+       1         32      32.0   _NSLocalNotificationCenter                        ObjC    Foundation
+       1         32      32.0   _NSMenuItemHotKeyManager                          ObjC    AppKit
+       1         32      32.0   _NSScrollerStyleRecommender                       ObjC    AppKit
+       1         32      32.0   _NSViewNotification                               ObjC    AppKit
+       1         32      32.0   _ProcessInfo                                      Swift   Foundation
+       1         32      32.0   __CharacterSetStorage                             Swift   Foundation
+       1         32      32.0   icu::SharedObject                                 C++     libicucore.A.dylib
+       1         32      32.0   icu::number::impl::ImmutablePatternModifier       C++     libicucore.A.dylib
+       1         32      32.0   std::__shared_ptr_pointer<MTLCompilerCache*, std::shared_ptr<MTLCompilerCache>::__shared_ptr_default_delete<MTLCompilerCache, MTLCompilerCache>>  C++     Metal
+       1         28      28.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.(ModifierBodyAccessor in $23deba248)<SwiftUI.OnPlatformContainerSelectionModifier>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       1         28      28.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.(SceneBodyAccessor in $1c6644a9c)<SwiftUI.Settings<SwiftUI.EmptyView>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       1         28      28.0   SwiftUI.(DynamicBody in $23decc948)<SwiftUI.ViewBodyAccessor<SwiftUI.Button<SwiftUI.Text>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       1         28      28.0   SwiftUI.(WriteSceneList in $1c6664f84)            Swift   SwiftUI
+       1         28      28.0   SwiftUI.MappedViews<SwiftUI.LabelGroupStyleConfiguration.Content, SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.MappedViewElement.(Placeholder in $23dedfa7c), SwiftUI.LabelGroupChildEnvironmentModifier<SwiftUI.BodyLabelGroupStyle>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LabelPlatformItemListFlags>>>.(ElementView in $23dedfbe4)<>  Swift   SwiftUI
+       3         24       8.0   SwiftUI.PreferenceCombiner<SwiftUI.CommandsList.Key>  Swift   SwiftUI
+       1         24      24.0   AttributeGraph.Map<SwiftUI.EnvironmentValues, Swift.Bool>  Swift   AttributeGraph
+       1         24      24.0   AttributeGraph.Map<SwiftUI.EnvironmentValues, Swift.Optional<SwiftUI.KeyboardShortcut>>  Swift   AttributeGraph
+       1         24      24.0   SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.MappedViewElement.(Placeholder in $23dedfa7c), SwiftUI.LabelGroupChildEnvironmentModifier<SwiftUI.BodyLabelGroupStyle>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LabelPlatformItemListFlags>>  Swift   SwiftUI
+       1         24      24.0   SwiftUI.SceneList                                 Swift   SwiftUI
+       1         16      16.0   AFInstanceContextHost                             ObjC    AssistantServices
+       1         16      16.0   AGXG16GDevice._pipelineLibraryBuilder (struct MTLPipelineLibraryBuilder)  C       AGXMetalG16G_B0
+       1         16      16.0   AGXG16GFamilyBinaryArchive._libCache (struct)     C       AGXMetalG16G_B0
+       1         16      16.0   AGXG16GFamilyBinaryArchive._mtlScriptBuilder (unique_ptr<MTLMetalScriptBuilder>)  C++     AGXMetalG16G_B0
+       1         16      16.0   AppDelegate                                       Swift   Headroom
+       1         16      16.0   AppNotificationEventClient                        Swift   AppIntents
+       1         16      16.0   CFTaskExecutor                                    Swift   libswift_Concurrency.dylib
+       1         16      16.0   CSDeviceListener                                  ObjC    CoreSpotlight
+       1         16      16.0   CSRequestQueue._workItems (struct)                C       CoreSpotlight
+       1         16      16.0   CUIDesignLibraryCompositeCatalog                  ObjC    CoreUI
+       1         16      16.0   Combine.PublishedSubject<ChargeLimitShared.ChargeLimitState>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<CoreGraphics.CGFloat>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.AgentSort>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.AgentsReserve>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.BatterySampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.CPUSampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.ChargeLimitClient.Installation>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.DotSteps>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.DotStyle>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.FrequencySampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.GPUSampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.HistorySpan>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.MemorySample>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.Metric>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.Page>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.PowerSampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.PressureLevel>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.SectionStart>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Headroom.ThermalSampler.Reading>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Array<Headroom.AppGroup>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Array<Headroom.MemorySample>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Array<Headroom.Metric>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Array<Headroom.ThermalPoint>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Headroom.LeakVerdict>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Array<Headroom.HistoryPoint>>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Array<Swift.Double>>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Dictionary<Swift.String, Swift.Double>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Optional<Headroom.AgentReport>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Optional<Headroom.AgentSummary>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Optional<Headroom.BatteryReadout>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Optional<Headroom.TemperatureReadout>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Optional<Headroom.WattsReadout>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Set<Headroom.Metric>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.Set<Headroom.ProcessIdentity>>.lock (malloc)          Combine
+       1         16      16.0   Combine.PublishedSubject<Swift.String>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Headroom.DotSteps>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotSteps, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Headroom.DotStyle>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.DotStyle, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Headroom.Metric>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Headroom.Metric, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Array<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Array<Headroom.Metric>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.BatteryReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.BatteryReadout>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.TemperatureReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.TemperatureReadout>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Headroom.WattsReadout>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Headroom.WattsReadout>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Optional<Swift.Int>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Optional<Swift.Int>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.Set<Headroom.Metric>>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.Set<Headroom.Metric>, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Publishers.Drop<Combine.Published<Swift.String>.Publisher<>>.(Inner in $1a5f687d0)<Combine.Subscribers.Sink<Swift.String, Swift.Never>>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Headroom.DotSteps, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Headroom.DotStyle, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Headroom.Metric, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Array<Headroom.Metric>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.BatteryReadout>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.TemperatureReadout>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Optional<Headroom.WattsReadout>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Optional<Swift.Int>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.Set<Headroom.Metric>, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   Combine.Subscribers.Sink<Swift.String, Swift.Never>.lock (malloc)          Combine
+       1         16      16.0   DefaultAllocator                                  C++     Security
+       1         16      16.0   DefaultAllocator                                  C++     csparser
+       1         16      16.0   FBSPseudoSceneUpdater                             ObjC    FrontBoardServices
+       1         16      16.0   LNAppContext                                      Swift   AppIntents
+       1         16      16.0   LSApplicationWorkspace                            ObjC    LaunchServices
+       1         16      16.0   LSDatabaseContext                                 ObjC    LaunchServices
+       1         16      16.0   MTLPrivateDataTable                               ObjC    Metal
+       1         16      16.0   NSAnimationManager                                ObjC    AppKit
+       1         16      16.0   NSAppleEventManager                               ObjC    Foundation
+       1         16      16.0   NSCFTimer                                         ObjC    Foundation
+       1         16      16.0   NSCGSScreenLocalizationProvider                   Swift   AppKit
+       1         16      16.0   NSGlyphGenerator                                  ObjC    UIFoundation
+       1         16      16.0   NSIndexPath._indexes (uint64_t[])                 C       Foundation
+       1         16      16.0   NSKVONotifying_NSWorkspace                        ObjC    AppKit
+       1         16      16.0   NSNullFileHandle                                  ObjC    Foundation
+       1         16      16.0   NSOrderedSet                                      ObjC    CoreFoundation
+       1         16      16.0   NSRemoteViewHostAppListenerDelegate               ObjC    ViewBridge
+       1         16      16.0   NSScreenMenuBarProvider                           Swift   AppKit
+       1         16      16.0   NSScreenSystemUIProvider                          Swift   AppKit
+       1         16      16.0   NSSet.cow (struct __cow_state_t)                  C       CoreFoundation
+       1         16      16.0   NSStoryboardSeguePresentedControllerCenter        ObjC    AppKit
+       1         16      16.0   NSWMDeferredTransactionQueue                      Swift   AppKit
+       1         16      16.0   SwiftUI.(AccessibilityChildBehaviorBox in $1c6661568)<SwiftUI.AccessibilityChildBehavior.Ignore>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.(AnyViewStorage in $23dee6e74)<SwiftUI.ModifiedContent<SwiftUI.EmptyView, SwiftUI.StyleContextWriter<SwiftUI.SettingsStyleContext>>>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.(InternalAnimationBox in $23def48d4)<SwiftUI.DefaultAnimation>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.(LayoutEngineBox in $23dee2010)<SwiftUI.LayoutComputer.DefaultEngine>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.(ShapeStyleBox in $23dec76b4)<SwiftUI.SystemColorsStyle>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.(TransitionBox in $23deea51c)<SwiftUI.OpacityTransition>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.EnumeratedViews<SwiftUI.LabelGroupStyleConfiguration.Content, SwiftUI.ModifiedContent<SwiftUI.ModifiedContent<SwiftUI.MappedViewElement.(Placeholder in $23dedfa7c), SwiftUI.LabelGroupChildEnvironmentModifier<SwiftUI.BodyLabelGroupStyle>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.LabelPlatformItemListFlags>>>  Swift   SwiftUI
+       1         16      16.0   SwiftUI.ExternalMenu.(PlatformItemRepresentation in $1c6635d44)  Swift   SwiftUI
+       1         16      16.0   SwiftUI.ModifiedContent<SwiftUI.MergePlatformItemsView<SwiftUI._ViewModifier_Content<SwiftUI.OnPlatformContainerSelectionModifier>>, SwiftUI.PlatformItemListTransformModifier<SwiftUI.SelectionPlatformItemListFlags>>  Swift   SwiftUI
+       1         16      16.0   Update.TraceHost                                  Swift   SwiftUICore
+       1         16      16.0   XTypeXPCClient                                    ObjC    libFontRegistry.dylib
+       1         16      16.0   _NSAppearanceCustomizationProxy                   ObjC    AppKit
+       1         16      16.0   _NSCGSDisplayConfigurationChangeObserver          ObjC    AppKit
+       1         16      16.0   _NSCGSWindowMovementGroup                         ObjC    AppKit
+       1         16      16.0   _NSCGSWindowOrderingGroup                         ObjC    AppKit
+       1         16      16.0   _NSFileManagerBridge                              Swift   Foundation
+       1         16      16.0   _NSMenuShortcutUpdater                            ObjC    AppKit
+       1         16      16.0   _NSSelectorSet                                    ObjC    AppKit
+       1         16      16.0   _NSSwiftCalendar                                  Swift   Foundation
+       1         16      16.0   _NSWindowSpringLoadingController                  ObjC    AppKit
+       1         16      16.0   _NSZeroData                                       ObjC    Foundation
+       1         12      12.0   SwiftUI.(StaticBody in $23decc8b0)<SwiftUI.(StyleBodyAccessor in $23dedd000)<SwiftUI.ResolvedButtonStyle, SwiftUI.ButtonStyleModifier<SwiftUI.DefaultButtonStyle>>, SwiftUI.(MainThreadFlags in $23decc924)>  Swift   SwiftUI
+       1          8       8.0   Swift.Array<SwiftUI.DisplayProxy>                 Swift   libswiftCore.dylib
+       1          8       8.0   Swift.Array<SwiftUI.SceneList.Item.Summary>       Swift   libswiftCore.dylib
+       1          8       8.0   Swift.Dictionary<SwiftUI.SceneID, SwiftUI.KeyboardShortcut>  Swift   libswiftCore.dylib
+       1          8       8.0   Swift.Dictionary<SwiftUI.SceneList.Namespace, SwiftUI.SceneList>  Swift   libswiftCore.dylib
+       1          8       8.0   SwiftUI.(AllowsWindowActivationEventsModifier in $1c65fb830).ChildEnvironment  Swift   SwiftUI
+       1          8       8.0   SwiftUI.(PairPreferenceCombiner in $23deba634)<SwiftUI.CommandsList.Key>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.(PreferenceTransform in $23ded5610)<SwiftUI.CommandsList.Key>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.LabelGroupChildEnvironmentModifier<SwiftUI.BodyLabelGroupStyle>.(ChildEnvironment in $1c663192c)<>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.PlatformItemListTransformModifier<SwiftUI.AllPlatformItemListFlags>.(Transform in $1c661b704)<>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.PlatformItemListTransformModifier<SwiftUI.LabelPlatformItemListFlags>.(Transform in $1c661b704)<>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.PlatformItemListTransformModifier<SwiftUI.LayoutPlatformItemListFlags>.(Transform in $1c661b704)<>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.PlatformItemListTransformModifier<SwiftUI.SelectionPlatformItemListFlags>.(Transform in $1c661b704)<>  Swift   SwiftUI
+       1          8       8.0   SwiftUI.PlatformTextRepresentableContext          Swift   SwiftUI
+       1          8       8.0   SwiftUI.ResolvedStyledText                        Swift   SwiftUI
+       1          8       8.0   SwiftUI.ViewTraitCollection                       Swift   SwiftUI
+       1          8       8.0   SwiftUI._ShapeStyle_Pack                          Swift   SwiftUI
+

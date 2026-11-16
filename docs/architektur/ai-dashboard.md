@@ -59,7 +59,7 @@ und von `mbp` (nach M-N1), dazu das nächste Routing-Ziel (M-R1). Headroom wird 
 
 ## 4. Meilensteine
 
-Reihenfolge: **M-A1a → M-A1b → M-A1c (Spalten, Karte `ai-dashboard-ma1c-karte.md`) → M-A1d (alle Chats, Rolle/Tätigkeit) → M-L1 → M-C1 → M-N1 → M-R1 → M-L2**.
+Reihenfolge: **M-A1a → M-A1b → M-A1c (Spalten, Karte `ai-dashboard-ma1c-karte.md`) → M-A1d (alle Chats, Rolle/Tätigkeit) → M-L1 → M-A1e (Status, Agenten aufklappbar, Modell/Stufe, Last-Block) → M-C1 → M-N1 → M-R1 → M-L2**.
 Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; M-N1 baut `AgentsView` um).
 
 ### M-A1a – Agenten messen (ohne Oberfläche) · Risiko: gering
@@ -177,6 +177,126 @@ Nutzerwunsch 2026-11-16. Fakten: Recherche vom 2026-11-16 (Feldnamen an 30 Sitzu
 - **Kartenhinweise:** eine Karte, `umsetzer`; nichts ändern außer Messhilfen. Zurück zum Nutzer, wenn
   Ziel ≤ 30 MB / Spitze ≤ 60 MB unerreichbar scheint – dann Ziel neu festlegen.
 
+### M-A1e – Wer arbeitet, mit welchem Modell, wohin geht die Last · Risiko: mittel, Leser-Karte **hoch (private Transkripte)**
+Nutzerwunsch 2026-11-16 nach Gerätetest: Bei 90–100 % Last zeigten alle Chat-Zeilen < 1 % – aussagelos.
+Ursache (gemessen 2026-11-16): Last lag in der Claude-Desktop-App (Renderer + GPU-Prozess + Hauptprozess
+~130 % eines Kerns), WindowServer 66 %, `kernel_task` 76 % (Wärmebremse), kurz `vitest` 40 %. Ein wartender
+`claude`-Prozess braucht fast keine CPU; Subagenten laufen **im selben Prozess** wie ihr Chat.
+Ersetzt E16 (Agenten nur als Zusatztext) und A8; ersetzt die Compute-Spalte und die Sortierwahl aus M-A1c.
+
+**Fakten (Recherche 2026-11-16, belegt):**
+- Subagenten: `projects/<slug>/<sessionId>/subagents/agent-<id>.meta.json` mit `agentType`, `description`,
+  `model` (Alias `opus`/`sonnet`/`haiku`/`fable`, kann fehlen), `effort` (kann fehlen), `spawnDepth`.
+- Haupttranskript: assistant-Zeilen tragen `message.model` (`claude-opus-5-5` …) und ein Feld `effort`
+  (`low`/`medium`/`high`/`xhigh`/`max`) auf oberster Ebene – im bereits gelesenen 64-KB-Ende enthalten.
+  Modell und Stufe können im Chat wechseln → immer die **letzte** assistant-Zeile zählt, nicht `ps`-Argumente.
+- GPU je Prozess ohne root: IOKit-Klasse `AGXDeviceUserClient`, Eigenschaften `IOUserClientCreator`
+  (`"pid N, Name"`) und `AppUsage[].accumulatedGPUTime` (wächst; Einheit vermutlich ns, **nicht belegt**).
+  `claude`-CLI-Prozesse haben keine GPU-Clients; Claude-App-GPU läuft über `Claude Helper` (`--type=gpu-process`).
+- `claude`-CLI-Prozesse der Desktop-App hängen über `Claude.app/Contents/Helpers/disclaimer` am Hauptprozess `Claude`.
+
+**Ziel (Ansicht):**
+1. **Status links mit Bewegung:** arbeitender Chat/Agent = gefüllter Punkt in Akzentfarbe, **pulsierend**
+   (Deckkraft 1 ↔ 0,35, 1,6 s). Wartet auf dich = ruhiger gefüllter Punkt, gedimmt. Idle = hohler Kreis.
+   Left running = kleines Quadrat. „Bewegung reduzieren“ (System) → kein Pulsieren.
+2. **Hauptchats** (Claude mit Sitzungsdatei) bekommen einen **gestrichelten Rahmen** (1 pt, Radius wie
+   Zeilen) und links einen **Aufklapp-Pfeil**, sobald sie laufende Agenten haben. Zweite Zeile:
+   `Opus 5.5 · high · <Tätigkeit>[ · 3 agents working]`.
+3. **Aufgeklappt:** darunter eingerückt je **laufendem** Agent eine Zeile (gleiche 40 pt):
+   Zeile 1 `<agentType>` + Beschreibung (gekürzt), Zeile 2 `Sonnet · high · Working`. Fertige Agenten
+   erscheinen nicht. Höchstens 8 Agentenzeilen je Chat, dann `+ n more`. Agentenzeilen haben keine
+   Speicher-/CPU-Spalte (gleicher Prozess).
+4. **Reihenfolge:** arbeitende Chats oben, dann „wartet auf dich“, dann idle, dann left running; innerhalb
+   einer Gruppe nach Speicher absteigend. Einfrieren bei Mauszeiger/Scrollen wie bisher. Sortierwahl
+   „Memory/Compute“ entfällt.
+5. **Spalten je Chat:** nur noch Speicher (echter Wert des `claude`-Prozesses samt Kindern). Compute je
+   Chat-Zeile entfällt; stattdessen zeigt die zweite Zeile eine Tätigkeit mit Prozentwert, **wenn**
+   Kindprozesse des Chats ≥ 5 % (Rechneranteil) brauchen: `Testing · 12 %`.
+6. **Last-Block oben** (unter „This Mac“, feste Höhe 3 Zeilen, nur bei offenem Dashboard gemessen):
+   - `Claude  31 % CPU · 18 % GPU` – Summe Claude-App + alle Chats + deren Kinder; dahinter gedimmt
+     die größten zwei Anteile: `window 13 % · Testing (Sprachapp) 4 %`.
+   - `Chats  4 %` – größte Kindprozess-Tätigkeiten mit Chatname: `vitest · Sprachapp`, `swift-build · Shooter`.
+   - `Other  WindowServer 7 % · ChatGPT 1 % · heat 8 %` (`kernel_task` heißt „heat“).
+   Prozent = Anteil am ganzen Rechner (E7), GPU = Anteil der GPU-Zeit.
+7. **Menüleiste:** statt `AI 3` → `5 agents` = arbeitende Hauptchats + laufende Subagenten (`1 agent`;
+   bei 0 nur `AI`). Tooltip: `2 chats · 3 subagents working`. Kein Pulsieren in der Menüleiste.
+   Subagenten zählen auch bei geschlossenem Dashboard → billige Zählung (E23).
+
+**Entscheidungen:**
+
+| # | Entscheidung | Verworfen | Grund |
+|---|---|---|---|
+| E20 | Modell/Stufe des Hauptchats aus der **letzten assistant-Zeile** im 64-KB-Ende (`message.model`, `effort`); Agent: `meta.json` `model`/`effort`, fehlt `model` → letzte assistant-Zeile im Ende (64 KB) des Agent-Transkripts, fehlt `effort` → ohne Stufe. Anzeige aus der ID abgeleitet (`claude-<family>-<a>-<b>` → `Family a.b`, Alias → `Family`), keine feste Modelltabelle; Unbekanntes → Feld weglassen | `ps`-Argumente `--model`/`--effort`; Agent-Definitionen lesen | Modell wechselt im Chat; Definitionen sind Vorgaben, nicht Ist |
+| E21 | Agent-`description` wird angezeigt (≤ 40 Zeichen, `AgentText.clean`), ist aber **nur Anzeige**: nie geloggt, nie über Socket/Fernabfrage (M-C1/M-N1) | nur `agentType` | Die Beschreibung ist eine Kurzaufgabe, die der Nutzer selbst sehen will; lokal sichtbar ist vertretbar, nach außen nicht (E12-Geist) |
+| E22 | Agent „läuft“ = `meta.json` ohne `finished:true` **und** `agent-<id>.jsonl` mtime < 300 s (statt 120 s: lange Bash-Läufe im Agent schreiben nichts). Gilt für **alle** Hauptchats, nicht nur busy (Hintergrund-Agenten laufen, während der Chat „wartet“) | nur busy-Chats; Benachrichtigungen im Haupttranskript auswerten | Hauptchat ist bei Hintergrundagenten oft idle; Benachrichtigungen liegen oft außerhalb der 64 KB |
+| E23 | Geschlossenes Dashboard: je Hauptchat nur `stat` auf den `subagents/`-Ordner; nur bei geänderter Ordner-mtime oder bekannten laufenden Agenten `meta.json`/`stat` lesen (Deckel 32 je Chat). Keine Transkript-Inhalte bei geschlossenem Dashboard (E15 bleibt) | Zahl nur bei offenem Dashboard | Menüleisten-Zahl soll Agenten zeigen; Kosten ~1 `stat` je Chat und Takt |
+| E24 | GPU je Prozess **im Prozess über IOKit** (siehe R1: `IOAccelerator` → Kinder `AGXDeviceUserClient`; `IOServiceGetMatchingServices("AGXDeviceUserClient")` liefert 0 Treffer), kein `ioreg`-Aufruf; Rate = Δ`accumulatedGPUTime` / Δt, summiert je PID; nur bei offenem Dashboard; erster Lauf ohne Wert. Gegenprobe der Einheit am Gerät: Summe aller Raten ≈ `Device Utilization %` von `IOAccelerator` (± 15 Punkte); stimmt sie nicht, GPU-Spalte weglassen und melden | `ioreg` als Kindprozess; Gesamt-GPU nur systemweit | kein Prozessstart je Takt (lightweight); Einheit unbelegt → Gerätetest entscheidet |
+| E25 | Last-Gruppen: **Claude** = Prozesse aus `/Applications/Claude.app` (Haupt, Helper, Renderer, GPU) + alle Chat-Wurzeln und Mitglieder; Unterteilung „window“ (App-Prozesse) und je Chat-Tätigkeit (E18-Namen, sonst „chat“). **Other** = größte drei übrige Prozesse über 2 %, `kernel_task` als „heat“. Codex/ChatGPT/agy bleiben eigene Apps in „Other“ | Claude-App-Last auf Chats verteilen | die App zeichnet alle Chats gemeinsam; Verteilen wäre geraten |
+| E26 | Pulsieren über **Core Animation** (`CABasicAnimation` auf `opacity` einer `CALayer` in `NSViewRepresentable`), läuft im Render-Server; eine Schicht je arbeitender Zeile; nur bei offenem Dashboard; `accessibilityDisplayShouldReduceMotion` → statisch | SwiftUI `repeatForever` | SwiftUI-Animation zeichnet die Ansicht im eigenen Prozess je Bild neu – CPU-Kosten |
+| E27 | Aufklapp-Zustand je Chat-ID im Speicher (nicht auf Platte), Standard **zu**; Aufklappen durch Klick ist Nutzerhandlung → Höhe darf wachsen; Agenten kommen/gehen bei offenem Chat → Reserve wie bisher nur wachsen | Standard offen | ohne Klick bleibt die Liste ruhig und kurz |
+
+**Review `zweitblick` 2026-11-16 (12 Befunde, 3 hoch) – verbindlich, geht E20–E27 und den Zielen oben vor:**
+- **R1 (E24):** GPU-Leser: `IOServiceGetMatchingServices(IOServiceMatching("IOAccelerator"))`, je Treffer
+  `IORegistryEntryGetChildIterator(kIOServicePlane)`, nur Kinder mit `IOObjectConformsTo("AGXDeviceUserClient")`.
+  Nur die zwei Schlüssel `IOUserClientCreator`, `AppUsage` per `IORegistryEntryCreateCFProperty` (nicht
+  `CreateCFProperties`), alles in `autoreleasepool`. `AppUsage` ist ein Array: alle `accumulatedGPUTime` summieren,
+  mehrere Clients je PID summieren, Rate auf 100 % deckeln. Einheit ns (Gegenprobe 68 % vs. 71–73 % belegt; A10 erledigt).
+- **R2 (E25 „Other“):** `ProcessTable` sieht nur eigene Prozesse. Systemprozesse (WindowServer, `kernel_task`) nur aus
+  den **vorhandenen** `top`-Werten des `ProcessScanner`, wenn ≤ 30 s alt; **kein** zusätzlicher Prozessstart. Fehlen
+  sie: „Other“ zeigt eigene Fremd-Apps und GPU (GPU-Clients gibt es für alle PIDs), „heat“ entfällt. Test dafür.
+- **R3 (E23, ändert E15 und §3):** Ein schlanker **Zähl-Cache** je Chat (Ordner-mtime, laufende ids, abgelaufene ids)
+  bleibt auch bei geschlossenem Dashboard; `dropTranscripts()` löscht nur Transkript-Inhalte, nicht diesen Cache.
+  jsonl älter als 300 s bei unveränderter Ordner-mtime → id „abgelaufen“, nie wieder `lstat`. Test: geschlossen,
+  100 alte ids, Ordner unverändert → genau 1 `lstat`.
+- **R4 (E20 Agent-Stufe):** 52/60 `meta.json` haben weder `model` noch `effort` → Modell **und** Stufe aus der letzten
+  assistant-Zeile des Agent-Transkripts (64-KB-Ende), `meta.json` nur als Vorrang wenn vorhanden. Je Agent-id
+  **einmal** lesen und cachen; nur für **aufgeklappte** Chats.
+- **R5 (E20 `<synthetic>`):** assistant-Zeilen mit `model == "<synthetic>"` überspringen; keine echte Zeile im Ende →
+  letzten bekannten Wert behalten.
+- **R6 (Ziel 4):** Aufstieg in die Gruppe „arbeitet“ sofort, Abstieg erst nach 10 s ohne busy (Hysterese).
+  Codex/agy ohne `status`: Gruppe „idle“, außer Prozess-Tätigkeit (E18) → „arbeitet“. Zustandstest.
+- **R7 (Menüleiste):** feste Breite für den längsten Text „99 agents“, Zahl bei 99 deckeln; Breite gleich bei „AI“ und
+  „n agents“ (kein Verschieben der Nachbarn). Snapshot.
+- **R8 (Messbasis):** vor K1 Basis am aktuellen main messen: Dashboard offen 30 s (CPU, Footprint) mit
+  `scripts/measure-ml1.sh` – braucht den Nutzer (Klick). Ohne Basis gilt absolut: offen ≤ 30 MB Footprint, Headroom-CPU
+  ≤ 1 % eines Kerns. Zusätzlich geschlossen nach 5 min ≤ 25,4 MB (24,9 + 0,5). Beim Pulsieren CPU-Delta von
+  WindowServer mitmessen (≤ 2 % eines Kerns).
+- **R9 (Schnitt):** K1 Tests rot · K2 Leser (E20–E23, R3–R5) · K3 Last (E24/E25, R1/R2) · **K4a** Status/Pulsieren,
+  Reihenfolge (R6), Spalten, Menüleiste (R7) · **K4b** Rahmen, Aufklappen, Agentenzeilen, Reserve (R12) · **K4c**
+  Last-Block · K5 Messung + Build. K4a–c nacheinander (gleiche Dateien).
+- **R10 (E26):** Animation in `updateNSView` nur anhängen, wenn ihr Key fehlt; `isRemovedOnCompletion = false`;
+  Reduce Motion live über `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification`.
+- **R11 (Ziel 3):** Tätigkeit der Agentenzeilen fest „Working“ (keine Auswertung je Agent).
+- **R12 (E27):** `AgentsLayout.needed(for:expanded:)`; Zuklappen lässt Leerraum (nur wachsen); verschwindet der
+  Aufklapp-Pfeil (keine laufenden Agenten), Aufklappzustand dieses Chats verwerfen.
+
+**Abnahme:** `swift test` grün; neue Tests mit Sollwerten: Modellname aus IDs (`claude-opus-5-5` → „Opus 5.5“,
+`claude-fable-5-2` → „Fable 5.2“, `sonnet` → „Sonnet“, `<synthetic>`/unbekannt → nichts); `effort` fehlt/kaputt;
+Modellwechsel mitten im Transkript (letzte Zeile zählt); `meta.json` mit/ohne `model`/`effort`/`description`,
+`finished`, mtime 299/301 s, 100 Agenten (Deckel 32, Anzeige 8 + „n more“), `description` mit Steuerzeichen/500
+Zeichen; Reihenfolge der Gruppen; Menüleistentext 0/1/5; Lastgruppen aus synthetischen Prozesslisten
+(Claude-App-Pfad, Chat-Kinder, `kernel_task`, Schwelle 2 %); GPU-Rate aus zwei synthetischen Zählerständen,
+Zählerrücksprung/neue PID → kein Wert. Geschlossenes Dashboard: 0 Transkript-Lesezugriffe, nur `stat`.
+Snapshots: zu/auf mit 3 Agenten, Last-Block, Reduce Motion. **Messung:** Headroom-CPU bei offenem Dashboard mit
+3 pulsierenden Zeilen ≤ 1 % (eines Kerns, Mittel über 30 s); Footprint offen ≤ M-L1-Wert + 3 MB.
+**Am Gerät (Nutzer):** dieser Chat pulsiert beim Arbeiten, zeigt „Opus 5.5 · high“; aufgeklappt stehen die
+laufenden Agenten mit Modell/Stufe; Last-Block nennt bei einem Testlauf „Testing (<Chat>)“; Menüleiste
+„n agents“; GPU-Gegenprobe (E24).
+
+**Kartenhinweise:**
+- Schnitt: **K1 Tests rot** (Modellname, Agent-Leser, Lastgruppen, GPU-Rate, Reihenfolge, Menüleistentext)
+  · **K2 Leser** (E20–E23: Modell/Stufe im Transkript-Leser, Agent-Details, Zählung bei geschlossenem
+  Dashboard; Risiko-Karte → `zweitblick`) · **K3 Last** (E24/E25: GPU-Leser IOKit hinter Protokoll, reine
+  Lastgruppen-Funktion, Anbindung im Sampler nur bei offenem Dashboard) · **K4 Ansicht** (Status mit
+  Pulsieren E26, Rahmen, Aufklappen E27, Agentenzeilen, Reihenfolge, Spalten, Last-Block, Menüleiste;
+  Snapshots) · **K5 Messung + Build** (CPU/Footprint wie Abnahme, `./build.sh`).
+- Harte Stellen: `AgentChat` bleibt `Equatable` ohne Zeitstempel – Agentenliste als stabile, sortierte Werte
+  (id, Typ, Modell, Stufe, Tätigkeit); `AgentsLayout.slots` zählt aufgeklappte Agentenzeilen mit;
+  `frozenOrder` muss Agentenzeilen unter ihrem Chat halten; Fußzeile „Apps: …“ bleibt (Speicher).
+- Nach M-A1e: M-C1-Karten gegen geänderte `AgentChat`/`AgentReport`-Felder prüfen (`kartenplaner`, kurz);
+  `description` gehört **nicht** in `QueryAgent` (E21).
+- Zurück zum Nutzer: GPU-Gegenprobe scheitert; CPU-Ziel des Pulsierens nicht erreichbar.
+
 ### M-C1 – Socket und `headroom-query` · Risiko: **hoch (Sicherheit)**
 - **Ziel:** Unix-Socket (0600) in Headroom, `headroom-query` im Bundle, Antwort `system` und
   `--agents` (NETZ §2, DASH §5 „Messung nur auf Anfrage“).
@@ -240,8 +360,11 @@ Nutzerwunsch 2026-11-16. Fakten: Recherche vom 2026-11-16 (Feldnamen an 30 Sitzu
 | A5 | Sitzungsdatei bei `target ssh` auf `mbp` | offen, in M-N1 am Gerät |
 | A6 | `--trocken` reserviert nichts; Sperre/Zustandsdatei/ssh alle 30 s hingenommen | geklärt (`verteiler.py:561`) |
 | A7 | Unterchat/`claude -p` als eigene Rolle: `kind`/`entrypoint` unterscheiden nicht; Felder `hostSessionId`/`bridgeSessionId` ungeprüft | offen, kein Etikett (E17) |
-| A8 | Subagenten als eingerückte Unterzeilen mit eigener Tätigkeit | Ausbau nach Gerätetest, wenn der Nutzer es will (E16) |
+| A8 | Subagenten als eingerückte Unterzeilen mit eigener Tätigkeit | entschieden: M-A1e (E20–E27, aufklappbar, nur laufende) |
 | A9 | Tätigkeit für Codex/agy aus deren Sitzungsdateien | zurückgestellt, nur Prozess-Tätigkeit (E18) |
+| A10 | Einheit `accumulatedGPUTime` | ns, belegt (R1: 68 % vs. 71–73 %) |
+| A11 | Menüleistentext `n agents` (Hauptchats + Subagenten) | angenommen, Nutzer kann am Gerät umentscheiden |
+| A12 | Verteilung auf diesen/anderen Mac | später, M-N1 |
 
 ## 7. Änderungen
 
@@ -250,3 +373,4 @@ Nutzerwunsch 2026-11-16. Fakten: Recherche vom 2026-11-16 (Feldnamen an 30 Sitzu
 | 2026-11-15 | angelegt; M-A1 in M-A1a/M-A1b geteilt, Reihenfolge und Risiko je Meilenstein festgelegt |
 | 2026-11-15 | `zweitblick` (9 Befunde, 2 hoch) eingearbeitet: `procStart`-Format, Quit-Adapter, Abnahme am Gerät, Claude-Code-Pfad, `ProcessTable` lebt weiter, M-R1 nicht parallel, A6 geklärt, Grenzen für Sitzungsdateien |
 | 2026-11-16 | M-A1d ergänzt (E12–E19, A7–A9): alle Chats, zweite Zeile Rolle/Tätigkeit aus Transkript-Ende und Prozessnamen |
+| 2026-11-16 | M-A1e ergänzt (E20–E27, A10–A12) nach Gerätetest: Pulsieren, Hauptchats gestrichelt und aufklappbar mit laufenden Agenten, Modell/Stufe, Last-Block statt Compute-Spalte, Menüleiste „n agents“; vor M-C1 |
