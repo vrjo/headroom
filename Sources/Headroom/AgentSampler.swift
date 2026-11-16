@@ -26,9 +26,11 @@ enum AgentCadence: Equatable {
         return dashboardOpen ? .foreground : .background
     }
 
-    /// Gerüst aus K1c, Inhalt in K4 (M-C1): Takt mit Fernbedarf. Keine Logik, die Tests sind rot, bis K4 sie erfüllt.
+    /// M-C1: Ein Fernrechner, der die Agenten in den letzten 30 s verlangt hat, hält den Takt auch bei fehlendem
+    /// AI-Item im Hintergrundtakt; schnell bleibt er nur bei offenem Dashboard.
     static func mode(itemShown: Bool, dashboardOpen: Bool, remoteDemand: Bool) -> AgentCadence {
-        return .off
+        if dashboardOpen && itemShown { return .foreground }
+        return itemShown || remoteDemand ? .background : .off
     }
 
     var interval: TimeInterval? {
@@ -126,15 +128,16 @@ final class AgentSampler {
 
     func run(keepReport: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
         -> (summary: AgentSummary, report: AgentReport?) {
-        let result = measure(keepReport: keepReport, expanded: expanded, system: system)
-        return (result.0, keepReport ? result.1 : nil)
+        let result = run(keepReport: keepReport, remote: false, expanded: expanded, system: system)
+        return (result.summary, result.report)
     }
 
-    /// Gerüst aus K1c, Inhalt in K4 (M-C1): Bericht für Fernanfragen. Keine Logik, die Tests sind rot, bis K4 sie erfüllt.
+    /// M-C1: Zusätzlich der Bericht für Fernanfragen. Mit `keepReport` derselbe wie `report`; sonst der
+    /// unannotierte (`measure` liest ohne `keepReport` keine Transkripte, E15), nur mit der billigen Zählung (E23).
     func run(keepReport: Bool, remote: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
         -> (summary: AgentSummary, report: AgentReport?, remote: AgentReport?) {
-        let r = run(keepReport: keepReport, expanded: expanded, system: system)
-        return (r.summary, r.report, nil)
+        let result = measure(keepReport: keepReport, expanded: expanded, system: system)
+        return (result.0, keepReport ? result.1 : nil, remote ? result.1 : nil)
     }
 
     /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.

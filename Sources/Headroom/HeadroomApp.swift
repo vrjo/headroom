@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import HeadroomQueryCore
 
 @main
 struct HeadroomApp: App {
@@ -27,6 +28,8 @@ struct HeadroomApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Die Menüleiste gehört dem Controller. Der Delegat startet nur.
     private(set) static var menuBar: MenuBarController?
+    /// Abfrage-Socket (M-C1). Nur vom Hauptfaden gestartet und gestoppt; sein `respond` kennt nur `QueryState`.
+    private(set) static var queryServer: QueryServer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // **Nur eine Instanz, die neue gewinnt.** macOS verhindert Doppelstarts nur für
@@ -60,6 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = MenuBarController(model: model)
         Self.menuBar = controller
 
+        // Erst hier: die Wartezeit auf ältere Instanzen ist vorbei, ihr Socket ist freigegeben.
+        Self.startQueryServer(state: model.queryState)
+
         // Erst außerhalb des laufenden Start-/Layout-Durchgangs in die Systemleiste
         // eingreifen. AppKit baut an dieser Stelle selbst seine Fensterhierarchie auf;
         // ein mehrzeiliges Statusbild darin anzulegen löste einen verschachtelten
@@ -83,6 +89,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // durch diesen Pfad. Nur der sichtbare Quit-Knopf abzudecken ließ dort die
         // jüngsten Verlaufsdaten liegen.
         MonitorModel.shared.flushPersistence()
+        // Nach dem Sichern: `stop()` entfernt nur den eigenen Socket.
+        Self.queryServer?.stop()
+    }
+
+    /// Öffnet den Socket für `headroom-query`. Hält ihn eine ältere Instanz noch, versucht es der Start bis zu
+    /// dreimal im Abstand von 2 s erneut (Hauptfaden). Der Server fasst nur `QueryState` an, nie das Modell.
+    private static func startQueryServer(state: QueryState, attempt: Int = 1) {
+        let server = queryServer ?? QueryServer(socketPath: QueryPaths.defaultSocket(),
+                                                respond: { state.response(for: $0) })
+        queryServer = server
+        let result = server.start()
+        NSLog("Headroom query socket: %@", "\(result)")
+        if result == .otherServerRunning, attempt < 3 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                startQueryServer(state: state, attempt: attempt + 1)
+            }
+        }
     }
 }
 

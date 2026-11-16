@@ -452,6 +452,8 @@ final class MonitorModel: ObservableObject {
     private let radar = LeakRadar()
     private let notifier = Notifier()
     private let defaults = UserDefaults.standard
+    /// M-C1: Zustand für den Abfrage-Socket. Der Server-Faden sieht nur ihn (hinter eigenem Lock), nie das Modell.
+    let queryState = QueryState()
 
     private var pressureTimer: Timer?
     private var processTimer: Timer?
@@ -586,6 +588,12 @@ final class MonitorModel: ObservableObject {
     // MARK: Takt
 
     private func start() {
+        // Erst binden, dann übergeben (Grund wie beim `pressureTimer`): Der Handler läuft auf dem Server-Faden
+        // und springt auf den Hauptfaden.
+        queryState.setDemandHandler { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in self.remoteAgentsDemanded() }
+        }
         pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
             // Erst binden, dann übergeben: `self?` direkt im nebenläufigen Task ist
             // ein Zugriff auf eine veränderliche Größe und unter Swift 5.9 ein Fehler.
@@ -675,6 +683,8 @@ final class MonitorModel: ObservableObject {
         fresh.thermal = thermal
 
         sample = fresh
+        queryState.update(system: QueryState.system(sample: fresh, cpu: cpuReading,
+                                                    cores: ProcessInfo.processInfo.processorCount))
 
         // **Uhr zurückgestellt:** was jetzt in der Zukunft läge, fällt weg. Sonst stünde
         // das Diagramm still, bis die Uhr den alten Stand wieder eingeholt hat.
@@ -1039,7 +1049,8 @@ final class MonitorModel: ObservableObject {
     }
 
     private func updateAgentCadence() {
-        let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen)
+        let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen,
+                                     remoteDemand: queryState.agentsDemanded(now: Date()))
         guard mode != agentCadence else { return }
         let previous = agentCadence
         agentCadence = mode
@@ -1050,6 +1061,7 @@ final class MonitorModel: ObservableObject {
             agentSampler?.stop()
             agentSampler = nil
             applyAgents(summary: nil, report: nil)
+            queryState.update(agents: nil, apps: nil)
             return
         }
         if agentSampler == nil { agentSampler = AgentSampler() }
@@ -1066,6 +1078,11 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickAgents() {
+        // War der Takt aus, hat `updateAgentCadence` beim Anschalten schon gemessen – oder er bleibt aus
+        // (Fernbedarf abgelaufen): kein Doppellauf.
+        let wasOff = agentCadence == .off
+        updateAgentCadence()
+        if wasOff { return }
         guard let agentSampler else { return }
         // Abgelaufene Scharfschaltung nicht mehr anzeigen (der nächste Klick wäre ohnehin wieder der erste).
         if armedLeftRunning != nil,
@@ -1077,8 +1094,26 @@ final class MonitorModel: ObservableObject {
         // Systemwerte nur, solange sie frisch sind (≤ 30 s); sonst rechnet „Other“ ohne sie.
         var system: [SystemLoad] = []
         if let at = systemLoadsAt, ProcessInfo.processInfo.systemUptime - at <= 30 { system = systemLoads }
-        let result = agentSampler.run(keepReport: agentsDashboardOpen, expanded: expandedAgentChats, system: system)
+        // M-C1: Fernbedarf misst Agenten auch ohne AI-Item, aber nie Transkripte (E15): `keepReport` nur im
+        // Takt `.foreground`, sonst bliebe ein offenes Dashboard ohne Item eine Transkript-Lesung.
+        let remote = queryState.agentsDemanded(now: Date())
+        let result = agentSampler.run(keepReport: agentsDashboardOpen && showAIItem, remote: remote,
+                                      expanded: expandedAgentChats, system: system)
         applyAgents(summary: result.summary, report: result.report)
+        if let fresh = result.remote {
+            let mapped = QueryState.agents(report: fresh)
+            queryState.update(agents: mapped.agents, apps: mapped.apps)
+        } else {
+            queryState.update(agents: nil, apps: nil)
+        }
+    }
+
+    /// Ein Fernrechner hat die Agenten verlangt (Handler von `QueryState`, Hauptfaden). War der Takt aus, schaltet
+    /// `updateAgentCadence` ihn an und misst sofort; lief er schon, aber ohne Liste, misst ein Lauf nach.
+    func remoteAgentsDemanded() {
+        let wasOff = agentCadence == .off
+        updateAgentCadence()
+        if !wasOff && !queryState.hasAgents { tickAgents() }
     }
 
     /// Klappt einen Hauptchat auf oder zu. Die Reserve zieht sofort nach (nur wachsend, Zuklappen lässt die Höhe
