@@ -186,6 +186,9 @@ struct AgentsDashboard: View {
     var onExplain: () -> Void = {}
     var selectedTab: AgentsTab = .all
     var onSelectTab: (AgentsTab) -> Void = { _ in }
+    var surface: AgentsSurface = .bubble
+    var onPin: () -> Void = {}
+    var allRowsLimit: Int = AgentsLayout.maxAllRows
 
     private var hosts: [String] { sections.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
     private var activeSections: [AgentHostSection] {
@@ -199,7 +202,7 @@ struct AgentsDashboard: View {
     private var combined: (rows: [AgentRow], more: Int)? {
         guard !hosts.isEmpty, selectedTab == .all else { return nil }
         return AgentsLayout.allRows(local: sections.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
-                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder)
+                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder, limit: allRowsLimit)
     }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
@@ -286,6 +289,9 @@ struct AgentsDashboard: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Nebula.ink)
                 Spacer(minLength: 0)
+                icon(surface == .board ? "xmark" : "pin", action: onPin)
+                    .help(surface == .board ? "Close board" : "Keep on screen")
+                    .accessibilityLabel(surface == .board ? "Close board" : "Keep on screen")
             }
             .frame(height: 22)
             HStack(spacing: 0) {
@@ -793,6 +799,7 @@ private struct AgentMoreRow: View {
 
 /// Hängt `AgentsDashboard` ans Modell.
 struct AgentsView: View {
+    @Environment(\.agentsSurface) private var surface
     @ObservedObject var model: MonitorModel
     let explain: () -> Void
 
@@ -806,10 +813,22 @@ struct AgentsView: View {
             armedID: model.armedLeftRunning,
             listCeiling: model.agentListCeiling,
             onQuit: { model.quitLeftRunning($0) },
-            onSettings: { model.page = .settings },
-            onExplain: explain,
+            onSettings: {
+                if surface == .board { AppDelegate.menuBar?.openBubbleFromBoard(page: .settings) }
+                else { model.page = .settings }
+            },
+            onExplain: {
+                if surface == .board { AppDelegate.menuBar?.openBubbleFromBoard(page: .explanation) }
+                else { explain() }
+            },
             selectedTab: selectedTab,
-            onSelectTab: { model.agentsTab = AgentsLayout.storageKey($0) }
+            onSelectTab: { model.agentsTab = AgentsLayout.storageKey($0) },
+            surface: surface,
+            onPin: {
+                if surface == .board { FloatingWindow.unpinAgentsBoard() }
+                else { FloatingWindow.pinAgentsBoard(model: model) }
+            },
+            allRowsLimit: allRowsLimit
         )
         .onAppear { growReserve() }
         .onChange(of: visibleRows) { _, _ in growReserve() }
@@ -820,12 +839,17 @@ struct AgentsView: View {
         AgentsLayout.selectedTab(stored: model.agentsTab, enabledHosts: model.remoteHosts)
     }
 
+    private var allRowsLimit: Int {
+        surface == .board ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows
+    }
+
     private var visibleRows: Int {
         if model.remoteHosts.isEmpty || selectedTab == .local {
             return max(1, AgentsLayout.rows(model.agentReport?.chats ?? [], groups: model.agentGroups,
                                           expanded: model.expandedAgentChats, frozen: nil).count)
         }
-        return AgentsLayout.visibleRows(tab: selectedTab, report: model.agentReport, remoteStates: model.remoteStates)
+        return AgentsLayout.visibleRows(tab: selectedTab, report: model.agentReport,
+                                        remoteStates: model.remoteStates, limit: allRowsLimit)
     }
 
     private var appsLine: Bool { model.agentReport?.apps.contains { $0.footprint > 0 } == true }

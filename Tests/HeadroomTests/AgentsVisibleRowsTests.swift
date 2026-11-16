@@ -72,4 +72,29 @@ final class AgentsVisibleRowsTests: XCTestCase {
         XCTAssertEqual(AgentsLayout.slots(reserve: openingFirst, used: opened()), 6)
         XCTAssertEqual(AgentsLayout.slots(reserve: appearanceFirst, used: 0), 6)
     }
+    func testAllRowsLimitDefaultIsEight() {
+        let result = AgentsLayout.allRows(local: report(10).chats, groups: [:], remote: [], frozen: nil)
+        XCTAssertEqual(result.rows.count, 8)
+        XCTAssertEqual(result.more, 2)
+    }
+
+    func testAllRowsBoardLimitForty() {
+        XCTAssertEqual(AgentsLayout.maxAllRowsBoard, 40)
+        let result = AgentsLayout.allRows(local: report(25).chats, groups: [:],
+            remote: AgentsLayout.remoteRows(alias: "mbp", snapshot: state(20).snapshot),
+            frozen: nil, limit: AgentsLayout.maxAllRowsBoard)
+        XCTAssertEqual(result.rows.count, 40)
+        XCTAssertEqual(result.more, 5)
+    }
+
+    func testVisibleRowsUsesLimit() {
+        let local = report(25)
+        let remote = [state(20)]
+        XCTAssertEqual(AgentsLayout.visibleRows(tab: .all, report: local, remoteStates: remote), 9)
+        XCTAssertEqual(AgentsLayout.visibleRows(tab: .all, report: local, remoteStates: remote,
+                                               limit: AgentsLayout.maxAllRowsBoard), 41)
+        XCTAssertEqual(AgentsLayout.visibleRows(tab: .all, report: report(3), remoteStates: [state(3)],
+                                               limit: AgentsLayout.maxAllRowsBoard), 6)
+    }
+
 }

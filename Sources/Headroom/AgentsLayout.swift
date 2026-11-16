@@ -206,6 +206,7 @@ enum AgentsTab: Equatable { case all, local, host(String) }
 
 extension AgentsLayout {
     static let maxAllRows = 8
+    static let maxAllRowsBoard = 40
     static let tabBarHeight: Double = 30
     static func remoteRows(alias: String, snapshot: RemoteSnapshot?) -> [RemoteAgentRow] {
         (snapshot?.agents ?? []).enumerated().map {
@@ -227,7 +228,7 @@ extension AgentsLayout {
         }
     }
     static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow],
-                        frozen: [String]?) -> (rows: [AgentRow], more: Int) {
+                        frozen: [String]?, limit: Int = maxAllRows) -> (rows: [AgentRow], more: Int) {
         func key(_ row: AgentRow) -> (AgentGroup, UInt64, String) {
             switch row {
             case .chat(let chat):
@@ -255,7 +256,7 @@ extension AgentsLayout {
         }
         let known = pinned.compactMap { id in fresh.first { $0.id == id } }
         let ordered = known + fresh.filter { !seen.contains($0.id) }
-        return (Array(ordered.prefix(maxAllRows)), max(0, ordered.count - maxAllRows))
+        return (Array(ordered.prefix(limit)), max(0, ordered.count - limit))
     }
 
     static func remoteLabel(_ agent: RemoteAgent) -> String {
@@ -278,7 +279,8 @@ extension AgentsLayout {
     }
 
     /// Dieselbe Rechnung beim Öffnen und beim Zeichnen: unabhängig von onAppear.
-    static func visibleRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState]) -> Int {
+    static func visibleRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState],
+                            limit: Int = maxAllRows) -> Int {
         if remoteStates.isEmpty && tab == .all { return max(1, report?.chats.count ?? 0) }
         switch tab {
         case .local: return max(1, report?.chats.count ?? 0)
@@ -291,7 +293,7 @@ extension AgentsLayout {
                 guard state.status == .ok || state.status == .stale else { return [] }
                 return remoteRows(alias: state.alias, snapshot: state.snapshot)
             }
-            let result = allRows(local: report?.chats ?? [], groups: [:], remote: remote, frozen: nil)
+            let result = allRows(local: report?.chats ?? [], groups: [:], remote: remote, frozen: nil, limit: limit)
             return max(1, result.rows.count + (result.more > 0 ? 1 : 0))
         }
     }

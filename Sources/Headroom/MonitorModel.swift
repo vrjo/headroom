@@ -1656,7 +1656,8 @@ final class MonitorModel: ObservableObject {
     private func refreshAgentVisibleRows() {
         agentVisibleRows = agentsDashboardOpen ? AgentsLayout.visibleRows(
             tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates) : 0
+            report: agentReport, remoteStates: remoteStates,
+            limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows) : 0
     }
 
     private func updateRemoteDemand() {

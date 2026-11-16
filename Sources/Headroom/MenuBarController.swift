@@ -741,6 +741,10 @@ final class MenuBarController: NSObject, ObservableObject {
         // das hier nichts — eine von Hand gezogene Reihenfolge überlebt es also.
         adoptMenuBarArrangement()
 
+        if metric == .agents && FloatingWindow.agentsBoard.isOpen {
+            FloatingWindow.agentsBoard.bringToFront()
+            return
+        }
         if FloatingWindow.shared.isOpen {
             if model.metric == metric { FloatingWindow.shared.close() } else { model.metric = metric }
             return
@@ -754,6 +758,20 @@ final class MenuBarController: NSObject, ObservableObject {
             model: model,
             from: (itemFor(metric) ?? dotsItem)?.button,
             anchorScreenX: anchorScreenX(for: metric)
+        )
+    }
+
+    func openBubbleFromBoard(page: Page) {
+        if TransientPanel.shared.isOpen || FloatingWindow.shared.isOpen {
+            model.page = page
+            return
+        }
+        if model.metric == .agents { model.metric = .ram }
+        model.page = page
+        TransientPanel.shared.open(
+            model: model,
+            from: dotsItem?.button,
+            anchorScreenX: anchorScreenX(for: model.metric)
         )
     }
 

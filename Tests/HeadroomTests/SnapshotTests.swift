@@ -377,4 +377,36 @@ final class SnapshotTests: XCTestCase {
                    name: "agents-codex-run-groups", into: output)
     }
 
+    /// Board mit drei lokalen Chats und dem All-Reiter samt Fernrechner.
+    @MainActor
+    func testRenderAgentsBoard() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        let local = [(AgentTool.claude, "Fix the reload bug"), (.codex, "Add vocabulary"), (.agy, "Review changes")]
+            .enumerated().map { index, item in
+                AgentChat(id: "local:\(index)", kind: .chat(item.0), project: nil, title: item.1,
+                          status: index == 0 ? .busy : .idle, rootPID: 1, rootStartMicroseconds: 1,
+                          memberPIDs: [1], footprint: UInt64(600 - index * 100) * 1_048_576, cpuPercent: 12)
+            }
+        let state = RemoteHostState(alias: "mbp", status: .ok, snapshot: .init(
+            host: "synthetic", receivedAt: Date(timeIntervalSince1970: 0), clockDiffers: false,
+            system: .init(cpuPct: 240, gpuPct: 65, cores: 8, ramUsed: 8_589_934_592,
+                          ramTotal: 17_179_869_184, pressure: 1, swapUsed: 0, watts: 33, dcInWatts: nil),
+            agents: [], apps: nil))
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: AgentReport(chats: local, apps: []))
+        try render(AgentsDashboard(sections: [section, AgentsView.remoteSection(state)],
+                                   reserve: AgentsReserve(rows: 3, appsLine: false),
+                                   groups: ["local:0": .working], selectedTab: .all,
+                                   surface: .board, allRowsLimit: AgentsLayout.maxAllRowsBoard)
+            .background(Nebula.void).environment(\.colorScheme, .dark),
+                   name: "agents-board", into: output)
+    }
+
 }
