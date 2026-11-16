@@ -440,4 +440,12 @@ final class QueryDecodeTests: XCTestCase {
             XCTAssertNil(try firstAgent(agent(["effort": effort])).effort)
         }
     }
+
+    /// Z2: ein Host, der nach dem Bereinigen leer ist, gilt als ungültig (Positivkontrolle: ein echter Name gelingt).
+    func testEmptyHostAfterCleaningRejected() throws {
+        _ = try snapshot(changed { $0["host"] = "mbp" })
+        for host in ["", "   ", "\u{0000}", "\u{202E}\u{200B}"] {
+            failure(try changed { $0["host"] = host }, .badResponse)
+        }
+    }
 }

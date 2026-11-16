@@ -124,7 +124,10 @@ public enum QueryDecode {
         guard object["error"] == nil else { return .failure(.badResponse) }
         guard let version = object["v"], QueryWire.integer(version) == 1,
               hasIntegerVersion(line) else { return .failure(.badVersion) }
-        guard let host = object["host"] as? String else { return .failure(.badResponse) }
+        // Ein Name, der nach dem Bereinigen leer ist (nur Leerzeichen, Steuerzeichen), gilt als ungültig (Z2).
+        guard let rawHost = object["host"] as? String else { return .failure(.badResponse) }
+        let host = QueryText.clean(rawHost, maxLength: hostLimit)
+        guard !host.isEmpty else { return .failure(.badResponse) }
 
         let system = (object["system"] as? [String: Any]).map { decodeSystem($0) }
         let cpuLimit = system?.cores.map { Double($0) * 100 * 1.05 }
@@ -139,7 +142,7 @@ public enum QueryDecode {
             clockDiffers = abs(Double(at) - receivedAt.timeIntervalSince1970) > clockSlack
         }
         return .success(RemoteSnapshot(
-            host: QueryText.clean(host, maxLength: hostLimit), receivedAt: receivedAt,
+            host: host, receivedAt: receivedAt,
             clockDiffers: clockDiffers, system: system, agents: agents, apps: apps
         ))
     }

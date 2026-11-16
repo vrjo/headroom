@@ -208,7 +208,8 @@ Zuordnung (fest): `timedOut` → `.timeout`; `exitCode == nil` (nicht eingesamme
 ist genau die Menge {1, 2, 4} (Draht = `PressureLevel.rawValue`, `MemorySampler.swift`, `QueryState.system`); 0, 3 und
 alles andere → `nil`, 4 bleibt 4 (Befund 1).
 Texte über `QueryText.clean` (80; `host` 40); `chat` kein String → Zeile weg; `tool` ∉ {claude, codex, agy} → Zeile weg;
-Fehlendes oder nicht-String-`host` → `.badResponse`; eine Antwort mit Exit 0, die den Schlüssel `error` enthält → `.badResponse`
+Fehlendes, nicht-String- oder nach `clean` leeres `host` → `.badResponse`; Zusatzschlüssel in einer Fehlerantwort (Exit 1) sind erlaubt
+(nur der Enum-Wert geht weiter); eine Zahl, die `JSONSerialization` ablehnt (z. B. `1e400`), macht die ganze Antwort zu `.badResponse` (Parsergrenze, Z2); eine Antwort mit Exit 0, die den Schlüssel `error` enthält → `.badResponse`
 (ein Fehler kommt nur mit Exit 1; Z1-Befund). `v` nur als ganze Zahl 1 (`1.0` → `.badVersion`); Bool in Zahlfeldern → Feld `nil`.
 `status` ∉ {busy, waiting, idle} → `nil`; `model`/`effort` außerhalb der Whitelists → `nil`. Höchstens 200 Agenten,
 200 Apps. `clockDiffers = |at − receivedAt| > clockSlack` (fehlt `at` → false). `history`/`projectHistory` nie gelesen.
