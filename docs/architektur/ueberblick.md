@@ -56,9 +56,9 @@ noch nicht von zweitblick geprüft – vor den Karten von M-Ü4 nachholen. Noch 
 **Nächster Schritt:** Bau von M-N1 nach `ai-dashboard-mn1-karten.md` (Übergabe `docs/uebergabe/2026-11-16-bau-mn1.md`).
 
 **M-X1 gebaut (2026-11-16):** Codex-/agy-Läufe je Projekt als eine aufklappbare Zeile (`codex-agenten.md`).
-**M-L2 erste Runde (2026-11-16, 032be02):** Ruhe-CPU bei geschlossenem Fenster ≈ 0,7 % (≤ 1 % erfüllt, < 0,3 % unrealistisch bei 1-s-Takt);
-`MemoryRelief` gibt Heap 3 s nach Schließen und 30 s nach Start zurück (Footprint 26 MB nach 65 s, vorher 31,8 MB). Wirkung nach dem
-Schließen des Fensters braucht einen Klick des Nutzers, Anleitung in `messung-ml2.md`. 423 Tests, 0 Fehler.
+**M-L2 / M-Ü0 Messrunde (2026-11-16):** Ruhe-CPU bei geschlossenem Fenster ≈ 0,7 % (≤ 1 % erfüllt, < 0,3 % unrealistisch bei 1-s-Takt, `messung-ml2.md`).
+Dashboard offen 3,1 % → 2,5 % durch „3-s-Scan nur in RAM-/CPU-Ansicht“ (`messung-mu0.md`); Heap-Rückgabe (`MemoryRelief`, 032be02) wirkte nicht und ist wieder
+entfernt (Footprint offen 37–38 MB, geschlossen 35 MB, Ursache Zerstückelung). **Entscheidungstor M-Ü0 wartet auf den Nutzer** (Grenzen für das angeheftete Board). 421 Tests, 0 Fehler.
 
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,

@@ -201,6 +201,7 @@ final class MonitorModel: ObservableObject {
     @Published var metric: Metric {
         didSet {
             defaults.set(metric.rawValue, forKey: "metric")
+            applyProcessScanCadence()
             refreshProcesses()
             updateThermalTrace()
             syncAgentsDashboard()
@@ -497,8 +498,6 @@ final class MonitorModel: ObservableObject {
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
     /// existieren. Ein Zähler hält ihren Lebenszyklus ausgeglichen.
     private var openSurfaceCount = 0
-    /// M-L2: gibt nach dem Schließen und kurz nach dem Start zerstückelten Heap zurück.
-    private let memoryRelief = MemoryRelief()
     private var lastPersist = Date.distantPast
 
     /// So viele Punkte hat das Diagramm, unabhängig vom eingestellten Rückblick.
@@ -628,7 +627,6 @@ final class MonitorModel: ObservableObject {
         remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
         updateRemoteDemand()
         start()
-        memoryRelief.schedule(after: MemoryRelief.delayAfterLaunch)
     }
 
     // MARK: Takt
@@ -672,7 +670,24 @@ final class MonitorModel: ObservableObject {
         updateAgentCadence()
     }
 
+    /// M-Ü0: Der schnelle Scan lohnt nur, wo die Programmliste zu sehen ist (RAM, CPU). Das Agenten-Dashboard
+    /// misst selbst (`AgentSampler`); dort kostete der Scan ~66 ms je 10 s (sample 2026-11-16) ohne Gegenwert.
+    /// Der Leak-Radar läuft weiter im Hintergrundtakt.
+    static func wantsFastProcessScan(popoverOpen: Bool, metric: Metric) -> Bool {
+        popoverOpen && (metric == .ram || metric == .cpu)
+    }
+
+    private func applyProcessScanCadence() {
+        let wanted = Self.wantsFastProcessScan(popoverOpen: isPopoverOpen, metric: metric)
+            ? foregroundScanInterval : backgroundScanInterval
+        guard processTimer == nil || processTimerInterval != wanted else { return }
+        scheduleProcessTimer(interval: wanted)
+    }
+
+    private var processTimerInterval: TimeInterval = 0
+
     private func scheduleProcessTimer(interval: TimeInterval) {
+        processTimerInterval = interval
         processTimer?.invalidate()
         processTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -1242,13 +1257,12 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount += 1
         guard openSurfaceCount == 1 else { return }
         isPopoverOpen = true
-        memoryRelief.cancel()
         switch sectionStart {
         case .remember: break
         case .collapsed: programsExpanded = false
         case .expanded: programsExpanded = true
         }
-        scheduleProcessTimer(interval: foregroundScanInterval)
+        applyProcessScanCadence()
         refreshProcesses()
         updateThermalTrace()
         syncAgentsDashboard()
@@ -1306,11 +1320,10 @@ final class MonitorModel: ObservableObject {
         // nächste Klick sonst ein SIGKILL, obwohl er wie ein normales Beenden aussah.
         disarmAll()
         updateThermalTrace()
-        scheduleProcessTimer(interval: backgroundScanInterval)
+        applyProcessScanCadence()
         Self.saveHistory(history)
         radar.flush()
         syncAgentsDashboard()
-        memoryRelief.schedule(after: MemoryRelief.delayAfterClose)
     }
 
     // MARK: Liste
