@@ -64,6 +64,8 @@ final class QueryServer {
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == ownUID, info.st_mode & 0o022 == 0 else {
             return .unsafeDirectory
         }
+        // Erweiterte ACL (z. B. "everyone allow add_file") könnte anderen Schreibrechte geben: wie group-/welt-schreibbar.
+        if hasExtendedACL(directory) { return .unsafeDirectory }
 
         // Pfad belegt? Nur ein verwaister eigener Socket wird ersetzt; alles andere (auch ein Symlink) bleibt.
         if lstat(socketPath, &info) == 0 {
@@ -190,7 +192,8 @@ final class QueryServer {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(QueryLimits.serverDeadline * 1_000_000_000)
         _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
-        _ = setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        // Ohne SO_NOSIGPIPE könnte ein weggelaufener Client SIGPIPE auslösen: dann zu, ohne zu schreiben.
+        guard setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return }
         // accept erbt unter macOS O_NONBLOCK vom lauschenden Socket: ausdrücklich blockierend, Zeitlimits per SO_*TIMEO.
         let flags = fcntl(connection, F_GETFL)
         if flags < 0 || fcntl(connection, F_SETFL, flags & ~O_NONBLOCK) < 0 { return }
@@ -228,6 +231,8 @@ final class QueryServer {
             }
         }
         buffer = []
+        // Zu große Antwort: Verbindung ohne Antwort schließen (der Client würde sie ohnehin verwerfen).
+        guard reply.count <= QueryLimits.maxResponseBytes else { return }
         write(reply, to: connection, deadline: deadline)
     }
 
@@ -257,6 +262,12 @@ final class QueryServer {
     }
 
     // MARK: Pfad-Hilfen
+
+    private func hasExtendedACL(_ path: String) -> Bool {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        acl_free(UnsafeMutableRawPointer(acl))
+        return true
+    }
 
     private func parentDirectory(of path: String) -> String {
         guard let slash = path.lastIndex(of: "/") else { return "." }

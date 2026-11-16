@@ -312,6 +312,39 @@ final class QueryServerTests: XCTestCase {
         XCTAssertEqual(QueryTestSockets.exchange(path: path, send: QueryServerTests.valid), big)
     }
 
+    func testOversizedResponseClosesConnection() throws {
+        let dir = try makeShortSocketDirectory()
+        let path = dir + "/s.sock"
+        let fixture = ServerFixture()
+        fixture.response = Data(repeating: 0x78, count: QueryLimits.maxResponseBytes + 1)
+        let server = makeServer(path: path, fixture: fixture)
+        XCTAssertEqual(server.start(), .serving)
+        let client = try XCTUnwrap(QueryTestSockets.connectOnly(path: path))
+        defer { close(client) }
+        let sent = QueryServerTests.valid
+        XCTAssertEqual(sent.withUnsafeBytes { write(client, $0.baseAddress!, $0.count) }, sent.count)
+        // Keine Daten, nur Ende der Verbindung, deutlich vor der Serverfrist.
+        var received = 0
+        var ended = false
+        let started = Date()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while Date().timeIntervalSince(started) < 1 {
+            var item = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&item, 1, 100)
+            if ready < 0 && errno != EINTR { ended = true; break }
+            if ready <= 0 { continue }
+            let count = read(client, &buffer, buffer.count)
+            if count > 0 { received += count; continue }
+            if count == 0 || (errno != EINTR && errno != EAGAIN) { ended = true; break }
+        }
+        XCTAssertEqual(received, 0)
+        XCTAssertTrue(ended)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+
+        fixture.response = ServerFixture.okData
+        XCTAssertEqual(QueryTestSockets.exchange(path: path, send: QueryServerTests.valid), ServerFixture.okData)
+    }
+
     // MARK: Menge und Deskriptoren
 
     func testManySequentialRequests() throws {
@@ -469,6 +502,27 @@ final class QueryServerTests: XCTestCase {
         let second = makeServer(path: dir + "/link/s.sock", fixture: ServerFixture())
         XCTAssertEqual(second.start(), .unsafeDirectory)
         XCTAssertNil(socketStat(real + "/s.sock"))
+    }
+
+    func testDirectoryWithExtendedACLIsUnsafe() throws {
+        let dir = try makeShortSocketDirectory()
+        let plain = dir + "/plain"
+        XCTAssertEqual(mkdir(plain, 0o700), 0)
+        let ok = makeServer(path: plain + "/s.sock", fixture: ServerFixture())
+        XCTAssertEqual(ok.start(), .serving)
+
+        let withACL = dir + "/acl"
+        XCTAssertEqual(mkdir(withACL, 0o700), 0)
+        let chmodACL = Process()
+        chmodACL.executableURL = URL(fileURLWithPath: "/bin/chmod")
+        chmodACL.arguments = ["+a", "everyone allow add_file", withACL]
+        chmodACL.standardError = FileHandle.nullDevice
+        do { try chmodACL.run() } catch { throw XCTSkip("chmod +a nicht startbar: \(error)") }
+        chmodACL.waitUntilExit()
+        guard chmodACL.terminationStatus == 0 else { throw XCTSkip("chmod +a im Testumfeld nicht möglich") }
+        let server = makeServer(path: withACL + "/s.sock", fixture: ServerFixture())
+        XCTAssertEqual(server.start(), .unsafeDirectory)
+        XCTAssertNil(socketStat(withACL + "/s.sock"))
     }
 
     func testDirectoryModeRule() throws {
