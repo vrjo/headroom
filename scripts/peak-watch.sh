@@ -23,12 +23,14 @@ CSV="$OUT/peaks.csv"
 
 mb() { awk -v b="${1:-0}" 'BEGIN { printf "%.1f", b / 1048576 }'; }
 LAST_PEAK=0
+# Erst ein Anstieg des Peaks um mindestens PEAK_STEP_MB (Standard 8) löst `sample` aus; sonst hunderte Kleinstufen.
+STEP=$(( ${PEAK_STEP_MB:-8} * 1048576 ))
 
 while kill -0 "$PID" 2>/dev/null; do
     FOOT="$(footprint -f bytes -p "$PID" 2>/dev/null)" || { sleep 1; continue; }
     FP="$(awk '/phys_footprint:/ {print $2; exit}' <<< "$FOOT")"
     PEAK="$(awk '/phys_footprint_peak:/ {print $2; exit}' <<< "$FOOT")"
-    if [ -n "$PEAK" ] && [ "$LAST_PEAK" -gt 0 ] && [ "$PEAK" -gt "$LAST_PEAK" ]; then
+    if [ -n "$PEAK" ] && [ "$LAST_PEAK" -gt 0 ] && [ "$PEAK" -ge $((LAST_PEAK + STEP)) ]; then
         STAMP="$(date +%Y%m%d-%H%M%S)"
         sample "$PID" 2 -file "$OUT/peak-$STAMP.txt" > /dev/null 2>&1
         DESKTOPS="$(osascript -e 'tell application "System Events" to count desktops' 2>/dev/null || echo "?")"

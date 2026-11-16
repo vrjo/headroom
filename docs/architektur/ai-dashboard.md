@@ -337,6 +337,11 @@ laufenden Agenten mit Modell/Stufe; Last-Block nennt bei einem Testlauf „Testi
 ### M-L2 – Belegte Verbesserungen · Risiko: gering
 - **Ziel:** nur Änderungen, die M-L1 belegt; jede mit Vorher/Nachher-Zahl.
 - **Abnahme:** Zielwerte DASH §6 gemessen oder neu vereinbart.
+- **Aus M-A1e K5 (`messung-ma1e.md`, 2026-11-16):** Headroom-CPU bei offenem Dashboard 3,4 % eines Kerns (Basis alter
+  Stand 3,2 %, Ziel ≤ 1 % verfehlt, **nicht schlechter als vorher**); Footprint offen 34 MB, geschlossen 24,2 MB (ok).
+  Kandidaten für M-L2: Takt bei offenem Dashboard von 3 s auf 5 s; Prozess-Scan/Klassifizierung nur bei Änderung;
+  SwiftUI-Neuzeichnen je Takt (nur geänderte Zeilen). Vorher mit `sample` am offenen Dashboard belegen, welcher Teil
+  die 3,4 % ausmacht. Spitzen-Fänger `scripts/peak-watch.sh` (8-MB-Schwelle) läuft, Auswertung `peaks-neu/`.
 
 ## 5. Stoppsignale und Fallstricke
 

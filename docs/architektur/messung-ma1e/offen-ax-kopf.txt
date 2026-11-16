@@ -1,0 +1,2 @@
+AI agents, Memory, This Mac, 70 %, 13.0 / 16 GB, 9 W, Claude, 4 % CPU · 7 % GPU, window 4 % · chat (Mac-Windows-LLM-Setup) <1 %, Chats, <1 %, zsh · Solo, cat · Solo, Other, System 10 % · WindowServer GPU 63 %, Apps: Claude 4.0 GB · Gemini 18 MB, Routing: not set up
+AI agents, Memory, This Mac, 73 %, 13.0 / 16 GB, 10 W, Claude, 4 % CPU · 8 % GPU, window 4 % · chat (Solo) <1 %, Chats, <1 %, zsh · Ram Monitor Mac, zsh · Mac-Windows-LLM-Setup, Other, System 10 % · WindowServer GPU 62 %, Apps: Claude 4.0 GB · Gemini 18 MB, Routing: not set up
