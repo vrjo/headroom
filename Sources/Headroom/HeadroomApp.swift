@@ -94,14 +94,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Öffnet den Socket für `headroom-query`. Hält ihn eine ältere Instanz noch, versucht es der Start bis zu
-    /// dreimal im Abstand von 2 s erneut (Hauptfaden). Der Server fasst nur `QueryState` an, nie das Modell.
+    /// sechsmal im Abstand von 2 s erneut (Hauptfaden; Fenster ≈ 10 s, die alte Instanz braucht beim Beenden
+    /// Sichern plus bis zu `serverDeadline` + 0,5 s). Der Server fasst nur `QueryState` an, nie das Modell.
     private static func startQueryServer(state: QueryState, attempt: Int = 1) {
         let server = queryServer ?? QueryServer(socketPath: QueryPaths.defaultSocket(),
                                                 respond: { state.response(for: $0) })
         queryServer = server
         let result = server.start()
         NSLog("Headroom query socket: %@", "\(result)")
-        if result == .otherServerRunning, attempt < 3 {
+        if result == .otherServerRunning, attempt < 6 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 startQueryServer(state: state, attempt: attempt + 1)
             }

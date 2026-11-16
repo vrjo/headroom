@@ -226,7 +226,7 @@ final class QueryState {
     static func agents(report: AgentReport) -> (agents: [QueryAgent], apps: [QueryApp])
 }
 ```
-Abbildung (fest): `cpuPct` System = `cpu.measured ? cpu.usagePercent * Double(cores) / 100 : nil` (roh wie `top`);
+Abbildung (fest): `cpuPct` System = `cpu.measured ? cpu.usagePercent * Double(cores) : nil` (roh wie `top`);
 `ramUsed` = `sample.used` (PROJECT-STATE §3: total − free − file-backed); `ramTotal` = `sample.total`;
 `pressure` = `sample.level.rawValue` (1/2/4); `swapUsed` = `sample.swapUsed`; `watts` = `sample.watts`.
 Agenten: nur `kind == .chat(tool)` (keine „left running“, siehe Offen O3), Reihenfolge des Berichts, höchstens
