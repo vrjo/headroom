@@ -418,6 +418,7 @@ struct AgentsView: View {
             sort: model.agentSort,
             reserve: model.agentReserve,
             armedID: model.armedLeftRunning,
+            listCeiling: model.agentListCeiling,
             onQuit: { model.quitLeftRunning($0) },
             onSettings: { model.page = .settings },
             onExplain: explain,

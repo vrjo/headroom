@@ -238,6 +238,11 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentReport: AgentReport?
     /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
     @Published private(set) var agentReserve = AgentsReserve()
+    /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
+    /// Eigener Wert statt `screenListCeiling`: jener rechnet aus der Höhe der Programmliste und wird
+    /// nur bei `programsExpanded` nachgeführt. Bleibt über Öffnen/Schließen stehen, damit beim
+    /// Öffnen nichts springt.
+    @Published private(set) var agentListCeiling: Double = .greatestFiniteMagnitude
     /// AgentChat.id der „left running“-Zeile, die auf den zweiten Klick wartet (Quit).
     @Published private(set) var armedLeftRunning: String?
     private var leftRunningArming = LeftRunningQuit.Arming()
@@ -997,6 +1002,19 @@ final class MonitorModel: ObservableObject {
         let measuredByUpdate = agentCadence == .off && showAIItem
         updateAgentCadence()
         if !measuredByUpdate { tickAgents() }
+    }
+
+    /// Von beiden Fenstern nach jedem Anpassen gerufen (Vorbild `fitListToScreen`). Die Plätze
+    /// kommen aus `AgentsLayout.slots`, derselben Funktion wie in der Ansicht – rechneten beide
+    /// verschieden, pendelte das Fenster.
+    func fitAgentListToScreen() {
+        guard agentsDashboardOpen,
+              let ceiling = ContentWindow.listCeiling(
+                currentListHeight: AgentsLayout.listHeight(
+                    slots: AgentsLayout.slots(reserve: agentReserve, used: agentReport?.chats.count ?? 0),
+                    ceiling: agentListCeiling))
+        else { return }
+        if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
 
     func agentsDashboardClosed() {

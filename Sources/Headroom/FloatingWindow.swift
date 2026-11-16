@@ -165,7 +165,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
             model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
             model.$groups.map { _ in () }.eraseToAnyPublisher(),
-            model.$agentReserve.map { _ in () }.eraseToAnyPublisher()
+            model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
+            model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
@@ -193,6 +194,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         }
         // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
         MonitorModel.shared.fitListToScreen()
+        MonitorModel.shared.fitAgentListToScreen()
         guard remaining > 0, !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }

@@ -210,7 +210,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
             // die natürliche Höhe und damit womöglich die gezeigte.
             model.$groups.map { _ in () }.eraseToAnyPublisher(),
-            model.$agentReserve.map { _ in () }.eraseToAnyPublisher()
+            model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
+            model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher()
         )
         // Erst nach dem Durchlauf: `@Published` meldet **vor** der Zuweisung, und die
         // neue Größe entsteht erst, wenn SwiftUI den neuen Zustand gezeichnet hat.
@@ -251,6 +252,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
         // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
         MonitorModel.shared.fitListToScreen()
+        MonitorModel.shared.fitAgentListToScreen()
         guard remaining > 0, !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
