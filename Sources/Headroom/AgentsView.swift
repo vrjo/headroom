@@ -1,4 +1,5 @@
 import SwiftUI
+import HeadroomQueryCore
 
 /// Ein Rechner-Abschnitt. Die Ansicht nimmt eine Liste davon (M-N1 hängt mbp an, Plan §4).
 struct AgentHostSection: Identifiable, Equatable {
@@ -183,6 +184,23 @@ struct AgentsDashboard: View {
     var onQuit: ((AgentChat) -> Void)? = nil
     var onSettings: () -> Void = {}
     var onExplain: () -> Void = {}
+    var selectedTab: AgentsTab = .all
+    var onSelectTab: (AgentsTab) -> Void = { _ in }
+
+    private var hosts: [String] { sections.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
+    private var activeSections: [AgentHostSection] {
+        guard !hosts.isEmpty else { return sections }
+        switch selectedTab {
+        case .all: return Array(sections.filter(\.isLocal).prefix(1))
+        case .local: return sections.filter(\.isLocal)
+        case .host(let alias): return sections.filter { $0.id == alias }
+        }
+    }
+    private var combined: (rows: [AgentRow], more: Int)? {
+        guard !hosts.isEmpty, selectedTab == .all else { return nil }
+        return AgentsLayout.allRows(local: sections.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
+                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder)
+    }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
     /// Werte laufen weiter, nur die Plätze bleiben, Neues kommt ans Ende. Eigener Zustand,
@@ -193,12 +211,14 @@ struct AgentsDashboard: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Nebula.hair).frame(height: 1)
-            ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+            if !hosts.isEmpty { tabBar }
+            ForEach(Array(activeSections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
                     section: section, groups: groups, expanded: expanded, reserve: reserve, frozen: frozenOrder,
                     armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
-                    onFreeze: { frozenOrder = $0 }
+                    onFreeze: { frozenOrder = $0 },
+                    allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
                 )
             }
             footer
@@ -207,6 +227,53 @@ struct AgentsDashboard: View {
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(width: 384)
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(AgentsLayout.tabs(enabledHosts: hosts), id: \.storageID) { tab in
+                let contents = tabContents(tab)
+                let counts = AgentsLayout.toolCounts(local: contents.flatMap { $0.report?.chats ?? [] },
+                                                     remote: contents.flatMap { $0.remoteRows ?? [] })
+                Button { onSelectTab(tab) } label: {
+                    Text(tab.title)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(tab == selectedTab ? Nebula.ink : Nebula.mute)
+                        .overlay(alignment: .bottom) {
+                            GeometryReader { geometry in
+                                let total = counts.reduce(0) { $0 + $1.count }
+                                HStack(spacing: 0) {
+                                    ForEach(counts, id: \.tool.rawValue) { item in
+                                        AgentToolColor.color(for: .chat(item.tool))
+                                            .frame(width: total > 0 ? geometry.size.width * Double(item.count) / Double(total) : 0)
+                                    }
+                                }
+                                .frame(width: geometry.size.width, alignment: .leading)
+                                .background(Color.white.opacity(0.07))
+                                .clipShape(Capsule())
+                            }
+                            .frame(height: 3)
+                            .offset(y: 5)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.white.opacity(tab == selectedTab ? 0.10 : 0)))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: AgentsLayout.tabBarHeight)
+        .overlay(alignment: .bottom) { Rectangle().fill(Nebula.hair).frame(height: 1) }
+    }
+
+    private func tabContents(_ tab: AgentsTab) -> [AgentHostSection] {
+        switch tab {
+        case .all: return sections
+        case .local: return sections.filter(\.isLocal)
+        case .host(let alias): return sections.filter { $0.id == alias }
+        }
     }
 
     private var header: some View {
@@ -329,42 +396,71 @@ private struct AgentHostSectionView: View {
     let onToggle: (String) -> Void
     let onFreeze: ([String]?) -> Void
 
+    var allRows: (rows: [AgentRow], more: Int)? = nil
+    var allSections: [AgentHostSection] = []
+    var fixedChrome = false
+
     private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
     private var rows: [AgentRow] {
-        AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
+        if let allRows { return allRows.rows }
+        if let remote = section.remoteRows { return remote.map { .remote($0) } }
+        return AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
     }
 
     var body: some View {
         let rows = rows
-        let used = rows.count
+        let more = allRows?.more ?? 0
+        let notice = allRows == nil ? section.notice : nil
+        let empty = rows.isEmpty && (allRows != nil || section.remoteRows != nil || section.report?.chats.isEmpty == true)
+        let used = max(1, rows.count + (more > 0 ? 1 : 0) + (notice != nil ? 1 : 0))
         let slots = AgentsLayout.slots(reserve: reserve, used: used)
         VStack(spacing: 0) {
-            hostHeader
-            if section.isLocal { loadBlock }
+            if fixedChrome {
+                // Gleicher Rand in allen Reitern; Fernrechner bekommen keinen lokalen Last-Block.
+                VStack(spacing: 0) {
+                    if allRows != nil {
+                        Color.clear.frame(height: 34 + AgentsLayout.loadBlockHeight)
+                    } else {
+                        hostHeader
+                        if section.isLocal { loadBlock }
+                        else { Color.clear.frame(height: AgentsLayout.loadBlockHeight) }
+                    }
+                }
+                .frame(height: 34 + AgentsLayout.loadBlockHeight)
+            } else {
+                hostHeader
+                if section.isLocal { loadBlock }
+            }
             // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(rows) { row in
                         switch row {
-                        case .remote: EmptyView()
+                        case .remote(let remote):
+                            RemoteAgentChatRow(row: remote,
+                                section: allSections.first { $0.id == remote.host } ?? section,
+                                showsHost: allRows != nil)
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
-                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle)
+                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
+                                         hostName: allRows == nil ? nil : "Mac")
                         case .agent(_, let agent):
                             AgentSubRow(agent: agent)
                         case .more(_, let count):
                             AgentMoreRow(count: count)
                         }
                     }
-                    if let report = section.report, report.chats.isEmpty {
-                        Text("No agents running")
+                    if more > 0 { AgentMoreRow(count: more) }
+                    if notice != nil || empty {
+                        Text(notice ?? "No agents running")
                             .font(.system(size: 12))
                             .foregroundStyle(Nebula.mute)
                             .padding(.horizontal, 6)
                             .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
                     }
-                    ForEach(0..<(slots - max(used, section.report?.chats.isEmpty == true ? 1 : 0)), id: \.self) { _ in
+                    if rows.isEmpty && !empty && notice == nil { Color.clear.frame(height: Self.rowHeight) }
+                    ForEach(0..<(slots - used), id: \.self) { _ in
                         Color.clear.frame(height: Self.rowHeight)
                     }
                 }
@@ -372,7 +468,9 @@ private struct AgentHostSectionView: View {
             .scrollIndicators(.never)
             .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling)))
             .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
-            if reserve.appsLine { appsLine }
+            if reserve.appsLine {
+                if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }
+            }
         }
     }
 
@@ -390,7 +488,7 @@ private struct AgentHostSectionView: View {
     }
 
     private var hostHeader: some View {
-        let answered = section.report != nil
+        let answered = section.report != nil || (section.remoteRows != nil && section.notice == nil)
         let compute = section.computePercent.map { Share.label(min(max($0, 0), 100)) }
         var memory: String?
         if answered, let used = section.usedBytes, let total = section.totalBytes {
@@ -495,6 +593,7 @@ private struct AgentChatRow: View {
     let expanded: Bool
     let onQuit: ((AgentChat) -> Void)?
     let onToggle: (String) -> Void
+    var hostName: String? = nil
 
     private var memoryShare: Double {
         guard let total = section.totalBytes, total > 0 else { return 0 }
@@ -545,11 +644,13 @@ private struct AgentChatRow: View {
 
     /// Quit gibt es nur lokal und nur an „left running“ – Chats beendet Headroom nie.
     private var showsQuit: Bool {
-        section.isLocal && chat.kind == .leftRunning && onQuit != nil
+        AgentsLayout.quitTarget(.chat(chat), isLocal: section.isLocal) != nil && onQuit != nil
     }
 
     private var quitButton: some View {
-        Button { onQuit?(chat) } label: {
+        Button {
+            if let target = AgentsLayout.quitTarget(.chat(chat), isLocal: section.isLocal) { onQuit?(target) }
+        } label: {
             Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .bold))
                 .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.48))
@@ -593,6 +694,7 @@ private struct AgentChatRow: View {
                 .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
             if toolColor != nil { toolPill }
+            if let hostName { AgentHostName(name: hostName) }
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     if showsQuit && armed {
@@ -680,7 +782,7 @@ struct AgentsView: View {
 
     var body: some View {
         AgentsDashboard(
-            sections: [localSection],
+            sections: [localSection] + remoteSections,
             reserve: model.agentReserve,
             groups: model.agentGroups,
             expanded: model.expandedAgentChats,
@@ -689,8 +791,59 @@ struct AgentsView: View {
             listCeiling: model.agentListCeiling,
             onQuit: { model.quitLeftRunning($0) },
             onSettings: { model.page = .settings },
-            onExplain: explain
+            onExplain: explain,
+            selectedTab: selectedTab,
+            onSelectTab: { model.agentsTab = AgentsLayout.storageKey($0) }
         )
+        .onAppear { growReserve() }
+        .onChange(of: visibleRows) { _ in growReserve() }
+        .onChange(of: appsLine) { _ in growReserve() }
+    }
+
+    private var selectedTab: AgentsTab {
+        AgentsLayout.selectedTab(stored: model.agentsTab, enabledHosts: model.remoteHosts)
+    }
+
+    private var visibleRows: Int {
+        if model.remoteHosts.isEmpty || selectedTab == .local {
+            return max(1, AgentsLayout.rows(model.agentReport?.chats ?? [], groups: model.agentGroups,
+                                          expanded: model.expandedAgentChats, frozen: nil).count)
+        }
+        return AgentsLayout.visibleRows(tab: selectedTab, report: model.agentReport, remoteStates: model.remoteStates)
+    }
+
+    private var appsLine: Bool { model.agentReport?.apps.contains { $0.footprint > 0 } == true }
+
+    private func growReserve() { model.growAgentReserve(visibleRows: visibleRows, appsLine: appsLine) }
+
+    private var remoteSections: [AgentHostSection] {
+        model.remoteHosts.map { alias in
+            Self.remoteSection(model.remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias))
+        }
+    }
+
+    /// Auch Snapshots nutzen die echte Zustandsabbildung, ohne Modell oder Defaults.
+    static func remoteSection(_ state: RemoteHostState) -> AgentHostSection {
+        let system = state.snapshot?.system
+        let cells = DotLayout.cells(style: .two, order: [.ram, .cpu, .gpu], visible: [.ram, .cpu, .gpu])
+        let steps = RemoteMenuBar.cellSteps(cells: cells, system: system, status: state.status)
+        let notice: String?
+        switch state.status {
+        case .unknown: notice = "Waiting for first answer…"
+        case .offline:
+            notice = RemoteMonitor.causeText(state.failure ?? .failed, alias: state.alias, everSucceeded: state.everSucceeded)
+        case .ok, .stale: notice = nil
+        }
+        return AgentHostSection(
+            id: state.alias, name: state.alias, isLocal: false,
+            ramStep: steps.first ?? nil, computeStep: steps.dropFirst().first ?? nil,
+            computePercent: system?.cpuPct.flatMap { cpu in
+                guard let cores = system?.cores, cores > 0 else { return nil }
+                return max(cpu / Double(cores), system?.gpuPct ?? 0)
+            }, usedBytes: system?.ramUsed, totalBytes: system?.ramTotal,
+            watts: system?.watts.map { Int($0.rounded()) }, cores: system?.cores ?? 1, report: nil,
+            remoteRows: notice == nil ? AgentsLayout.remoteRows(alias: state.alias, snapshot: state.snapshot) : [],
+            notice: notice)
     }
 
     private var localSection: AgentHostSection {
@@ -709,5 +862,72 @@ struct AgentsView: View {
             cores: model.cpu.coreCount,
             report: model.agentReport
         )
+    }
+}
+
+private extension AgentsTab {
+    var storageID: String { AgentsLayout.storageKey(self) }
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .local: return "This Mac"
+        case .host(let alias): return alias
+        }
+    }
+}
+
+private struct AgentHostName: View {
+    let name: String
+    var body: some View {
+        Text(name).font(.system(size: 10)).foregroundStyle(Nebula.mute)
+            .lineLimit(1).truncationMode(.tail).frame(width: 44, alignment: .leading)
+    }
+}
+
+/// Fern-Zeilen besitzen weder Aufklappzustand noch einen Quit-Callback.
+private struct RemoteAgentChatRow: View {
+    let row: RemoteAgentRow
+    let section: AgentHostSection
+    let showsHost: Bool
+
+    private var tint: Color { AgentToolColor.color(for: .chat(AgentTool(rawValue: row.agent.tool) ?? .codex)) ?? Nebula.body }
+    private var detail: String {
+        var parts = [row.agent.model, row.agent.effort].compactMap { $0 }
+        if let count = row.agent.subagents, count > 0 { parts.append("\(count) agents") }
+        return parts.joined(separator: " · ")
+    }
+    private var dot: AgentStatusDot.State {
+        switch row.agent.status {
+        case "busy": return .working(tint)
+        case "waiting": return .waiting
+        default: return .idle
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: AgentColumns.gap) {
+            Color.clear.frame(width: AgentColumns.chevron)
+            AgentStatusDot(state: dot).frame(width: AgentColumns.status, height: AgentsLayout.rowHeight)
+            Text(row.agent.tool == "agy" ? "agy" : row.agent.tool.capitalized)
+                .font(.system(size: 10, weight: .medium)).foregroundStyle(tint)
+                .padding(.horizontal, 5).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(tint.opacity(0.18)))
+                .frame(width: AgentColumns.tool, alignment: .leading)
+            if showsHost { AgentHostName(name: row.host) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(AgentsLayout.remoteLabel(row.agent)).font(.system(size: 12)).foregroundStyle(Nebula.ink)
+                Text(detail).font(.system(size: 10).monospacedDigit()).foregroundStyle(Nebula.mute)
+            }
+            .lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+            MetricColumn(text: row.agent.cpuPct.map { Share.label($0 / Double(max(1, section.cores))) },
+                         share: (row.agent.cpuPct ?? 0) / Double(max(1, section.cores)) / 100,
+                         width: 32, tint: tint)
+            MetricColumn(text: row.agent.ram.map { ByteFormat.compact($0) },
+                         share: section.totalBytes.flatMap { total in
+                             total > 0 ? Double(row.agent.ram ?? 0) / Double(total) : nil
+                         } ?? 0, width: AgentColumns.memory, tint: tint)
+        }
+        .padding(.horizontal, 6).frame(height: AgentsLayout.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.04)))
     }
 }

@@ -195,7 +195,7 @@ enum AgentsLayout {
     }
 }
 
-// K1d: Schnittstellen für K6; nur die Speicherschlüssel sind bereits vollständig.
+// Fern-Zeilen bleiben eigene Anzeigeobjekte ohne lokale Prozessrechte.
 struct RemoteAgentRow: Equatable, Identifiable {
     let id: String
     let host: String
@@ -207,9 +207,18 @@ enum AgentsTab: Equatable { case all, local, host(String) }
 extension AgentsLayout {
     static let maxAllRows = 8
     static let tabBarHeight: Double = 30
-    static func remoteRows(alias: String, snapshot: RemoteSnapshot?) -> [RemoteAgentRow] { return [] }
-    static func tabs(enabledHosts: [String]) -> [AgentsTab] { return [] }
-    static func selectedTab(stored: String, enabledHosts: [String]) -> AgentsTab { return .all }
+    static func remoteRows(alias: String, snapshot: RemoteSnapshot?) -> [RemoteAgentRow] {
+        (snapshot?.agents ?? []).enumerated().map {
+            RemoteAgentRow(id: "remote:\(alias):\($0.offset)", host: alias, agent: $0.element)
+        }
+    }
+    static func tabs(enabledHosts: [String]) -> [AgentsTab] {
+        enabledHosts.isEmpty ? [] : [.all, .local] + enabledHosts.map { .host($0) }
+    }
+    static func selectedTab(stored: String, enabledHosts: [String]) -> AgentsTab {
+        if stored == "local" { return .local }
+        return enabledHosts.first { stored == "host:\($0)" }.map { .host($0) } ?? .all
+    }
     static func storageKey(_ tab: AgentsTab) -> String {
         switch tab {
         case .all: return "all"
@@ -218,8 +227,72 @@ extension AgentsLayout {
         }
     }
     static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow],
-                        frozen: [String]?) -> (rows: [AgentRow], more: Int) { return (rows: [], more: 0) }
-    static func toolCounts(local: [AgentChat], remote: [RemoteAgentRow]) -> [(tool: AgentTool, count: Int)] { return [] }
-    static func quitTarget(_ row: AgentRow, isLocal: Bool) -> AgentChat? { return nil }
-    static func needed(visibleRows: Int, appsLine: Bool) -> AgentsReserve { return AgentsReserve() }
+                        frozen: [String]?) -> (rows: [AgentRow], more: Int) {
+        func key(_ row: AgentRow) -> (AgentGroup, UInt64, String) {
+            switch row {
+            case .chat(let chat):
+                return (chat.kind == .leftRunning ? .leftRunning : groups[chat.id] ?? .idle,
+                        chat.footprint, label(chat).main)
+            case .remote(let row):
+                let group: AgentGroup = row.agent.status == "busy" ? .working
+                    : (row.agent.status == "waiting" ? .waiting : .idle)
+                return (group, row.agent.ram ?? 0, remoteLabel(row.agent))
+            default: return (.idle, 0, row.id)
+            }
+        }
+        let fresh = (local.map { AgentRow.chat($0) } + remote.map { .remote($0) }).sorted {
+            let l = key($0), r = key($1)
+            if l.0 != r.0 { return l.0 < r.0 }
+            if l.1 != r.1 { return l.1 > r.1 }
+            let order = l.2.localizedStandardCompare(r.2)
+            if order != .orderedSame { return order == .orderedAscending }
+            return $0.id < $1.id
+        }
+        let localIDs = Set(local.map(\.id))
+        var seen: Set<String> = []
+        let pinned = (frozen ?? []).filter {
+            !$0.hasPrefix("remote:") && localIDs.contains($0) && seen.insert($0).inserted
+        }
+        let known = pinned.compactMap { id in fresh.first { $0.id == id } }
+        let ordered = known + fresh.filter { !seen.contains($0.id) }
+        return (Array(ordered.prefix(maxAllRows)), max(0, ordered.count - maxAllRows))
+    }
+
+    static func remoteLabel(_ agent: RemoteAgent) -> String {
+        guard let project = agent.project, !project.isEmpty else { return agent.chat }
+        return agent.chat.isEmpty || agent.chat == project ? project : "\(project) · \(agent.chat)"
+    }
+    static func toolCounts(local: [AgentChat], remote: [RemoteAgentRow]) -> [(tool: AgentTool, count: Int)] {
+        let tools = local.compactMap { chat -> AgentTool? in
+            if case .chat(let tool) = chat.kind { return tool }
+            return nil
+        } + remote.compactMap { AgentTool(rawValue: $0.agent.tool) }
+        return [AgentTool.claude, .codex, .agy].map { tool in (tool, tools.filter { $0 == tool }.count) }
+    }
+    static func quitTarget(_ row: AgentRow, isLocal: Bool) -> AgentChat? {
+        guard isLocal, case .chat(let chat) = row, chat.kind == .leftRunning else { return nil }
+        return chat
+    }
+    static func needed(visibleRows: Int, appsLine: Bool) -> AgentsReserve {
+        AgentsReserve(rows: max(1, visibleRows), appsLine: appsLine)
+    }
+
+    /// Dieselbe Rechnung beim Öffnen und beim Zeichnen: unabhängig von onAppear.
+    static func visibleRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState]) -> Int {
+        if remoteStates.isEmpty && tab == .all { return max(1, report?.chats.count ?? 0) }
+        switch tab {
+        case .local: return max(1, report?.chats.count ?? 0)
+        case .host(let alias):
+            guard let state = remoteStates.first(where: { $0.alias == alias }) else { return 1 }
+            if state.status == .unknown || state.status == .offline { return 1 }
+            return max(1, remoteRows(alias: alias, snapshot: state.snapshot).count)
+        case .all:
+            let remote = remoteStates.flatMap { state -> [RemoteAgentRow] in
+                guard state.status == .ok || state.status == .stale else { return [] }
+                return remoteRows(alias: state.alias, snapshot: state.snapshot)
+            }
+            let result = allRows(local: report?.chats ?? [], groups: [:], remote: remote, frozen: nil)
+            return max(1, result.rows.count + (result.more > 0 ? 1 : 0))
+        }
+    }
 }

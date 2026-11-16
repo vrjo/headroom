@@ -235,7 +235,13 @@ final class MonitorModel: ObservableObject {
     /// Zahl busy und Summen der Agenten; bleibt bei geschlossenem Dashboard erhalten.
     @Published private(set) var agentSummary: AgentSummary?
     /// Voller Bericht, nur bei offenem Dashboard gefüllt.
-    @Published private(set) var agentReport: AgentReport?
+    @Published private(set) var agentReport: AgentReport? {
+        didSet {
+            agentVisibleRows = AgentsLayout.visibleRows(
+                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+                report: agentReport, remoteStates: remoteStates)
+        }
+    }
     /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
     @Published private(set) var agentReserve = AgentsReserve()
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
@@ -455,12 +461,23 @@ final class MonitorModel: ObservableObject {
     /// M-C1: Zustand für den Abfrage-Socket. Der Server-Faden sieht nur ihn (hinter eigenem Lock), nie das Modell.
     let queryState = QueryState()
     let remote: RemoteMonitor
-    @Published private(set) var remoteStates: [RemoteHostState] = []
+    @Published private(set) var remoteStates: [RemoteHostState] = [] {
+        didSet {
+            agentVisibleRows = AgentsLayout.visibleRows(
+                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+                report: agentReport, remoteStates: remoteStates)
+        }
+    }
     @Published private(set) var remoteHosts: [String]
     @Published private(set) var remoteHostPaths: [String: String]
     @Published private(set) var availableRemoteHosts: [String] = []
     @Published var agentsTab: String {
-        didSet { defaults.set(agentsTab, forKey: "agentsTab") }
+        didSet {
+            defaults.set(agentsTab, forKey: "agentsTab")
+            agentVisibleRows = AgentsLayout.visibleRows(
+                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+                report: agentReport, remoteStates: remoteStates)
+        }
     }
     @Published var remoteItemsYielded = false {
         didSet {
@@ -1042,7 +1059,9 @@ final class MonitorModel: ObservableObject {
     // MARK: Agenten
 
     func agentsDashboardOpened() {
-        agentVisibleRows = 0
+        agentVisibleRows = AgentsLayout.visibleRows(
+            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+            report: agentReport, remoteStates: remoteStates)
         agentsDashboardOpen = true
         // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
         agentReserve = AgentsReserve()

@@ -291,4 +291,54 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// All und der ausgefallene Fernrechner, mit derselben Reserve über alle Reiter.
+    @MainActor
+    func testRenderAgentsTabs() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        let local = [(AgentTool.claude, "Fix the reload bug"), (.codex, "Add vocabulary"), (.agy, "Review changes")].enumerated().map { index, item in
+            AgentChat(id: "local:\(index)", kind: .chat(item.0), project: nil,
+                      title: item.1,
+                      status: index == 0 ? .busy : .idle, rootPID: 1, rootStartMicroseconds: 1,
+                      memberPIDs: [1], footprint: UInt64(600 - index * 100) * 1_048_576, cpuPercent: 12)
+        }
+        var state = RemoteHostState(alias: "mbp", status: .ok)
+        state.snapshot = .init(host: "synthetic", receivedAt: Date(timeIntervalSince1970: 0),
+            clockDiffers: false, system: .init(cpuPct: 240, gpuPct: 65, cores: 8,
+                ramUsed: 8_589_934_592, ramTotal: 17_179_869_184, pressure: 1, swapUsed: 0, watts: 33, dcInWatts: nil),
+            agents: [], apps: nil)
+        state.snapshot?.agents = [("claude", "busy"), ("codex", "waiting"), ("agy", "idle")].enumerated().map { index, item in
+            .init(tool: item.0, project: "Website", chat: "Task \(index + 1)",
+                status: item.1, ram: UInt64(500 - index * 100) * 1_048_576,
+                cpuPct: index == 2 ? nil : 24, procs: 1, model: index == 0 ? "opus" : nil,
+                effort: index == 0 ? "high" : nil, subagents: index == 0 ? 2 : 0)
+        }
+        let localSection = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: AgentReport(chats: local, apps: []))
+        let reserve = AgentsReserve(rows: 6, appsLine: false)
+        let offline = RemoteHostState(alias: "mbp", status: .offline, snapshot: state.snapshot,
+                                      failure: .unreachable, everSucceeded: true)
+        var expectedSize: NSSize?
+        for (name, tab, remote) in [("agents-tabs-all", AgentsTab.all, state),
+                                  ("agents-tabs-local", .local, state),
+                                  ("agents-tabs-mbp", .host("mbp"), state),
+                                  ("agents-tabs-offline", .host("mbp"), offline)] {
+            let view = AgentsDashboard(sections: [localSection, AgentsView.remoteSection(remote)],
+                reserve: reserve, groups: ["local:0": .working], selectedTab: tab)
+                .background(Nebula.void).environment(\.colorScheme, .dark)
+            let host = NSHostingView(rootView: view)
+            host.layoutSubtreeIfNeeded()
+            let size = host.intrinsicContentSize
+            if let expectedSize { XCTAssertEqual(size, expectedSize) }
+            else { expectedSize = size }
+            try render(view, name: name, into: output)
+        }
+    }
+
 }
