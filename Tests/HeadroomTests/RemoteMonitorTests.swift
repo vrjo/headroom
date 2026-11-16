@@ -180,6 +180,35 @@ final class RemoteMonitorTests: XCTestCase {
         try require(monitor.interval == nil && fake.queries.count == count, "Ohne Nachfrage keine Abfrage")
     }
 
+    func testPinnedCadence() throws {
+        let fake = FakeTransport()
+        let monitor = make(fake)
+        monitor.setDemand(itemsShown: false, dashboardOpen: false, pinned: true)
+        try require(monitor.interval == nil, "Ohne Hosts bleibt auch das Board ruhig")
+        monitor.configure(hosts: ["mac"], paths: [:])
+        try require(RemoteMonitor.pinnedInterval == 15 && monitor.interval == 15 && monitor.wantsAgents,
+                    "Board verwendet 15 Sekunden mit Agenten, auch ohne Items")
+        monitor.tick()
+        let query = try firstQuery(fake)
+        try require(query.invocation.arguments.contains { $0.contains("--agents") }, "Board fragt Agenten ab")
+        monitor.setDemand(itemsShown: true, dashboardOpen: true, pinned: true)
+        try require(monitor.interval == 5 && monitor.wantsAgents, "Dashboard hat Vorrang vor Board")
+        monitor.setDemand(itemsShown: true, dashboardOpen: false, pinned: true)
+        try require(monitor.interval == 15 && monitor.wantsAgents, "Board bleibt mit Items angeheftet")
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        try require(monitor.isPaused && monitor.interval == nil, "Pause hält auch das Board an")
+        let count = fake.queries.count
+        monitor.tick()
+        try require(fake.queries.count == count, "Während Pause startet keine Abfrage")
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        try require(!monitor.isPaused && monitor.interval == 15 && fake.queries.count > count,
+                    "Nach Aufwachen fragt das Board wieder ab")
+        monitor.setDemand(itemsShown: true, dashboardOpen: false)
+        try require(monitor.interval == 15 && !monitor.wantsAgents, "Ohne Board gilt wieder der Item-Takt")
+        monitor.setDemand(itemsShown: false, dashboardOpen: false)
+        try require(monitor.interval == nil, "Ohne Nachfrage endet der Takt")
+    }
+
     func testPauseAndResume() throws {
         let pairs: [(NotificationCenter, Notification.Name, Notification.Name)] = [
             (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),

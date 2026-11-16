@@ -17,6 +17,7 @@ struct RemoteHostState: Equatable {
 // Zustand und Transport-Antworten werden ausschließlich auf dem Hauptfaden verarbeitet.
 final class RemoteMonitor {
     static let idleInterval: TimeInterval = 15, dashboardInterval: TimeInterval = 5
+    static let pinnedInterval: TimeInterval = 15
     static let watchdogLimit: TimeInterval = 8
 
     private let transport: RemoteTransport
@@ -29,6 +30,7 @@ final class RemoteMonitor {
     private var pauseReasons: Set<String> = []
     private var itemsShown = false
     private var dashboardOpen = false
+    private var pinned = false
     private var stopped = false
     private var paths: [String: String] = [:]
     private var startedMaster: Set<String> = []
@@ -71,10 +73,11 @@ final class RemoteMonitor {
     var onUpdate: (([RemoteHostState]) -> Void)?
     private(set) var states: [RemoteHostState] = []
     var interval: TimeInterval? {
-        guard !stopped, !states.isEmpty, !isPaused, itemsShown || dashboardOpen else { return nil }
-        return dashboardOpen ? Self.dashboardInterval : Self.idleInterval
+        guard !stopped, !states.isEmpty, !isPaused, itemsShown || dashboardOpen || pinned else { return nil }
+        if dashboardOpen { return Self.dashboardInterval }
+        return pinned ? Self.pinnedInterval : Self.idleInterval
     }
-    var wantsAgents: Bool { return dashboardOpen }
+    var wantsAgents: Bool { return dashboardOpen || pinned }
     var isPaused: Bool { return !pauseReasons.isEmpty }
 
     private func observe(_ center: NotificationCenter, _ pause: Notification.Name,
@@ -136,9 +139,10 @@ final class RemoteMonitor {
         onUpdate?(states)
     }
 
-    func setDemand(itemsShown: Bool, dashboardOpen: Bool) {
+    func setDemand(itemsShown: Bool, dashboardOpen: Bool, pinned: Bool = false) {
         self.itemsShown = itemsShown
         self.dashboardOpen = dashboardOpen
+        self.pinned = pinned
         updateTimer()
     }
 

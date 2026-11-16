@@ -21,7 +21,7 @@ struct AgentSummary: Equatable {
 
 /// Takt der Agentenmessung (DASH §5): aus, solange das AI-Item fehlt; schnell nur bei offenem Dashboard.
 enum AgentCadence: Equatable {
-    case off, background, foreground
+    case off, background, pinned, foreground
 
     static func mode(itemShown: Bool, dashboardOpen: Bool) -> AgentCadence {
         guard itemShown else { return .off }
@@ -35,10 +35,20 @@ enum AgentCadence: Equatable {
         return itemShown || remoteDemand ? .background : .off
     }
 
+    static func mode(itemShown: Bool, bubbleShowsAgents: Bool, board: BoardDemand,
+                     remoteDemand: Bool) -> AgentCadence {
+        guard itemShown else { return remoteDemand ? .background : .off }
+        if bubbleShowsAgents || board == .touched { return .foreground }
+        return board == .shown ? .pinned : .background
+    }
+
+    var readsTranscripts: Bool { return self == .foreground || self == .pinned }
+
     var interval: TimeInterval? {
         switch self {
         case .off: return nil
         case .background: return 15
+        case .pinned: return 10
         case .foreground: return 3
         }
     }
@@ -47,7 +57,37 @@ enum AgentCadence: Equatable {
         switch self {
         case .off: return 0
         case .background: return 5
+        case .pinned: return 2
         case .foreground: return 0.3
+        }
+    }
+}
+
+enum BoardDemand: Equatable {
+    case closed, hidden, shown, touched
+
+    static let touchHold: TimeInterval = 30
+
+    static func of(open: Bool, visible: Bool, touchedAt: Date?, now: Date) -> BoardDemand {
+        guard open else { return .closed }
+        guard visible else { return .hidden }
+        if let touchedAt = touchedAt {
+            let age = now.timeIntervalSince(touchedAt)
+            if age >= 0 && age < touchHold { return .touched }
+        }
+        return .shown
+    }
+}
+
+struct BoardVisibility: Equatable {
+    private(set) var reasons: Set<String> = []
+    var isVisible: Bool { return reasons.isEmpty }
+
+    mutating func set(_ reason: String, hidden: Bool) {
+        if hidden {
+            reasons.insert(reason)
+        } else {
+            reasons.remove(reason)
         }
     }
 }
