@@ -53,6 +53,7 @@ final class AgentSampler {
     private let resolver: ProjectResolver
     private let scan: (ProcessTable) -> [ProcessSnapshot]
     private let currentDirectory: (pid_t) -> String?
+    private let gpu: GPUClientReading
 
     private var table: ProcessTable?
     /// cwd je Identität; Fehlschläge werden in `cwdMissing` gemerkt, damit nicht jeder Lauf
@@ -81,18 +82,21 @@ final class AgentSampler {
          projectsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects", isDirectory: true),
          resolver: ProjectResolver = ProjectResolver(),
          scan: @escaping (ProcessTable) -> [ProcessSnapshot] = { $0.scan() },
-         currentDirectory: @escaping (pid_t) -> String? = { ProcessTable.currentDirectory($0) }) {
+         currentDirectory: @escaping (pid_t) -> String? = { ProcessTable.currentDirectory($0) },
+         gpu: GPUClientReading = IOKitGPUClients()) {
         self.sessions = sessions
         self.projectsDirectory = projectsDirectory
         self.resolver = resolver
         self.scan = scan
         self.currentDirectory = currentDirectory
+        self.gpu = gpu
         self.transcripts = TranscriptDirectory(url: projectsDirectory)
     }
 
     var isTableAlive: Bool { table != nil }
 
-    func run(keepReport: Bool, expanded: Set<String> = []) -> (summary: AgentSummary, report: AgentReport?) {
+    func run(keepReport: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
+        -> (summary: AgentSummary, report: AgentReport?) {
         let result = measure(keepReport: keepReport)
         return (result.0, keepReport ? result.1 : nil)
     }

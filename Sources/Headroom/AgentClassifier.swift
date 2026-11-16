@@ -55,6 +55,7 @@ struct AgentReport: Equatable {
     var apps: [AgentApp]
     /// false im ersten Lauf einer `ProcessTable`: die CPU ist dort noch 0, nicht gemessen.
     var cpuMeasured: Bool = true
+    var load: AgentLoad? = nil             // K1b; nur offenes Dashboard
 
     var busyCount: Int { chats.filter { $0.status == .busy }.count }
     /// Nur Chats – die App-Grundlast steht nicht im Summenwert des AI-Items.
