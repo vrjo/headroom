@@ -462,7 +462,11 @@ final class MonitorModel: ObservableObject {
     @Published var agentsTab: String {
         didSet { defaults.set(agentsTab, forKey: "agentsTab") }
     }
-    @Published var remoteItemsYielded = false
+    @Published var remoteItemsYielded = false {
+        didSet {
+            if remoteItemsYielded != oldValue { updateRemoteDemand() }
+        }
+    }
     private var agentVisibleRows = 0
 
     private var pressureTimer: Timer?
@@ -605,7 +609,7 @@ final class MonitorModel: ObservableObject {
         if launchAtLogin { applyLaunchAtLogin() }
         remote.onUpdate = { [weak self] states in self?.remoteStates = states }
         remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
-        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+        updateRemoteDemand()
         start()
     }
 
@@ -1075,7 +1079,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private func updateAgentCadence() {
-        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+        updateRemoteDemand()
         let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen,
                                      remoteDemand: queryState.agentsDemanded(now: Date()))
         guard mode != agentCadence else { return }
@@ -1593,13 +1597,17 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Fernrechner (M-N1)
 
+    private func updateRemoteDemand() {
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded, dashboardOpen: agentsDashboardOpen)
+    }
+
     func reloadAvailableRemoteHosts() {
         let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh")
         availableRemoteHosts = RemoteHostList.sshDirectoryIsSafe(directory)
             ? RemoteHostList.aliases(sshDirectory: directory) : []
         remoteHosts = RemoteHostList.enabled(stored: defaults.object(forKey: "remoteHosts"), available: availableRemoteHosts)
         remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
-        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+        updateRemoteDemand()
     }
 
     func setRemoteHost(_ alias: String, enabled: Bool) {
@@ -1609,7 +1617,7 @@ final class MonitorModel: ObservableObject {
         remoteHosts = RemoteHostList.enabled(stored: stored, available: availableRemoteHosts)
         remoteItemsYielded = false
         remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
-        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+        updateRemoteDemand()
     }
 
     func setRemotePath(_ path: String, for alias: String) -> Bool {

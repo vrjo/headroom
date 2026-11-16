@@ -131,7 +131,9 @@ final class MenuBarController: NSObject, ObservableObject {
                 item.button?.action = #selector(self.remoteClicked(_:))
                 item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
                 self.remoteItems.append(item)
-                self.redrawRemoteItems()
+                // Erst im nächsten AppKit-Durchgang zeichnen, damit Bild und Breite
+                // während der Item-Anlage keine Layout-Rekursion auslösen.
+                DispatchQueue.main.async { [weak self] in self?.redrawRemoteItems() }
             }
             if offset == 0 { installRemote() }
             else { DispatchQueue.main.asyncAfter(deadline: .now() + Double(offset) * 0.35, execute: installRemote) }
@@ -278,13 +280,27 @@ final class MenuBarController: NSObject, ObservableObject {
             }
         }
         // Beim Start erst nach AppKits eigener Wiederherstellung der gespeicherten
-        // Status-Item-Positionen und der Churn-Sperre lesen: fünf Sekunden nach der
-        // letzten Item-Anlage bei 2,45 s endet sie bei 7,45 s. Start bei 7,25 s plus
-        // 0,35 s in scheduleAdopt ergibt 7,60 s und damit 0,15 s Reserve.
+        // Status-Item-Positionen und der Churn-Sperre lesen. Verzögerte Main-Queue-
+        // Blöcke setzen lastChurn erst bei ihrer Ausführung; feste Startzeiten bieten
+        // deshalb keine sichere Reserve. Bis lastChurn + 5,1 s neu planen, höchstens
+        // dreimal prüfen, damit anhaltender Churn keine endlosen Versuche erzeugt.
         // Fensterrahmen während des Layouts abzufragen kann einen verschachtelten
         // Layout-Durchgang auslösen.
+        @MainActor func adoptAtStartup(_ controller: MenuBarController, attempt: Int) {
+            let delay = controller.lastChurn.addingTimeInterval(5.1).timeIntervalSinceNow
+            guard delay <= 0 else {
+                guard attempt < 3 else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak controller] in
+                    guard let controller else { return }
+                    adoptAtStartup(controller, attempt: attempt + 1)
+                }
+                return
+            }
+            controller.scheduleAdopt()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 7.25) { [weak self] in
-            self?.scheduleAdopt()
+            guard let self else { return }
+            adoptAtStartup(self, attempt: 1)
         }
 
         // **Wachhund für das Punkte-Item.** Es ist der einzige Weg ins Programm; ist es
@@ -646,6 +662,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func redrawRemoteItems() {
+        guard !model.remoteItemsYielded else { return }
         let assignment = RemoteSlots.assignment(enabled: model.remoteHosts)
         let cells = dotCells
         for (slot, item) in zip(RemoteSlots.creationOrder, remoteItems) {
