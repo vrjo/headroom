@@ -278,7 +278,7 @@ struct SettingsView: View {
                     }
 
                     group("PRIVACY") {
-                        Hint("Nothing leaves this Mac. The program contains no networking code. Remote (off unless you switch a Mac on) starts /usr/bin/ssh to read figures from that Mac. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
+                        Hint("Headroom sends nothing to any server and contains no networking code. Remote (off unless you switch a Mac on) starts /usr/bin/ssh to read figures from that Mac, and your other Macs can read this Mac's figures the same way with headroom-query. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
                     }
                 }
                 .padding(.bottom, 10)

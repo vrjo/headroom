@@ -237,9 +237,7 @@ final class MonitorModel: ObservableObject {
     /// Voller Bericht, nur bei offenem Dashboard gefüllt.
     @Published private(set) var agentReport: AgentReport? {
         didSet {
-            agentVisibleRows = AgentsLayout.visibleRows(
-                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-                report: agentReport, remoteStates: remoteStates)
+            refreshAgentVisibleRows()
         }
     }
     /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
@@ -463,20 +461,20 @@ final class MonitorModel: ObservableObject {
     let remote: RemoteMonitor
     @Published private(set) var remoteStates: [RemoteHostState] = [] {
         didSet {
-            agentVisibleRows = AgentsLayout.visibleRows(
-                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-                report: agentReport, remoteStates: remoteStates)
+            refreshAgentVisibleRows()
         }
     }
-    @Published private(set) var remoteHosts: [String]
+    @Published private(set) var remoteHosts: [String] {
+        didSet {
+            if remoteHosts != oldValue { refreshAgentVisibleRows() }
+        }
+    }
     @Published private(set) var remoteHostPaths: [String: String]
     @Published private(set) var availableRemoteHosts: [String] = []
     @Published var agentsTab: String {
         didSet {
             defaults.set(agentsTab, forKey: "agentsTab")
-            agentVisibleRows = AgentsLayout.visibleRows(
-                tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-                report: agentReport, remoteStates: remoteStates)
+            refreshAgentVisibleRows()
         }
     }
     @Published var remoteItemsYielded = false {
@@ -1059,10 +1057,8 @@ final class MonitorModel: ObservableObject {
     // MARK: Agenten
 
     func agentsDashboardOpened() {
-        agentVisibleRows = AgentsLayout.visibleRows(
-            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates)
         agentsDashboardOpen = true
+        refreshAgentVisibleRows()
         // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
         agentReserve = AgentsReserve()
         // Aus → an misst `updateAgentCadence` schon sofort; ein zweiter Lauf direkt danach wäre sinnlos.
@@ -1615,6 +1611,12 @@ final class MonitorModel: ObservableObject {
     }
 
     // MARK: Fernrechner (M-N1)
+
+    private func refreshAgentVisibleRows() {
+        agentVisibleRows = agentsDashboardOpen ? AgentsLayout.visibleRows(
+            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+            report: agentReport, remoteStates: remoteStates) : 0
+    }
 
     private func updateRemoteDemand() {
         remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded, dashboardOpen: agentsDashboardOpen)

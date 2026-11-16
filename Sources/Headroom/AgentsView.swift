@@ -443,8 +443,8 @@ private struct AgentHostSectionView: View {
                                 showsHost: allRows != nil)
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
-                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
-                                         hostName: allRows == nil ? nil : "Mac")
+                                         expanded: allRows == nil && expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
+                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: allRows == nil)
                         case .agent(_, let agent):
                             AgentSubRow(agent: agent)
                         case .more(_, let count):
@@ -594,6 +594,7 @@ private struct AgentChatRow: View {
     let onQuit: ((AgentChat) -> Void)?
     let onToggle: (String) -> Void
     var hostName: String? = nil
+    var allowsExpansion = true
 
     private var memoryShare: Double {
         guard let total = section.totalBytes, total > 0 else { return 0 }
@@ -671,7 +672,7 @@ private struct AgentChatRow: View {
     /// Pfeil nur mit laufenden Agenten; ohne bleibt die Spalte leer. Keine Animation beim Umschalten.
     @ViewBuilder
     private var chevron: some View {
-        if chat.runningAgents > 0 {
+        if allowsExpansion && chat.runningAgents > 0 {
             Button { onToggle(chat.id) } label: {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8))
@@ -796,8 +797,8 @@ struct AgentsView: View {
             onSelectTab: { model.agentsTab = AgentsLayout.storageKey($0) }
         )
         .onAppear { growReserve() }
-        .onChange(of: visibleRows) { _ in growReserve() }
-        .onChange(of: appsLine) { _ in growReserve() }
+        .onChange(of: visibleRows) { _, _ in growReserve() }
+        .onChange(of: appsLine) { _, _ in growReserve() }
     }
 
     private var selectedTab: AgentsTab {
