@@ -114,4 +114,39 @@ final class BoardPlacementTests: XCTestCase {
         BoardPlacement.setPinned(false, defaults)
         XCTAssertFalse(BoardPlacement.isPinned(defaults))
     }
+
+    @MainActor
+    func testAgentsShownWithBoardOnly() {
+        XCTAssertTrue(MonitorModel.agentsShown(bubble: false, boardOpen: true))
+        XCTAssertTrue(MonitorModel.agentsShown(bubble: true, boardOpen: true))
+    }
+
+    @MainActor
+    func testAgentsShownWithBubbleOnly() {
+        XCTAssertTrue(MonitorModel.agentsShown(bubble: true, boardOpen: false))
+    }
+
+    @MainActor
+    func testNothingShown() {
+        XCTAssertFalse(MonitorModel.agentsShown(bubble: false, boardOpen: false))
+    }
+
+    @MainActor
+    func testCeilingUsesGivenFrame() {
+        let upper = NSRect(x: 200, y: 250, width: 400, height: 350)
+        let lower = NSRect(x: 200, y: 150, width: 400, height: 350)
+        let upperCeiling = ContentWindow.ceiling(frame: upper, visible: visible, currentListHeight: 200)
+        let lowerCeiling = ContentWindow.ceiling(frame: lower, visible: visible, currentListHeight: 200)
+        XCTAssertEqual(upperCeiling, 392)
+        XCTAssertEqual(lowerCeiling, 292)
+        XCTAssertNotEqual(upperCeiling, lowerCeiling)
+    }
+
+    @MainActor
+    func testCeilingNeverBelowMinimum() {
+        let frame = NSRect(x: 200, y: -250, width: 400, height: 350)
+        XCTAssertEqual(ContentWindow.ceiling(frame: frame, visible: visible, currentListHeight: 200),
+                       MonitorModel.minimumListHeight)
+    }
+
 }

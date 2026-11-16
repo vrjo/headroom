@@ -391,6 +391,7 @@ final class MonitorModel: ObservableObject {
     @Published var showAIItem: Bool {
         didSet {
             defaults.set(showAIItem, forKey: "showAIItem")
+            if !showAIItem { FloatingWindow.unpinAgentsBoard() }
             updateAgentCadence()
         }
     }
@@ -1074,6 +1075,22 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Agenten
 
+    private(set) var agentsBoardOpen = false
+
+    func agentsBoardOpened() {
+        agentsBoardOpen = true
+        syncAgentsDashboard()
+    }
+
+    func agentsBoardClosed() {
+        agentsBoardOpen = false
+        syncAgentsDashboard()
+    }
+
+    static func agentsShown(bubble: Bool, boardOpen: Bool) -> Bool {
+        bubble || boardOpen
+    }
+
     func agentsDashboardOpened() {
         agentsDashboardOpen = true
         refreshAgentVisibleRows()
@@ -1089,11 +1106,15 @@ final class MonitorModel: ObservableObject {
     /// kommen aus `AgentsLayout.slots`, derselben Funktion wie in der Ansicht – rechneten beide
     /// verschieden, pendelte das Fenster.
     func fitAgentListToScreen() {
-        guard agentsDashboardOpen,
+        fitAgentListToScreen(window: ContentWindow.current, board: false)
+    }
+
+    func fitAgentListToScreen(window: NSWindow?, board: Bool) {
+        guard board == agentsBoardOpen, agentsDashboardOpen,
               let ceiling = ContentWindow.listCeiling(
                 currentListHeight: AgentsLayout.listHeight(
                     slots: AgentsLayout.slots(reserve: agentReserve, used: agentVisibleRows),
-                    ceiling: agentListCeiling))
+                    ceiling: agentListCeiling), window: window)
         else { return }
         if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
@@ -1224,7 +1245,9 @@ final class MonitorModel: ObservableObject {
     }
 
     private func syncAgentsDashboard() {
-        let visible = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        let visible = Self.agentsShown(
+            bubble: Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page),
+            boardOpen: agentsBoardOpen)
         guard visible != agentsDashboardOpen else { return }
         if visible { agentsDashboardOpened() } else { agentsDashboardClosed() }
     }

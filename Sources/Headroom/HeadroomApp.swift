@@ -73,6 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // derselbe sichtbare Start, aber eine saubere Layout-Grenze.
         DispatchQueue.main.async {
             controller.install()
+            if model.showAIItem, BoardPlacement.isPinned(.standard) {
+                FloatingWindow.agentsBoard.open(model: model)
+            }
 
             // Der Pfeil folgt **immer** `model.metric` — gleich ob der Wechsel aus der
             // Menüleiste kam oder aus dem Schalter im Fenster. Ein Beobachter statt zwei

@@ -202,11 +202,19 @@ enum ContentWindow {
     static var current: NSWindow? { FloatingWindow.shared.window ?? TransientPanel.shared.window }
 
     static func listCeiling(currentListHeight: Double) -> Double? {
-        guard let window = current, let screen = window.screen else { return nil }
+        listCeiling(currentListHeight: currentListHeight, window: current)
+    }
+
+    static func listCeiling(currentListHeight: Double, window: NSWindow?) -> Double? {
+        guard let window, let screen = window.screen else { return nil }
+        return ceiling(frame: window.frame, visible: screen.visibleFrame, currentListHeight: currentListHeight)
+    }
+
+    static func ceiling(frame: NSRect, visible: NSRect, currentListHeight: Double) -> Double {
         // Alles außer der Liste — Kopf, Diagramm, Fußzeile, Ränder.
-        let chrome = window.frame.height - currentListHeight
+        let chrome = frame.height - currentListHeight
         // Von der Oberkante des Fensters bis zum unteren Rand des nutzbaren Bereichs.
-        let available = window.frame.maxY - screen.visibleFrame.minY
+        let available = frame.maxY - visible.minY
         return max(MonitorModel.minimumListHeight, available - chrome - 8)
     }
 }
