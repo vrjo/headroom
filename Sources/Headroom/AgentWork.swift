@@ -68,10 +68,12 @@ struct SubagentInfo: Equatable, Identifiable {
 }
 
 extension AgentActivityRules {
-    /// Letzte assistant-Zeile (von hinten) mit message.model ≠ "<synthetic>" und nicht isSidechain:
+    /// Letzte assistant-Zeile (von hinten) mit message.model ≠ "<synthetic>":
     /// ModelInfo(model: display(message.model), effort: effort(object["effort"])). Erste Zeile verwerfen, wenn
     /// !fromFileStart. Keine solche Zeile oder display == nil → nil.
-    static func model(tail data: Data, fromFileStart: Bool) -> ModelInfo? {
+    /// `sidechain`: false (Hauptchat) überspringt Zeilen mit isSidechain == true; true (Agent-Transkript, in dem
+    /// alle Zeilen isSidechain:true tragen) zählt sie mit.
+    static func model(tail data: Data, fromFileStart: Bool, sidechain: Bool = false) -> ModelInfo? {
         var pieces = data.split(separator: 10, omittingEmptySubsequences: false)
         // Beginnt der Ausschnitt mitten in der Datei, ist das erste Stück eine abgeschnittene Zeile.
         if !fromFileStart, !pieces.isEmpty { pieces.removeFirst() }
@@ -81,7 +83,7 @@ extension AgentActivityRules {
             if piece.isEmpty { continue }
             guard let object = (try? JSONSerialization.jsonObject(with: Data(piece))) as? [String: Any],
                   object["type"] as? String == "assistant",
-                  object["isSidechain"] as? Bool != true,
+                  sidechain || object["isSidechain"] as? Bool != true,
                   let message = object["message"] as? [String: Any],
                   let raw = message["model"] as? String, raw != "<synthetic>" else { continue }
             // Erster Treffer entscheidet; ein unlesbarer Modellname heißt „unbekannt“, nicht „weiter suchen“.

@@ -70,7 +70,8 @@ final class AgentSampler {
     private var transcriptCache: [String: (slug: String, sessionId: String, stamp: FileStamp,
                                            signals: TranscriptSignals?, model: ModelInfo?)] = [:]
     /// Zähl-Cache je Chat (R3, E22): läuft auch bei geschlossenem Dashboard und überlebt `dropTranscripts()`.
-    /// Enthält nur ids, Stempel und feste Formen aus meta.json, keinen Transkript-Inhalt.
+    /// Enthält ids, Stempel, Zähler und feste Formen aus meta.json, keinen Transkript-Inhalt; Freitext
+    /// (`description`) nur, solange das Dashboard offen ist (`dropTranscripts()` leert ihn).
     private var agentCountCache: [String: AgentCount] = [:]
     /// Modell je laufendem Agent aus dem Transkript-Ende (nur für aufgeklappte Chats), Schlüssel `<chat>/<agent>`.
     private var agentModelCache: [String: (stamp: FileStamp, model: ModelInfo?)] = [:]
@@ -81,6 +82,8 @@ final class AgentSampler {
         var folder: Date
         var ids: [String]
         var expired: Set<String>
+        /// meta.json-Stempel je abgelaufener id beim Ablauf; ändert er sich, wird die id neu geprüft.
+        var expiredMeta: [String: FileStamp] = [:]
         var missing: Set<String>
         var memory: SubagentMemory
         var running: [SubagentInfo]
@@ -209,10 +212,19 @@ final class AgentSampler {
         resolver.retain(cwds: [])
     }
 
-    /// Transkript- und Agent-Modell-Cache leeren (Dashboard zu, E15). Der Zähl-Cache bleibt (R3).
+    /// Transkript- und Agent-Modell-Cache leeren (Dashboard zu, E15). Der Zähl-Cache bleibt (R3), aber ohne
+    /// Freitext: `description` wird aus `running` geleert, die Gedächtnis-Einträge fallen weg (ids und Zähler
+    /// bleiben); der nächste Zähllauf liest meta.json neu, sodass ein später geöffnetes Dashboard sie wieder hat.
     func dropTranscripts() {
         transcriptCache = [:]
         agentModelCache = [:]
+        for (key, var entry) in agentCountCache {
+            entry.running = entry.running.map {
+                SubagentInfo(id: $0.id, type: $0.type, description: "", model: $0.model)
+            }
+            entry.memory.metas = [:]
+            agentCountCache[key] = entry
+        }
     }
 
     // MARK: Tätigkeit
@@ -305,6 +317,16 @@ final class AgentSampler {
             entry.ids = transcripts.subagentIDs(slug: slug, sessionId: sessionId)
             entry.folder = folder
             entry.missing = []
+            // Verschwundene ids vergessen (Review: formIntersection).
+            entry.expired.formIntersection(entry.ids)
+            entry.expiredMeta = entry.expiredMeta.filter { entry.expired.contains($0.key) }
+        }
+        // Eine abgelaufene id gilt nur, solange ihre meta.json unverändert ist; ein Anhängen an die jsonl ändert
+        // den Ordnerstempel nicht. Kein lstat auf die jsonl, nur auf die meta.json.
+        for id in entry.expired where transcripts.metaStamp(slug: slug, sessionId: sessionId, id: id)
+            != entry.expiredMeta[id] {
+            entry.expired.remove(id)
+            entry.expiredMeta[id] = nil
         }
         let settled = entry.memory.finished.union(entry.expired).union(entry.missing)
         if folderChanged || !entry.running.isEmpty || entry.ids.contains(where: { !settled.contains($0) }) {
@@ -312,6 +334,7 @@ final class AgentSampler {
                                                  skip: entry.expired.union(entry.missing), now: Date(),
                                                  memory: &entry.memory)
             entry.expired.formUnion(scan.expired)
+            for (id, stamp) in scan.expiredMeta { entry.expiredMeta[id] = stamp }
             entry.missing.formUnion(scan.missing)
             entry.running = scan.running
             subagentAccesses += scan.lstats + scan.metaReads
@@ -337,7 +360,8 @@ final class AgentSampler {
                     transcriptAccesses += 1
                     agentTailReads += 1
                     if let data = transcripts.agentTail(slug: slug, sessionId: sessionId, id: agent.id) {
-                        tail = AgentActivityRules.model(tail: data.data, fromFileStart: data.fromFileStart)
+                        tail = AgentActivityRules.model(tail: data.data, fromFileStart: data.fromFileStart,
+                                                        sidechain: true)
                     }
                     agentModelCache[key] = (stamp, tail)
                 }

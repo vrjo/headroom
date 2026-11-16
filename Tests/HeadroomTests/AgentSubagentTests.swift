@@ -194,6 +194,20 @@ final class AgentSubagentTests: XCTestCase {
                        ModelInfo(model: "Opus 5.5", effort: "medium"))
     }
 
+    /// Echtes Agent-Zeilenformat: alle Zeilen tragen isSidechain:true, effort steht auf oberster Ebene.
+    func testAgentTailRealSidechainFormat() throws {
+        let reader = try makeReader()
+        let user = line(["type": "user", "isSidechain": true, "message": ["role": "user", "content": "synthetic"]])
+        let message: [String: Any] = ["model": "claude-sonnet-5-5", "role": "assistant",
+                                      "content": [["type": "text", "text": "synthetic"]]]
+        let reply = line(["type": "assistant", "isSidechain": true, "effort": "high", "message": message])
+        try writeAgent(reader.subagents, "a1", age: 5, meta: ["agentType": "x"], content: user + reply)
+        let tail = try XCTUnwrap(reader.directory.agentTail(slug: slug, sessionId: sid, id: "a1"))
+        XCTAssertEqual(AgentActivityRules.model(tail: tail.data, fromFileStart: tail.fromFileStart, sidechain: true),
+                       ModelInfo(model: "Sonnet 5.5", effort: "high"))
+        XCTAssertNil(AgentActivityRules.model(tail: tail.data, fromFileStart: tail.fromFileStart, sidechain: false))
+    }
+
     func testAgentTailUnsafe() throws {
         let reader = try makeReader()
         let outside = try makeTempDirectory()
@@ -268,6 +282,15 @@ final class AgentSubagentTests: XCTestCase {
         let before = setup.sampler.subagentAccesses
         _ = setup.sampler.run(keepReport: false)
         XCTAssertEqual(setup.sampler.subagentAccesses - before, 1)
+    }
+
+    func testExpiredAgentReturnsAfterMetaStampChange() throws {
+        let setup = try makeSetup(status: "busy")
+        try writeAgent(setup.subagents, "a1", age: 400, meta: ["agentType": "umsetzer"])
+        XCTAssertEqual(try chat(setup).runningAgents, 0)
+        // Der Agent arbeitet weiter: jsonl wird frisch, meta.json bekommt einen neuen Stempel (andere Größe).
+        try writeAgent(setup.subagents, "a1", age: 5, meta: ["agentType": "umsetzer", "description": "weiter"])
+        XCTAssertEqual(try chat(setup).runningAgents, 1)
     }
 
     func testAgentModelOnlyForExpanded() throws {

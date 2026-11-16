@@ -67,11 +67,12 @@ struct SubagentScan: Equatable {
     var running: [SubagentInfo] = []      // sortiert nach (type, id); model = SubagentMeta.model
     var expired: [String] = []            // jsonl regulär, Alter ≥ runningWindow (nicht in der Zukunft)
     var missing: [String] = []            // meta.json da, agent-<id>.jsonl fehlt (lstat scheitert)
+    var expiredMeta: [String: FileStamp] = [:]   // meta.json-Stempel der abgelaufenen ids (fehlt die Datei: ohne Eintrag)
     var lstats = 0                        // lstat-Aufrufe auf agent-<id>.jsonl
     var metaReads = 0                     // gelesene meta.json (≤ maxMetaFiles)
 }
 
-/// Gedächtnis je Chat über Läufe hinweg (Sampler hält es in subagentCache, E15/E16). Kein Transkript-Text.
+/// Gedächtnis je Chat über Läufe hinweg (Sampler hält es im Zähl-Cache `agentCountCache`, E15/E16). Kein Transkript-Text.
 struct SubagentMemory: Equatable {
     var finished: Set<String> = []
     var metas: [String: SubagentMeta] = [:]
@@ -397,6 +398,7 @@ struct TranscriptDirectory {
                 fresh.append((id, modified))
             } else if age > -5 {
                 scan.expired.append(id)
+                scan.expiredMeta[id] = metaStamp(slug: slug, sessionId: sessionId, id: id)
             }
         }
         fresh.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.id < $1.id }
@@ -438,6 +440,13 @@ struct TranscriptDirectory {
         memory.metas = memory.metas.filter { known.contains($0.key) }
         scan.running = running.sorted { $0.type != $1.type ? $0.type < $1.type : $0.id < $1.id }
         return scan
+    }
+
+    /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.meta.json, regulär → Stempel (mtime, Größe).
+    func metaStamp(slug: String, sessionId: String, id: String) -> FileStamp? {
+        guard Self.isSafeSlug(slug), Self.isSafeID(sessionId), Self.isSafeID(id) else { return nil }
+        return Self.fileStamp(subagentsFolder(slug: slug, sessionId: sessionId)
+            .appendingPathComponent("agent-\(id).meta.json", isDirectory: false).path)
     }
 
     /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.jsonl, regulär → Stempel.
