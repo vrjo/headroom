@@ -36,6 +36,10 @@ cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
 # Das Helfer-Binär reist im Bündel mit — von dort kopiert es der Installationsweg als
 # Root nach /Library/Application Support/Headroom. Ausgeführt wird es nie von hier.
 cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"
+# Das Abfrageprogramm liegt im Bündel, weil es einen festen Pfad braucht: ein anderer
+# Rechner ruft es per SSH unter diesem Pfad auf (NETZ §2). Es spricht nur über den
+# Unix-Socket der App und öffnet keinen Netzwerk-Port.
+cp .build/release/HeadroomQuery "$APP/Contents/MacOS/headroom-query"
 
 # **Keine Daemon-Plist im Bündel.** Sie war für `SMAppService` gedacht, und der Weg
 # ist tot. Schlimmer: macOS entdeckt eine solche Plist im Bündel von selbst, meldet
@@ -77,6 +81,7 @@ PLIST
 # `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
 codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
+codesign --force --sign - "$APP/Contents/MacOS/headroom-query"
 codesign --force --sign - "$APP/Contents/MacOS/Headroom"
 codesign --force --sign - "$APP"
 

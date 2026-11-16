@@ -1,0 +1,3 @@
+2026-11-16T15:09:56
+  PID    RSS      VSZ  %CPU ELAPSED COMMAND
+18627  83120 435703056   0.0   11:20 /Users/gab/Documents/LLM/Ram Monitor Mac/Headroom.app/Contents/MacOS/Headroom
