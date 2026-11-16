@@ -69,6 +69,19 @@ enum AgentClassifier {
     static let appNames: Set<String> = ["Claude", "ChatGPT", "Gemini", "Antigravity"]
 
     private static let serverApp = "ChatGPT"
+    /// Festes lokales Anzeigeformat; ein Formatter für alle Läufe statt je Messung neu.
+    private static let runTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private struct RunGroupKey: Hashable {
+        let tool: AgentTool
+        let path: String
+    }
     /// Systemdienste mit ppid 1 sind keine zurückgelassenen Entwicklerprozesse.
     /// Terminal-Multiplexer sind nie „left running“: Sie laufen absichtlich mit ppid 1 weiter und
     /// beherbergen Chats. Quit würde sonst (M-A1b) alle Chats darin mitbeenden.
@@ -302,11 +315,20 @@ enum AgentClassifier {
         }
 
         var chats: [AgentChat] = []
+        var runGroups: [RunGroupKey: (project: AgentProject, roots: [ProcessSnapshot], members: [ProcessSnapshot])] = [:]
 
         for root in roots {
             guard let tool = tool(of: root), let members = rootMembers[root.pid] else { continue }
-            let total = sums(members)
             let found = rootProjects[root.pid]
+            if tool != .claude, let found {
+                let key = RunGroupKey(tool: tool, path: found.path)
+                var group = runGroups[key] ?? (found, [], [])
+                group.roots.append(root)
+                group.members.append(contentsOf: members)
+                runGroups[key] = group
+                continue
+            }
+            let total = sums(members)
             var status: AgentStatus?
             var title: String?
             if tool == .claude {
@@ -331,6 +353,27 @@ enum AgentClassifier {
                 kind: .chat(tool), project: found, title: title ?? "", status: status,
                 rootPID: root.pid, rootStartMicroseconds: root.identity.startedAtMicroseconds,
                 memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu))
+        }
+
+        for (key, group) in runGroups {
+            // Kleinste PID vertritt die Gruppe; Agentenzeilen folgen Startzeit und dann PID.
+            guard let first = group.roots.min(by: { $0.pid < $1.pid }) else { continue }
+            let total = sums(group.members)
+            let runs = group.roots.sorted {
+                ($0.identity.startedAtMicroseconds, $0.pid) < ($1.identity.startedAtMicroseconds, $1.pid)
+            }
+            let agents = runs.map { root in
+                let start = root.identity.startedAtMicroseconds
+                let time = runTimeFormatter.string(from: Date(timeIntervalSince1970: Double(start) / 1_000_000))
+                return SubagentInfo(id: "\(root.pid):\(start)", type: key.tool == .codex ? "codex exec" : "agy",
+                                    description: "since \(time)")
+            }
+            chats.append(AgentChat(
+                id: "\(key.tool.rawValue)-run:\(key.path)", kind: .chat(key.tool), project: group.project,
+                title: group.project.name, status: nil,
+                rootPID: first.pid, rootStartMicroseconds: first.identity.startedAtMicroseconds,
+                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu,
+                runningAgents: runs.count, subagents: agents))
         }
 
         for group in serverGroups.values {

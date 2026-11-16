@@ -50,6 +50,19 @@ Weitere Werte zu Lauf 2:
   belegt:** ein von außen geöffnetes Dashboard (M-L1 maß offen 34 MB, geschlossen 24,2 MB), wechselnde Agentenlast auf diesem
   Mac (zur Messzeit etwa 49 Prozesse mit „claude“ im Befehl, Last 3,5–5), oder eine periodische Arbeit der App. Das Fenster wurde
   von mir nie geöffnet; ob der Nutzer es öffnete, ist unbekannt.
+- **Nachtrag (Diagnose, 2026-11-16, belegt):** Die Spitzen fallen exakt auf **Öffnen des Fensters per Klick auf ein Statusitem**
+  (Unified Log, `/usr/bin/log show --predicate 'processID == <pid>'`: `trackMouse send action on mouseUp`, danach
+  `_kLSApplicationWouldBeTerminatedByTALKey=0` = Fenster offen, `=1` = zu). Lauf 1: Fenster offen 21:07:04–21:14:48 und
+  21:15:10–21:15:45, RSS fiel um 21:15:49; Lauf 2: Klicks 21:22:58, 23:47, 24:16, 24:18, 24:51, 25:23, zu 21:25:45. Die „6 Minuten“ sind nur der Zeitpunkt,
+  an dem jemand klickte. Kein M-N1-Pfad, kein RemoteMonitor (`ssh_master` immer 0). Der Rest nach dem Schließen (44 MB, MALLOC_SMALL 30 MB dirty,
+  153 CG-image-Regionen) ist derselbe Befund wie M-L1 (54 MB nach offenem Dashboard, Leck oder nicht zurückgegebener Heap unbelegt).
+  **Läufe mit Klick sind ungültig; Messung A muss bei garantiert geschlossenem Fenster wiederholt werden.** Ruhe-Grundlast gemessen
+  (Differenz `ps -o time`, Fenster zu, Systemlast 5,1): **1,17 % über 60 s**. M-C1 hatte per `top` 0,0–1,1 %: ungefähr dasselbe, das Ziel < 0,3 % wurde vermutlich nie
+  erreicht (1-s-Takt, Agent-Sampler alle 15 s, Scan alle 30 s bei ~49 `claude`-Prozessen; unbelegt) → Zielfrage und Optimierung gehören in M-L2.
+  Gegenmessung alt/neu (Schritte, nicht ausgeführt): `git worktree add /tmp/hr-63c313f 63c313f`, dort `./build.sh`; abwechselnd A/B/A/B
+  (alt = 63c313f, neu = HEAD): `osascript quit`, `open <app>`, 5 min Ruhe, 10 min Messung; je Lauf `pgrep -c claude`, `uptime` und Log auf `trackMouse`
+  prüfen (Lauf mit Klick verwerfen); CPU als Differenz der kumulierten `ps -o time=` je 30 s. Bleibt alt ≈ neu ≈ 1 %, kommt die Grundlast nicht aus M-N1.
+  Wichtig für Messungen im Gerätetest: das Fenster nicht öffnen und nicht gleichzeitig bauen/testen.
 - Zum Vergleich M-C1 (`messung-mc1.md`, Stand vor M-N1): 25,9 MB nach 5 Minuten, Spitze 31,7 MB, `top` 0,0–0,9 %.
 - **Folge:** Zahlen so eintragen; Optimierung ist nicht Teil von K8. Kandidat **M-L2**: Footprint-Spitze und CPU-Last bei
   Agentenlast untersuchen und gegen den Stand vor M-N1 gegenmessen (z. B. alten Build in getrenntem Ordner bauen).

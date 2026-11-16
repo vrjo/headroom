@@ -341,4 +341,40 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
+    /// Codex-Projekt mit zwei aufgeklappten Läufen und Einzelgruppe mit Aufklapp-Pfeil.
+    @MainActor
+    func testRenderCodexRunGroups() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        func group(_ name: String, pids: [pid_t], footprint: UInt64) -> AgentChat {
+            AgentChat(id: "codex-run:/Users/test/Projects/\(name)", kind: .chat(.codex),
+                      project: AgentProject(path: "/Users/test/Projects/\(name)", name: name),
+                      title: name, status: nil, rootPID: pids.min() ?? 0,
+                      rootStartMicroseconds: 1_800_000_000_000_000,
+                      memberPIDs: pids, footprint: footprint, cpuPercent: 24,
+                      runningAgents: pids.count,
+                      subagents: pids.enumerated().map { index, pid in
+                          SubagentInfo(id: "\(pid):1800000000000000", type: "codex exec",
+                                       description: index == 0 ? "since 09:15" : "since 09:18")
+                      })
+        }
+        let expanded = group("Shooter", pids: [100, 200], footprint: 820 * 1_048_576)
+        let single = group("Sprachapp", pids: [300], footprint: 410 * 1_048_576)
+        let report = AgentReport(chats: [expanded, single], apps: [])
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+                                      ramStep: 14, computeStep: 22, computePercent: 41,
+                                      usedBytes: 8_589_934_592, totalBytes: 17_179_869_184,
+                                      watts: 33, cores: 10, report: report)
+        try render(AgentsDashboard(sections: [section],
+                                   reserve: AgentsLayout.needed(for: report, expanded: [expanded.id]),
+                                   groups: [expanded.id: .working, single.id: .working], expanded: [expanded.id])
+            .background(Nebula.void).environment(\.colorScheme, .dark),
+                   name: "agents-codex-run-groups", into: output)
+    }
+
 }

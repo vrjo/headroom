@@ -145,8 +145,8 @@ final class AgentClassifierTests: XCTestCase {
     }
 
     func testStandaloneCodexIsItsOwnChat() throws {
-        let start = AgentFixtures.start("codexServer", pid: 4100)
-        let chat = try chat("codex:4100:\(start)", in: report("codexServer"))
+        let chat = try chat("codex-run:/Users/test/Projects/Sprachapp", in: report("codexServer"))
+        XCTAssertEqual(chat.runningAgents, 1)
         XCTAssertEqual(chat.kind, .chat(.codex))
         XCTAssertEqual(chat.memberPIDs, [4100, 4101])
         XCTAssertEqual(chat.footprint, mib(100))
@@ -156,8 +156,8 @@ final class AgentClassifierTests: XCTestCase {
     }
 
     func testAgyIsARoot() throws {
-        let start = AgentFixtures.start("codexServer", pid: 7000)
-        let chat = try chat("agy:7000:\(start)", in: report("codexServer"))
+        let chat = try chat("agy-run:/Users/test/Projects/Shooter", in: report("codexServer"))
+        XCTAssertEqual(chat.runningAgents, 1)
         XCTAssertEqual(chat.kind, .chat(.agy))
         XCTAssertEqual(chat.memberPIDs, [7000, 7002])
         XCTAssertEqual(chat.footprint, mib(50))
