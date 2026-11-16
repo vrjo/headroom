@@ -387,10 +387,6 @@ final class MonitorModel: ObservableObject {
             updateAgentCadence()
         }
     }
-    /// Sortierung der Agentenliste im Dashboard.
-    @Published var agentSort: AgentSort {
-        didSet { defaults.set(agentSort.rawValue, forKey: "agentSort") }
-    }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
 
@@ -559,7 +555,6 @@ final class MonitorModel: ObservableObject {
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         showAIItem = defaults.object(forKey: "showAIItem") as? Bool ?? true
-        agentSort = AgentSort(rawValue: defaults.string(forKey: "agentSort") ?? "") ?? .memory
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
         dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30

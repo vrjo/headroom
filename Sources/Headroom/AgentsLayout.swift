@@ -1,13 +1,5 @@
 import Foundation
 
-enum AgentSort: String, CaseIterable {
-    case memory, compute
-}
-
-struct AgentRowsPlan: Equatable {
-    let rows: [AgentChat]
-}
-
 // M-A1e: Gruppen, Zeilen und Aufklappen (R6, R12).
 
 enum AgentGroup: Int, Comparable {
@@ -152,35 +144,6 @@ enum AgentsLayout {
         return expanded.intersection(open)
     }
 
-    static func sorted(_ chats: [AgentChat], by sort: AgentSort) -> [AgentChat] {
-        chats.sorted { lhs, rhs in
-            switch sort {
-            case .memory:
-                if lhs.footprint != rhs.footprint { return lhs.footprint > rhs.footprint }
-            case .compute:
-                if lhs.cpuPercent != rhs.cpuPercent { return lhs.cpuPercent > rhs.cpuPercent }
-            }
-            // Gleichstand nach Name, dann nach id: eine feste Reihenfolge statt Flackern.
-            let order = label(lhs).main.localizedStandardCompare(label(rhs).main)
-            if order != .orderedSame { return order == .orderedAscending }
-            return lhs.id < rhs.id
-        }
-    }
-
-    /// Eingefroren (Zeiger in der Liste): Bekanntes an alter Stelle, Neues hinten.
-    static func ordered(_ chats: [AgentChat], by sort: AgentSort, frozen: [String]?) -> [AgentChat] {
-        let fresh = sorted(chats, by: sort)
-        guard let frozen else { return fresh }
-        let byID = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let known = frozen.compactMap { byID[$0] }
-        let knownIDs = Set(known.map(\.id))
-        return known + fresh.filter { !knownIDs.contains($0.id) }
-    }
-
-    static func plan(_ chats: [AgentChat], by sort: AgentSort, frozen: [String]?) -> AgentRowsPlan {
-        AgentRowsPlan(rows: ordered(chats, by: sort, frozen: frozen))
-    }
-
     static func needed(for report: AgentReport?, expanded: Set<String> = []) -> AgentsReserve {
         guard let report else { return AgentsReserve(rows: 1, appsLine: false) }
         let appsLine = report.apps.reduce(0) { $0 + $1.footprint } > 0
@@ -193,24 +156,6 @@ enum AgentsLayout {
     /// Einzige Quelle für Ansicht und Modell-Deckel: rechnen beide verschieden, pendelt das Fenster.
     static func slots(reserve: AgentsReserve, used: Int) -> Int {
         max(reserve.rows, used, 1)
-    }
-
-    /// Zweite Zeile einer Chat-Zeile: „Rolle · Tätigkeit · Agenten“; Texte kommen aus festen Werten.
-    static func detail(_ chat: AgentChat) -> String {
-        if chat.kind == .leftRunning { return "Left running · no chat attached" }
-        var parts: [String] = []
-        if let role = chat.role { parts.append(role.text) }
-        parts.append(chat.activity?.text ?? "—")
-        if let agents = agentsText(chat.agents) { parts.append(agents) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// "1 agent: a" · "2 agents: a, b" · "4 agents: a, b +2"; leer → nil.
-    static func agentsText(_ names: [String]) -> String? {
-        guard !names.isEmpty else { return nil }
-        let count = names.count
-        let shown = names.prefix(2).map { AgentText.clean($0) }.joined(separator: ", ")
-        return "\(count) agent" + (count == 1 ? "" : "s") + ": " + shown + (count > 2 ? " +\(count - 2)" : "")
     }
 
     /// Mindestens drei Zeilen bleiben sichtbar, auch wenn der Deckel kleiner ist.

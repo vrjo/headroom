@@ -26,7 +26,7 @@ final class AgentsViewTests: XCTestCase {
     @MainActor
     private func height(_ section: AgentHostSection, rows: Int,
                         ceiling: Double = .greatestFiniteMagnitude) -> CGFloat {
-        let view = AgentsDashboard(sections: [section], sort: .memory,
+        let view = AgentsDashboard(sections: [section],
                                    reserve: AgentsReserve(rows: rows, appsLine: true), listCeiling: ceiling)
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]

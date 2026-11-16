@@ -126,11 +126,11 @@ final class SnapshotTests: XCTestCase {
                              computePercent: 41, usedBytes: 11 * gib + gib / 5, totalBytes: 16 * gib,
                              watts: 33, cores: 10, report: report)
         }
-        func dashboard(_ report: AgentReport?, sort: AgentSort = .memory, rows: Int,
+        func dashboard(_ report: AgentReport?, rows: Int, groups: [String: AgentGroup] = [:],
                        armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
                        onQuit: ((AgentChat) -> Void)? = nil) -> some View {
-            AgentsDashboard(sections: [section(report)], sort: sort,
-                            reserve: AgentsReserve(rows: rows, appsLine: true),
+            AgentsDashboard(sections: [section(report)],
+                            reserve: AgentsReserve(rows: rows, appsLine: true), groups: groups,
                             armedID: armedID, listCeiling: listCeiling, onQuit: onQuit)
                 .background(Nebula.void)
                 .environment(\.colorScheme, .dark)
@@ -141,12 +141,43 @@ final class SnapshotTests: XCTestCase {
         try render(dashboard(AgentReport(chats: three, apps: apps), rows: 4), name: "agents-3", into: output)
         let big = AgentReport(chats: twelve, apps: apps)
         try render(dashboard(big, rows: 12), name: "agents-12-memory", into: output)
-        try render(dashboard(big, sort: .compute, rows: 12), name: "agents-12-compute", into: output)
         try render(dashboard(big, rows: 12, listCeiling: 280), name: "agents-12-ceiling", into: output)
         let left = AgentReport(chats: three + [leftRunning], apps: apps)
         try render(dashboard(left, rows: 5, onQuit: { _ in }), name: "agents-left-running", into: output)
         try render(dashboard(left, rows: 5, armedID: "d", onQuit: { _ in }),
                    name: "agents-left-running-armed", into: output)
+
+        // Statuspunkte: arbeitet (Claude mit Modell), wartet, idle (Codex), left running – dazu die Menüleiste.
+        var busy = chat("s1", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy,
+                        mib: 1400, cpu: 310, activity: .testing)
+        busy.model = ModelInfo(model: "Opus 5.5", effort: "high")
+        busy.runningAgents = 2
+        let waiting = chat("s2", .chat(.claude), project: "Sprachapp", title: "Add vocabulary list", status: .idle,
+                           mib: 820, cpu: 4, activity: .waitingForUser)
+        let idleCodex = chat("s3", .chat(.codex), project: "Hermes", title: "Hermes", status: nil, mib: 530, cpu: 0)
+        let stopped = chat("s4", .leftRunning, project: "Shooter", title: "left running: vite", status: nil,
+                           mib: 260, cpu: 12)
+        let statusReport = AgentReport(chats: [busy, waiting, idleCodex, stopped], apps: apps)
+        let statusGroups: [String: AgentGroup] = ["s1": .working, "s2": .waiting, "s3": .idle]
+        PulseLayerView.reduceMotionOverride = nil
+        try render(dashboard(statusReport, rows: 5, groups: statusGroups, onQuit: { _ in }),
+                   name: "agents-status", into: output)
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        try render(dashboard(statusReport, rows: 5, groups: statusGroups, onQuit: { _ in }),
+                   name: "agents-status-reduce-motion", into: output)
+        for (name, working) in [("ai-item-0", nil), ("ai-item-1", AIWorking(chats: 1, subagents: 0)),
+                                ("ai-item-99", AIWorking(chats: 100, subagents: 20))] {
+            // Die Menüleiste färbt Schablonenbilder selbst; hier weiß einfärben, sonst steht Schwarz auf Dunkel.
+            let template = AIItemImage.image(working)
+            let white = NSImage(size: template.size, flipped: false) { rect in
+                template.draw(in: rect)
+                NSColor.white.setFill()
+                rect.fill(using: .sourceIn)
+                return true
+            }
+            try writeDots(white, dark: true, to: "\(output)/\(name).png")
+        }
     }
 
     /// Vierfach vergrößert auf Leistenhintergrund, damit man die Farbe beurteilen kann.

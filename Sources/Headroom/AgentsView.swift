@@ -20,19 +20,157 @@ struct AgentHostSection: Identifiable, Equatable {
     let report: AgentReport?
 }
 
-/// M-A1e K1c: Gerüst des pulsierenden Statuspunkts (E26, R10). Inhalt (`apply`) kommt in K4a2.
+/// Form des Statuspunkts (Ziel 1): arbeitet/wartet = Scheibe, idle = Ring, left running = Quadrat.
+enum AgentDotShape: Equatable {
+    case disc, ring, square
+}
+
+/// Pulsierender Statuspunkt auf Core-Animation-Ebene (E26, R10): Die Animation läuft im Render-Server
+/// und kostet den Hauptthread nichts – eine SwiftUI-`repeatForever` würde ihn bei jedem Bild beschäftigen.
 final class PulseLayerView: NSView {
     static let animationKey = "pulse"
-    let dot = CALayer()
+    /// Nur für Snapshots: erzwingt „Bewegung reduzieren“ an oder aus.
+    static var reduceMotionOverride: Bool?
+    static var reduceMotionNow: Bool {
+        reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 
-    func apply(pulsing: Bool, color: NSColor, reduceMotion: Bool) {}
+    let dot = CALayer()
+    /// Eigener Verweis, damit `deinit` den Beobachter ohne Zugriff auf `NSWorkspace.shared` entfernen kann.
+    private let center = NSWorkspace.shared.notificationCenter
+    private var shape: AgentDotShape = .disc
+    private var last: (pulsing: Bool, color: NSColor)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.addSublayer(dot)
+        // Live: schaltet der Nutzer „Bewegung reduzieren“ um, ändert sich der offene Punkt sofort.
+        center.addObserver(self, selector: #selector(displayOptionsChanged),
+                           name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        configure(shape: .disc)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit { center.removeObserver(self) }
+
+    @objc private func displayOptionsChanged(_ note: Notification) {
+        guard let last else { return }
+        apply(pulsing: last.pulsing, color: last.color, reduceMotion: Self.reduceMotionNow)
+    }
+
+    /// Form und Größe: Scheibe 7 pt, Ring 7 pt mit 1 pt Rand, Quadrat 5 × 5 pt.
+    func configure(shape: AgentDotShape) {
+        self.shape = shape
+        let side: CGFloat = shape == .square ? 5 : 7
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        dot.cornerRadius = shape == .square ? 0 : side / 2
+        dot.borderWidth = shape == .ring ? 1 : 0
+        CATransaction.commit()
+        needsLayout = true
+        applyColor()
+    }
+
+    private func applyColor() {
+        guard let color = last?.color else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if shape == .ring {
+            dot.backgroundColor = nil
+            dot.borderColor = color.cgColor
+        } else {
+            dot.backgroundColor = color.cgColor
+        }
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.commit()
+    }
+
+    /// Pulsieren nur, wenn gewünscht und Bewegung nicht reduziert ist. Die Animation wird nur angehängt, wenn
+    /// der Schlüssel fehlt: Ein Neuanhängen je Messlauf ließe den Takt jedes Mal von vorn beginnen.
+    func apply(pulsing: Bool, color: NSColor, reduceMotion: Bool) {
+        last = (pulsing, color)
+        applyColor()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dot.opacity = 1
+        CATransaction.commit()
+        if pulsing && !reduceMotion {
+            guard dot.animation(forKey: Self.animationKey) == nil else { return }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1
+            pulse.toValue = 0.35
+            pulse.duration = 0.8
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            // Ohne das würde die Animation entfernt, wenn das Fenster verschwindet (Dashboard schließt).
+            pulse.isRemovedOnCompletion = false
+            dot.add(pulse, forKey: Self.animationKey)
+        } else {
+            dot.removeAllAnimations()
+        }
+    }
+}
+
+/// Statuspunkt einer Chat-Zeile in einer 10 × 40 pt Spalte.
+struct AgentStatusDot: NSViewRepresentable {
+    enum State: Equatable {
+        case working(Color), waiting, idle, leftRunning
+    }
+
+    let state: State
+
+    func makeNSView(context: Context) -> PulseLayerView {
+        let view = PulseLayerView(frame: NSRect(x: 0, y: 0, width: 10, height: 40))
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: PulseLayerView, context: Context) { update(view) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: PulseLayerView, context: Context) -> CGSize? {
+        CGSize(width: 10, height: 40)
+    }
+
+    private func update(_ view: PulseLayerView) {
+        let shape: AgentDotShape
+        let color: NSColor
+        var pulsing = false
+        switch state {
+        case .working(let tint):
+            shape = .disc
+            color = NSColor(tint)
+            pulsing = true
+        case .waiting:
+            shape = .disc
+            color = NSColor(Nebula.body)
+        case .idle:
+            shape = .ring
+            color = NSColor(Nebula.mute)
+        case .leftRunning:
+            shape = .square
+            color = NSColor(Nebula.body)
+        }
+        view.configure(shape: shape)
+        view.apply(pulsing: pulsing, color: color, reduceMotion: PulseLayerView.reduceMotionNow)
+    }
 }
 
 /// Rein, ohne Modell – für Snapshots und den Höhentest.
 struct AgentsDashboard: View {
     let sections: [AgentHostSection]
-    let sort: AgentSort
     let reserve: AgentsReserve
+    /// Gruppe je Chat-id mit Hysterese (R6), vom Modell geführt; fehlt ein Eintrag, gilt idle.
+    var groups: [String: AgentGroup] = [:]
     var armedID: String? = nil
     /// Höhe, ab der die Chat-Liste scrollt (K4b setzt sie aus dem Bildschirm).
     var listCeiling: Double = .greatestFiniteMagnitude
@@ -40,7 +178,6 @@ struct AgentsDashboard: View {
     var onQuit: ((AgentChat) -> Void)? = nil
     var onSettings: () -> Void = {}
     var onExplain: () -> Void = {}
-    var onSort: (AgentSort) -> Void = { _ in }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
     /// Werte laufen weiter, nur die Plätze bleiben, Neues kommt ans Ende. Eigener Zustand,
@@ -54,7 +191,7 @@ struct AgentsDashboard: View {
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
-                    section: section, sort: sort, reserve: reserve, frozen: frozenOrder,
+                    section: section, groups: groups, reserve: reserve, frozen: frozenOrder,
                     armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onFreeze: { frozenOrder = $0 }
                 )
             }
@@ -64,7 +201,6 @@ struct AgentsDashboard: View {
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(width: 384)
-        .onChange(of: sort) { _, _ in frozenOrder = nil }
     }
 
     private var header: some View {
@@ -73,28 +209,15 @@ struct AgentsDashboard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Nebula.ink)
             Spacer(minLength: 0)
-            sortColumn("Memory", .memory, width: AgentColumns.memory)
-            Color.clear.frame(width: AgentColumns.gap)
-            sortColumn("Compute", .compute, width: AgentColumns.compute)
+            Text("Memory")
+                .font(.system(size: 11))
+                .foregroundStyle(Nebula.mute)
+                .lineLimit(1)
+                .frame(width: AgentColumns.memory, alignment: .trailing)
         }
         // Rechter Rand wie in den Zeilen (6 pt Innenabstand), damit die Köpfe über den Zahlen stehen.
         .padding(.trailing, 6)
         .frame(height: 34)
-    }
-
-    /// Spaltenkopf über einer Zahlenspalte; die aktive Sortierung trägt „▾“.
-    private func sortColumn(_ title: String, _ value: AgentSort, width: CGFloat) -> some View {
-        let selected = sort == value
-        return Button { onSort(value) } label: {
-            Text(selected ? title + " ▾" : title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(selected ? Nebula.ink : Nebula.mute)
-                .lineLimit(1)
-                .frame(width: width, height: 34, alignment: .trailing)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(value == .memory ? "Sort by memory" : "Sort by compute")
     }
 
     private var footer: some View {
@@ -130,8 +253,8 @@ struct AgentsDashboard: View {
 private enum AgentColumns {
     static let tool: CGFloat = 46
     static let memory: CGFloat = 56
-    static let compute: CGFloat = 58
     static let gap: CGFloat = 6
+    static let status: CGFloat = 10
 }
 
 /// Farbe je Werkzeug (Marke des Herstellers); zentral, damit Pille und Balken dieselbe nehmen.
@@ -156,7 +279,6 @@ private struct MetricColumn: View {
     let text: String?
     let share: Double
     let width: CGFloat
-    let sorted: Bool
     /// nil → weiß.
     var tint: Color? = nil
 
@@ -177,7 +299,7 @@ private struct MetricColumn: View {
         return ZStack(alignment: .leading) {
             Capsule().fill(Color.white.opacity(0.07))
             Capsule()
-                .fill(tint.map { $0.opacity(sorted ? 0.9 : 0.45) } ?? Color.white.opacity(sorted ? 0.6 : 0.3))
+                .fill(tint.map { $0.opacity(0.9) } ?? Color.white.opacity(0.6))
                 .frame(width: fill)
         }
         .frame(width: width, height: 3)
@@ -187,7 +309,7 @@ private struct MetricColumn: View {
 /// Kopf, Zeilenblock und Apps-Zeile eines Rechners. Die Höhe kommt allein aus der Reserve.
 private struct AgentHostSectionView: View {
     let section: AgentHostSection
-    let sort: AgentSort
+    let groups: [String: AgentGroup]
     let reserve: AgentsReserve
     let frozen: [String]?
     let armedID: String?
@@ -197,21 +319,24 @@ private struct AgentHostSectionView: View {
 
     private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
-    private var plan: AgentRowsPlan {
-        AgentsLayout.plan(section.report?.chats ?? [], by: sort, frozen: frozen)
+    /// `.agent`/`.more`-Zeilen zeichnet erst K4b; ohne aufgeklappte Chats gibt es sie nicht.
+    private var rows: [AgentRow] {
+        AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: [], frozen: frozen)
     }
 
     var body: some View {
-        let plan = plan
-        let used = plan.rows.count
+        let rows = rows
+        let used = rows.count
         let slots = AgentsLayout.slots(reserve: reserve, used: used)
         VStack(spacing: 0) {
             hostHeader
             // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    ForEach(Array(plan.rows.enumerated()), id: \.element.id) { _, chat in
-                        AgentChatRow(chat: chat, section: section, sort: sort, armedID: armedID, onQuit: onQuit)
+                    ForEach(rows) { row in
+                        if case .chat(let chat) = row {
+                            AgentChatRow(chat: chat, section: section, armedID: armedID, onQuit: onQuit)
+                        }
                     }
                     if let report = section.report, report.chats.isEmpty {
                         Text("No agents running")
@@ -227,7 +352,7 @@ private struct AgentHostSectionView: View {
             }
             .scrollIndicators(.never)
             .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling)))
-            .onHover { inside in onFreeze(inside ? plan.rows.map(\.id) : nil) }
+            .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
             if reserve.appsLine { appsLine }
         }
     }
@@ -297,7 +422,6 @@ private struct AgentHostSectionView: View {
 private struct AgentChatRow: View {
     let chat: AgentChat
     let section: AgentHostSection
-    let sort: AgentSort
     let armedID: String?
     let onQuit: ((AgentChat) -> Void)?
 
@@ -306,13 +430,14 @@ private struct AgentChatRow: View {
         return Double(chat.footprint) / Double(total)
     }
 
-    private var marker: (text: String, color: Color)? {
-        if chat.kind == .leftRunning { return ("◦", Nebula.body) }
-        switch chat.status {
-        case .busy: return ("●", Nebula.ink)
-        case .idle: return ("○", Nebula.body)
-        case nil: return nil
+    /// Zustand des Punkts (Ziel 1): arbeitet = Claude `busy`, bei Codex/agy (kein Status) jede Tätigkeit.
+    private var dotState: AgentStatusDot.State {
+        if chat.kind == .leftRunning { return .leftRunning }
+        if chat.status == .busy || (chat.status == nil && chat.activity != nil) {
+            return .working(AgentToolColor.color(for: chat.kind) ?? Nebula.body)
         }
+        if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
+        return .idle
     }
 
     private var toolColor: Color? { AgentToolColor.color(for: chat.kind) }
@@ -372,12 +497,9 @@ private struct AgentChatRow: View {
     }
 
     var body: some View {
-        let measured = section.report?.cpuMeasured ?? false
         let row = HStack(spacing: AgentColumns.gap) {
-            Text(marker?.text ?? "")
-                .font(.system(size: 10))
-                .foregroundStyle(marker?.color ?? Nebula.body)
-                .frame(width: 10)
+            AgentStatusDot(state: dotState)
+                .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
             if toolColor != nil { toolPill }
             VStack(alignment: .leading, spacing: 2) {
@@ -390,7 +512,7 @@ private struct AgentChatRow: View {
                     }
                 }
                 .font(.system(size: 12))
-                Text(AgentsLayout.detail(chat))
+                Text(AgentsLayout.detail(chat, cores: section.cores))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
             }
@@ -399,10 +521,7 @@ private struct AgentChatRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if showsQuit { quitButton }
             MetricColumn(text: ByteFormat.compact(chat.footprint), share: memoryShare,
-                         width: AgentColumns.memory, sorted: sort == .memory, tint: toolColor)
-            MetricColumn(text: measured ? Share.label(chat.compute(cores: section.cores)) : nil,
-                         share: chat.compute(cores: section.cores) / 100,
-                         width: AgentColumns.compute, sorted: sort == .compute, tint: toolColor)
+                         width: AgentColumns.memory, tint: toolColor)
         }
         .padding(.horizontal, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
@@ -423,14 +542,13 @@ struct AgentsView: View {
     var body: some View {
         AgentsDashboard(
             sections: [localSection],
-            sort: model.agentSort,
             reserve: model.agentReserve,
+            groups: model.agentGroups,
             armedID: model.armedLeftRunning,
             listCeiling: model.agentListCeiling,
             onQuit: { model.quitLeftRunning($0) },
             onSettings: { model.page = .settings },
-            onExplain: explain,
-            onSort: { model.agentSort = $0 }
+            onExplain: explain
         )
     }
 
