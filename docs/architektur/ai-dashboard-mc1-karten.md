@@ -4,7 +4,8 @@ Quelle: `docs/architektur/ai-dashboard.md` §3 (Invarianten), §4 „M-C1“ (Zi
 `docs/CONCEPT-HEADROOM-NETZ.md` §2 (Transport, Datenformat V1), §5 (Pflichttests Socket);
 `docs/CONCEPT-AI-DASHBOARD.md` §5 (Takt, „Messung nur auf Anfrage“); `docs/PROJECT-STATE.md` §3;
 `docs/architektur/messung-ml1.md` (Footprint geschlossen 24,9 MB nach 5 min, Spitze 32,0 MB).
-Stand des Codes: Commit `503a8fa`, `swift test` → `Executed 174 tests, with 4 tests skipped and 0 failures`.
+Stand des Codes: Commit `0bb45a8` (nach M-A1e), `swift test` → `Executed 233 tests, with 4 tests skipped and 0 failures`
+(Karten ursprünglich am Stand `503a8fa` geschrieben, Abgleich am Dateiende).
 Risiko: **hoch (Sicherheit)** – Risiko-Muster: Tests zuerst (K1a–K1c, rot), `zweitblick` nach jedem Diff.
 
 ## Reihenfolge
@@ -30,7 +31,7 @@ K1a–K1c ──► Z1 (Tests prüfen) ── muss vor K3 fertig sein ───�
   nach K1c zusätzlich `QueryStateTests` und die drei neuen Tests in `AgentSamplerTests`. Nach K2 grün
   `QueryProtocolTests`; nach K3 grün `QueryServerTests` (der Server läuft aber noch nirgends); nach K4 alles grün,
   die App öffnet den Socket; nach K5 liegt `headroom-query` im Bundle.
-- **Zahlen:** neu 28 + 22 + 13 + 3 = **66 Tests** (174 + 66 = 240). Nach K4: `Executed 240 tests, with 4 tests skipped and 0 failures`.
+- **Zahlen:** neu 28 + 22 + 14 + 3 = **67 Tests** (233 + 67 = 300). Nach K4: `Executed 300 tests, with 4 tests skipped and 0 failures`.
 
 ## Für alle Karten (Regeln, die jeder Ausführer kennt)
 
@@ -43,7 +44,9 @@ K1a–K1c ──► Z1 (Tests prüfen) ── muss vor K3 fertig sein ───�
 - **Format V1 (NETZ §2) genau:** Schlüssel nie umbenennen oder umdeuten; `cpuPct` bleibt roh (100 = ein Kern);
   fehlende Werte als `null` – **jeder** Schlüssel der Antwort steht immer drin.
 - **Nicht anfassen:** `Sources/Headroom/ProcessScanner.swift`, `Notifier.swift`, `LeftRunningQuit.swift`,
-  `AgentClassifier.classify`, `AgentTranscript.swift`, `AgentSessions.swift`, der Abschnitt `// MARK: Beenden`
+  `AgentClassifier.classify`, `AgentTranscript.swift`, `AgentSessions.swift`, `AgentWork.swift`, `AgentLoad.swift`,
+  `AgentsLayout.swift`, in `AgentSampler.swift` alles außer den in K1c/K4 genannten Stellen (`measure`, `countAgents`,
+  `annotate`, `attachLoad`, `dropTranscripts` bleiben), der Abschnitt `// MARK: Beenden`
   in `MonitorModel.swift`, alle Oberflächen-Dateien (`*View.swift`, `MenuBar*.swift`, `TransientPanel.swift`,
   `FloatingWindow.swift`, `SharedViews.swift`), `Sources/HeadroomChargeDaemon/`, `Sources/ChargeLimitShared/`,
   `Codex Image *.png`, `docs/` (Ausnahme K5: `docs/architektur/messung-mc1.md`). Nichts committen.
@@ -60,8 +63,14 @@ K1a–K1c ──► Z1 (Tests prüfen) ── muss vor K3 fertig sein ───�
 - **Leicht (M-L1: 24,9 MB geschlossen, Ziel ≤ 30 MB):** Der Server hat keinen Timer und pollt nicht; im Leerlauf
   hält er einen Deskriptor und eine `DispatchSource`. JSON wird nur bei einer Anfrage erzeugt, nie auf Vorrat.
   Die Agentenliste hält `QueryState` nur, solange ein Fernrechner sie in den letzten 30 s verlangt hat.
-- **E15 bleibt:** Für Fernanfragen werden **keine** Transkripte gelesen (kein `annotate`); Transkripte nur bei
-  offenem Dashboard wie bisher.
+- **E15 bleibt:** Für Fernanfragen werden **keine** Transkripte gelesen (kein `annotate`, kein `attachLoad`, kein
+  Agent-Transkript); Transkripte nur bei offenem Dashboard wie bisher. Die billige Agentenzählung (`countAgents`,
+  E23) läuft wie in jedem Lauf mit – sie liest keine Transkript-Inhalte.
+- **E21 und Format V1:** Aus `AgentChat` gehen **nur** die Felder aus „Abbildung (fest)“ in `QueryAgent`. Nie
+  übernommen: `subagents` (samt `SubagentInfo.description`, E21 – nie über Socket), `model`/`effort` (`ModelInfo`),
+  `runningAgents`, `activity`, `role`, `childCPUPercent`, `AgentReport.load`. Format V1 wird in M-C1 **nicht**
+  erweitert (Plan M-C1 nennt kein Modell-/Agentenfeld; siehe Offen O11). `QueryState` hält nur `QueryAgent`/`QueryApp`,
+  nie einen `AgentReport`.
 - **Texte aus fremden Quellen** (Titel, Projektname, Hostname) nur über `AgentText.clean` (60 Zeichen, ohne
   Steuerzeichen).
 - **Hauptfaden-Grenze:** Der Server-Faden fasst `MonitorModel` nie an; er sieht nur `QueryState` (mit `NSLock`).
@@ -207,18 +216,24 @@ Abbildung (fest): `cpuPct` System = `cpu.measured ? cpu.usagePercent * Double(co
 Agenten: nur `kind == .chat(tool)` (keine „left running“, siehe Offen O3), Reihenfolge des Berichts, höchstens
 `maxAgents`; `tool` = `AgentTool.rawValue`; `project` = `AgentText.clean(project.name)` oder nil; `chat` =
 `AgentText.clean(title)`; `status` = `status?.rawValue`; `ram` = `footprint`; `cpuPct` = `report.cpuMeasured ?
-cpuPercent : nil`; `procs` = `memberPIDs.count`. Apps: `name`, `footprint`, `cpuPct` wie oben.
+cpuPercent : nil`; `procs` = `memberPIDs.count`. Apps: `name`, `footprint`, `cpuPct` wie oben. Sonst nichts aus
+`AgentChat`/`AgentReport` (Regel „E21 und Format V1“).
 
 **`Sources/Headroom/AgentSampler.swift`** (K1c Gerüst, K4 Inhalt):
 ```swift
 extension AgentCadence {   // oder im enum; die 2-Argument-Form bleibt unverändert
     static func mode(itemShown: Bool, dashboardOpen: Bool, remoteDemand: Bool) -> AgentCadence
 }
-// in AgentSampler:
-func run(keepReport: Bool, remote: Bool) -> (summary: AgentSummary, report: AgentReport?, remote: AgentReport?)
+// in AgentSampler (neben dem bestehenden run(keepReport:expanded:system:)):
+func run(keepReport: Bool, remote: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
+    -> (summary: AgentSummary, report: AgentReport?, remote: AgentReport?)
 ```
-`remote` = derselbe Bericht wie `report`, wenn `keepReport`; sonst der **unannotierte** Bericht (ohne Transkripte);
-nil, wenn `remote == false`. `run(keepReport:)` bleibt und ruft `run(keepReport:remote: false)`.
+`remote` (Parameter) hat **keinen** Standardwert – sonst wären beide `run`-Formen bei `run(keepReport: true)`
+mehrdeutig. Rückgabe `remote` = derselbe Bericht wie `report`, wenn `keepReport`; sonst der **unannotierte** Bericht
+(ohne Transkripte: `subagents` leer, `model`/`activity`/`role` nil, `load` nil; nur `runningAgents` gezählt); nil, wenn
+`remote == false`. Das bestehende `run(keepReport:expanded:system:)` (Signatur und Rückgabe `(summary, report)`
+unverändert, alle bisherigen Aufrufer und Tests bleiben) ruft die neue Form mit `remote: false`. `runForQuit()`
+bleibt unverändert.
 
 **`Tests/HeadroomTests/QueryTestSockets.swift`** (K1a; Hilfen für alle Query-Tests, `internal`):
 ```swift
@@ -437,13 +452,17 @@ Stichprobe: bestehende Tests in `AgentSamplerTests.swift` unverändert (`git dif
   leer, `hasAgents` → false, `agentsDemanded` → false, `response` → `Data()`, `system(…)` →
   `QuerySystem(cpuPct: nil, cores: 0, ramUsed: 0, ramTotal: 0, pressure: 0, swapUsed: 0, watts: nil)`, `agents(…)` → `([], [])`.
 - geändert `Sources/Headroom/AgentSampler.swift` – nur Gerüst: `AgentCadence.mode(itemShown:dashboardOpen:remoteDemand:)`
-  → `.off`; `run(keepReport:remote:)` → `(r.summary, r.report, nil)` mit `r = run(keepReport: keepReport)`.
-- neu `Tests/HeadroomTests/QueryStateTests.swift` (13 Tests).
+  → `.off`; `run(keepReport:remote:expanded:system:)` → `(r.summary, r.report, nil)` mit
+  `r = run(keepReport: keepReport, expanded: expanded, system: system)`. Das bestehende `run(keepReport:expanded:system:)`
+  bleibt im Gerüst unverändert (erst K4 dreht die Aufrufrichtung).
+- neu `Tests/HeadroomTests/QueryStateTests.swift` (14 Tests).
 - geändert `Tests/HeadroomTests/AgentSamplerTests.swift` – drei Tests **am Ende** anhängen, sonst nichts.
 
 **Tests – `QueryStateTests`** (Uhr als veränderbare Closure, `t0 = Date(timeIntervalSince1970: 1_800_000_000)`;
 `MemorySample(time:total:appMemory:wired:compressed:cachedFiles:free:fileBacked:swapTotal:swapUsed:swapRate:level:)`;
-`var cpu = CPUSampler.Reading()`; `AgentChat` wie Helfer `chat(…)` in `AgentsLayoutTests.swift` Z. 7–13, `GiB = 1 << 30`):
+`var cpu = CPUSampler.Reading()`; `AgentChat` wie Helfer `chat(…)` in `AgentsLayoutTests.swift` Z. 7–13 (Pflicht-`init`
+mit `id, kind, project, title, status, rootPID, rootStartMicroseconds, memberPIDs, footprint, cpuPercent`; `model`,
+`runningAgents`, `subagents` danach als `var` setzen), `GiB = 1 << 30`):
 1. `testSystemMapping`: total 16 GiB, free 2 GiB, fileBacked 3 GiB, swapUsed 1 GiB, level `.warning`, `watts` 18.4;
    cpu `usagePercent` 31.25, `measured` true; cores 10 → cpuPct 312.5, cores 10, ramUsed 11 GiB, ramTotal 16 GiB,
    pressure 2, swapUsed 1 GiB, watts 18.4.
@@ -467,30 +486,40 @@ Stichprobe: bestehende Tests in `AgentSamplerTests.swift` unverändert (`git dif
 12. `testHostName`: `localHostName()` nicht leer, ohne `.`, ≤ 60 Zeichen, ohne Steuerzeichen.
 13. `testConcurrentAccess`: `DispatchQueue.concurrentPerform(iterations: 1000)` mischt `update(system:)`,
     `update(agents:)`, `response(…)`, `agentsDemanded` → kein Absturz, letzte `response` ist gültiges JSON.
+14. `testAgentsNeverCarryAgentDetails` (E21, M-A1e-Felder): ein Chat claude, Titel `"Physics tuning"`, mit
+    `model = ModelInfo(model: "Opus 5.5", effort: "xhigh")`, `runningAgents = 2`, `subagents = [SubagentInfo(id: "a1",
+    type: "umsetzer", description: "private-task-zz")]`, Bericht mit `load = nil` → `agents(report:)` liefert genau
+    1 Agent mit `chat` `"Physics tuning"`; danach `update(agents:apps:)` mit dem Ergebnis, `response(for:
+    QueryRequest(agents: true))` → der Agent hat genau die Schlüssel `tool, project, chat, status, ram, cpuPct, procs`,
+    und der Antworttext (UTF-8) enthält weder `"private-task-zz"` noch `"umsetzer"`, `"Opus"` oder `"xhigh"`.
 
 **Tests – Zusatz `AgentSamplerTests`** (Helfer `sampler(…)`/`process(…)` der Datei, Temp-Ordner per `makeTempDirectory`):
 1. `testCadenceRemoteDemand`: `mode(false,false,true)` → `.background`; `(true,false,true)` → `.background`;
    `(true,true,true)` → `.foreground`; `(true,true,false)` → `.foreground`; `(false,false,false)` → `.off`.
 2. `testRemoteReportWithoutTranscripts`: scan = ein Prozess `claude` (pid 100, ppid 1, Pfad
    `"/Users/test/.local/bin/claude"`); `run(keepReport: false, remote: true)` → `report` nil, `remote` nicht nil,
-   `transcriptAccesses` 0, `transcriptReads` 0; `remote?.chats.count` == `run(keepReport: true).report?.chats.count`
+   `transcriptAccesses` 0, `transcriptReads` 0, `agentTailReads` 0, `remote?.load` nil, alle `remote?.chats` mit
+   `subagents` leer und `model` nil; `remote?.chats.count` == `run(keepReport: true).report?.chats.count`
    eines zweiten Samplers mit gleichem scan.
 3. `testNoRemoteReportWhenNotAsked`: `run(keepReport: false, remote: false).remote` nil;
    `run(keepReport: true, remote: false).remote` nil.
 
-**Vorbild:** `AgentSamplerTests.testCadence` und Helfer Z. 1–29; `AgentsLayoutTests.swift` Z. 7–17 (`chat`, `app`).
+**Vorbild:** `AgentSamplerTests.testCadence` und Helfer Z. 1–32; `AgentsLayoutTests.swift` Z. 7–13 (`chat`),
+Z. 15–25 (`agents`, `parent`: `runningAgents`/`subagents` setzen), Z. 32–34 (`app`).
 
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K1c); `AgentSamplerTests.swift` Z. 1–60;
-`AgentsLayoutTests.swift` Z. 1–17; `AgentSampler.swift` Z. 1–100; `MemorySampler.swift` Z. 27–60, 104–140;
-`SystemSamplers.swift` Z. 9–26; `AgentClassifier.swift` Z. 1–59; `AgentSessions.swift` Z. 1–30 (`AgentText`).
+`AgentsLayoutTests.swift` Z. 1–34; `AgentSampler.swift` Z. 1–135 (Summary, Takt, Zähler, `init`, `run`);
+`MemorySampler.swift` Z. 27–60, 104–140; `SystemSamplers.swift` Z. 9–26; `AgentClassifier.swift` Z. 1–64
+(`AgentChat`, `AgentApp`, `AgentReport`); `AgentWork.swift` Z. 1–7, 63–68 (`ModelInfo`, `SubagentInfo`);
+`AgentSessions.swift` Z. 1–30 (`AgentText`).
 
-**Fertig wenn:** `swift build` → `Build complete!`; `swift test --filter QueryStateTests` → `Executed 13 tests` mit
+**Fertig wenn:** `swift build` → `Build complete!`; `swift test --filter QueryStateTests` → `Executed 14 tests` mit
 Fehlern (rot); `swift test --filter AgentSamplerTests` → nur die drei neuen rot (Test 3 darf grün sein).
 
 **Grenzen:** Keine Logik im Gerüst; bestehende Tests nicht ändern; keine echten Dateien unter `~/.claude` (nur
 injizierte Temp-Ordner). **Stoppsignal:** `AgentChat`/`MemorySample` lassen sich nicht wie beschrieben bauen → melden.
 
-**Regeln:** „Für alle Karten“, besonders „E15 bleibt“, „Texte aus fremden Quellen“.
+**Regeln:** „Für alle Karten“, besonders „E15 bleibt“, „E21 und Format V1“, „Texte aus fremden Quellen“.
 
 **Zweitblick nach Diff:** Z1 (mit K1a/K1b).
 
@@ -633,32 +662,46 @@ Agenten werden für Fernanfragen nur gemessen, solange in den letzten 30 s gefra
 **Ausführer:** `umsetzer` sonnet hoch
 **Hängt ab von:** K1c, K3, Z3 (ohne hohen Befund).
 
-**Abnahme:** `swift test` → `Executed 240 tests, with 4 tests skipped and 0 failures`; Diff-Stichprobe: in
-`MonitorModel.swift` nur die vier genannten Stellen; `tickAgents` ruft `run(keepReport:remote:)`; der
-Server-`respond` fängt nur `QueryState` ein, nicht `MonitorModel`.
+**Abnahme:** `swift test` → `Executed 300 tests, with 4 tests skipped and 0 failures`; Diff-Stichprobe: in
+`MonitorModel.swift` nur die vier genannten Stellen; `tickAgents` ruft `run(keepReport:remote:expanded:system:)`; der
+Server-`respond` fängt nur `QueryState` ein, nicht `MonitorModel`; `QueryState.agents(report:)` liest kein
+`subagents`/`model` (E21).
 
 **Dateien:**
 - geändert `Sources/Headroom/QueryState.swift` – Inhalt laut Vertrag und „Abbildung (fest)“; Zustand hinter
   einem `NSLock`; Handler außerhalb des Locks rufen.
-- geändert `Sources/Headroom/AgentSampler.swift` – `mode(itemShown:dashboardOpen:remoteDemand:)`: `dashboardOpen &&
-  itemShown` → `.foreground`, sonst `itemShown || remoteDemand` → `.background`, sonst `.off`.
-  `run(keepReport:remote:)`: `measure(keepReport:)` einmal, `remote ? report : nil` (bei `keepReport` false ist der
-  Bericht unannotiert, weil `measure` dann nicht `annotate` ruft). `run(keepReport:)` ruft die neue Form.
-- geändert `Sources/Headroom/MonitorModel.swift` (1 495 Zeilen – nur diese Anker):
+- geändert `Sources/Headroom/AgentSampler.swift` (467 Zeilen – nur `AgentCadence` und die beiden `run`-Formen) –
+  `mode(itemShown:dashboardOpen:remoteDemand:)`: `dashboardOpen && itemShown` → `.foreground`, sonst
+  `itemShown || remoteDemand` → `.background`, sonst `.off`; die 2-Argument-Form bleibt unverändert.
+  `run(keepReport:remote:expanded:system:)`: `let result = measure(keepReport: keepReport, expanded: expanded,
+  system: system)` einmal; Rückgabe `(result.0, keepReport ? result.1 : nil, remote ? result.1 : nil)` (bei
+  `keepReport` false ist der Bericht unannotiert, weil `measure` dann nicht `annotate`/`attachLoad` ruft).
+  `run(keepReport:expanded:system:)` ruft die neue Form mit `remote: false` und gibt `(summary, report)` zurück.
+  `measure`, `countAgents`, `runForQuit`, `stop`, `dropTranscripts` unverändert.
+- geändert `Sources/Headroom/MonitorModel.swift` (1 531 Zeilen – nur diese Anker):
   a) `// MARK: Innereien`: `let queryState = QueryState()`.
   b) `start()`: am Anfang `queryState.setDemandHandler { [weak self] in guard let self else { return }; Task {
      @MainActor in self.remoteAgentsDemanded() } }` – erst binden, dann übergeben, wie beim `pressureTimer` in
      `start()` (dort steht, warum `self?` direkt im Task unter Swift 5.9 ein Fehler ist; Review Befund 2).
   c) `tickPressure()`: direkt nach `sample = fresh`: `queryState.update(system: QueryState.system(sample: fresh,
      cpu: cpuReading, cores: ProcessInfo.processInfo.processorCount))`.
-  d) `// MARK: Agenten`: `updateAgentCadence()` nutzt `mode(itemShown: showAIItem, dashboardOpen:
-     agentsDashboardOpen, remoteDemand: queryState.agentsDemanded(now: Date()))`; im Zweig „aus“ zusätzlich
-     `queryState.update(agents: nil, apps: nil)`. `tickAgents()`: zuerst `updateAgentCadence()`, dann
-     `guard agentCadence != .off, let agentSampler`; `let remote = queryState.agentsDemanded(now: Date())`;
-     `run(keepReport: agentsDashboardOpen, remote: remote)`; `applyAgents` unverändert mit `report`; bei `remote`
-     `QueryState.agents(report:)` → `queryState.update(agents:apps:)`, sonst `update(agents: nil, apps: nil)`.
-     Neu `func remoteAgentsDemanded()`: `let wasOff = agentCadence == .off; updateAgentCadence();
-     if !wasOff && !queryState.hasAgents { tickAgents() }`.
+  d) `// MARK: Agenten`:
+     - `updateAgentCadence()`: `mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen, remoteDemand:
+       queryState.agentsDemanded(now: Date()))`; im Zweig „aus“ (nach `applyAgents(summary: nil, report: nil)`)
+       zusätzlich `queryState.update(agents: nil, apps: nil)`. Sonst unverändert (Timer `.common`, `previous == .off`
+       → `tickAgents()`).
+     - `tickAgents()`: ganz am Anfang `let wasOff = agentCadence == .off; updateAgentCadence(); if wasOff { return }`
+       (war der Takt aus, hat `updateAgentCadence` beim Anschalten schon gemessen bzw. bleibt er aus – kein doppelter
+       Lauf); danach der bestehende Rumpf: `guard let agentSampler`, Scharfschaltungs-Prüfung und `system`-Auswahl
+       unverändert; `let remote = queryState.agentsDemanded(now: Date())`;
+       `let result = agentSampler.run(keepReport: agentsDashboardOpen && showAIItem, remote: remote, expanded:
+       expandedAgentChats, system: system)`; `applyAgents(summary: result.summary, report: result.report)`
+       unverändert; dann `if let fresh = result.remote { let mapped = QueryState.agents(report: fresh);
+       queryState.update(agents: mapped.agents, apps: mapped.apps) } else { queryState.update(agents: nil, apps: nil) }`.
+       `keepReport` ist `agentsDashboardOpen && showAIItem` (= Takt `.foreground`): Hält nur der Fernbedarf den Takt
+       wach (AI-Item aus), liest auch ein offenes Dashboard keine Transkripte – wie bisher, als der Takt dann aus war (E15).
+     - Neu `func remoteAgentsDemanded()`: `let wasOff = agentCadence == .off; updateAgentCadence();
+       if !wasOff && !queryState.hasAgents { tickAgents() }`.
 - geändert `Sources/Headroom/HeadroomApp.swift` – `applicationDidFinishLaunching`: nach `let model =
   MonitorModel.shared` (die Wartezeit auf ältere Instanzen ist dann vorbei) `startQueryServer(state:
   model.queryState)`: `private(set) static var queryServer: QueryServer?`; Server mit
@@ -666,26 +709,29 @@ Server-`respond` fängt nur `QueryState` ein, nicht `MonitorModel`.
   socket: %@", "\(result)")`; bei `.otherServerRunning` bis zu 3 Versuche im Abstand von 2 s
   (`DispatchQueue.main.asyncAfter`). `applicationWillTerminate`: `Self.queryServer?.stop()` **nach**
   `flushPersistence()`.
-- nicht anfassen: `applyAgents`, `agentsDashboardOpened/Closed` (außer dass sie `updateAgentCadence` weiter rufen),
-  `// MARK: Beenden`, `quitLeftRunning`, alle Ansichten.
+- nicht anfassen: `applyAgents` (setzt `agentGroups` und `menuBar.aiWorking` – bleibt so; bei verstecktem AI-Item
+  zeigt die Menüleiste nichts, `setItem(…, visible: showAIItem)`), `agentsDashboardOpened/Closed` (außer dass sie
+  `updateAgentCadence` weiter rufen), `toggleAgentChat`, `// MARK: Beenden`, `quitLeftRunning`, `runForQuit`, alle
+  Ansichten.
 
 **Vorbild:** `updateAgentCadence`/`tickAgents` (`MonitorModel.swift`, `// MARK: Agenten`) für Takt und Freigabe;
 `AgentSummary` für „nur behalten, was gebraucht wird“.
 
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K4); `QueryState.swift`; `QueryStateTests.swift`;
-`AgentSampler.swift` ganz (309); `MonitorModel.swift` Z. 179–260, 431–470, 583–680, 995–1117; `HeadroomApp.swift`
-ganz (121); `QueryProtocol.swift` (nur Typen).
+`AgentSampler.swift` Z. 1–245 (Summary, Takt, `run`, `measure`, `stop`, `dropTranscripts`); `AgentClassifier.swift`
+Z. 8–64; `MonitorModel.swift` Z. 179–265, 432–470, 586–680, 1004–1154; `HeadroomApp.swift` ganz (121);
+`QueryProtocol.swift` (nur Typen).
 
-**Fertig wenn:** `swift test --filter QueryStateTests` → `Executed 13 tests, with 0 failures`;
-`swift test --filter AgentSamplerTests` → `0 failures`; `swift test` → `Executed 240 tests, with 4 tests skipped
-and 0 failures`; `swift build -c release` → `Build complete!`.
+**Fertig wenn:** `swift test --filter QueryStateTests` → `Executed 14 tests, with 0 failures`;
+`swift test --filter AgentSamplerTests` → `Executed 12 tests, with 0 failures`; `swift test` → `Executed 300 tests,
+with 4 tests skipped and 0 failures`; `swift build -c release` → `Build complete!`.
 
 **Grenzen:** Keine Tests ändern; Takt-Zahlen (15/5/3 s) und `AgentCadence.interval/tolerance` unverändert; keine
 Transkripte für Fern; keine Oberfläche, keine Einstellung. **Stoppsignal:** Swift verlangt für den Server-Zugriff
 eine Änderung an der Actor-Isolation von `MonitorModel` (`@MainActor`) → nicht umbauen, melden. Der Takt würde ohne
 Fernbedarf je laufen, obwohl das AI-Item aus ist → melden.
 
-**Regeln:** „Für alle Karten“, besonders „Hauptfaden-Grenze“, „E15 bleibt“, „Leicht“.
+**Regeln:** „Für alle Karten“, besonders „Hauptfaden-Grenze“, „E15 bleibt“, „E21 und Format V1“, „Leicht“.
 
 **Zweitblick nach Diff:** Z4.
 
@@ -724,13 +770,15 @@ Netzwerk-Port, und der Socket kostet belegt keinen Speicher über der M-L1-Grund
 6. Speicher: 5 min ohne Anfragen warten, `scripts/measure-ml1.sh <pid> docs/architektur/messung-mc1 t5min`;
    dann 5 min `while true; do $Q --agents >/dev/null; sleep 3; done` (im Hintergrund, danach beenden),
    `scripts/measure-ml1.sh <pid> docs/architektur/messung-mc1 abfrage5min`. Footprint und CPU % je Messpunkt in die
-   Tabelle, Vergleich mit M-L1 (24,9 MB nach 5 min).
+   Tabelle, Vergleich mit M-L1 (24,9 MB nach 5 min) und M-A1e (`messung-ma1e.md`: 24,2 MB geschlossen nach 5 min).
+   Das Dashboard vor und während beider Messungen **nicht** öffnen: nach einmaligem Öffnen bleibt der Footprint bei
+   ~36 MB (M-A1e-Messung) und die Zahl wäre nicht vergleichbar.
 7. Headroom beenden → `$Q; echo $?` → 3; Socketdatei weg. Headroom wieder öffnen (Nutzerzustand wie vorher).
 
 **Vorbild:** `docs/architektur/messung-ml1.md` (Aufbau, Tabelle, Einheit MiB) und `scripts/measure-ml1.sh`.
 
 **Lesepaket:** diese Datei („Für alle Karten“, K5); `build.sh`; `docs/architektur/messung-ml1.md` Z. 1–25;
-`scripts/measure-ml1.sh`.
+`docs/architektur/messung-ma1e.md` Z. 15–39; `scripts/measure-ml1.sh`.
 
 **Fertig wenn:** `./build.sh` → `==> Fertig`; Schritte 2–7 erfüllt und im Protokoll; Footprint ohne Anfragen
 ≤ 26,9 MB (M-L1 + 2 MB) und mit Abfrageschleife ≤ 3 MB über dem Wert ohne Anfragen.
@@ -763,7 +811,9 @@ Debug).
   `serverDeadline` + 0,5 s, prüft die accept-Schleife `stopping`? Lecks, SIGPIPE, Inhalte im Log, ein Schreibweg aus der Anfrage?
 - **Z4 – nach K4:** Fasst der Server-Faden `MonitorModel` an? Liest der Fernbedarf Transkripte (E15)? Endet der Takt
   30 s nach der letzten Anfrage bei ausgeschaltetem AI-Item, und wird die Liste dann freigegeben? Kann der
-  Demand-Handler einen Stau von Ticks auslösen? Startreihenfolge mit der Einzelinstanz-Regel in
+  Demand-Handler einen Stau von Ticks auslösen (oder `tickAgents` doppelt laufen)? Gelangt etwas aus `subagents`
+  (`description`, E21), `model`/`effort` oder `load` in `QueryState` oder die Antwort? Liest ein nur vom Fernbedarf
+  gehaltener Takt (AI-Item aus) Transkripte? Startreihenfolge mit der Einzelinstanz-Regel in
   `applicationDidFinishLaunching`?
 - **Z5 – nach K5, ganzer M-C1-Diff:** Gesamtsicht für die Abnahme „`zweitblick` ohne hohen Befund“: `build.sh`
   (Signierreihenfolge), keine Netzwerk-APIs, Protokoll ohne private Inhalte, Speicherzahlen plausibel.
@@ -787,11 +837,47 @@ Hoher Befund → Fix-Karte vor der nächsten Karte, Nutzer informieren; zweimal 
 | O2 | Form der Fehlerantwort steht nicht im Konzept | **Entschieden (Hauptchat, 2026-11-16):** so lassen. Festgelegt: `{"error":"<code>","v":1}\n`, Codes `too-large`, `not-json`, `bad-version`, `bad-since`, `bad-agents`; Exit-Codes 0/1/2/3 (nur 3 steht im Konzept). Ergänzung, keine Umdeutung. |
 | O3 | „left running“ hat im Format V1 kein Feld (`tool` müsste umgedeutet werden) | **Entschieden (Hauptchat, 2026-11-16):** nicht in `agents`; falls der Fern-Abschnitt (M-N1) sie zeigen soll, dort Feld `kind` ergänzen. |
 | O4 | NETZ §2: „Headroom auf diesem Mac liest den eigenen Sammler ebenfalls über den Socket“ | nicht umgesetzt: lokal bleibt die Messung im Prozess (leichter, keine Kodierung je Takt). |
-| O5 | DASH §5 „Fern: `system` + Zahl busy (AI-Item an, Dashboard zu)“ – Format V1 hat kein busy-Feld | M-N1 fragt dafür mit `--agents` alle 15 s und zählt selbst; das hält auch den Bedarf (30 s) wach. Kein neues Feld. |
+| O5 | DASH §5 „Fern: `system` + Zahl busy (AI-Item an, Dashboard zu)“ – Format V1 hat kein busy-Feld | M-N1 fragt dafür mit `--agents` alle 15 s und zählt selbst; das hält auch den Bedarf (30 s) wach. Kein neues Feld. Seit M-A1e zählt die Menüleiste „n agents“ = arbeitende Chats **+ laufende Subagenten**; die Subagenten-Zahl kann M-N1 aus V1 nicht zählen → O11. |
 | O6 | Socket ist immer offen, ohne Schalter; Settings-Text „Nothing leaves this Mac“ stimmt in M-C1 noch (nur lokaler Socket) | **Entschieden (Hauptchat, 2026-11-16):** Socket immer offen ohne Schalter; Settings-Text und ggf. Schalter in M-N1 (Settings → Remote). |
 | O7 | NETZ: „`HeadroomAgents` wird in M-C1 entfernt“ | schon erledigt (kein Ziel in `Package.swift`, kein Ordner); keine Karte. |
 | O8 | Socketname `collector.sock` stammt aus der Sammler-Zeit | beibehalten (Konzept NETZ §2 fest). |
 | O9 | Anderer Nutzer nur mit `sudo` prüfbar | Gerätetest beim Nutzer (oben, `nc -U` + `ls -l`, Review Befund 6); in Tests über injizierte `peerUID`, das echte `getpeereid` (K1b Tests 21/22, Review Befund 1) und Modus 0600. |
 | O10 | `sinceFutureSlack = 5` s gegen NETZ §5 „Fernuhr ± 1 h“: eine ferne Uhr, die bis zu 1 h vorgeht, bekäme `bad-since` (Review Befund 7) | Konstante bleibt 5 s. M-N1 nimmt `since` nur aus dem letzten `at` der fernen Antwort (also aus der Uhr des fernen Rechners) oder lässt `since` weg, solange `history` `null` ist. In M-N1 festhalten. |
+| O11 | M-A1e brachte `model`/`effort` (`ModelInfo`), `runningAgents` und `subagents` (mit `description`) an `AgentChat`; Format V1 (NETZ §2) und Plan M-C1 kennen dafür kein Feld | M-C1 erweitert V1 **nicht** (Regel „E21 und Format V1“). `description` nie über den Socket (E21, fest). Ob M-N1 `model`, `effort` und eine Subagenten-Zahl braucht (neue Schlüssel, alte bleiben), entscheidet der Nutzer mit dem M-N1-Plan. |
 
 Review eingearbeitet: 1–12
+
+## Abgleich M-A1e: erledigt (HEAD 0bb45a8)
+
+Geprüft gegen `AgentClassifier.swift` (`AgentChat`, `AgentReport`), `AgentWork.swift` (`ModelInfo`, `SubagentInfo`),
+`AgentSampler.swift` (`run(keepReport:expanded:system:)`, `measure`, `countAgents`, `dropTranscripts`),
+`MonitorModel.swift` (`// MARK: Innereien`, `start()`, `tickPressure()`, `// MARK: Agenten`, `applyAgents`,
+`aiWorking`), `HeadroomApp.swift`, Testhelfer in `AgentsLayoutTests.swift`/`AgentSamplerTests.swift`, `messung-ma1e.md`.
+Unverändert seit `503a8fa` und daher ohne Anpassung: `Package.swift`, `build.sh`, `HeadroomApp.swift`,
+`AgentSessions.swift` (`AgentText`, `read(pid:)`), `MemorySampler.swift`, `SystemSamplers.swift`, `AgentSessionTests.swift`;
+alle in der Abbildung genutzten Felder (`kind`, `project`, `title`, `status`, `footprint`, `cpuPercent`, `memberPIDs`,
+`cpuMeasured`, `AgentApp`) bestehen unverändert. `AgentSort`, Compute-Spalte, `AgentChat.agents`, `aiBusy` kamen in
+den Karten nicht vor.
+
+Änderungen:
+- Kopf: Stand `0bb45a8`, 233 Tests (4 skipped).
+- Reihenfolge „Zahlen“: 28 + 22 + **14** + 3 = 67 neue Tests, nach K4 **300** (vorher 66 / 240).
+- Für alle Karten: „Nicht anfassen“ um `AgentWork.swift`, `AgentLoad.swift`, `AgentsLayout.swift` und die
+  M-A1e-Teile von `AgentSampler.swift` ergänzt; „E15 bleibt“ um `attachLoad`/Agent-Transkripte und die Zählung (E23)
+  ergänzt; neue Regel „E21 und Format V1“ (kein `description`/`model`/`effort`/`runningAgents`/`load` in `QueryAgent`,
+  V1 nicht erweitert).
+- Vertrag: Abbildung um „sonst nichts“ ergänzt; `AgentSampler.run` jetzt
+  `run(keepReport:remote:expanded:system:)` (ohne Standardwert für `remote`), bestehendes
+  `run(keepReport:expanded:system:)` und `runForQuit()` bleiben.
+- K1c: Gerüst mit neuer Signatur; `AgentChat`-Bau (Pflicht-`init` + `var`-Felder); neuer Test 14
+  `testAgentsNeverCarryAgentDetails` (E21); Sampler-Test 2 prüft zusätzlich `agentTailReads` 0, `load` nil,
+  `subagents` leer, `model` nil; Vorbild-/Lesepaket-Bereiche neu (`AgentsLayoutTests` Z. 1–34, `AgentSampler` Z. 1–135,
+  `AgentClassifier` Z. 1–64, `AgentWork` Z. 1–7/63–68); „Executed 14 tests“.
+- K4: `AgentSampler`-Umbau an der neuen `run`-Form; `MonitorModel` 1 531 Zeilen, Anker an den heutigen `tickAgents`
+  (Scharfschaltung, `system`-Werte, `expandedAgentChats`) angepasst; `keepReport: agentsDashboardOpen && showAIItem`
+  (nur Fernbedarf → keine Transkripte); `tickAgents` beginnt mit `wasOff`-Rücksprung (kein Doppellauf);
+  `applyAgents`/`aiWorking`/`toggleAgentChat`/`runForQuit` ausdrücklich unberührt; Lesepaket-Bereiche neu;
+  Fertig wenn 14 / 12 / 300 Tests.
+- K5: Vergleich zusätzlich mit M-A1e (24,2 MB), Dashboard während der Messung zu lassen; Lesepaket `messung-ma1e.md`.
+- Z4: Fragen zu E21, Doppellauf und Transkripten bei nur Fernbedarf ergänzt.
+- Offen: O5 ergänzt (Subagenten in der Menüleistenzahl), neu O11 (`model`/`effort`/Subagenten-Zahl erst mit M-N1).
