@@ -12,9 +12,22 @@ let package = Package(
             name: "ChargeLimitShared",
             path: "Sources/ChargeLimitShared"
         ),
+        // Anfrage, Antwort und Client des Abfrage-Sockets. Ein eigenes Ziel, damit
+        // `headroom-query` ohne AppKit auskommt und Headroom, das Programm und später
+        // M-N1 dieselben Typen teilen statt Kopien davon.
+        .target(
+            name: "HeadroomQueryCore",
+            path: "Sources/HeadroomQueryCore"
+        ),
+        // Das Kommandozeilenprogramm `headroom-query`: nur Socket → stdout.
+        .executableTarget(
+            name: "HeadroomQuery",
+            dependencies: ["HeadroomQueryCore"],
+            path: "Sources/HeadroomQuery"
+        ),
         .executableTarget(
             name: "Headroom",
-            dependencies: ["ChargeLimitShared", "ProcessCore"],
+            dependencies: ["ChargeLimitShared", "HeadroomQueryCore", "ProcessCore"],
             path: "Sources/Headroom"
         ),
         // Der privilegierte Helfer. Läuft als Root, kennt nur SMC und XPC.
@@ -35,7 +48,7 @@ let package = Package(
         ),
         .testTarget(
             name: "HeadroomTests",
-            dependencies: ["Headroom", "ChargeLimitShared", "ProcessCore"],
+            dependencies: ["Headroom", "ChargeLimitShared", "HeadroomQueryCore", "ProcessCore"],
             path: "Tests/HeadroomTests",
             exclude: ["Fixtures"]
         )
