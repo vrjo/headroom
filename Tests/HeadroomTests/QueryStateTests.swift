@@ -60,6 +60,61 @@ final class QueryStateTests: XCTestCase {
         XCTAssertNil(system.watts)
     }
 
+    func testSystemCarriesGPUAndDCIn() {
+        var s = sample()
+        s.dcInWatts = 67.5
+        var gpu = GPUSampler.Reading()
+        gpu.available = true
+        gpu.utilization = 42.5
+        let system = QueryState.system(sample: s, cpu: CPUSampler.Reading(), gpu: gpu, cores: 8)
+        XCTAssertEqual(system.gpuPct, 42.5)
+        XCTAssertEqual(system.dcInWatts, 67.5)
+        gpu.available = false
+        let unavailable = QueryState.system(sample: s, cpu: CPUSampler.Reading(), gpu: gpu, cores: 8)
+        XCTAssertNil(unavailable.gpuPct)
+        XCTAssertEqual(unavailable.dcInWatts, 67.5)
+        let missing = QueryState.system(sample: sample(), cpu: CPUSampler.Reading(), cores: 8)
+        XCTAssertNil(missing.gpuPct)
+        XCTAssertNil(missing.dcInWatts)
+    }
+
+    func testAgentsMapModelEffortSubagents() throws {
+        for (display, alias) in [("Opus 5.5", "opus"), ("Sonnet 4.5", "sonnet"),
+                                 ("Haiku", "haiku"), ("FABLE 1", "fable")] {
+            XCTAssertEqual(QueryState.modelAlias(display), alias)
+        }
+        for display: String? in [nil, "", "Gpt 5", "opus-extra"] {
+            XCTAssertNil(QueryState.modelAlias(display))
+        }
+        for effort in ["low", "medium", "high", "xhigh", "max"] {
+            XCTAssertEqual(QueryState.effortValue(effort), effort)
+        }
+        for effort: String? in [nil, "", "ultra", "HIGH", " high "] {
+            XCTAssertNil(QueryState.effortValue(effort))
+        }
+        var c = chat("a")
+        c.model = ModelInfo(model: "Opus 5.5", effort: "xhigh")
+        c.runningAgents = 3
+        let mapped = try XCTUnwrap(QueryState.agents(report: AgentReport(chats: [c], apps: [])).agents.first)
+        XCTAssertEqual(mapped.model, "opus")
+        XCTAssertEqual(mapped.effort, "xhigh")
+        XCTAssertEqual(mapped.subagents, 3)
+        c.model = ModelInfo(model: "Gpt 5", effort: "ultra")
+        for (count, expected) in [(-1, 0), (10_001, 10_000), (Int.max, 10_000)] {
+            c.runningAgents = count
+            let bounded = try XCTUnwrap(QueryState.agents(report: AgentReport(chats: [c], apps: [])).agents.first)
+            XCTAssertNil(bounded.model)
+            XCTAssertNil(bounded.effort)
+            XCTAssertEqual(bounded.subagents, expected)
+        }
+        c.model = nil
+        c.runningAgents = 0
+        let missing = try XCTUnwrap(QueryState.agents(report: AgentReport(chats: [c], apps: [])).agents.first)
+        XCTAssertNil(missing.model)
+        XCTAssertNil(missing.effort)
+        XCTAssertEqual(missing.subagents, 0)
+    }
+
     func testAgentsMapping() {
         let report = AgentReport(
             chats: [
@@ -189,7 +244,7 @@ final class QueryStateTests: XCTestCase {
         XCTAssertEqual(json["host"] as? String, "m4")
     }
 
-    /// E21: nichts aus Subagenten, Modell, Aktivität, Rolle oder Last geht über den Socket.
+    /// E21: nur Modell-/Stufen-Aliase und die Anzahl, keine weiteren Agentendetails.
     func testAgentsNeverCarryAgentDetails() throws {
         var c = chat("a", title: "Physics tuning", footprint: 1_000, cpu: 12)
         c.model = ModelInfo(model: "Opus 5.5", effort: "xhigh")
@@ -210,9 +265,10 @@ final class QueryStateTests: XCTestCase {
         let json = try object(data)
         let entries = try XCTUnwrap(json["agents"] as? [[String: Any]])
         XCTAssertEqual(entries.count, 1)
-        XCTAssertEqual(Set(entries[0].keys), ["tool", "project", "chat", "status", "ram", "cpuPct", "procs"])
+        guard entries.count == 1 else { return }
+        XCTAssertEqual(Set(entries[0].keys), ["tool", "project", "chat", "status", "ram", "cpuPct", "procs", "model", "effort", "subagents"])
         let text = String(decoding: data, as: UTF8.self)
-        for forbidden in ["private-task-zz", "umsetzer", "Opus", "xhigh", "loadpart-zz"] {
+        for forbidden in ["private-task-zz", "umsetzer", "loadpart-zz", "description"] {
             XCTAssertFalse(text.contains(forbidden), "Antwort enthält Agentendetail")
         }
     }

@@ -91,7 +91,10 @@ public struct QuerySystem: Equatable {
     public var pressure: Int
     public var swapUsed: UInt64
     public var watts: Double?
-    public init(cpuPct: Double?, cores: Int, ramUsed: UInt64, ramTotal: UInt64, pressure: Int, swapUsed: UInt64, watts: Double?) {
+    public var gpuPct: Double?
+    public var dcInWatts: Double?
+    public init(cpuPct: Double?, cores: Int, ramUsed: UInt64, ramTotal: UInt64, pressure: Int, swapUsed: UInt64, watts: Double?,
+                gpuPct: Double? = nil, dcInWatts: Double? = nil) {
         self.cpuPct = cpuPct
         self.cores = cores
         self.ramUsed = ramUsed
@@ -99,6 +102,8 @@ public struct QuerySystem: Equatable {
         self.pressure = pressure
         self.swapUsed = swapUsed
         self.watts = watts
+        self.gpuPct = gpuPct
+        self.dcInWatts = dcInWatts
     }
 }
 
@@ -110,7 +115,11 @@ public struct QueryAgent: Equatable {
     public var ram: UInt64
     public var cpuPct: Double?
     public var procs: Int
-    public init(tool: String, project: String?, chat: String, status: String?, ram: UInt64, cpuPct: Double?, procs: Int) {
+    public var model: String?
+    public var effort: String?
+    public var subagents: Int
+    public init(tool: String, project: String?, chat: String, status: String?, ram: UInt64, cpuPct: Double?, procs: Int,
+                model: String? = nil, effort: String? = nil, subagents: Int = 0) {
         self.tool = tool
         self.project = project
         self.chat = chat
@@ -118,6 +127,9 @@ public struct QueryAgent: Equatable {
         self.ram = ram
         self.cpuPct = cpuPct
         self.procs = procs
+        self.model = model
+        self.effort = effort
+        self.subagents = subagents
     }
 }
 
@@ -249,7 +261,7 @@ private struct SystemWire: Encodable {
     let value: QuerySystem
     init(_ value: QuerySystem) { self.value = value }
 
-    private enum Keys: String, CodingKey { case cpuPct, cores, ramUsed, ramTotal, pressure, swapUsed, watts }
+    private enum Keys: String, CodingKey { case cpuPct, cores, ramUsed, ramTotal, pressure, swapUsed, watts, gpuPct, dcInWatts }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
@@ -260,6 +272,8 @@ private struct SystemWire: Encodable {
         try container.encode(value.pressure, forKey: .pressure)
         try container.encode(value.swapUsed, forKey: .swapUsed)
         try encodeNumber(QueryWire.finite(value.watts), in: &container, forKey: .watts)
+        try encodeNumber(QueryWire.finite(value.gpuPct), in: &container, forKey: .gpuPct)
+        try encodeNumber(QueryWire.finite(value.dcInWatts), in: &container, forKey: .dcInWatts)
     }
 }
 
@@ -267,7 +281,7 @@ private struct AgentWire: Encodable {
     let value: QueryAgent
     init(_ value: QueryAgent) { self.value = value }
 
-    private enum Keys: String, CodingKey { case tool, project, chat, status, ram, cpuPct, procs }
+    private enum Keys: String, CodingKey { case tool, project, chat, status, ram, cpuPct, procs, model, effort, subagents }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
@@ -278,6 +292,9 @@ private struct AgentWire: Encodable {
         try container.encode(value.ram, forKey: .ram)
         try encodeNumber(QueryWire.finite(value.cpuPct), in: &container, forKey: .cpuPct)
         try container.encode(value.procs, forKey: .procs)
+        try encodeText(value.model, in: &container, forKey: .model)
+        try encodeText(value.effort, in: &container, forKey: .effort)
+        try container.encode(value.subagents, forKey: .subagents)
     }
 }
 

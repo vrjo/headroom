@@ -126,9 +126,11 @@ final class QueryProtocolTests: XCTestCase {
             XCTAssertTrue(root[key] is NSNull, key)
         }
         let sys = try XCTUnwrap(root["system"] as? [String: Any])
-        XCTAssertEqual(Set(sys.keys), ["cpuPct", "cores", "ramUsed", "ramTotal", "pressure", "swapUsed", "watts"])
+        XCTAssertEqual(Set(sys.keys), ["cpuPct", "cores", "ramUsed", "ramTotal", "pressure", "swapUsed", "watts", "gpuPct", "dcInWatts"])
         XCTAssertEqual(sys["cpuPct"] as? Double, 312.5)
         XCTAssertTrue(sys["watts"] is NSNull)
+        XCTAssertTrue(sys["gpuPct"] is NSNull)
+        XCTAssertTrue(sys["dcInWatts"] is NSNull)
         XCTAssertEqual(data.last, 0x0A)
         XCTAssertEqual(newlineCount(data), 1)
     }
@@ -143,12 +145,42 @@ final class QueryProtocolTests: XCTestCase {
         let apps = try XCTUnwrap(root["apps"] as? [[String: Any]])
         XCTAssertEqual(agents.count, 1)
         XCTAssertEqual(apps.count, 1)
-        XCTAssertEqual(Set(agents[0].keys), ["tool", "project", "chat", "status", "ram", "cpuPct", "procs"])
+        guard agents.count == 1, apps.count == 1 else { return }
+        XCTAssertEqual(Set(agents[0].keys), ["tool", "project", "chat", "status", "ram", "cpuPct", "procs", "model", "effort", "subagents"])
         XCTAssertTrue(agents[0]["project"] is NSNull)
         XCTAssertTrue(agents[0]["status"] is NSNull)
         XCTAssertTrue(agents[0]["cpuPct"] is NSNull)
+        XCTAssertTrue(agents[0]["model"] is NSNull)
+        XCTAssertTrue(agents[0]["effort"] is NSNull)
+        XCTAssertEqual(agents[0]["subagents"] as? Int, 0)
         XCTAssertEqual((agents[0]["ram"] as? NSNumber)?.uint64Value, 1_080_000_000)
         XCTAssertEqual(Set(apps[0].keys), ["name", "ram", "cpuPct"])
+    }
+
+    func testResponseNewFieldsEncoded() throws {
+        var system = QuerySystem(cpuPct: 25, cores: 8, ramUsed: 1, ramTotal: 2,
+                                 pressure: 1, swapUsed: 0, watts: 18, gpuPct: 42.5, dcInWatts: 65)
+        let agent = QueryAgent(tool: "claude", project: nil, chat: "synthetic", status: "busy",
+                               ram: 1, cpuPct: 2, procs: 3, model: "opus", effort: "xhigh", subagents: 4)
+        let root = try object(QueryResponse(host: "m4", at: 1, system: system, agents: [agent], apps: nil).encoded())
+        XCTAssertEqual(root["v"] as? Int, 1)
+        let sys = try XCTUnwrap(root["system"] as? [String: Any])
+        XCTAssertEqual(sys["gpuPct"] as? Double, 42.5)
+        XCTAssertEqual(sys["dcInWatts"] as? Double, 65)
+        let entries = try XCTUnwrap(root["agents"] as? [[String: Any]])
+        XCTAssertEqual(entries.count, 1)
+        let entry = try XCTUnwrap(entries.first)
+        XCTAssertEqual(entry["model"] as? String, "opus")
+        XCTAssertEqual(entry["effort"] as? String, "xhigh")
+        XCTAssertEqual(entry["subagents"] as? Int, 4)
+        for value in [Double.nan, .infinity, -.infinity] {
+            system.gpuPct = value
+            system.dcInWatts = value
+            let nonFinite = try object(QueryResponse(host: "m4", at: 1, system: system, agents: nil, apps: nil).encoded())
+            let fields = try XCTUnwrap(nonFinite["system"] as? [String: Any])
+            XCTAssertTrue(fields["gpuPct"] is NSNull)
+            XCTAssertTrue(fields["dcInWatts"] is NSNull)
+        }
     }
 
     func testResponseNonFiniteBecomesNull() throws {

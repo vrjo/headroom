@@ -683,7 +683,7 @@ final class MonitorModel: ObservableObject {
         fresh.thermal = thermal
 
         sample = fresh
-        queryState.update(system: QueryState.system(sample: fresh, cpu: cpuReading,
+        queryState.update(system: QueryState.system(sample: fresh, cpu: cpuReading, gpu: gpuReading,
                                                     cores: ProcessInfo.processInfo.processorCount))
 
         // **Uhr zurückgestellt:** was jetzt in der Zukunft läge, fällt weg. Sonst stünde

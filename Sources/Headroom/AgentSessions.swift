@@ -1,4 +1,5 @@
 import Foundation
+import HeadroomQueryCore
 
 enum AgentStatus: String, Equatable {
     case busy, idle
@@ -10,20 +11,7 @@ enum AgentStatus: String, Equatable {
 enum AgentText {
     static let maxLength = 60
 
-    static func clean(_ raw: String) -> String {
-        var scalars = String.UnicodeScalarView()
-        for scalar in raw.unicodeScalars {
-            if scalar == "\n" || scalar == "\r" || scalar == "\t" {
-                // Zeilenumbruch und Tab sollen Wörter trennen, nicht verkleben.
-                scalars.append(" ")
-            } else if !CharacterSet.controlCharacters.contains(scalar) {
-                scalars.append(scalar)
-            }
-        }
-        let trimmed = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
-        // Ohne Auslassungszeichen: Wie viel sichtbar ist, entscheidet die Ansicht.
-        return String(trimmed.prefix(maxLength))
-    }
+    static func clean(_ raw: String) -> String { QueryText.clean(raw, maxLength: maxLength) }
 }
 
 /// Nur die Felder, die Headroom braucht. `cwd` der Datei wird bewusst nicht übernommen (Plan §3):

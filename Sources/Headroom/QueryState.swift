@@ -1,6 +1,8 @@
 import Foundation
 import HeadroomQueryCore
 
+/// Abbildung für den Abfrage-Socket (M-C1/M-N1): E7 ergänzt GPU, Netzteil und feste Modell-/Stufen-Aliase
+/// sowie die Anzahl laufender Subagenten; E21 schützt weiterhin alle übrigen Agentendetails.
 /// Zustand für den Abfrage-Socket (M-C1). Der Server-Faden sieht nur diese Klasse, nie `MonitorModel`: Der
 /// Hauptfaden schreibt fertige Werte hinein (`update`), der Server liest sie in `response(for:)`.
 /// Hinter dem `NSLock` liegen nur Zuweisungen und Kopien – keine Messung, kein Dateizugriff, keine
@@ -84,14 +86,30 @@ final class QueryState {
     }
 
     /// `usagePercent` ist der Anteil der ganzen Maschine (0–100); roh wie `top` (100 = ein Kern) ist er mal Kerne.
-    static func system(sample: MemorySample, cpu: CPUSampler.Reading, cores: Int) -> QuerySystem {
+    static func system(sample: MemorySample, cpu: CPUSampler.Reading,
+                       gpu: GPUSampler.Reading = GPUSampler.Reading(), cores: Int) -> QuerySystem {
         return QuerySystem(cpuPct: cpu.measured ? cpu.usagePercent * Double(cores) : nil,
                            cores: cores, ramUsed: sample.used, ramTotal: sample.total,
-                           pressure: sample.level.rawValue, swapUsed: sample.swapUsed, watts: sample.watts)
+                           pressure: sample.level.rawValue, swapUsed: sample.swapUsed, watts: sample.watts,
+                           gpuPct: gpu.available ? gpu.utilization : nil, dcInWatts: sample.dcInWatts)
     }
 
-    /// Nur die festen Felder aus „Abbildung (fest)“ (E21/Format V1): nie `subagents`, `model`, `runningAgents`,
-    /// `activity`, `role`, `childCPUPercent`, `load`. „left running“-Zeilen gehören nicht in die Liste.
+    /// Erstes Wort des Anzeigenamens als fester Alias; unbekannte Modellfamilien bleiben privat.
+    static func modelAlias(_ display: String?) -> String? {
+        guard let first = display?.split(whereSeparator: { $0.isWhitespace }).first else { return nil }
+        let alias = first.lowercased()
+        return ["opus", "sonnet", "haiku", "fable"].contains(alias) ? alias : nil
+    }
+
+    /// Nur die vereinbarten Stufen gelangen ins Format V1.
+    static func effortValue(_ raw: String?) -> String? {
+        guard let raw = raw else { return nil }
+        return ["low", "medium", "high", "xhigh", "max"].contains(raw) ? raw : nil
+    }
+
+    /// E7/E21: `model`/`effort` nur als Alias aus Whitelists, `subagents` nur als Zahl; nie
+    /// `description`, Subagent-Namen/-Typen, `activity`, `role`, `childCPUPercent` oder `load`.
+    /// „left running“-Zeilen gehören nicht in die Liste.
     static func agents(report: AgentReport) -> (agents: [QueryAgent], apps: [QueryApp]) {
         var agents: [QueryAgent] = []
         for chat in report.chats {
@@ -104,7 +122,10 @@ final class QueryState {
                 status: chat.status?.rawValue,
                 ram: chat.footprint,
                 cpuPct: report.cpuMeasured ? chat.cpuPercent : nil,
-                procs: chat.memberPIDs.count))
+                procs: chat.memberPIDs.count,
+                model: modelAlias(chat.model?.model),
+                effort: effortValue(chat.model?.effort),
+                subagents: min(max(chat.runningAgents, 0), 10_000)))
         }
         let apps = report.apps.map {
             QueryApp(name: AgentText.clean($0.name), ram: $0.footprint, cpuPct: report.cpuMeasured ? $0.cpuPercent : nil)
