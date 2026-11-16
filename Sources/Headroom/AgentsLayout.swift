@@ -8,7 +8,7 @@ struct AgentRowsPlan: Equatable {
     let rows: [AgentChat]
 }
 
-// M-A1e K1c: Gerüst für Gruppen, Zeilen und Aufklappen (R6, R12). Nur Typen und Stubs, die Logik kommt in K4a1/K4b.
+// M-A1e: Gruppen, Zeilen und Aufklappen (R6, R12).
 
 enum AgentGroup: Int, Comparable {
     case working, waiting, idle, leftRunning
@@ -17,15 +17,43 @@ enum AgentGroup: Int, Comparable {
 
 struct AgentGroupMemory {
     static let holdSeconds: TimeInterval = 10
+    /// Zeitpunkt des letzten „working“-Signals je Chat-id.
+    private var lastWorking: [String: Date] = [:]
+
     /// R6: working sofort; zurück erst nach holdSeconds ohne „working-Signal“. Vergisst ids, die fehlen.
-    mutating func groups(for chats: [AgentChat], now: Date) -> [String: AgentGroup] { [:] }
+    /// Sonst flackerte ein Chat zwischen zwei Werkzeugaufrufen je Messung zwischen den Gruppen hin und her.
+    mutating func groups(for chats: [AgentChat], now: Date) -> [String: AgentGroup] {
+        var result: [String: AgentGroup] = [:]
+        var remembered: [String: Date] = [:]
+        for chat in chats {
+            let signal = AgentsLayout.signal(chat)
+            if signal == .working {
+                remembered[chat.id] = now
+                result[chat.id] = .working
+            } else if signal != .leftRunning, let last = lastWorking[chat.id],
+                      now.timeIntervalSince(last) < Self.holdSeconds {
+                remembered[chat.id] = last
+                result[chat.id] = .working
+            } else {
+                result[chat.id] = signal
+            }
+        }
+        lastWorking = remembered
+        return result
+    }
 }
 
 enum AgentRow: Equatable, Identifiable {
     case chat(AgentChat)
     case agent(chatID: String, SubagentInfo)
     case more(chatID: String, count: Int)
-    var id: String { "" }   // Stub: chat.id · "<chatID>/agent/<id>" · "<chatID>/more"
+    var id: String {
+        switch self {
+        case .chat(let chat): return chat.id
+        case .agent(let chatID, let agent): return "\(chatID)/agent/\(agent.id)"
+        case .more(let chatID, _): return "\(chatID)/more"
+        }
+    }
 }
 
 /// Reservierte Höhe eines Abschnitts. Wächst, solange das Dashboard offen ist, nie zurück:
@@ -48,17 +76,81 @@ enum AgentsLayout {
     static let maxAgentRows = 8
     static let loadBlockHeight: Double = 60
 
-    static func signal(_ chat: AgentChat) -> AgentGroup { .idle }                     // Gruppe ohne Hysterese
+    /// Gruppe ohne Hysterese. Codex und agy haben keinen Status: dort zählt die Tätigkeit.
+    static func signal(_ chat: AgentChat) -> AgentGroup {
+        if chat.kind == .leftRunning { return .leftRunning }
+        if chat.status == .busy || chat.runningAgents > 0 || (chat.status == nil && chat.activity != nil) {
+            return .working
+        }
+        if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
+        return .idle
+    }
 
+    /// Gruppen, darin Speicher absteigend, dann Name, dann id. Eingefroren (Zeiger in der Liste): Bekanntes an
+    /// alter Stelle, Neues hinten. Aufgeklappte Chats tragen ihre Agentenzeilen direkt darunter, höchstens
+    /// `maxAgentRows`, der Rest als „more“-Zeile.
     static func rows(_ chats: [AgentChat], groups: [String: AgentGroup], expanded: Set<String>,
-                     frozen: [String]?) -> [AgentRow] { [] }
+                     frozen: [String]?) -> [AgentRow] {
+        func group(_ chat: AgentChat) -> AgentGroup {
+            chat.kind == .leftRunning ? .leftRunning : (groups[chat.id] ?? .idle)
+        }
+        let fresh = chats.sorted { lhs, rhs in
+            let (lg, rg) = (group(lhs), group(rhs))
+            if lg != rg { return lg < rg }
+            if lhs.footprint != rhs.footprint { return lhs.footprint > rhs.footprint }
+            // Gleichstand nach Name, dann nach id: eine feste Reihenfolge statt Flackern.
+            let order = label(lhs).main.localizedStandardCompare(label(rhs).main)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        var ordered = fresh
+        if let frozen {
+            let byID = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let known = frozen.compactMap { byID[$0] }
+            let knownIDs = Set(known.map(\.id))
+            ordered = known + fresh.filter { !knownIDs.contains($0.id) }
+        }
+        var result: [AgentRow] = []
+        for chat in ordered {
+            result.append(.chat(chat))
+            guard expanded.contains(chat.id) else { continue }
+            result += chat.subagents.prefix(maxAgentRows).map { .agent(chatID: chat.id, $0) }
+            if chat.subagents.count > maxAgentRows {
+                result.append(.more(chatID: chat.id, count: chat.subagents.count - maxAgentRows))
+            }
+        }
+        return result
+    }
 
-    static func detail(_ chat: AgentChat, cores: Int) -> String { "" }
+    /// Zweite Zeile: „Modell · Tätigkeit (· Last der Kinder) · n agents working“; Texte kommen aus festen Werten.
+    static func detail(_ chat: AgentChat, cores: Int) -> String {
+        if chat.kind == .leftRunning { return "Left running · no chat attached" }
+        var parts: [String] = []
+        if let model = ModelName.text(chat.model) { parts.append(model) }
+        if let activity = chat.activity {
+            var text = activity.text
+            let child = Share.percent(cpuPercent: chat.childCPUPercent, cores: cores)
+            if child >= 5 { text += " · " + Share.label(child) }
+            parts.append(text)
+        } else {
+            parts.append("—")
+        }
+        if chat.runningAgents > 0 {
+            parts.append("\(chat.runningAgents) agent" + (chat.runningAgents == 1 ? "" : "s") + " working")
+        }
+        return parts.joined(separator: " · ")
+    }
 
-    static func agentDetail(_ agent: SubagentInfo) -> String { "" }
+    /// Zweite Zeile eines Subagenten: „Modell · Stufe · Working“.
+    static func agentDetail(_ agent: SubagentInfo) -> String {
+        [ModelName.text(agent.model), "Working"].compactMap { $0 }.joined(separator: " · ")
+    }
 
     /// R12: behält nur ids von Chats in `chats` mit runningAgents > 0 (Review 9).
-    static func pruneExpanded(_ expanded: Set<String>, chats: [AgentChat]) -> Set<String> { expanded }
+    static func pruneExpanded(_ expanded: Set<String>, chats: [AgentChat]) -> Set<String> {
+        let open = Set(chats.filter { $0.runningAgents > 0 }.map(\.id))
+        return expanded.intersection(open)
+    }
 
     static func sorted(_ chats: [AgentChat], by sort: AgentSort) -> [AgentChat] {
         chats.sorted { lhs, rhs in
@@ -92,7 +184,8 @@ enum AgentsLayout {
     static func needed(for report: AgentReport?, expanded: Set<String> = []) -> AgentsReserve {
         guard let report else { return AgentsReserve(rows: 1, appsLine: false) }
         let appsLine = report.apps.reduce(0) { $0 + $1.footprint } > 0
-        return AgentsReserve(rows: max(1, report.chats.count), appsLine: appsLine)
+        let count = rows(report.chats, groups: [:], expanded: expanded, frozen: nil).count
+        return AgentsReserve(rows: max(1, count), appsLine: appsLine)
     }
 
     /// Zeilen-Plätze einer Rechner-Liste. Die Reserve ist maßgeblich. `max` fängt nur den Augenblick ab,

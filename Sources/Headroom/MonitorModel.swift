@@ -171,8 +171,8 @@ final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var battery: BatteryReadout?
     /// `nil`, wenn die Anzeige aus ist oder der Mac keine Sensoren meldet.
     @Published fileprivate(set) var temperature: TemperatureReadout?
-    /// Zahl der arbeitenden KI-Chats fürs AI-Item; `nil` = keine Messung.
-    @Published fileprivate(set) var aiBusy: Int?
+    /// Arbeitende Chats und Subagenten fürs AI-Item; `nil` = keine Messung.
+    @Published fileprivate(set) var aiWorking: AIWorking?
 }
 
 @MainActor
@@ -238,6 +238,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentReport: AgentReport?
     /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
     @Published private(set) var agentReserve = AgentsReserve()
+    /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
+    @Published private(set) var agentGroups: [String: AgentGroup] = [:]
+    private var agentGroupMemory = AgentGroupMemory()
     /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
     /// Eigener Wert statt `screenListCeiling`: jener rechnet aus der Höhe der Programmliste und wird
     /// nur bei `programsExpanded` nachgeführt. Bleibt über Öffnen/Schließen stehen, damit beim
@@ -1112,8 +1115,12 @@ final class MonitorModel: ObservableObject {
             let next = agentReserve.grown(to: AgentsLayout.needed(for: report))
             if next != agentReserve { agentReserve = next }
         }
-        let busy = summary?.busyCount
-        if menuBar.aiBusy != busy { menuBar.aiBusy = busy }
+        // Gruppen nur mit Bericht; ohne (Dashboard zu) leer und das Gedächtnis vergessen.
+        let groups = report.map { agentGroupMemory.groups(for: $0.chats, now: Date()) } ?? [:]
+        if report == nil { agentGroupMemory = AgentGroupMemory() }
+        if agentGroups != groups { agentGroups = groups }
+        let working = summary.map { AIWorking(chats: $0.busyCount, subagents: $0.subagentCount) }
+        if menuBar.aiWorking != working { menuBar.aiWorking = working }
     }
 
     // MARK: Fenster

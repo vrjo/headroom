@@ -221,9 +221,9 @@ final class MenuBarController: NSObject, ObservableObject {
             .sink { [weak self] _ in DispatchQueue.main.async { self?.rebuildAIItem() } }
             .store(in: &watchers)
 
-        model.menuBar.$aiBusy
+        model.menuBar.$aiWorking
             .dropFirst()
-            .sink { [weak self] busy in self?.redrawAI(busy) }
+            .sink { [weak self] working in self?.redrawAI(working) }
             .store(in: &watchers)
 
         model.menuBar.$battery
@@ -584,15 +584,15 @@ final class MenuBarController: NSObject, ObservableObject {
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             aiItem = item
         }
-        redrawAI(model.menuBar.aiBusy)
+        redrawAI(model.menuBar.aiWorking)
     }
 
-    private func redrawAI(_ busy: Int?) {
+    private func redrawAI(_ working: AIWorking?) {
         guard aiItemInstallationAllowed || aiItem != nil else { return }
         guard let item = aiItem, let button = item.button else { return }
         setItem(item, visible: model.showAIItem)
-        button.image = AIItemImage.image(busy: busy)
-        let text = busy.map { $0 > 0 ? "\($0) AI chats working" : "AI agents" } ?? "AI agents"
+        button.image = AIItemImage.image(working)
+        let text = AIItemImage.tooltip(working)
         button.setAccessibilityLabel("Headroom — \(text)")
         button.toolTip = text
     }

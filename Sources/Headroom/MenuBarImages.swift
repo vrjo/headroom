@@ -280,34 +280,36 @@ struct AIWorking: Equatable {
     var total: Int { chats + subagents }
 }
 
-/// „AI" und daneben die Zahl der arbeitenden Chats.
+/// „AI" im Ruhezustand, sonst „n agents": arbeitende Chats plus laufende Subagenten.
 ///
-/// Neutral, nicht farbig: die Zahl ist eine Menge, und ob viele Chats arbeiten, ist
+/// Neutral, nicht farbig: die Zahl ist eine Menge, und ob viele Agenten arbeiten, ist
 /// weder gut noch schlecht. Als Vorlage gezeichnet färbt AppKit sie wie die Uhr.
-/// Feste Breite für zwei Ziffern, linksbündig — so wandert nichts links davon, wenn
+/// Feste Breite für „99 agents", linksbündig — so wandert nichts links davon, wenn
 /// die Zahl von 9 auf 10 springt.
 @MainActor
 enum AIItemImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
 
-    /// Ohne Zahl bei nil und 0; über 99 bleibt es bei 99, mehr passt nicht in die Breite.
-    nonisolated static func text(busy: Int?) -> String {
-        guard let busy, busy > 0 else { return "AI" }
-        return "AI \(min(busy, 99))"
+    /// „AI" bei nil und 0; über 99 bleibt es bei 99, mehr passt nicht in die Breite.
+    nonisolated static func text(_ working: AIWorking?) -> String {
+        guard let working, working.total > 0 else { return "AI" }
+        return working.total == 1 ? "1 agent" : "\(min(working.total, 99)) agents"
     }
 
-    // Gerüst K1c, Inhalt K4a1: Stubs neben den alten busy:-Funktionen.
-    nonisolated static func text(_ working: AIWorking?) -> String { "" }
-    nonisolated static func tooltip(_ working: AIWorking?) -> String { "" }
-    static func image(_ working: AIWorking?) -> NSImage { NSImage() }
+    nonisolated static func tooltip(_ working: AIWorking?) -> String {
+        guard let working, working.total > 0 else { return "AI agents" }
+        let chats = "\(working.chats) chat" + (working.chats == 1 ? "" : "s")
+        let subagents = "\(working.subagents) subagent" + (working.subagents == 1 ? "" : "s")
+        return "\(chats) · \(subagents) working"
+    }
 
     static let width: CGFloat = ceil(
-        MenuBarImages.width(of: "AI 88", attributes: [.font: font])
+        MenuBarImages.width(of: "99 agents", attributes: [.font: font])
     ) + 2
 
     /// Ohne Bildspeicher — siehe `WattsImage`.
-    static func image(busy: Int?) -> NSImage {
-        let text = text(busy: busy)
+    static func image(_ working: AIWorking?) -> NSImage {
+        let text = text(working)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: NSColor.black
         ]
