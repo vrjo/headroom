@@ -127,11 +127,11 @@ final class SnapshotTests: XCTestCase {
                              watts: 33, cores: 10, report: report)
         }
         func dashboard(_ report: AgentReport?, rows: Int, groups: [String: AgentGroup] = [:],
-                       armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
+                       expanded: Set<String> = [], armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
                        onQuit: ((AgentChat) -> Void)? = nil) -> some View {
             AgentsDashboard(sections: [section(report)],
                             reserve: AgentsReserve(rows: rows, appsLine: true), groups: groups,
-                            armedID: armedID, listCeiling: listCeiling, onQuit: onQuit)
+                            expanded: expanded, armedID: armedID, listCeiling: listCeiling, onQuit: onQuit)
                 .background(Nebula.void)
                 .environment(\.colorScheme, .dark)
         }
@@ -162,6 +162,33 @@ final class SnapshotTests: XCTestCase {
         PulseLayerView.reduceMotionOverride = nil
         try render(dashboard(statusReport, rows: 5, groups: statusGroups, onQuit: { _ in }),
                    name: "agents-status", into: output)
+        // Aufklappen (K4b): Hauptchat mit Agenten zu, mit 3 Agenten offen, mit 12 Agenten (8 + „+ 4 more“).
+        func agentChat(count: Int) -> AgentChat {
+            var main = chat("g1", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy,
+                            mib: 1400, cpu: 310, activity: .testing, role: .main)
+            main.model = ModelInfo(model: "Opus 5.5", effort: "high")
+            let types = ["umsetzer", "zweitblick", "recherche", "tester"]
+            main.subagents = (0..<count).map { index in
+                SubagentInfo(id: String(format: "a%02d", index), type: types[index % types.count],
+                             description: index % 5 == 4 ? "Check the long running synthetic reload path in detail"
+                                 : "Synthetic task \(index + 1)",
+                             model: index % 3 == 2 ? nil : ModelInfo(model: index % 2 == 0 ? "Sonnet 5.5" : "Opus 5.5",
+                                                                     effort: index % 2 == 0 ? "high" : "xhigh"))
+            }
+            main.runningAgents = count
+            return main
+        }
+        let calm = chat("g2", .chat(.codex), project: "Hermes", title: "Hermes", status: nil, mib: 530, cpu: 0)
+        for (name, count, open) in [("agents-collapsed", 3, false), ("agents-expanded-3", 3, true),
+                                    ("agents-expanded-more", 12, true)] {
+            let report = AgentReport(chats: [agentChat(count: count), calm], apps: apps)
+            let opened: Set<String> = open ? ["g1"] : []
+            let reserve = AgentsLayout.needed(for: report, expanded: opened)
+            try render(AgentsDashboard(sections: [section(report)], reserve: reserve,
+                                       groups: ["g1": .working, "g2": .idle], expanded: opened)
+                .background(Nebula.void)
+                .environment(\.colorScheme, .dark), name: name, into: output)
+        }
         PulseLayerView.reduceMotionOverride = true
         defer { PulseLayerView.reduceMotionOverride = nil }
         try render(dashboard(statusReport, rows: 5, groups: statusGroups, onQuit: { _ in }),

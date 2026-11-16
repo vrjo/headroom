@@ -171,6 +171,9 @@ struct AgentsDashboard: View {
     let reserve: AgentsReserve
     /// Gruppe je Chat-id mit Hysterese (R6), vom Modell geführt; fehlt ein Eintrag, gilt idle.
     var groups: [String: AgentGroup] = [:]
+    /// Aufgeklappte Hauptchats (ids); ihre laufenden Agenten stehen als eingerückte Zeilen darunter.
+    var expanded: Set<String> = []
+    var onToggle: (String) -> Void = { _ in }
     var armedID: String? = nil
     /// Höhe, ab der die Chat-Liste scrollt (K4b setzt sie aus dem Bildschirm).
     var listCeiling: Double = .greatestFiniteMagnitude
@@ -191,8 +194,9 @@ struct AgentsDashboard: View {
             ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
-                    section: section, groups: groups, reserve: reserve, frozen: frozenOrder,
-                    armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onFreeze: { frozenOrder = $0 }
+                    section: section, groups: groups, expanded: expanded, reserve: reserve, frozen: frozenOrder,
+                    armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
+                    onFreeze: { frozenOrder = $0 }
                 )
             }
             footer
@@ -255,6 +259,10 @@ private enum AgentColumns {
     static let memory: CGFloat = 56
     static let gap: CGFloat = 6
     static let status: CGFloat = 10
+    /// Spalte des Aufklapp-Pfeils ganz links, in jeder Chat-Zeile (auch leer), damit alle Punkte fluchten.
+    static let chevron: CGFloat = 12
+    /// Einzug der Agentenzeilen: Pfeilspalte + Innenabstand, damit ihr Punkt unter dem der Chat-Zeile steht.
+    static let indent: CGFloat = 24
 }
 
 /// Farbe je Werkzeug (Marke des Herstellers); zentral, damit Pille und Balken dieselbe nehmen.
@@ -310,18 +318,19 @@ private struct MetricColumn: View {
 private struct AgentHostSectionView: View {
     let section: AgentHostSection
     let groups: [String: AgentGroup]
+    let expanded: Set<String>
     let reserve: AgentsReserve
     let frozen: [String]?
     let armedID: String?
     let listCeiling: Double
     let onQuit: ((AgentChat) -> Void)?
+    let onToggle: (String) -> Void
     let onFreeze: ([String]?) -> Void
 
     private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
-    /// `.agent`/`.more`-Zeilen zeichnet erst K4b; ohne aufgeklappte Chats gibt es sie nicht.
     private var rows: [AgentRow] {
-        AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: [], frozen: frozen)
+        AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
     }
 
     var body: some View {
@@ -334,8 +343,14 @@ private struct AgentHostSectionView: View {
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(rows) { row in
-                        if case .chat(let chat) = row {
-                            AgentChatRow(chat: chat, section: section, armedID: armedID, onQuit: onQuit)
+                        switch row {
+                        case .chat(let chat):
+                            AgentChatRow(chat: chat, section: section, armedID: armedID,
+                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle)
+                        case .agent(_, let agent):
+                            AgentSubRow(agent: agent)
+                        case .more(_, let count):
+                            AgentMoreRow(count: count)
                         }
                     }
                     if let report = section.report, report.chats.isEmpty {
@@ -423,7 +438,9 @@ private struct AgentChatRow: View {
     let chat: AgentChat
     let section: AgentHostSection
     let armedID: String?
+    let expanded: Bool
     let onQuit: ((AgentChat) -> Void)?
+    let onToggle: (String) -> Void
 
     private var memoryShare: Double {
         guard let total = section.totalBytes, total > 0 else { return 0 }
@@ -496,8 +513,28 @@ private struct AgentChatRow: View {
         .accessibilityLabel("Quit")
     }
 
+    /// Pfeil nur mit laufenden Agenten; ohne bleibt die Spalte leer. Keine Animation beim Umschalten.
+    @ViewBuilder
+    private var chevron: some View {
+        if chat.runningAgents > 0 {
+            Button { onToggle(chat.id) } label: {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8))
+                    .foregroundStyle(Nebula.body)
+                    .frame(width: AgentColumns.chevron, height: CGFloat(AgentsLayout.rowHeight))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .transaction { $0.animation = nil }
+            .accessibilityLabel(expanded ? "Hide agents" : "Show agents")
+        } else {
+            Color.clear.frame(width: AgentColumns.chevron, height: CGFloat(AgentsLayout.rowHeight))
+        }
+    }
+
     var body: some View {
         let row = HStack(spacing: AgentColumns.gap) {
+            chevron
             AgentStatusDot(state: dotState)
                 .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
@@ -526,11 +563,59 @@ private struct AgentChatRow: View {
         .padding(.horizontal, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.04)))
+        // Hauptchats tragen immer den gestrichelten Rahmen, auch ohne Agenten.
+        .overlay {
+            if chat.role == .main {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Nebula.mute, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+        }
         if let path = chat.project?.path {
             row.help(AgentText.clean(path))
         } else {
             row
         }
+    }
+}
+
+/// Laufender Subagent unter einem aufgeklappten Hauptchat: Typ und Beschreibung, darunter Modell und Stufe.
+private struct AgentSubRow: View {
+    let agent: SubagentInfo
+
+    var body: some View {
+        HStack(spacing: AgentColumns.gap) {
+            AgentStatusDot(state: .working(AgentToolColor.claude))
+                .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
+            VStack(alignment: .leading, spacing: 2) {
+                (Text(agent.type).foregroundStyle(Nebula.ink)
+                    + Text(" " + agent.description).foregroundStyle(Nebula.body))
+                    .font(.system(size: 12))
+                Text(AgentsLayout.agentDetail(agent))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(Nebula.mute)
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, AgentColumns.indent)
+        .padding(.trailing, 6)
+        .frame(height: CGFloat(AgentsLayout.rowHeight))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.02)))
+    }
+}
+
+/// „+ n more“, wenn mehr als `maxAgentRows` Agenten laufen.
+private struct AgentMoreRow: View {
+    let count: Int
+
+    var body: some View {
+        Text("+ \(count) more")
+            .font(.system(size: 11))
+            .foregroundStyle(Nebula.mute)
+            .padding(.leading, AgentColumns.indent)
+            .frame(maxWidth: .infinity, minHeight: CGFloat(AgentsLayout.rowHeight),
+                   maxHeight: CGFloat(AgentsLayout.rowHeight), alignment: .leading)
     }
 }
 
@@ -544,6 +629,8 @@ struct AgentsView: View {
             sections: [localSection],
             reserve: model.agentReserve,
             groups: model.agentGroups,
+            expanded: model.expandedAgentChats,
+            onToggle: { model.toggleAgentChat($0) },
             armedID: model.armedLeftRunning,
             listCeiling: model.agentListCeiling,
             onQuit: { model.quitLeftRunning($0) },

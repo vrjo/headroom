@@ -241,6 +241,8 @@ final class MonitorModel: ObservableObject {
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
     @Published private(set) var agentGroups: [String: AgentGroup] = [:]
     private var agentGroupMemory = AgentGroupMemory()
+    /// Aufgeklappte Hauptchats (ids). Nur im Speicher, nie auf der Platte; leer beim Schließen (R12).
+    @Published private(set) var expandedAgentChats: Set<String> = []
     /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
     /// Eigener Wert statt `screenListCeiling`: jener rechnet aus der Höhe der Programmliste und wird
     /// nur bei `programsExpanded` nachgeführt. Bleibt über Öffnen/Schließen stehen, damit beim
@@ -1020,6 +1022,7 @@ final class MonitorModel: ObservableObject {
         agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
         agentReserve = AgentsReserve()
+        if !expandedAgentChats.isEmpty { expandedAgentChats = [] }
         // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.
         leftRunningArming.reset()
         armedLeftRunning = nil
@@ -1062,8 +1065,22 @@ final class MonitorModel: ObservableObject {
             leftRunningArming.reset()
             armedLeftRunning = nil
         }
-        let result = agentSampler.run(keepReport: agentsDashboardOpen)
+        let result = agentSampler.run(keepReport: agentsDashboardOpen, expanded: expandedAgentChats)
         applyAgents(summary: result.summary, report: result.report)
+    }
+
+    /// Klappt einen Hauptchat auf oder zu. Die Reserve zieht sofort nach (nur wachsend, Zuklappen lässt die Höhe
+    /// stehen), dann misst ein Lauf die Modelle der Agenten (R4: nur für aufgeklappte Chats).
+    func toggleAgentChat(_ id: String) {
+        guard agentsDashboardOpen else { return }
+        if expandedAgentChats.contains(id) {
+            expandedAgentChats.remove(id)
+        } else {
+            expandedAgentChats.insert(id)
+        }
+        let next = agentReserve.grown(to: AgentsLayout.needed(for: agentReport, expanded: expandedAgentChats))
+        if next != agentReserve { agentReserve = next }
+        tickAgents()
     }
 
     /// Quit an einer „left running“-Zeile (DASH §2.2): zwei Klicks, dann frisch messen, prüfen, SIGTERM
@@ -1107,8 +1124,13 @@ final class MonitorModel: ObservableObject {
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
         if agentsDashboardOpen {
-            let next = agentReserve.grown(to: AgentsLayout.needed(for: report))
+            let next = agentReserve.grown(to: AgentsLayout.needed(for: report, expanded: expandedAgentChats))
             if next != agentReserve { agentReserve = next }
+            // R12: Chats ohne laufende Agenten oder ohne Zeile verlieren ihren Aufklappzustand.
+            if let report {
+                let kept = AgentsLayout.pruneExpanded(expandedAgentChats, chats: report.chats)
+                if kept != expandedAgentChats { expandedAgentChats = kept }
+            }
         }
         // Gruppen nur mit Bericht; ohne (Dashboard zu) leer und das Gedächtnis vergessen.
         let groups = report.map { agentGroupMemory.groups(for: $0.chats, now: Date()) } ?? [:]
