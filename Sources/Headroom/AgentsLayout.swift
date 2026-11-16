@@ -4,22 +4,14 @@ enum AgentSort: String, CaseIterable {
     case memory, compute
 }
 
-/// Die Chats hinter „+ n more“, zusammengezählt.
-struct AgentMore: Equatable {
-    let count: Int
-    let footprint: UInt64
-    let cpuPercent: Double
-}
-
 struct AgentRowsPlan: Equatable {
     let rows: [AgentChat]
-    let more: AgentMore?
 }
 
 /// Reservierte Höhe eines Abschnitts. Wächst, solange das Dashboard offen ist, nie zurück:
 /// Sonst spränge die Blase, sobald ein Chat endet (PROJECT-STATE §3).
 struct AgentsReserve: Equatable {
-    /// Zeilen-Plätze à 28 pt (Chat-Zeilen, „+ n more“, „No agents running“, leere Zeile).
+    /// Zeilen-Plätze à `rowHeight` (Chat-Zeilen, „No agents running“, leere Zeile).
     var rows: Int = 0
     /// Zeile „Apps: …“ (22 pt) einmal gezeigt → bleibt.
     var appsLine = false
@@ -32,8 +24,7 @@ struct AgentsReserve: Equatable {
 /// Alles, was über Reihenfolge und Höhe der Agentenliste entscheidet – rein, ohne Oberfläche,
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {
-    static let maxRows = 8
-    static let rowHeight: Double = 28  // K4a: 40
+    static let rowHeight: Double = 40
 
     static func sorted(_ chats: [AgentChat], by sort: AgentSort) -> [AgentChat] {
         chats.sorted { lhs, rhs in
@@ -61,29 +52,44 @@ enum AgentsLayout {
     }
 
     static func plan(_ chats: [AgentChat], by sort: AgentSort, frozen: [String]?) -> AgentRowsPlan {
-        let all = ordered(chats, by: sort, frozen: frozen)
-        let rows = Array(all.prefix(maxRows))
-        let rest = all.dropFirst(maxRows)
-        guard !rest.isEmpty else { return AgentRowsPlan(rows: rows, more: nil) }
-        let more = AgentMore(count: rest.count,
-                             footprint: rest.reduce(0) { $0 + $1.footprint },
-                             cpuPercent: rest.reduce(0) { $0 + $1.cpuPercent })
-        return AgentRowsPlan(rows: rows, more: more)
+        AgentRowsPlan(rows: ordered(chats, by: sort, frozen: frozen))
     }
 
     static func needed(for report: AgentReport?) -> AgentsReserve {
         guard let report else { return AgentsReserve(rows: 1, appsLine: false) }
         let appsLine = report.apps.reduce(0) { $0 + $1.footprint } > 0
-        guard !report.chats.isEmpty else { return AgentsReserve(rows: 1, appsLine: appsLine) }
-        let plan = plan(report.chats, by: .memory, frozen: nil)
-        return AgentsReserve(rows: plan.rows.count + (plan.more != nil ? 1 : 0), appsLine: appsLine)
+        return AgentsReserve(rows: max(1, report.chats.count), appsLine: appsLine)
     }
 
-    /// K1b-Gerüst, Logik folgt in K4a.
-    static func slots(reserve: AgentsReserve, used: Int) -> Int { 0 }
-    static func detail(_ chat: AgentChat) -> String { "" }
-    static func agentsText(_ names: [String]) -> String? { nil }
-    static func listHeight(slots: Int, ceiling: Double) -> Double { 0 }
+    /// Zeilen-Plätze einer Rechner-Liste. Die Reserve ist maßgeblich. `max` fängt nur den Augenblick ab,
+    /// in dem die Antwort schon da ist und die Reserve noch nicht nachgezogen hat – sonst würde abgeschnitten.
+    /// Einzige Quelle für Ansicht und Modell-Deckel: rechnen beide verschieden, pendelt das Fenster.
+    static func slots(reserve: AgentsReserve, used: Int) -> Int {
+        max(reserve.rows, used, 1)
+    }
+
+    /// Zweite Zeile einer Chat-Zeile: „Rolle · Tätigkeit · Agenten“; Texte kommen aus festen Werten.
+    static func detail(_ chat: AgentChat) -> String {
+        if chat.kind == .leftRunning { return "Left running · no chat attached" }
+        var parts: [String] = []
+        if let role = chat.role { parts.append(role.text) }
+        parts.append(chat.activity?.text ?? "—")
+        if let agents = agentsText(chat.agents) { parts.append(agents) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "1 agent: a" · "2 agents: a, b" · "4 agents: a, b +2"; leer → nil.
+    static func agentsText(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let count = names.count
+        let shown = names.prefix(2).map { AgentText.clean($0) }.joined(separator: ", ")
+        return "\(count) agent" + (count == 1 ? "" : "s") + ": " + shown + (count > 2 ? " +\(count - 2)" : "")
+    }
+
+    /// Mindestens drei Zeilen bleiben sichtbar, auch wenn der Deckel kleiner ist.
+    static func listHeight(slots: Int, ceiling: Double) -> Double {
+        min(Double(max(slots, 1)) * rowHeight, max(ceiling, 3 * rowHeight))
+    }
 
     static func label(_ chat: AgentChat) -> (main: String, tool: String?) {
         let title = AgentText.clean(chat.title)

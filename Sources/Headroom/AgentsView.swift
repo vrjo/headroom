@@ -26,6 +26,8 @@ struct AgentsDashboard: View {
     let sort: AgentSort
     let reserve: AgentsReserve
     var armedID: String? = nil
+    /// Höhe, ab der die Chat-Liste scrollt (K4b setzt sie aus dem Bildschirm).
+    var listCeiling: Double = .greatestFiniteMagnitude
     /// nil → kein Quit-Knopf.
     var onQuit: ((AgentChat) -> Void)? = nil
     var onSettings: () -> Void = {}
@@ -45,7 +47,7 @@ struct AgentsDashboard: View {
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
                     section: section, sort: sort, reserve: reserve, frozen: frozenOrder,
-                    armedID: armedID, onQuit: onQuit, onFreeze: { frozenOrder = $0 }
+                    armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onFreeze: { frozenOrder = $0 }
                 )
             }
             footer
@@ -116,7 +118,7 @@ struct AgentsDashboard: View {
     }
 }
 
-/// Spaltenbreiten der Zeilen, der „+ n more“-Zeile und der Spaltenköpfe.
+/// Spaltenbreiten der Zeilen und der Spaltenköpfe.
 private enum AgentColumns {
     static let tool: CGFloat = 46
     static let memory: CGFloat = 56
@@ -181,10 +183,11 @@ private struct AgentHostSectionView: View {
     let reserve: AgentsReserve
     let frozen: [String]?
     let armedID: String?
+    let listCeiling: Double
     let onQuit: ((AgentChat) -> Void)?
     let onFreeze: ([String]?) -> Void
 
-    private static let rowHeight: CGFloat = 28
+    private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
     private var plan: AgentRowsPlan {
         AgentsLayout.plan(section.report?.chats ?? [], by: sort, frozen: frozen)
@@ -192,28 +195,30 @@ private struct AgentHostSectionView: View {
 
     var body: some View {
         let plan = plan
-        let used = plan.rows.count + (plan.more != nil ? 1 : 0)
-        // Die Reserve ist maßgeblich. `max` fängt nur den Augenblick ab, in dem die Antwort schon
-        // da ist und die Reserve noch nicht nachgezogen hat – sonst würde abgeschnitten.
-        let slots = max(reserve.rows, used, 1)
+        let used = plan.rows.count
+        let slots = AgentsLayout.slots(reserve: reserve, used: used)
         VStack(spacing: 0) {
             hostHeader
-            VStack(spacing: 0) {
-                ForEach(Array(plan.rows.enumerated()), id: \.element.id) { _, chat in
-                    AgentChatRow(chat: chat, section: section, sort: sort, armedID: armedID, onQuit: onQuit)
-                }
-                if let more = plan.more { moreRow(more) }
-                if let report = section.report, report.chats.isEmpty {
-                    Text("No agents running")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Nebula.mute)
-                        .padding(.horizontal, 6)
-                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
-                }
-                ForEach(0..<(slots - max(used, section.report?.chats.isEmpty == true ? 1 : 0)), id: \.self) { _ in
-                    Color.clear.frame(height: Self.rowHeight)
+            // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    ForEach(Array(plan.rows.enumerated()), id: \.element.id) { _, chat in
+                        AgentChatRow(chat: chat, section: section, sort: sort, armedID: armedID, onQuit: onQuit)
+                    }
+                    if let report = section.report, report.chats.isEmpty {
+                        Text("No agents running")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Nebula.mute)
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
+                    }
+                    ForEach(0..<(slots - max(used, section.report?.chats.isEmpty == true ? 1 : 0)), id: \.self) { _ in
+                        Color.clear.frame(height: Self.rowHeight)
+                    }
                 }
             }
+            .scrollIndicators(.never)
+            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling)))
             .onHover { inside in onFreeze(inside ? plan.rows.map(\.id) : nil) }
             if reserve.appsLine { appsLine }
         }
@@ -266,27 +271,6 @@ private struct AgentHostSectionView: View {
     }
 
     // MARK: Zeilen
-
-    private func moreRow(_ more: AgentMore) -> some View {
-        let measured = section.report?.cpuMeasured ?? false
-        let percent = Share.percent(cpuPercent: more.cpuPercent, cores: section.cores)
-        let memoryShare = (section.totalBytes ?? 0) > 0 ? Double(more.footprint) / Double(section.totalBytes ?? 1) : 0
-        return HStack(spacing: AgentColumns.gap) {
-            Color.clear.frame(width: 10)
-            Color.clear.frame(width: AgentColumns.tool)
-            Text("+ \(more.count) more")
-                .font(.system(size: 12))
-                .foregroundStyle(Nebula.body)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MetricColumn(text: ByteFormat.compact(more.footprint), share: memoryShare,
-                         width: AgentColumns.memory, sorted: sort == .memory)
-            MetricColumn(text: measured ? Share.label(percent) : nil, share: percent / 100,
-                         width: AgentColumns.compute, sorted: sort == .compute)
-        }
-        .padding(.horizontal, 6)
-        .frame(height: Self.rowHeight)
-    }
 
     private var appsLine: some View {
         let apps = (section.report?.apps ?? []).filter { $0.footprint > 0 }
@@ -388,15 +372,20 @@ private struct AgentChatRow: View {
                 .frame(width: 10)
             // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
             if toolColor != nil { toolPill }
-            Group {
-                if showsQuit && armed {
-                    Text("Click again to quit \(AgentText.clean(processName))")
-                        .foregroundStyle(Nebula.ink)
-                } else {
-                    title
+            VStack(alignment: .leading, spacing: 2) {
+                Group {
+                    if showsQuit && armed {
+                        Text("Click again to quit \(AgentText.clean(processName))")
+                            .foregroundStyle(Nebula.ink)
+                    } else {
+                        title
+                    }
                 }
+                .font(.system(size: 12))
+                Text(AgentsLayout.detail(chat))
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(Nebula.mute)
             }
-            .font(.system(size: 12))
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -408,7 +397,7 @@ private struct AgentChatRow: View {
                          width: AgentColumns.compute, sorted: sort == .compute, tint: toolColor)
         }
         .padding(.horizontal, 6)
-        .frame(height: 28)
+        .frame(height: CGFloat(AgentsLayout.rowHeight))
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.04)))
         if let path = chat.project?.path {
             row.help(AgentText.clean(path))

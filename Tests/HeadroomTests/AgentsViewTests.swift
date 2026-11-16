@@ -23,9 +23,10 @@ final class AgentsViewTests: XCTestCase {
     }
 
     @MainActor
-    private func height(_ section: AgentHostSection, rows: Int) -> CGFloat {
+    private func height(_ section: AgentHostSection, rows: Int,
+                        ceiling: Double = .greatestFiniteMagnitude) -> CGFloat {
         let view = AgentsDashboard(sections: [section], sort: .memory,
-                                   reserve: AgentsReserve(rows: rows, appsLine: true))
+                                   reserve: AgentsReserve(rows: rows, appsLine: true), listCeiling: ceiling)
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 384, height: 800),
@@ -39,14 +40,32 @@ final class AgentsViewTests: XCTestCase {
     @MainActor
     func testHeightDependsOnlyOnReserve() {
         let apps = [AgentApp(name: "Claude", memberPIDs: [9], footprint: mib(300), cpuPercent: 0)]
-        let three = height(section(chats: 3, apps: apps), rows: 9)
-        let twelve = height(section(chats: 12, apps: apps), rows: 9)
-        let none = height(section(chats: 0), rows: 9)
-        let waiting = height(section(chats: nil), rows: 9)
+        let three = height(section(chats: 3, apps: apps), rows: 12)
+        let twelve = height(section(chats: 12, apps: apps), rows: 12)
+        let none = height(section(chats: 0), rows: 12)
+        let waiting = height(section(chats: nil), rows: 12)
         XCTAssertGreaterThan(three, 100)
         XCTAssertEqual(twelve, three, accuracy: 0.5)
         XCTAssertEqual(none, three, accuracy: 0.5)
         XCTAssertEqual(waiting, three, accuracy: 0.5)
         XCTAssertLessThan(height(section(chats: 3, apps: apps), rows: 3), three)
+    }
+
+    /// Jede Zeile ist 40 pt hoch.
+    @MainActor
+    func testRowIsFortyPoints() {
+        let apps = [AgentApp(name: "Claude", memberPIDs: [9], footprint: mib(300), cpuPercent: 0)]
+        let four = height(section(chats: 3, apps: apps), rows: 4)
+        let three = height(section(chats: 3, apps: apps), rows: 3)
+        XCTAssertEqual(four - three, 40, accuracy: 0.5)
+    }
+
+    /// Ab dem Deckel scrollt die Liste: 12 Chats unter Deckel 200 sind so hoch wie fünf Plätze.
+    @MainActor
+    func testListStopsAtCeiling() {
+        let apps = [AgentApp(name: "Claude", memberPIDs: [9], footprint: mib(300), cpuPercent: 0)]
+        let capped = height(section(chats: 12, apps: apps), rows: 12, ceiling: 200)
+        XCTAssertEqual(capped, height(section(chats: 3, apps: apps), rows: 5), accuracy: 0.5)
+        XCTAssertLessThan(capped, height(section(chats: 12, apps: apps), rows: 12))
     }
 }

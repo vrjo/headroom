@@ -85,26 +85,38 @@ final class SnapshotTests: XCTestCase {
         let gib: UInt64 = 1_073_741_824
         let mib: UInt64 = 1_048_576
         func chat(_ id: String, _ kind: AgentChat.Kind, project: String?, title: String, status: AgentStatus?,
-                  mib size: UInt64, cpu: Double) -> AgentChat {
-            AgentChat(id: id, kind: kind,
-                      project: project.map { AgentProject(path: "/Users/test/\($0)", name: $0) },
-                      title: title, status: status, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
-                      footprint: size * mib, cpuPercent: cpu)
+                  mib size: UInt64, cpu: Double, activity: AgentActivity? = nil, role: AgentRole? = nil,
+                  agents: [String] = []) -> AgentChat {
+            var chat = AgentChat(id: id, kind: kind,
+                                 project: project.map { AgentProject(path: "/Users/test/\($0)", name: $0) },
+                                 title: title, status: status, rootPID: 100, rootStartMicroseconds: 1,
+                                 memberPIDs: [100], footprint: size * mib, cpuPercent: cpu)
+            chat.activity = activity
+            chat.role = role
+            chat.agents = agents
+            return chat
         }
         let three = [
-            chat("a", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy, mib: 1400, cpu: 310),
-            chat("b", .chat(.codex), project: "Sprachapp", title: "Add vocabulary list", status: .idle, mib: 820, cpu: 4),
+            chat("a", .chat(.claude), project: "Shooter", title: "Fix the reload bug", status: .busy, mib: 1400, cpu: 310,
+                 activity: .testing, role: .main, agents: ["umsetzer", "zweitblick"]),
+            chat("b", .chat(.codex), project: "Sprachapp", title: "Add vocabulary list", status: .idle, mib: 820, cpu: 4,
+                 activity: .building),
             chat("c", .chat(.agy), project: "Hermes", title: "Hermes", status: nil, mib: 530, cpu: 0)
         ]
         let leftRunning = chat("d", .leftRunning, project: "Shooter", title: "vite", status: nil, mib: 260, cpu: 12)
         let names = ["Shooter", "Sprachapp", "Hermes"]
         let tools: [AgentChat.Kind] = [.chat(.claude), .chat(.codex), .chat(.agy)]
         var twelve: [AgentChat] = []
+        let claudeActivities: [AgentActivity] = [.editing, .waitingForUser, .reading, .git]
         for index in 0..<12 {
             let title = "Session \(index + 1) with a rather long title that gets cut"
             let status: AgentStatus = index % 2 == 0 ? .busy : .idle
+            let isClaude = index % 3 == 0
             twelve.append(chat("m\(index)", tools[index % 3], project: names[index % 3], title: title,
-                               status: status, mib: UInt64(1800 - index * 110), cpu: Double((index * 53) % 400)))
+                               status: status, mib: UInt64(1800 - index * 110), cpu: Double((index * 53) % 400),
+                               activity: isClaude ? claudeActivities[(index / 3) % claudeActivities.count]
+                                   : (index % 3 == 1 ? .testing : nil),
+                               role: isClaude ? .main : nil))
         }
         let apps = [AgentApp(name: "Claude", memberPIDs: [9], footprint: 640 * mib, cpuPercent: 3),
                     AgentApp(name: "ChatGPT", memberPIDs: [10], footprint: 410 * mib, cpuPercent: 1)]
@@ -115,10 +127,11 @@ final class SnapshotTests: XCTestCase {
                              watts: 33, cores: 10, report: report)
         }
         func dashboard(_ report: AgentReport?, sort: AgentSort = .memory, rows: Int,
-                       armedID: String? = nil, onQuit: ((AgentChat) -> Void)? = nil) -> some View {
+                       armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
+                       onQuit: ((AgentChat) -> Void)? = nil) -> some View {
             AgentsDashboard(sections: [section(report)], sort: sort,
                             reserve: AgentsReserve(rows: rows, appsLine: true),
-                            armedID: armedID, onQuit: onQuit)
+                            armedID: armedID, listCeiling: listCeiling, onQuit: onQuit)
                 .background(Nebula.void)
                 .environment(\.colorScheme, .dark)
         }
@@ -127,8 +140,9 @@ final class SnapshotTests: XCTestCase {
         try render(dashboard(nil, rows: 4), name: "agents-pending", into: output)
         try render(dashboard(AgentReport(chats: three, apps: apps), rows: 4), name: "agents-3", into: output)
         let big = AgentReport(chats: twelve, apps: apps)
-        try render(dashboard(big, rows: 9), name: "agents-12-memory", into: output)
-        try render(dashboard(big, sort: .compute, rows: 9), name: "agents-12-compute", into: output)
+        try render(dashboard(big, rows: 12), name: "agents-12-memory", into: output)
+        try render(dashboard(big, sort: .compute, rows: 12), name: "agents-12-compute", into: output)
+        try render(dashboard(big, rows: 12, listCeiling: 280), name: "agents-12-ceiling", into: output)
         let left = AgentReport(chats: three + [leftRunning], apps: apps)
         try render(dashboard(left, rows: 5, onQuit: { _ in }), name: "agents-left-running", into: output)
         try render(dashboard(left, rows: 5, armedID: "d", onQuit: { _ in }),
