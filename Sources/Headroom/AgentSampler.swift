@@ -26,6 +26,11 @@ enum AgentCadence: Equatable {
         return dashboardOpen ? .foreground : .background
     }
 
+    /// Gerüst aus K1c, Inhalt in K4 (M-C1): Takt mit Fernbedarf. Keine Logik, die Tests sind rot, bis K4 sie erfüllt.
+    static func mode(itemShown: Bool, dashboardOpen: Bool, remoteDemand: Bool) -> AgentCadence {
+        return .off
+    }
+
     var interval: TimeInterval? {
         switch self {
         case .off: return nil
@@ -123,6 +128,13 @@ final class AgentSampler {
         -> (summary: AgentSummary, report: AgentReport?) {
         let result = measure(keepReport: keepReport, expanded: expanded, system: system)
         return (result.0, keepReport ? result.1 : nil)
+    }
+
+    /// Gerüst aus K1c, Inhalt in K4 (M-C1): Bericht für Fernanfragen. Keine Logik, die Tests sind rot, bis K4 sie erfüllt.
+    func run(keepReport: Bool, remote: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
+        -> (summary: AgentSummary, report: AgentReport?, remote: AgentReport?) {
+        let r = run(keepReport: keepReport, expanded: expanded, system: system)
+        return (r.summary, r.report, nil)
     }
 
     /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.

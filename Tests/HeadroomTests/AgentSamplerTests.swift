@@ -190,3 +190,42 @@ final class AgentLiveCheck: XCTestCase {
         print("AGENTCHECK_TIME \(milliseconds)")
     }
 }
+
+/// K1c (M-C1): Takt mit Fernbedarf und Bericht für Fernanfragen; rot, bis K4 sie erfüllt.
+extension AgentSamplerTests {
+    func testCadenceRemoteDemand() {
+        XCTAssertEqual(AgentCadence.mode(itemShown: false, dashboardOpen: false, remoteDemand: true), .background)
+        XCTAssertEqual(AgentCadence.mode(itemShown: true, dashboardOpen: false, remoteDemand: true), .background)
+        XCTAssertEqual(AgentCadence.mode(itemShown: true, dashboardOpen: true, remoteDemand: true), .foreground)
+        XCTAssertEqual(AgentCadence.mode(itemShown: true, dashboardOpen: true, remoteDemand: false), .foreground)
+        XCTAssertEqual(AgentCadence.mode(itemShown: false, dashboardOpen: false, remoteDemand: false), .off)
+    }
+
+    func testRemoteReportWithoutTranscripts() throws {
+        let sessions = try makeTempDirectory()
+        let projects = try makeTempDirectory()
+        let fake = [process(pid: 100, ppid: 1, name: "claude", path: "/Users/test/.local/bin/claude")]
+        let sampler = sampler(sessions: sessions, projects: projects, scan: { _ in fake })
+        let result = sampler.run(keepReport: false, remote: true)
+        XCTAssertNil(result.report)
+        let remote = try XCTUnwrap(result.remote)
+        XCTAssertEqual(sampler.transcriptAccesses, 0)
+        XCTAssertEqual(sampler.transcriptReads, 0)
+        XCTAssertEqual(sampler.agentTailReads, 0)
+        XCTAssertNil(remote.load)
+        XCTAssertTrue(remote.chats.allSatisfy { $0.subagents.isEmpty && $0.model == nil })
+
+        let other = self.sampler(sessions: sessions, projects: projects, scan: { _ in fake })
+        let full = other.run(keepReport: true).report
+        XCTAssertEqual(remote.chats.count, full?.chats.count)
+    }
+
+    func testNoRemoteReportWhenNotAsked() throws {
+        let sessions = try makeTempDirectory()
+        let projects = try makeTempDirectory()
+        let fake = [process(pid: 100, ppid: 1, name: "claude", path: "/Users/test/.local/bin/claude")]
+        let sampler = sampler(sessions: sessions, projects: projects, scan: { _ in fake })
+        XCTAssertNil(sampler.run(keepReport: false, remote: false).remote)
+        XCTAssertNil(sampler.run(keepReport: true, remote: false).remote)
+    }
+}
