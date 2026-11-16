@@ -59,7 +59,7 @@ und von `mbp` (nach M-N1), dazu das nächste Routing-Ziel (M-R1). Headroom wird 
 
 ## 4. Meilensteine
 
-Reihenfolge: **M-A1a → M-A1b → M-A1c (Spalten, Karte `ai-dashboard-ma1c-karte.md`) → M-L1 → M-C1 → M-N1 → M-R1 → M-L2**.
+Reihenfolge: **M-A1a → M-A1b → M-A1c (Spalten, Karte `ai-dashboard-ma1c-karte.md`) → M-A1d (alle Chats, Rolle/Tätigkeit) → M-L1 → M-C1 → M-N1 → M-R1 → M-L2**.
 Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; M-N1 baut `AgentsView` um).
 
 ### M-A1a – Agenten messen (ohne Oberfläche) · Risiko: gering
@@ -107,6 +107,68 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
   - Frei: Abstände innerhalb DASH §2.2-Höhen. Fest: Spaltenbreiten, max. 8 Zeilen, Sortierung, kein Icon.
   - Zurück zum Nutzer: Optik weicht sichtbar von DASH §2.2 ab, oder das Item stört die Ordnung der
     Menüleiste.
+
+### M-A1d – Alle Chats, zweite Zeile „Rolle · Tätigkeit“ · Risiko: mittel, Leser-Karte **hoch (Sicherheit: fremde Pfade, private Transkripte)**
+Nutzerwunsch 2026-11-16. Fakten: Recherche vom 2026-11-16 (Feldnamen an 30 Sitzungsdateien und 2000
+`meta.json` geprüft). Ersetzt DASH §2.2 „höchstens 8 Zeilen“ und „+ n more“.
+
+- **Ziel:**
+  1. **Alle Chats** als Zeilen, kein „+ n more“. Höhe weiter nur wachsen; ab `screenListCeiling`
+     scrollt die Chat-Liste (Kopf, Rechner-Kopf, Apps-Zeile bleiben stehen).
+  2. **Zweite Zeile je Chat** (Zeile 40 pt statt 28, alle Zeilen gleich hoch):
+     `Rolle · Tätigkeit · Zusatz`, gedimmt, kleiner, hinten gekürzt, eine Zeile.
+  3. Kosten bleiben klein: Transkripte nur bei **offenem** Dashboard, nur das Dateiende, nur bei
+     geänderter Datei.
+- **Entscheidungen:**
+
+| # | Entscheidung | Verworfen | Grund |
+|---|---|---|---|
+| E12 | Tätigkeit ist ein **festes Enum** (`AgentActivity`), der Anzeigetext kommt aus dem Code. Aus dem Transkript werden nur Strukturfelder gelesen (`type`, `stop_reason`, Toolname, Bash-Kommando → sofort auf Enum abgebildet). Kein Gesprächstext, kein Kommandotext wird gespeichert, geloggt oder angezeigt | Kommando oder letzten Satz anzeigen | Transkripte enthalten Privates und Geheimnisse |
+| E13 | Zuordnung Chat → Transkript: `sessionId` aus `sessions/<pid>.json` (nur wenn pid+`procStart` passen, E5) + Slug aus dem **cwd des echten Prozesses**; Datei `projects/<slug>/<sessionId>.jsonl`. `sessionId` und `agentId` nur, wenn sie dem Muster `[A-Za-z0-9_-]{1,64}` genügen; kein Symlink, reguläre Datei, Pfad bleibt unter `projects/` | `cwd` aus der Sitzungsdatei; Suche über alle Projektordner | Invariante §3 (cwd aus Datei nur Text); Pfad aus fremder Datei = Angriffsfläche |
+| E14 | Gelesen wird ein **`pread` der letzten 64 KB**, erste (angeschnittene) Zeile verwerfen, Zeilen von hinten auswerten, Rauschen (`attachment`, `system`, `last-prompt`, `agent-name`, `api-request*`, `file-history-*`) überspringen. Nichts Verwertbares → Tätigkeit unbekannt (kein Nachlesen) | 256 KB nachladen; ganze Datei parsen | Dateien bis > 20 MB; „unbekannt“ ist billig und ehrlich |
+| E15 | Cache je Chat nach (mtime, Größe) des Transkripts; ohne Änderung nur ein `stat`. Kein Transkript-Lesen bei geschlossenem Dashboard (15-s-Takt braucht nur busy-Zahl); beim Schließen Cache freigeben | immer lesen | „lightweight“ ist hartes Kriterium; M-L1 misst danach |
+| E16 | Subagenten (Agent-Tool, gleicher Prozess) sind **keine eigenen Zeilen** (kein eigener Speicher/CPU), sondern Zusatz der Zeile: `2 agents: umsetzer, zweitblick` (höchstens 2 Namen, dann `+n`). „Läuft“ = `agent-<id>.meta.json` ohne `finished:true` **und** `agent-<id>.jsonl` mit mtime < 120 s. Nur für busy-Chats, `readdir` nur bei geänderter Ordner-mtime, höchstens 32 `meta.json` (≤ 64 KB) je Chat und Lauf. `agentType` über `AgentText.clean`, höchstens 20 Zeichen | eingerückte Unterzeilen je Agent mit eigener Tätigkeit | Unterzeilen lassen die Höhe ständig wachsen und kosten je Agent einen weiteren Lesezugriff; als Ausbau notiert (A8) |
+| E17 | Rolle: `Main chat` für jede Claude-Wurzel mit Sitzungsdatei. Unterchat (`start_session`) und `claude -p` sind in den Daten **nicht belegt** unterscheidbar (`kind`/`entrypoint` überall gleich) → kein geratenes Etikett; `claude -p` als Kindprozess eines Chats zählt wie bisher zu dessen Mitgliedern | Rolle aus Titel oder erstem Prompt raten | Raten flackert und liest Inhalt (E12) |
+| E18 | **Prozess-Tätigkeit als zweite Quelle für alle Werkzeuge** (auch Codex, agy, Claude ohne Transkript): aus den Namen der Mitgliedsprozesse – Test (`xctest`, `swiftpm-testing-helper`, `vitest`, `jest`, `pytest`), Build (`swift-build`, `swiftc`, `swift-frontend`, `clang`, `xcodebuild`, `tsc`, `cargo`, `make`), Dev-Server (`vite`, `next`, `webpack`). Vorrang: Rückfrage/Wartet (Transkript) → Prozess-Tätigkeit → Transkript-Tool → `Working`/`Idle` | Codex-Rollouts und agy-SQLite lesen | Codex: Chat ↔ Rollout nur mehrdeutig über cwd; agy: keine PID-Zuordnung, DB zur Laufzeit nicht lesbar. Prozessnamen sind schon gemessen (kostenlos) |
+| E19 | „left running“-Zeilen: gleiche Höhe, zweite Zeile fest `Left running · no chat attached`; Quit-Weg (E8) unverändert | eigene Zeilenhöhe | gleiche Höhen halten Reserve und Scrollen einfach |
+
+- **Tätigkeiten (Enum → Text, Englisch):** `waitingForUser` „Waiting for you“ (idle + letzter
+  assistant `end_turn`) · `asking` „Asks you“ (letztes offenes Tool `AskUserQuestion`) · `delegating`
+  „Delegating“ (letztes offenes Tool `Agent`/`Task`) · `testing` „Testing“ · `building` „Building“ ·
+  `git` „Git“ · `running` „Running command“ (sonstiges Bash) · `editing` „Editing“
+  (`Edit`/`Write`/`MultiEdit`/`NotebookEdit`) · `reading` „Reading“ (`Read`/`Grep`/`Glob`) ·
+  `researching` „Researching“ (`WebSearch`/`WebFetch`) · `planning` „Planning“ (`ExitPlanMode`,
+  `permissionMode == "plan"`, `mcp__ccd_turn__update_plan`) · `working` „Working“ (busy, sonst
+  nichts) · `idle` „Idle“ (idle, sonst nichts) · unbekannt (Codex/agy ohne
+  Prozess-Tätigkeit, Claude ohne lesbares Transkript und ohne `status`): zweite Zeile zeigt nur `—`.
+  Aufbau der Zeile: Claude `Main chat · <Tätigkeit>[ · n agents: a, b]`; Codex/agy nur `<Tätigkeit>` oder `—`.
+  Bash-Abbildung: Kommando an `&&`, `;`, `|` teilen, führendes `cd …`/Umgebungszuweisungen
+  überspringen, **letztes** passendes Segment zählt (`swift test`, `xcodebuild test`, `pytest`,
+  `npm|pnpm|yarn test`, `vitest`, `jest` → Test; `swift build`, `xcodebuild`, `make`, `./build.sh`,
+  `npm run build`, `cargo build`, `tsc` → Build; `git`/`gh` → Git).
+- **Abnahme:** `swift test` grün; neue Tests mit Sollwert: Abbildung je Tätigkeit aus
+  Fixture-Transkripten (synthetisch, **keine echten Inhalte**), angeschnittene erste Zeile, Rauschen am
+  Ende, Datei < 64 KB / genau 64 KB / leer, übergroße Einzelzeile (> 64 KB → unbekannt), kaputtes JSON;
+  Angriffsfälle: `sessionId` mit `../`, mit `/`, leer, 65 Zeichen; Transkript als Symlink; Verzeichnis
+  statt Datei; `agentType` mit Steuerzeichen und 500 Zeichen; 100 `meta.json` (Deckel 32);
+  Cache: unveränderte Datei wird nicht erneut gelesen (Zähler am injizierten Leser); Dashboard zu →
+  0 Transkript-Zugriffe. Layout: 12 Chats → 12 Zeilen, kein „more“; Reserve wächst nur.
+  Snapshots: 3 Chats mit zweiter Zeile, 12 Chats (Scrollen ab Deckel), left running.
+  **Am Gerät (Nutzer):** dieser Chat zeigt beim Bauen „Building“, bei Agentenlauf „n agents: …“,
+  nach der Antwort „Waiting for you“; 30 s offen ohne Sprung.
+- **Kartenhinweise:**
+  - Schnitt: **K1 Tests rot** (Leser, Abbildung, Angriffsfälle, Layout) · **K2 Transkript-Leser +
+    Abbildung** (reine Funktionen, injizierter Leser wie E2; Risiko-Karte: `zweitblick` direkt danach) ·
+    K3 Sampler-Anbindung (Cache, nur bei offenem Dashboard, Subagenten, Prozess-Tätigkeit; `AgentChat`
+    bekommt `activity`, `role`, `agents`) · K4 Layout + Ansicht (alle Zeilen, 40 pt, Scrollen, Snapshots).
+  - Harte Stellen: `AgentChat` ist `Equatable` und treibt Neuzeichnen – neue Felder dürfen nicht bei
+    jedem Lauf flackern (Enum, keine Zeitstempel); `AgentsLayout.needed(for:)` und Reserve rechnen mit
+    Zeilenzahl × 40; Scrollen darf `frozenOrder` und „nur wachsen“ nicht brechen; `sessionId` muss in
+    `AgentSessions` zusätzlich gelesen werden, ohne die 64-KB-/200-Dateien-Grenzen zu ändern;
+    mehrzeilige Assistentenzüge (eine Zeile je Inhaltsblock): das letzte `tool_use` zählt, „offen“ =
+    kein späteres `tool_result` mit gleicher `tool_use_id`.
+  - Frei: Typnamen, Schriftgrößen der zweiten Zeile innerhalb 40 pt. Fest: E12–E19, Texte der Tätigkeiten.
+  - Zurück zum Nutzer: Footprint offen > +3 MB gegenüber M-A1c oder messbare CPU-Last durch das Lesen.
 
 ### M-L1 – Messen, wo der Speicher bleibt · Risiko: keins
 - **Ziel:** `vmmap --summary`, `heap -s` am Stand nach M-A1b, geschlossen/offen/nach 1 h; Ursachen
@@ -177,6 +239,9 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
 | A4 | Release 1.3.0 nicht Teil dieses Plans | angenommen |
 | A5 | Sitzungsdatei bei `target ssh` auf `mbp` | offen, in M-N1 am Gerät |
 | A6 | `--trocken` reserviert nichts; Sperre/Zustandsdatei/ssh alle 30 s hingenommen | geklärt (`verteiler.py:561`) |
+| A7 | Unterchat/`claude -p` als eigene Rolle: `kind`/`entrypoint` unterscheiden nicht; Felder `hostSessionId`/`bridgeSessionId` ungeprüft | offen, kein Etikett (E17) |
+| A8 | Subagenten als eingerückte Unterzeilen mit eigener Tätigkeit | Ausbau nach Gerätetest, wenn der Nutzer es will (E16) |
+| A9 | Tätigkeit für Codex/agy aus deren Sitzungsdateien | zurückgestellt, nur Prozess-Tätigkeit (E18) |
 
 ## 7. Änderungen
 
@@ -184,3 +249,4 @@ Streng nacheinander, wie im Konzept (M-R1 braucht Settings → Remote aus M-N1; 
 |---|---|
 | 2026-11-15 | angelegt; M-A1 in M-A1a/M-A1b geteilt, Reihenfolge und Risiko je Meilenstein festgelegt |
 | 2026-11-15 | `zweitblick` (9 Befunde, 2 hoch) eingearbeitet: `procStart`-Format, Quit-Adapter, Abnahme am Gerät, Claude-Code-Pfad, `ProcessTable` lebt weiter, M-R1 nicht parallel, A6 geklärt, Grenzen für Sitzungsdateien |
+| 2026-11-16 | M-A1d ergänzt (E12–E19, A7–A9): alle Chats, zweite Zeile Rolle/Tätigkeit aus Transkript-Ende und Prozessnamen |

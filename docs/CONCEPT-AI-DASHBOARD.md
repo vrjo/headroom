@@ -84,7 +84,11 @@ Chats laufen wo, und wohin der Verteiler die nächste Aufgabe schickt.
 - *(überholt)* **Balken** hinter jeder Chat-Zeile wie in der Programmliste (neutral weiß, abgestufte Deckkraft):
   Breite = sortierter Wert als Anteil am Rechner (RAM: Anteil am Gesamt-RAM; Compute: 0–100 %).
   Damit sind Balken beider Rechner direkt vergleichbar. Kein Hover-Wachsen (Regel PROJECT-STATE §3).
-- **Höchstens 8 Chat-Zeilen je Rechner**, Rest in „+ n more“. Sortierung absteigend nach gewählter
+- **Seit M-A1d (Nutzerwunsch 2026-11-16) gilt Plan `docs/architektur/ai-dashboard.md` „M-A1d“:**
+  alle Chats als Zeilen (kein „+ n more“, Liste scrollt ab dem Deckel), Chat-Zeile 40 pt mit zweiter
+  Zeile „Rolle · Tätigkeit · laufende Agenten“ (z. B. `Main chat · Testing · 2 agents: umsetzer, zweitblick`).
+  Der folgende Punkt „höchstens 8“ und die Tabellenzeile „+ n more“ sind damit überholt.
+- *(überholt)* **Höchstens 8 Chat-Zeilen je Rechner**, Rest in „+ n more“. Sortierung absteigend nach gewählter
   Größe, Gleichstand nach Name. Werkzeug nur als gedimmtes Kürzel hinter dem Titel, wenn nicht
   Claude Code (`· Codex`, `· agy`).
 - **Keine Icons, kein Diagramm.** Chats (Agenten) werden aus dieser Ansicht **nie** beendet.
