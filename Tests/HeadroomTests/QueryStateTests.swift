@@ -267,8 +267,14 @@ final class QueryStateTests: XCTestCase {
         XCTAssertEqual(entries.count, 1)
         guard entries.count == 1 else { return }
         XCTAssertEqual(Set(entries[0].keys), ["tool", "project", "chat", "status", "ram", "cpuPct", "procs", "model", "effort", "subagents"])
+        // Positivkontrolle: die erlaubten Werte kommen wirklich im Socket-JSON an.
+        XCTAssertEqual(entries[0]["model"] as? String, "opus")
+        XCTAssertEqual(entries[0]["effort"] as? String, "xhigh")
+        XCTAssertEqual(entries[0]["subagents"] as? Int, 2)
+        XCTAssertEqual(entries[0]["cpuPct"] as? Double, 12)
+        XCTAssertEqual(entries[0]["status"] as? String, c.status?.rawValue)
         let text = String(decoding: data, as: UTF8.self)
-        for forbidden in ["private-task-zz", "umsetzer", "loadpart-zz", "description"] {
+        for forbidden in ["private-task-zz", "umsetzer", "loadpart-zz", "description", "testing", "main"] {
             XCTAssertFalse(text.contains(forbidden), "Antwort enthält Agentendetail")
         }
     }
