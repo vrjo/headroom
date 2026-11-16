@@ -57,8 +57,10 @@ struct SessionFile: Equatable {
             let cleaned = AgentText.clean(name)
             title = cleaned.isEmpty ? nil : cleaned
         }
+        // Wird später zum Pfadteil; unsichere Werte (../, Schrägstrich, zu lang) gelten als fehlend.
+        let sessionId = (object["sessionId"] as? String).flatMap { TranscriptDirectory.isSafeID($0) ? $0 : nil }
         return SessionFile(pid: expectedPID, procStart: object["procStart"] as? String,
-                           status: status, title: title)
+                           status: status, title: title, sessionId: sessionId)
     }
 
     /// E5: `procStart` ist `ps -o lstart` in UTC. Bei einstelligem Tag steht ein doppeltes
