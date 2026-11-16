@@ -457,4 +457,33 @@ final class SnapshotTests: XCTestCase {
         try render(view, name: "agents-keep-expanded-all", into: output)
     }
 
+    /// Feste Zeitangaben für arbeitende und wartende lokale Chats.
+    @MainActor
+    func testRenderAgentSince() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var working = AgentChat(id: "working", kind: .chat(.claude), project: nil,
+            title: "Fix reload", status: .busy, rootPID: 1, rootStartMicroseconds: 1,
+            memberPIDs: [1], footprint: 600 * 1_048_576, cpuPercent: 12)
+        working.activity = .testing
+        var waiting = AgentChat(id: "waiting", kind: .chat(.claude), project: nil,
+            title: "Review changes", status: .idle, rootPID: 2, rootStartMicroseconds: 1,
+            memberPIDs: [2], footprint: 400 * 1_048_576, cpuPercent: 0)
+        waiting.activity = .waitingForUser
+        let report = AgentReport(chats: [working, waiting], apps: [])
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        try render(AgentsDashboard(sections: [section], reserve: AgentsReserve(rows: 3),
+            groups: [working.id: .working, waiting.id: .waiting],
+            sinceMinutes: [working.id: 6, waiting.id: 6])
+            .background(Nebula.void).environment(\.colorScheme, .dark),
+            name: "agents-since", into: output)
+    }
+
 }

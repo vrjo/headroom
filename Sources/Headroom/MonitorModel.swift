@@ -245,7 +245,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentReserve = AgentsReserve()
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
     @Published private(set) var agentGroups: [String: AgentGroup] = [:]
+    @Published private(set) var agentSinceMinutes: [String: Int] = [:]
     private var agentGroupMemory = AgentGroupMemory()
+    private var agentReportHeld = false
     private var collapsedAgentChats: [String: AgentGroup] = [:]
     private var reserveLowSince: Date?
     private var reserveUserActionPending = false
@@ -1102,8 +1104,9 @@ final class MonitorModel: ObservableObject {
     private var boardTouchedAt: Date?
     private var boardObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
-    func agentsBoardOpened() {
+    func agentsBoardOpened(visible: Bool) {
         guard !agentsBoardOpen else { return }
+        boardVisibility.set("occluded", hidden: !visible)
         agentsBoardOpen = true
         observeBoardVisibility(NSWorkspace.shared.notificationCenter,
             NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, reason: "screen")
@@ -1146,7 +1149,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func agentsBoardTouched() {
-        guard agentsBoardOpen else { return }
+        guard agentsBoardOpen, showAIItem, agentCadence != .off else { return }
         let now = Date()
         if let boardTouchedAt, now.timeIntervalSince(boardTouchedAt) < 1 { return }
         boardTouchedAt = now
@@ -1278,7 +1281,8 @@ final class MonitorModel: ObservableObject {
         applyAgents(summary: result.summary,
                     report: Self.heldReport(readsTranscripts: readsTranscripts,
                                             dashboardOpen: agentsDashboardOpen,
-                                            fresh: result.report, held: agentReport))
+                                            fresh: result.report, held: agentReport),
+                    held: !readsTranscripts && agentsDashboardOpen)
         if let fresh = result.remote {
             let mapped = QueryState.agents(report: fresh)
             queryState.update(agents: mapped.agents, apps: mapped.apps)
@@ -1353,13 +1357,23 @@ final class MonitorModel: ObservableObject {
 
     /// Einzige Stelle, die Summe, Bericht und die Zahl im Item setzt — und nur bei
     /// Änderung, damit gleiche Messungen keine Ansicht neu zeichnen.
-    private func applyAgents(summary: AgentSummary?, report: AgentReport?) {
+    private func applyAgents(summary: AgentSummary?, report: AgentReport?, held: Bool = false) {
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
         // Gruppen zuerst: automatisches Aufklappen verwendet schon diese Messung.
-        let groups = report.map { agentGroupMemory.groups(for: $0.chats, now: Date()) } ?? [:]
-        if report == nil { agentGroupMemory = AgentGroupMemory() }
-        if agentGroups != groups { agentGroups = groups }
+        let now = Date()
+        if held {
+            agentReportHeld = true
+        } else {
+            let groups = report.map {
+                agentGroupMemory.groups(for: $0.chats, now: now, resumed: agentReportHeld)
+            } ?? [:]
+            agentReportHeld = false
+            if report == nil { agentGroupMemory = AgentGroupMemory() }
+            if agentGroups != groups { agentGroups = groups }
+        }
+        let minutes = AgentsLayout.sinceMinutes(since: agentGroupMemory.since, groups: agentGroups, now: now)
+        if agentSinceMinutes != minutes { agentSinceMinutes = minutes }
         updateAgentExpansion()
         let working = summary.map { AIWorking(chats: $0.workingChats, subagents: $0.subagentCount) }
         if menuBar.aiWorking != working { menuBar.aiWorking = working }
@@ -1459,6 +1473,9 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         radar.flush()
         syncAgentsDashboard()
+        if agentsBoardOpen {
+            fitAgentListToScreen(window: FloatingWindow.agentsBoard.window, board: true)
+        }
     }
 
     // MARK: Liste
@@ -1772,12 +1789,17 @@ final class MonitorModel: ObservableObject {
             limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows) : 0
     }
 
+    static func boardRemoteActive(board: BoardDemand, itemShown: Bool, cadence: AgentCadence) -> Bool {
+        board == .touched && itemShown && cadence != .off
+    }
+
     private func updateRemoteDemand() {
         let board = BoardDemand.of(open: agentsBoardOpen, visible: boardVisibility.isVisible,
                                    touchedAt: boardTouchedAt, now: Date())
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
         remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded,
-                         dashboardOpen: bubble || board == .touched, pinned: board == .shown)
+                         dashboardOpen: bubble || Self.boardRemoteActive(board: board, itemShown: showAIItem, cadence: agentCadence),
+                         pinned: board == .shown)
     }
 
     func reloadAvailableRemoteHosts() {

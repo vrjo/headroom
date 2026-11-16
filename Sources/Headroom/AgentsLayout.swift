@@ -12,10 +12,12 @@ struct AgentGroupMemory {
     static let holdSeconds: TimeInterval = 10
     /// Zeitpunkt des letzten „working“-Signals je Chat-id.
     private var lastWorking: [String: Date] = [:]
+    private var previousGroups: [String: AgentGroup] = [:]
+    private(set) var since: [String: Date] = [:]
 
     /// R6: working sofort; zurück erst nach holdSeconds ohne „working-Signal“. Vergisst ids, die fehlen.
     /// Sonst flackerte ein Chat zwischen zwei Werkzeugaufrufen je Messung zwischen den Gruppen hin und her.
-    mutating func groups(for chats: [AgentChat], now: Date) -> [String: AgentGroup] {
+    mutating func groups(for chats: [AgentChat], now: Date, resumed: Bool = false) -> [String: AgentGroup] {
         var result: [String: AgentGroup] = [:]
         var remembered: [String: Date] = [:]
         for chat in chats {
@@ -31,6 +33,14 @@ struct AgentGroupMemory {
                 result[chat.id] = signal
             }
         }
+        since = since.filter { result[$0.key] != nil }
+        for (id, group) in result {
+            if let previous = previousGroups[id], previous != group {
+                // Nach einer Lesepause ist der tatsächliche Wechselzeitpunkt unbekannt.
+                since[id] = resumed ? nil : now
+            }
+        }
+        previousGroups = result
         lastWorking = remembered
         return result
     }
@@ -134,8 +144,25 @@ enum AgentsLayout {
         return result
     }
 
-    /// Zweite Zeile: „Modell · Tätigkeit (· Last der Kinder) · n agents working“; Texte kommen aus festen Werten.
-    static func detail(_ chat: AgentChat, cores: Int) -> String {
+    /// Dauertexte aus den vom Modell gelieferten Minuten.
+    static func sinceText(minutes: Int?) -> String? {
+        guard let minutes else { return nil }
+        if minutes < 1 { return "for <1 min" }
+        if minutes < 60 { return "for \(minutes) min" }
+        let hours = minutes / 60, rest = minutes % 60
+        return "for \(hours) h" + (rest == 0 ? "" : " \(rest) min")
+    }
+
+    static func sinceMinutes(since: [String: Date], groups: [String: AgentGroup], now: Date) -> [String: Int] {
+        since.reduce(into: [:]) { result, entry in
+            if groups[entry.key] == .working || groups[entry.key] == .waiting {
+                result[entry.key] = max(0, Int(now.timeIntervalSince(entry.value)) / 60)
+            }
+        }
+    }
+
+    /// Zweite Zeile: Modell, Tätigkeit, Agentenzahl und beobachtete Dauer.
+    static func detail(_ chat: AgentChat, cores: Int, sinceMinutes: Int? = nil) -> String {
         if chat.kind == .leftRunning { return "Left running · no chat attached" }
         var parts: [String] = []
         if let model = ModelName.text(chat.model) { parts.append(model) }
@@ -150,6 +177,7 @@ enum AgentsLayout {
         if chat.runningAgents > 0 {
             parts.append("\(chat.runningAgents) agent" + (chat.runningAgents == 1 ? "" : "s") + " working")
         }
+        if let text = sinceText(minutes: sinceMinutes) { parts.append(text) }
         return parts.joined(separator: " · ")
     }
 

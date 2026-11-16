@@ -186,7 +186,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             counted = true
             switch content {
             case .surface: model.popoverOpened()
-            case .agentsBoard: model.agentsBoardOpened()
+            case .agentsBoard: model.agentsBoardOpened(visible: panel.occlusionState.contains(.visible))
             }
         }
 

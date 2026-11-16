@@ -174,6 +174,7 @@ struct AgentsDashboard: View {
     let reserve: AgentsReserve
     /// Gruppe je Chat-id mit Hysterese (R6), vom Modell geführt; fehlt ein Eintrag, gilt idle.
     var groups: [String: AgentGroup] = [:]
+    var sinceMinutes: [String: Int] = [:]
     /// Aufgeklappte Hauptchats (ids); ihre laufenden Agenten stehen als eingerückte Zeilen darunter.
     var expanded: Set<String> = []
     var onToggle: (String) -> Void = { _ in }
@@ -220,7 +221,7 @@ struct AgentsDashboard: View {
             ForEach(Array(activeSections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
-                    section: section, groups: groups, expanded: expanded, reserve: reserve, frozen: frozenOrder,
+                    section: section, groups: groups, sinceMinutes: sinceMinutes, expanded: expanded, reserve: reserve, frozen: frozenOrder,
                     armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
                     onFreeze: { frozenOrder = $0 },
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
@@ -421,6 +422,7 @@ private struct MetricColumn: View {
 private struct AgentHostSectionView: View {
     let section: AgentHostSection
     let groups: [String: AgentGroup]
+    let sinceMinutes: [String: Int]
     let expanded: Set<String>
     let reserve: AgentsReserve
     let frozen: [String]?
@@ -478,7 +480,8 @@ private struct AgentHostSectionView: View {
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
                                          expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
-                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: true)
+                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: true,
+                                         sinceMinutes: sinceMinutes[chat.id])
                         case .agent(_, let agent):
                             AgentSubRow(agent: agent)
                         case .more(_, let count):
@@ -629,6 +632,7 @@ private struct AgentChatRow: View {
     let onToggle: (String) -> Void
     var hostName: String? = nil
     var allowsExpansion = true
+    var sinceMinutes: Int? = nil
 
     private var memoryShare: Double {
         guard let total = section.totalBytes, total > 0 else { return 0 }
@@ -740,7 +744,7 @@ private struct AgentChatRow: View {
                     }
                 }
                 .font(.system(size: 12))
-                Text(AgentsLayout.detail(chat, cores: section.cores))
+                Text(AgentsLayout.detail(chat, cores: section.cores, sinceMinutes: sinceMinutes))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
             }
@@ -821,6 +825,7 @@ struct AgentsView: View {
             sections: [localSection] + remoteSections,
             reserve: model.agentReserve,
             groups: model.agentGroups,
+            sinceMinutes: model.agentSinceMinutes,
             expanded: model.expandedAgentChats,
             onToggle: { model.toggleAgentChat($0) },
             armedID: model.armedLeftRunning,

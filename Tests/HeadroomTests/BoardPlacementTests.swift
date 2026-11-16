@@ -161,4 +161,12 @@ final class BoardPlacementTests: XCTestCase {
         XCTAssertEqual(ContentWindow.combinedCeiling(400, nil), 400)
     }
 
+    @MainActor
+    func testClosingBubbleRestoresBoardCeiling() {
+        let board = ContentWindow.ceiling(frame: NSRect(x: 200, y: 250, width: 400, height: 350),
+                                          visible: visible, currentListHeight: 200)
+        XCTAssertEqual(ContentWindow.combinedCeiling(board, 180), 180)
+        XCTAssertEqual(ContentWindow.combinedCeiling(board, nil), 392)
+    }
+
 }

@@ -114,4 +114,25 @@ final class BoardCadenceTests: XCTestCase {
                                             fresh: nil, held: held))
     }
 
+    func testOpeningHiddenBoardDoesNotReadTranscripts() {
+        for reason in ["occluded", "screen", "lock"] {
+            var visibility = BoardVisibility()
+            visibility.set(reason, hidden: true)
+            let demand = BoardDemand.of(open: true, visible: visibility.isVisible, touchedAt: nil, now: now)
+            XCTAssertEqual(mode(demand), .background)
+            XCTAssertFalse(mode(demand).readsTranscripts)
+        }
+    }
+
+    @MainActor
+    func testTouchedBoardRemoteDemandRequiresItemAndCadence() {
+        for cadence: AgentCadence in [.off, .background, .pinned, .foreground] {
+            for item in [false, true] {
+                XCTAssertEqual(MonitorModel.boardRemoteActive(board: .touched, itemShown: item, cadence: cadence),
+                               item && cadence != .off)
+                XCTAssertFalse(MonitorModel.boardRemoteActive(board: .shown, itemShown: item, cadence: cadence))
+            }
+        }
+    }
+
 }
