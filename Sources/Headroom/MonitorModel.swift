@@ -1247,7 +1247,7 @@ final class MonitorModel: ObservableObject {
         let groups = report.map { agentGroupMemory.groups(for: $0.chats, now: Date()) } ?? [:]
         if report == nil { agentGroupMemory = AgentGroupMemory() }
         if agentGroups != groups { agentGroups = groups }
-        let working = summary.map { AIWorking(chats: $0.busyCount, subagents: $0.subagentCount) }
+        let working = summary.map { AIWorking(chats: $0.workingChats, subagents: $0.subagentCount) }
         if menuBar.aiWorking != working { menuBar.aiWorking = working }
     }
 

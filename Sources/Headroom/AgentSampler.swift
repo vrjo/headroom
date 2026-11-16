@@ -4,12 +4,14 @@ import ProcessCore
 /// Bleibt bei geschlossenem Dashboard erhalten (DASH §5).
 struct AgentSummary: Equatable {
     let busyCount: Int
+    let workingChats: Int
     let footprint: UInt64
     /// nil = noch nicht gemessen (erster Lauf einer ProcessTable hat keinen CPU-Vorlauf).
     let cpuPercent: Double?
     let subagentCount: Int
 
-    init(report: AgentReport) {
+    init(report: AgentReport, processNames: [pid_t: String] = [:]) {
+        workingChats = AgentsCounting.workingChats(report, names: processNames)
         busyCount = report.busyCount
         subagentCount = report.subagentCount
         footprint = report.footprint
@@ -224,7 +226,8 @@ final class AgentSampler {
         sessionCache = sessionCache.filter { alive.contains($0.key) }
         resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
 
-        return (AgentSummary(report: report), report, processes)
+        let names = Dictionary(processes.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return (AgentSummary(report: report, processNames: names), report, processes)
     }
 
     /// Tabelle und alle Zwischenspeicher weg (AI-Item aus).

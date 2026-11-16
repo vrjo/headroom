@@ -277,20 +277,35 @@ struct AgentsDashboard: View {
     }
 
     private var header: some View {
-        HStack(spacing: 0) {
-            Text("AI agents")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Nebula.ink)
-            Spacer(minLength: 0)
-            Text("Memory")
-                .font(.system(size: 11))
-                .foregroundStyle(Nebula.mute)
-                .lineLimit(1)
-                .frame(width: AgentColumns.memory, alignment: .trailing)
+        let contents = tabContents(selectedTab)
+        let count = AgentsCounting.header(local: contents.flatMap { $0.report?.chats ?? [] },
+                                          groups: groups, remote: contents.flatMap { $0.remoteRows ?? [] })
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 0) {
+                Text("AI agents")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Nebula.ink)
+                Spacer(minLength: 0)
+            }
+            .frame(height: 22)
+            HStack(spacing: 0) {
+                Text(count.text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.body)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 8)
+                Text("Memory")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+                    .lineLimit(1)
+                    .frame(width: AgentColumns.memory, alignment: .trailing)
+            }
+            .frame(height: 16)
         }
         // Rechter Rand wie in den Zeilen (6 pt Innenabstand), damit die Köpfe über den Zahlen stehen.
         .padding(.trailing, 6)
-        .frame(height: 34)
+        .frame(height: 44)
     }
 
     private var footer: some View {
