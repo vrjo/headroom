@@ -454,6 +454,16 @@ final class MonitorModel: ObservableObject {
     private let defaults = UserDefaults.standard
     /// M-C1: Zustand für den Abfrage-Socket. Der Server-Faden sieht nur ihn (hinter eigenem Lock), nie das Modell.
     let queryState = QueryState()
+    let remote: RemoteMonitor
+    @Published private(set) var remoteStates: [RemoteHostState] = []
+    @Published private(set) var remoteHosts: [String]
+    @Published private(set) var remoteHostPaths: [String: String]
+    @Published private(set) var availableRemoteHosts: [String] = []
+    @Published var agentsTab: String {
+        didSet { defaults.set(agentsTab, forKey: "agentsTab") }
+    }
+    @Published var remoteItemsYielded = false
+    private var agentVisibleRows = 0
 
     private var pressureTimer: Timer?
     private var processTimer: Timer?
@@ -523,6 +533,17 @@ final class MonitorModel: ObservableObject {
     }
 
     private init() {
+        let sshDirectory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh")
+        let available = RemoteHostList.sshDirectoryIsSafe(sshDirectory)
+            ? RemoteHostList.aliases(sshDirectory: sshDirectory) : []
+        availableRemoteHosts = available
+        remote = RemoteMonitor(transport: SSHRunner(), sshDirectorySafe: {
+            RemoteHostList.sshDirectoryIsSafe(sshDirectory)
+        })
+        remoteHosts = RemoteHostList.enabled(stored: UserDefaults.standard.object(forKey: "remoteHosts"), available: available)
+        remoteHostPaths = RemoteHostList.paths(stored: UserDefaults.standard.object(forKey: "remoteHostPaths"))
+        agentsTab = UserDefaults.standard.string(forKey: "agentsTab") ?? "all"
+
         // Leistung und Temperatur sprechen mit demselben SMC-Kanal. Zwei nahezu
         // identische Verbindungen samt doppeltem Parser brachten keinen Parallelitäts-
         // gewinn — alle Messungen laufen ohnehin geordnet auf dem Haupt-Actor.
@@ -582,6 +603,9 @@ final class MonitorModel: ObservableObject {
         // Den gespeicherten Autostart-Wunsch durchsetzen. Ein Programm, das nach einem
         // gescheiterten Versuch nie wieder fragt, wirkt wie eines, das nicht kann.
         if launchAtLogin { applyLaunchAtLogin() }
+        remote.onUpdate = { [weak self] states in self?.remoteStates = states }
+        remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
         start()
     }
 
@@ -1014,6 +1038,7 @@ final class MonitorModel: ObservableObject {
     // MARK: Agenten
 
     func agentsDashboardOpened() {
+        agentVisibleRows = 0
         agentsDashboardOpen = true
         // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
         agentReserve = AgentsReserve()
@@ -1030,13 +1055,14 @@ final class MonitorModel: ObservableObject {
         guard agentsDashboardOpen,
               let ceiling = ContentWindow.listCeiling(
                 currentListHeight: AgentsLayout.listHeight(
-                    slots: AgentsLayout.slots(reserve: agentReserve, used: agentReport?.chats.count ?? 0),
+                    slots: AgentsLayout.slots(reserve: agentReserve, used: agentVisibleRows),
                     ceiling: agentListCeiling))
         else { return }
         if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
 
     func agentsDashboardClosed() {
+        agentVisibleRows = 0
         agentsDashboardOpen = false
         agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
@@ -1049,6 +1075,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private func updateAgentCadence() {
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
         let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen,
                                      remoteDemand: queryState.agentsDemanded(now: Date()))
         guard mode != agentCadence else { return }
@@ -1563,4 +1590,48 @@ final class MonitorModel: ObservableObject {
     func quit() {
         NSApplication.shared.terminate(nil)
     }
+
+    // MARK: Fernrechner (M-N1)
+
+    func reloadAvailableRemoteHosts() {
+        let directory = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".ssh")
+        availableRemoteHosts = RemoteHostList.sshDirectoryIsSafe(directory)
+            ? RemoteHostList.aliases(sshDirectory: directory) : []
+        remoteHosts = RemoteHostList.enabled(stored: defaults.object(forKey: "remoteHosts"), available: availableRemoteHosts)
+        remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+    }
+
+    func setRemoteHost(_ alias: String, enabled: Bool) {
+        guard availableRemoteHosts.contains(alias) else { return }
+        var stored = defaults.stringArray(forKey: "remoteHosts") ?? []
+        if enabled {
+            guard !remoteHosts.contains(alias), remoteHosts.count < RemoteHostList.maxHosts else { return }
+            if !stored.contains(alias) { stored.append(alias) }
+        } else {
+            stored.removeAll { $0 == alias }
+        }
+        defaults.set(stored, forKey: "remoteHosts")
+        remoteHosts = RemoteHostList.enabled(stored: stored, available: availableRemoteHosts)
+        remoteItemsYielded = false
+        remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty, dashboardOpen: agentsDashboardOpen)
+    }
+
+    func setRemotePath(_ path: String, for alias: String) -> Bool {
+        guard RemoteHostList.isValidAlias(alias), RemoteHostList.isValidRemotePath(path) else { return false }
+        var stored = defaults.dictionary(forKey: "remoteHostPaths") ?? [:]
+        stored[alias] = path
+        defaults.set(stored, forKey: "remoteHostPaths")
+        remoteHostPaths = RemoteHostList.paths(stored: stored)
+        remote.configure(hosts: remoteHosts, paths: remoteHostPaths)
+        return true
+    }
+
+    func growAgentReserve(visibleRows: Int, appsLine: Bool) {
+        agentVisibleRows = visibleRows
+        let next = agentReserve.grown(to: AgentsLayout.needed(visibleRows: visibleRows, appsLine: appsLine))
+        if next != agentReserve { agentReserve = next }
+    }
+
 }
