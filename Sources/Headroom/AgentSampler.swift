@@ -66,9 +66,25 @@ final class AgentSampler {
     private var slugCache: (mtime: Date?, slugs: Set<String>)?
     private let transcripts: TranscriptDirectory
     /// Transkript-Signale je Chat (E15); Schlüssel `AgentChat.id`. Nur Enum-Werte und Pfadteile, kein Text.
-    private var transcriptCache: [String: (slug: String, sessionId: String, stamp: FileStamp, signals: TranscriptSignals?)] = [:]
-    /// Subagenten je Chat (E16): ids der Ordnerliste und das Gedächtnis (beendete ids, gelesene meta.json).
-    private var subagentCache: [String: (slug: String, sessionId: String, stamp: Date, ids: [String], memory: SubagentMemory)] = [:]
+    /// `model` ist die zuletzt bekannte feste Form (R5), nie Text aus dem Transkript.
+    private var transcriptCache: [String: (slug: String, sessionId: String, stamp: FileStamp,
+                                           signals: TranscriptSignals?, model: ModelInfo?)] = [:]
+    /// Zähl-Cache je Chat (R3, E22): läuft auch bei geschlossenem Dashboard und überlebt `dropTranscripts()`.
+    /// Enthält nur ids, Stempel und feste Formen aus meta.json, keinen Transkript-Inhalt.
+    private var agentCountCache: [String: AgentCount] = [:]
+    /// Modell je laufendem Agent aus dem Transkript-Ende (nur für aufgeklappte Chats), Schlüssel `<chat>/<agent>`.
+    private var agentModelCache: [String: (stamp: FileStamp, model: ModelInfo?)] = [:]
+
+    private struct AgentCount {
+        var slug: String
+        var sessionId: String
+        var folder: Date
+        var ids: [String]
+        var expired: Set<String>
+        var missing: Set<String>
+        var memory: SubagentMemory
+        var running: [SubagentInfo]
+    }
 
     private(set) var sessionFileReads = 0
     private(set) var transcriptReads = 0      // Aufrufe von readTail
@@ -97,17 +113,18 @@ final class AgentSampler {
 
     func run(keepReport: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
         -> (summary: AgentSummary, report: AgentReport?) {
-        let result = measure(keepReport: keepReport)
+        let result = measure(keepReport: keepReport, expanded: expanded, system: system)
         return (result.0, keepReport ? result.1 : nil)
     }
 
     /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.
     func runForQuit() -> (summary: AgentSummary, report: AgentReport, processes: [ProcessSnapshot]) {
-        let result = measure(keepReport: true)
+        let result = measure(keepReport: true, expanded: [], system: [])
         return (result.0, result.1, result.2)
     }
 
-    private func measure(keepReport: Bool) -> (AgentSummary, AgentReport, [ProcessSnapshot]) {
+    private func measure(keepReport: Bool, expanded: Set<String>,
+                         system: [SystemLoad]) -> (AgentSummary, AgentReport, [ProcessSnapshot]) {
         // Ohne Vorlauf liefert die Tabelle CPU 0 – der Lauf meldet das als „nicht gemessen“.
         let firstRun = table == nil
         let table = self.table ?? ProcessTable()
@@ -156,12 +173,16 @@ final class AgentSampler {
             return report
         }()
 
+        // E22/E23: Die Zahl laufender Agenten gibt es in jedem Lauf (auch geschlossen), nur über Ordner- und
+        // Dateistempel – kein Transkript-Inhalt.
+        countAgents(&report, processes: processes, sessions: sessionFiles)
+        let chatIDs = Set(report.chats.map(\.id))
+        agentCountCache = agentCountCache.filter { chatIDs.contains($0.key) }
+
         // E15: Transkripte nur bei offenem Dashboard anfassen; sonst kein Zugriff und kein Cache.
         if keepReport {
-            annotate(&report, processes: processes, sessions: sessionFiles)
-            let chatIDs = Set(report.chats.map(\.id))
+            annotate(&report, processes: processes, sessions: sessionFiles, expanded: expanded)
             transcriptCache = transcriptCache.filter { chatIDs.contains($0.key) }
-            subagentCache = subagentCache.filter { chatIDs.contains($0.key) }
         } else {
             dropTranscripts()
         }
@@ -183,33 +204,35 @@ final class AgentSampler {
         cwdMissing = [:]
         sessionCache = [:]
         slugCache = nil
+        agentCountCache = [:]
         dropTranscripts()
         resolver.retain(cwds: [])
     }
 
-    /// Transkript- und Subagenten-Cache leeren (Dashboard zu, E15).
+    /// Transkript- und Agent-Modell-Cache leeren (Dashboard zu, E15). Der Zähl-Cache bleibt (R3).
     func dropTranscripts() {
         transcriptCache = [:]
-        subagentCache = [:]
+        agentModelCache = [:]
     }
 
     // MARK: Tätigkeit
 
-    /// Setzt `activity`, `role` und `agents` (E12–E18). Nur für offenes Dashboard; liest Transkripte nur bei
-    /// geänderter Datei und Subagenten nur für Chats mit Status busy.
-    private func annotate(_ report: inout AgentReport, processes: [ProcessSnapshot], sessions: [pid_t: SessionFile]) {
+    /// Setzt `activity`, `role`, `model` und `subagents` (E12–E20). Nur für offenes Dashboard; liest Transkripte
+    /// nur bei geänderter Datei, Agent-Transkripte nur für aufgeklappte Chats.
+    private func annotate(_ report: inout AgentReport, processes: [ProcessSnapshot], sessions: [pid_t: SessionFile],
+                          expanded: Set<String>) {
         var names: [pid_t: String] = [:]
         var directories: [pid_t: String] = [:]
         for process in processes {
             names[process.pid] = process.name
             if let cwd = process.cwd { directories[process.pid] = cwd }
         }
+        var liveAgentKeys = Set<String>()
         for index in report.chats.indices {
             let chat = report.chats[index]
             if case .leftRunning = chat.kind { continue }
             let process = AgentActivityRules.processActivity(names: chat.memberPIDs.compactMap { names[$0] })
             var signals: TranscriptSignals?
-            var agents: [String] = []
             if case .chat(.claude) = chat.kind,
                let session = sessions[chat.rootPID],
                session.matches(startedAtMicroseconds: chat.rootStartMicroseconds) {
@@ -217,66 +240,134 @@ final class AgentSampler {
                 if let sessionId = session.sessionId, let cwd = directories[chat.rootPID] {
                     let slug = ProjectResolver.slug(cwd)
                     if TranscriptDirectory.isSafeSlug(slug) {
-                        signals = transcriptSignals(for: chat.id, slug: slug, sessionId: sessionId)
-                        if chat.status == .busy {
-                            agents = runningAgents(for: chat.id, slug: slug, sessionId: sessionId)
+                        let read = transcriptSignals(for: chat.id, slug: slug, sessionId: sessionId)
+                        signals = read.signals
+                        report.chats[index].model = read.model
+                        var running = agentCountCache[chat.id]?.running ?? []
+                        if expanded.contains(chat.id) {
+                            running = running.map {
+                                var agent = $0
+                                agent.model = agentModel(for: agent, chatID: chat.id, slug: slug, sessionId: sessionId)
+                                return agent
+                            }
                         }
+                        liveAgentKeys.formUnion(running.map { "\(chat.id)/\($0.id)" })
+                        report.chats[index].subagents = running
                     }
                 }
             }
-            report.chats[index].agents = agents
             report.chats[index].activity = AgentActivityRules.combine(
                 status: chat.status, transcript: signals, process: process)
         }
+        // Nur laufende ids behalten.
+        agentModelCache = agentModelCache.filter { liveAgentKeys.contains($0.key) }
     }
 
-    /// Signale des Transkript-Endes; neu gelesen nur bei geändertem Stempel (mtime, Größe).
-    private func transcriptSignals(for id: String, slug: String, sessionId: String) -> TranscriptSignals? {
+    /// Zahl laufender Agenten je Claude-Chat mit passender Sitzung (alle Chats, E22). Ordnerstempel in jedem Lauf,
+    /// Liste und Dateistempel nur bei Änderung; zählt nur `subagentAccesses`.
+    private func countAgents(_ report: inout AgentReport, processes: [ProcessSnapshot],
+                             sessions: [pid_t: SessionFile]) {
+        var directories: [pid_t: String] = [:]
+        for process in processes {
+            if let cwd = process.cwd { directories[process.pid] = cwd }
+        }
+        for index in report.chats.indices {
+            let chat = report.chats[index]
+            guard case .chat(.claude) = chat.kind,
+                  let session = sessions[chat.rootPID],
+                  session.matches(startedAtMicroseconds: chat.rootStartMicroseconds),
+                  let sessionId = session.sessionId, let cwd = directories[chat.rootPID] else {
+                agentCountCache[chat.id] = nil
+                continue
+            }
+            let slug = ProjectResolver.slug(cwd)
+            guard TranscriptDirectory.isSafeSlug(slug) else {
+                agentCountCache[chat.id] = nil
+                continue
+            }
+            report.chats[index].runningAgents = countAgents(for: chat.id, slug: slug, sessionId: sessionId).count
+        }
+    }
+
+    private func countAgents(for id: String, slug: String, sessionId: String) -> [SubagentInfo] {
+        subagentAccesses += 1
+        guard let folder = transcripts.subagentsStamp(slug: slug, sessionId: sessionId) else {
+            agentCountCache[id] = nil
+            return []
+        }
+        let cached = agentCountCache[id].flatMap { $0.slug == slug && $0.sessionId == sessionId ? $0 : nil }
+        var entry = cached ?? AgentCount(slug: slug, sessionId: sessionId, folder: folder, ids: [],
+                                         expired: [], missing: [], memory: SubagentMemory(), running: [])
+        // Liste nur bei neuem Ordnerstempel; ein neuer Stempel prüft auch „missing“ wieder (Review 14).
+        let folderChanged = cached == nil || entry.folder != folder
+        if folderChanged {
+            subagentAccesses += 1
+            entry.ids = transcripts.subagentIDs(slug: slug, sessionId: sessionId)
+            entry.folder = folder
+            entry.missing = []
+        }
+        let settled = entry.memory.finished.union(entry.expired).union(entry.missing)
+        if folderChanged || !entry.running.isEmpty || entry.ids.contains(where: { !settled.contains($0) }) {
+            let scan = transcripts.scanSubagents(slug: slug, sessionId: sessionId, ids: entry.ids,
+                                                 skip: entry.expired.union(entry.missing), now: Date(),
+                                                 memory: &entry.memory)
+            entry.expired.formUnion(scan.expired)
+            entry.missing.formUnion(scan.missing)
+            entry.running = scan.running
+            subagentAccesses += scan.lstats + scan.metaReads
+        }
+        agentCountCache[id] = entry
+        return entry.running
+    }
+
+    /// Modell eines laufenden Agenten: meta.json zuerst, fehlende Teile aus dem Transkript-Ende (R4).
+    private func agentModel(for agent: SubagentInfo, chatID: String, slug: String, sessionId: String) -> ModelInfo? {
+        let meta = agent.model
+        if let meta, meta.model != nil, meta.effort != nil { return meta }
+        let key = "\(chatID)/\(agent.id)"
+        var tail: ModelInfo?
+        if let cached = agentModelCache[key], cached.model != nil {
+            tail = cached.model
+        } else {
+            transcriptAccesses += 1
+            if let stamp = transcripts.agentStamp(slug: slug, sessionId: sessionId, id: agent.id) {
+                if let cached = agentModelCache[key], cached.stamp == stamp {
+                    tail = cached.model
+                } else {
+                    transcriptAccesses += 1
+                    agentTailReads += 1
+                    if let data = transcripts.agentTail(slug: slug, sessionId: sessionId, id: agent.id) {
+                        tail = AgentActivityRules.model(tail: data.data, fromFileStart: data.fromFileStart)
+                    }
+                    agentModelCache[key] = (stamp, tail)
+                }
+            }
+        }
+        let merged = ModelInfo(model: meta?.model ?? tail?.model, effort: meta?.effort ?? tail?.effort)
+        return merged.model == nil && merged.effort == nil ? nil : merged
+    }
+
+    /// Signale und Modell des Transkript-Endes; neu gelesen nur bei geändertem Stempel (mtime, Größe).
+    private func transcriptSignals(for id: String, slug: String, sessionId: String)
+        -> (signals: TranscriptSignals?, model: ModelInfo?) {
         transcriptAccesses += 1
         guard let stamp = transcripts.stamp(slug: slug, sessionId: sessionId) else {
             transcriptCache[id] = nil
-            return nil
+            return (nil, nil)
         }
-        if let cached = transcriptCache[id], cached.stamp == stamp,
-           cached.slug == slug, cached.sessionId == sessionId {
-            return cached.signals
-        }
+        let cached = transcriptCache[id].flatMap { $0.slug == slug && $0.sessionId == sessionId ? $0 : nil }
+        if let cached, cached.stamp == stamp { return (cached.signals, cached.model) }
         transcriptAccesses += 1
         transcriptReads += 1
         var signals: TranscriptSignals?
+        var model = cached?.model
         if let tail = transcripts.readTail(slug: slug, sessionId: sessionId) {
             signals = AgentActivityRules.signals(tail: tail.data, fromFileStart: tail.fromFileStart)
+            // R5: Findet das neue Endstück kein Modell, bleibt das zuletzt bekannte.
+            model = AgentActivityRules.model(tail: tail.data, fromFileStart: tail.fromFileStart) ?? model
         }
-        transcriptCache[id] = (slug, sessionId, stamp, signals)
-        return signals
-    }
-
-    /// Namen der laufenden Subagenten; Ordnerliste nur bei geänderter Ordner-mtime, Gedächtnis bleibt erhalten.
-    private func runningAgents(for id: String, slug: String, sessionId: String) -> [String] {
-        transcriptAccesses += 1
-        guard let stamp = transcripts.subagentsStamp(slug: slug, sessionId: sessionId) else {
-            subagentCache[id] = nil
-            return []
-        }
-        var ids: [String]
-        var memory = SubagentMemory()
-        if let cached = subagentCache[id], cached.slug == slug, cached.sessionId == sessionId {
-            memory = cached.memory
-            ids = cached.ids
-            if cached.stamp != stamp {
-                transcriptAccesses += 1
-                ids = transcripts.subagentIDs(slug: slug, sessionId: sessionId)
-            }
-        } else {
-            transcriptAccesses += 1
-            ids = transcripts.subagentIDs(slug: slug, sessionId: sessionId)
-        }
-        // Jede nicht beendete id kostet in runningSubagents ein lstat: im Zähler sichtbar machen.
-        transcriptAccesses += 1 + ids.filter { !memory.finished.contains($0) }.count
-        let names = transcripts.runningSubagents(slug: slug, sessionId: sessionId, ids: ids,
-                                                 now: Date(), memory: &memory)
-        subagentCache[id] = (slug, sessionId, stamp, ids, memory)
-        return names
+        transcriptCache[id] = (slug, sessionId, stamp, signals, model)
+        return (signals, model)
     }
 
     // MARK: Zwischenspeicher
