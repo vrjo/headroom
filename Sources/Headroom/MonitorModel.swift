@@ -241,11 +241,14 @@ final class MonitorModel: ObservableObject {
             refreshAgentVisibleRows()
         }
     }
-    /// Reservierte Höhe des Dashboards: wächst nur, solange es offen ist (kein Höhensprung).
+    /// Reservierte Höhe: Blase wächst nur, das Board schrumpft verzögert.
     @Published private(set) var agentReserve = AgentsReserve()
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
     @Published private(set) var agentGroups: [String: AgentGroup] = [:]
     private var agentGroupMemory = AgentGroupMemory()
+    private var collapsedAgentChats: [String: AgentGroup] = [:]
+    private var reserveLowSince: Date?
+    private var reserveUserActionPending = false
     /// Aufgeklappte Hauptchats (ids). Nur im Speicher, nie auf der Platte; leer beim Schließen (R12).
     @Published private(set) var expandedAgentChats: Set<String> = []
     /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
@@ -476,9 +479,27 @@ final class MonitorModel: ObservableObject {
     @Published var agentsTab: String {
         didSet {
             defaults.set(agentsTab, forKey: "agentsTab")
+            reserveUserActionPending = true
             refreshAgentVisibleRows()
         }
     }
+    @Published var agentsKeepExpanded: Bool {
+        didSet {
+            Self.saveKeepExpanded(agentsKeepExpanded, defaults: defaults)
+            reserveUserActionPending = true
+            if !agentsKeepExpanded { collapsedAgentChats.removeAll() }
+            updateAgentExpansion()
+        }
+    }
+
+    static func keepExpandedSetting(defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: "agentsKeepExpanded")
+    }
+
+    static func saveKeepExpanded(_ value: Bool, defaults: UserDefaults) {
+        defaults.set(value, forKey: "agentsKeepExpanded")
+    }
+
     @Published var remoteItemsYielded = false {
         didSet {
             if remoteItemsYielded != oldValue { updateRemoteDemand() }
@@ -564,6 +585,7 @@ final class MonitorModel: ObservableObject {
         remoteHosts = RemoteHostList.enabled(stored: UserDefaults.standard.object(forKey: "remoteHosts"), available: available)
         remoteHostPaths = RemoteHostList.paths(stored: UserDefaults.standard.object(forKey: "remoteHostPaths"))
         agentsTab = UserDefaults.standard.string(forKey: "agentsTab") ?? "all"
+        agentsKeepExpanded = Self.keepExpandedSetting(defaults: UserDefaults.standard)
 
         // Leistung und Temperatur sprechen mit demselben SMC-Kanal. Zwei nahezu
         // identische Verbindungen samt doppeltem Parser brachten keinen Parallelitäts-
@@ -1152,6 +1174,8 @@ final class MonitorModel: ObservableObject {
         refreshAgentVisibleRows()
         // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
         agentReserve = AgentsReserve()
+        reserveLowSince = nil
+        reserveUserActionPending = false
         // Aus → an misst `updateAgentCadence` schon sofort; ein zweiter Lauf direkt danach wäre sinnlos.
         let measuredByUpdate = agentCadence == .off && showAIItem
         updateAgentCadence()
@@ -1186,6 +1210,8 @@ final class MonitorModel: ObservableObject {
         agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
         agentReserve = AgentsReserve()
+        reserveLowSince = nil
+        reserveUserActionPending = false
         if !expandedAgentChats.isEmpty { expandedAgentChats = [] }
         // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.
         leftRunningArming.reset()
@@ -1269,17 +1295,19 @@ final class MonitorModel: ObservableObject {
         if !wasOff && !queryState.hasAgents { tickAgents() }
     }
 
-    /// Klappt einen Hauptchat auf oder zu. Die Reserve zieht sofort nach (nur wachsend, Zuklappen lässt die Höhe
-    /// stehen), dann misst ein Lauf die Modelle der Agenten (R4: nur für aufgeklappte Chats).
+    /// Klappt einen Hauptchat auf oder zu; merkt manuelles Zuklappen bis zum Gruppenwechsel.
+    /// Danach misst ein Lauf die Modelle der Agenten (R4: nur für aufgeklappte Chats).
     func toggleAgentChat(_ id: String) {
         guard agentsDashboardOpen else { return }
+        reserveUserActionPending = true
         if expandedAgentChats.contains(id) {
             expandedAgentChats.remove(id)
+            if agentsKeepExpanded { collapsedAgentChats[id] = agentGroups[id] }
         } else {
             expandedAgentChats.insert(id)
+            collapsedAgentChats.removeValue(forKey: id)
         }
-        let next = agentReserve.grown(to: AgentsLayout.needed(for: agentReport, expanded: expandedAgentChats))
-        if next != agentReserve { agentReserve = next }
+        refreshAgentVisibleRows()
         tickAgents()
     }
 
@@ -1328,21 +1356,34 @@ final class MonitorModel: ObservableObject {
     private func applyAgents(summary: AgentSummary?, report: AgentReport?) {
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
-        if agentsDashboardOpen {
-            let next = agentReserve.grown(to: AgentsLayout.needed(for: report, expanded: expandedAgentChats))
-            if next != agentReserve { agentReserve = next }
-            // R12: Chats ohne laufende Agenten oder ohne Zeile verlieren ihren Aufklappzustand.
-            if let report {
-                let kept = AgentsLayout.pruneExpanded(expandedAgentChats, chats: report.chats)
-                if kept != expandedAgentChats { expandedAgentChats = kept }
-            }
-        }
-        // Gruppen nur mit Bericht; ohne (Dashboard zu) leer und das Gedächtnis vergessen.
+        // Gruppen zuerst: automatisches Aufklappen verwendet schon diese Messung.
         let groups = report.map { agentGroupMemory.groups(for: $0.chats, now: Date()) } ?? [:]
         if report == nil { agentGroupMemory = AgentGroupMemory() }
         if agentGroups != groups { agentGroups = groups }
+        updateAgentExpansion()
         let working = summary.map { AIWorking(chats: $0.workingChats, subagents: $0.subagentCount) }
         if menuBar.aiWorking != working { menuBar.aiWorking = working }
+    }
+
+    private func updateAgentExpansion() {
+        guard agentsDashboardOpen else { return }
+        let next = AgentsLayout.expansionState(current: expandedAgentChats,
+            chats: agentReport?.chats ?? [], groups: agentGroups, collapsed: collapsedAgentChats,
+            keepExpanded: agentsKeepExpanded,
+            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
+            report: agentReport, remoteStates: remoteStates, reserve: agentReserve,
+            limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows)
+        collapsedAgentChats = next.collapsed
+        agentVisibleRows = next.visibleRows
+        // Die Reserve vor den Zeilen veröffentlichen: beide passen schon im selben Durchlauf.
+        if agentsBoardOpen {
+            growAgentReserve(visibleRows: next.visibleRows,
+                appsLine: agentReport?.apps.contains { $0.footprint > 0 } == true)
+        } else {
+            reserveUserActionPending = false
+            if next.reserve != agentReserve { agentReserve = next.reserve }
+        }
+        if next.expanded != expandedAgentChats { expandedAgentChats = next.expanded }
     }
 
     // MARK: Fenster
@@ -1727,7 +1768,7 @@ final class MonitorModel: ObservableObject {
     private func refreshAgentVisibleRows() {
         agentVisibleRows = agentsDashboardOpen ? AgentsLayout.visibleRows(
             tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates,
+            report: agentReport, remoteStates: remoteStates, groups: agentGroups, expanded: expandedAgentChats,
             limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows) : 0
     }
 
@@ -1770,7 +1811,20 @@ final class MonitorModel: ObservableObject {
 
     func growAgentReserve(visibleRows: Int, appsLine: Bool) {
         agentVisibleRows = visibleRows
-        let next = agentReserve.grown(to: AgentsLayout.needed(visibleRows: visibleRows, appsLine: appsLine))
+        let needed = AgentsLayout.needed(visibleRows: visibleRows, appsLine: appsLine)
+        let next: AgentsReserve
+        if agentsBoardOpen {
+            let pointerInside = FloatingWindow.agentsBoard.window?.frame.contains(NSEvent.mouseLocation) ?? false
+            let settled = AgentsReserve.settled(current: agentReserve, needed: needed,
+                lowSince: reserveLowSince, now: Date(), userAction: reserveUserActionPending,
+                pointerInside: pointerInside)
+            next = settled.reserve
+            reserveLowSince = settled.lowSince
+        } else {
+            next = agentReserve.grown(to: needed)
+            reserveLowSince = nil
+        }
+        reserveUserActionPending = false
         if next != agentReserve { agentReserve = next }
     }
 

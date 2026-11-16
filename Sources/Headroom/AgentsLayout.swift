@@ -51,13 +51,30 @@ enum AgentRow: Equatable, Identifiable {
     }
 }
 
-/// Reservierte Höhe eines Abschnitts. Wächst, solange das Dashboard offen ist, nie zurück:
-/// Sonst spränge die Blase, sobald ein Chat endet (PROJECT-STATE §3).
+/// Reservierte Höhe: Blase wächst nur, das Board darf verzögert schrumpfen.
 struct AgentsReserve: Equatable {
     /// Zeilen-Plätze à `rowHeight` (Chat-Zeilen, „No agents running“, leere Zeile).
     var rows: Int = 0
     /// Zeile „Apps: …“ (22 pt) einmal gezeigt → bleibt.
     var appsLine = false
+
+    static let shrinkDelay: TimeInterval = 60
+
+    static func settled(current: AgentsReserve, needed: AgentsReserve, lowSince: Date?,
+                        now: Date, userAction: Bool, pointerInside: Bool)
+        -> (reserve: AgentsReserve, lowSince: Date?) {
+        if needed.rows > current.rows || (needed.appsLine && !current.appsLine) {
+            return (current.grown(to: needed), nil)
+        }
+        if needed == current { return (current, nil) }
+        if pointerInside {
+            return (current, userAction ? .distantPast : (lowSince ?? now))
+        }
+        if userAction { return (needed, nil) }
+        let since = lowSince ?? now
+        if now.timeIntervalSince(since) >= shrinkDelay { return (needed, nil) }
+        return (current, since)
+    }
 
     func grown(to needed: AgentsReserve) -> AgentsReserve {
         AgentsReserve(rows: max(rows, needed.rows), appsLine: appsLine || needed.appsLine)
@@ -147,6 +164,31 @@ enum AgentsLayout {
         return expanded.intersection(open)
     }
 
+    static func keepExpanded(current: Set<String>, chats: [AgentChat], groups: [String: AgentGroup],
+                             collapsed: [String: AgentGroup])
+        -> (expanded: Set<String>, collapsed: [String: AgentGroup]) {
+        let collapsedNext = collapsed.filter { groups[$0.key] == $0.value }
+        let auto = Set(chats.filter {
+            (groups[$0.id] == .working || groups[$0.id] == .waiting) && $0.runningAgents > 0
+        }.map(\.id))
+        return (pruneExpanded(current.union(auto).subtracting(collapsedNext.keys), chats: chats), collapsedNext)
+    }
+
+    /// Aufklappzustand und Höhenbedarf entstehen gemeinsam, bevor das Modell sie veröffentlicht.
+    static func expansionState(current: Set<String>, chats: [AgentChat], groups: [String: AgentGroup],
+                               collapsed: [String: AgentGroup], keepExpanded: Bool, tab: AgentsTab,
+                               report: AgentReport?, remoteStates: [RemoteHostState], reserve: AgentsReserve,
+                               limit: Int)
+        -> (expanded: Set<String>, collapsed: [String: AgentGroup], visibleRows: Int, reserve: AgentsReserve) {
+        let next = keepExpanded
+            ? Self.keepExpanded(current: current, chats: chats, groups: groups, collapsed: collapsed)
+            : (expanded: pruneExpanded(current, chats: chats), collapsed: [String: AgentGroup]())
+        let count = visibleRows(tab: tab, report: report, remoteStates: remoteStates,
+                                groups: groups, expanded: next.expanded, limit: limit)
+        let needed = Self.needed(visibleRows: count, appsLine: report?.apps.contains { $0.footprint > 0 } == true)
+        return (next.expanded, next.collapsed, count, reserve.grown(to: needed))
+    }
+
     static func needed(for report: AgentReport?, expanded: Set<String> = []) -> AgentsReserve {
         guard let report else { return AgentsReserve(rows: 1, appsLine: false) }
         let appsLine = report.apps.reduce(0) { $0 + $1.footprint } > 0
@@ -228,7 +270,7 @@ extension AgentsLayout {
         }
     }
     static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow],
-                        frozen: [String]?, limit: Int = maxAllRows) -> (rows: [AgentRow], more: Int) {
+                        frozen: [String]?, expanded: Set<String> = [], limit: Int = maxAllRows) -> (rows: [AgentRow], more: Int) {
         func key(_ row: AgentRow) -> (AgentGroup, UInt64, String) {
             switch row {
             case .chat(let chat):
@@ -256,7 +298,11 @@ extension AgentsLayout {
         }
         let known = pinned.compactMap { id in fresh.first { $0.id == id } }
         let ordered = known + fresh.filter { !seen.contains($0.id) }
-        return (Array(ordered.prefix(limit)), max(0, ordered.count - limit))
+        let visible = ordered.prefix(limit).flatMap { row -> [AgentRow] in
+            guard case .chat(let chat) = row else { return [row] }
+            return rows([chat], groups: groups, expanded: expanded, frozen: nil)
+        }
+        return (visible, max(0, ordered.count - limit))
     }
 
     static func remoteLabel(_ agent: RemoteAgent) -> String {
@@ -280,10 +326,13 @@ extension AgentsLayout {
 
     /// Dieselbe Rechnung beim Öffnen und beim Zeichnen: unabhängig von onAppear.
     static func visibleRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState],
+                            groups: [String: AgentGroup] = [:], expanded: Set<String> = [],
                             limit: Int = maxAllRows) -> Int {
-        if remoteStates.isEmpty && tab == .all { return max(1, report?.chats.count ?? 0) }
+        if remoteStates.isEmpty && tab == .all {
+            return max(1, rows(report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil).count)
+        }
         switch tab {
-        case .local: return max(1, report?.chats.count ?? 0)
+        case .local: return max(1, rows(report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil).count)
         case .host(let alias):
             guard let state = remoteStates.first(where: { $0.alias == alias }) else { return 1 }
             if state.status == .unknown || state.status == .offline { return 1 }
@@ -293,7 +342,7 @@ extension AgentsLayout {
                 guard state.status == .ok || state.status == .stale else { return [] }
                 return remoteRows(alias: state.alias, snapshot: state.snapshot)
             }
-            let result = allRows(local: report?.chats ?? [], groups: [:], remote: remote, frozen: nil, limit: limit)
+            let result = allRows(local: report?.chats ?? [], groups: groups, remote: remote, frozen: nil, expanded: expanded, limit: limit)
             return max(1, result.rows.count + (result.more > 0 ? 1 : 0))
         }
     }

@@ -243,6 +243,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         switch content {
         case .agentsBoard:
             changes = Publishers.MergeMany(
+                model.$agentsKeepExpanded.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentsTab.map { _ in () }.eraseToAnyPublisher(),
@@ -260,6 +261,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
                 model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
                 model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
                 model.$groups.map { _ in () }.eraseToAnyPublisher(),
+                model.$agentsKeepExpanded.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher()
             ).eraseToAnyPublisher()

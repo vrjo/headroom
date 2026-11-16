@@ -210,6 +210,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
             // die natürliche Höhe und damit womöglich die gezeigte.
             model.$groups.map { _ in () }.eraseToAnyPublisher(),
+            model.$agentsKeepExpanded.map { _ in () }.eraseToAnyPublisher(),
             model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
             model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher()
         )

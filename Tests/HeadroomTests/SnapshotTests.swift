@@ -409,4 +409,52 @@ final class SnapshotTests: XCTestCase {
                    name: "agents-board", into: output)
     }
 
+    /// Schalter an: lokale Agentenzeilen im All-Reiter direkt unter ihrem Hauptchat.
+    @MainActor
+    func testRenderKeepExpandedAll() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var chat = AgentChat(id: "local:expanded", kind: .chat(.claude), project: nil,
+            title: "Fix the reload bug", status: .busy, rootPID: 1, rootStartMicroseconds: 1,
+            memberPIDs: [1], footprint: 600 * 1_048_576, cpuPercent: 12)
+        chat.activity = .testing
+        chat.runningAgents = 2
+        chat.subagents = [
+            SubagentInfo(id: "a", type: "umsetzer", description: "Fix reload handling",
+                         model: ModelInfo(model: "Sonnet", effort: "high")),
+            SubagentInfo(id: "b", type: "tester", description: "Verify reload tests",
+                         model: ModelInfo(model: "Sonnet", effort: "high"))
+        ]
+        let report = AgentReport(chats: [chat], apps: [])
+        let state = RemoteHostState(alias: "mbp", status: .ok, snapshot: .init(
+            host: "synthetic", receivedAt: Date(timeIntervalSince1970: 0), clockDiffers: false,
+            system: nil, agents: [], apps: nil))
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        let groups: [String: AgentGroup] = [chat.id: .working]
+        let next = AgentsLayout.expansionState(current: [], chats: report.chats, groups: groups,
+            collapsed: [:], keepExpanded: true, tab: .all, report: report, remoteStates: [state],
+            reserve: AgentsReserve(), limit: AgentsLayout.maxAllRowsBoard)
+        XCTAssertEqual(next.visibleRows, 3)
+        XCTAssertEqual(next.reserve.rows, 3)
+        let view = AgentsDashboard(sections: [section, AgentsView.remoteSection(state)],
+            reserve: next.reserve, groups: groups, expanded: next.expanded, selectedTab: .all,
+            surface: .board, keepExpanded: true, allRowsLimit: AgentsLayout.maxAllRowsBoard)
+            .background(Nebula.void).environment(\.colorScheme, .dark)
+        let host = NSHostingView(rootView: view)
+        host.layoutSubtreeIfNeeded()
+        let height = host.intrinsicContentSize.height
+        for _ in 0..<3 {
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.intrinsicContentSize.height, height)
+        }
+        try render(view, name: "agents-keep-expanded-all", into: output)
+    }
+
 }

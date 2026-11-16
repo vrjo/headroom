@@ -188,6 +188,8 @@ struct AgentsDashboard: View {
     var onSelectTab: (AgentsTab) -> Void = { _ in }
     var surface: AgentsSurface = .bubble
     var onPin: () -> Void = {}
+    var keepExpanded = false
+    var onKeepExpanded: () -> Void = {}
     var allRowsLimit: Int = AgentsLayout.maxAllRows
 
     private var hosts: [String] { sections.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
@@ -202,7 +204,7 @@ struct AgentsDashboard: View {
     private var combined: (rows: [AgentRow], more: Int)? {
         guard !hosts.isEmpty, selectedTab == .all else { return nil }
         return AgentsLayout.allRows(local: sections.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
-                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder, limit: allRowsLimit)
+                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
     }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
@@ -289,6 +291,17 @@ struct AgentsDashboard: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Nebula.ink)
                 Spacer(minLength: 0)
+                Button(action: onKeepExpanded) {
+                    Image(systemName: "rectangle.expand.vertical")
+                        .font(.system(size: 12))
+                        .foregroundStyle(keepExpanded ? Nebula.ink : Nebula.mute)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Keep chats expanded")
+                .accessibilityLabel("Keep chats expanded")
+                .padding(.trailing, 8)
                 icon(surface == .board ? "xmark" : "pin", action: onPin)
                     .help(surface == .board ? "Close board" : "Keep on screen")
                     .accessibilityLabel(surface == .board ? "Close board" : "Keep on screen")
@@ -464,8 +477,8 @@ private struct AgentHostSectionView: View {
                                 showsHost: allRows != nil)
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
-                                         expanded: allRows == nil && expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
-                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: allRows == nil)
+                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
+                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: true)
                         case .agent(_, let agent):
                             AgentSubRow(agent: agent)
                         case .more(_, let count):
@@ -828,6 +841,8 @@ struct AgentsView: View {
                 if surface == .board { FloatingWindow.unpinAgentsBoard() }
                 else { FloatingWindow.pinAgentsBoard(model: model) }
             },
+            keepExpanded: model.agentsKeepExpanded,
+            onKeepExpanded: { model.agentsKeepExpanded.toggle() },
             allRowsLimit: allRowsLimit
         )
         .onAppear { growReserve() }
@@ -849,7 +864,7 @@ struct AgentsView: View {
                                           expanded: model.expandedAgentChats, frozen: nil).count)
         }
         return AgentsLayout.visibleRows(tab: selectedTab, report: model.agentReport,
-                                        remoteStates: model.remoteStates, limit: allRowsLimit)
+                                        remoteStates: model.remoteStates, groups: model.agentGroups, expanded: model.expandedAgentChats, limit: allRowsLimit)
     }
 
     private var appsLine: Bool { model.agentReport?.apps.contains { $0.footprint > 0 } == true }
