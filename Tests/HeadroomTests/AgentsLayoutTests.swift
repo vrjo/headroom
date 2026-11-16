@@ -35,18 +35,11 @@ final class AgentsLayoutTests: XCTestCase {
         XCTAssertEqual(AgentsLayout.sorted([x, y], by: .memory).map(\.id), ["x", "y"])
     }
 
-    func testPlanCapsAtEightWithMore() {
+    func testPlanShowsAllChats() {
         let chats = (1...12).map { chat("c\($0)", mib: UInt64(10 * $0), cpu: Double($0)) }
         let plan = AgentsLayout.plan(chats, by: .memory, frozen: nil)
-        XCTAssertEqual(plan.rows.count, 8)
-        XCTAssertEqual(plan.rows.map(\.id), (5...12).reversed().map { "c\($0)" })
-        XCTAssertEqual(plan.more?.count, 4)
-        XCTAssertEqual(plan.more?.footprint, mib(10 + 20 + 30 + 40))
-        XCTAssertEqual(try XCTUnwrap(plan.more).cpuPercent, 1 + 2 + 3 + 4, accuracy: 1e-9)
-
-        let eight = AgentsLayout.plan(Array(chats.prefix(8)), by: .memory, frozen: nil)
-        XCTAssertEqual(eight.rows.count, 8)
-        XCTAssertNil(eight.more)
+        XCTAssertEqual(plan.rows.count, 12)
+        XCTAssertEqual(plan.rows.map(\.id), (1...12).reversed().map { "c\($0)" })
     }
 
     func testLabelAndToolSuffix() {
@@ -77,7 +70,10 @@ final class AgentsLayoutTests: XCTestCase {
                        AgentsReserve(rows: 3, appsLine: true))
 
         let twelve = (1...12).map { chat("c\($0)") }
-        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: twelve, apps: [])).rows, 9)
+        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: twelve, apps: [])).rows, 12)
+
+        let thirty = (1...30).map { chat("c\($0)") }
+        XCTAssertEqual(AgentsLayout.needed(for: AgentReport(chats: thirty, apps: [])).rows, 30)
     }
 
     func testReserveOnlyGrowsOverThirtySeconds() {
@@ -93,9 +89,72 @@ final class AgentsLayoutTests: XCTestCase {
             rows.append(reserve.rows)
             apps.append(reserve.appsLine)
         }
-        XCTAssertEqual(rows, [3, 5, 5, 9, 9, 9, 9, 9, 9, 9])
+        XCTAssertEqual(rows, [3, 5, 5, 12, 12, 12, 12, 12, 12, 12])
         XCTAssertEqual(apps, Array(repeating: true, count: 10))
         XCTAssertEqual(rows, rows.sorted())
+    }
+
+    func testDetailLine() {
+        func claude(_ activity: AgentActivity?, role: AgentRole? = .main, agents: [String] = []) -> AgentChat {
+            var c = chat("a")
+            c.role = role
+            c.activity = activity
+            c.agents = agents
+            return c
+        }
+        XCTAssertEqual(AgentsLayout.detail(claude(.testing, agents: ["umsetzer", "zweitblick"])),
+                       "Main chat · Testing · 2 agents: umsetzer, zweitblick")
+        XCTAssertEqual(AgentsLayout.detail(claude(.working, agents: ["a", "b", "c", "d"])),
+                       "Main chat · Working · 4 agents: a, b +2")
+        XCTAssertEqual(AgentsLayout.detail(claude(.building, agents: ["umsetzer"])),
+                       "Main chat · Building · 1 agent: umsetzer")
+        XCTAssertEqual(AgentsLayout.detail(claude(nil)), "Main chat · —")
+
+        var codex = chat("b", kind: .chat(.codex))
+        codex.activity = .testing
+        XCTAssertEqual(AgentsLayout.detail(codex), "Testing")
+        codex.activity = nil
+        XCTAssertEqual(AgentsLayout.detail(codex), "—")
+
+        XCTAssertEqual(AgentsLayout.detail(claude(nil, role: nil)), "—")
+        XCTAssertEqual(AgentsLayout.detail(claude(.building, role: nil)), "Building")
+
+        var left = chat("d", kind: .leftRunning)
+        left.activity = .testing
+        XCTAssertEqual(AgentsLayout.detail(left), "Left running · no chat attached")
+    }
+
+    func testListHeight() {
+        XCTAssertEqual(AgentsLayout.rowHeight, 40)
+        let unlimited = Double.greatestFiniteMagnitude
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 12, ceiling: unlimited), 480)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 12, ceiling: 200), 200)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 2, ceiling: 200), 80)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 12, ceiling: 50), 120)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 1, ceiling: unlimited), 40)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 0, ceiling: unlimited), 40)
+    }
+
+    func testActivityTexts() {
+        let expected: [AgentActivity: String] = [
+            .waitingForUser: "Waiting for you", .asking: "Asks you", .delegating: "Delegating",
+            .testing: "Testing", .building: "Building", .git: "Git", .running: "Running command",
+            .editing: "Editing", .reading: "Reading", .researching: "Researching", .planning: "Planning",
+            .working: "Working", .idle: "Idle"
+        ]
+        XCTAssertEqual(expected.count, 13)
+        XCTAssertEqual(Set(AgentActivity.allCases), Set(expected.keys))
+        for (activity, text) in expected {
+            XCTAssertEqual(activity.text, text)
+        }
+        XCTAssertEqual(AgentRole.main.text, "Main chat")
+    }
+
+    func testSlots() {
+        XCTAssertEqual(AgentsLayout.slots(reserve: AgentsReserve(rows: 5, appsLine: false), used: 3), 5)
+        XCTAssertEqual(AgentsLayout.slots(reserve: AgentsReserve(rows: 3, appsLine: false), used: 7), 7)
+        XCTAssertEqual(AgentsLayout.slots(reserve: AgentsReserve(rows: 0, appsLine: false), used: 0), 1)
+        XCTAssertEqual(AgentsLayout.slots(reserve: AgentsReserve(rows: 1, appsLine: false), used: 0), 1)
     }
 
     func testFrozenOrderHoldsWhilePointerInside() {

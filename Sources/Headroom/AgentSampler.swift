@@ -63,6 +63,8 @@ final class AgentSampler {
     private var slugCache: (mtime: Date?, slugs: Set<String>)?
 
     private(set) var sessionFileReads = 0
+    private(set) var transcriptReads = 0      // Aufrufe von readTail
+    private(set) var transcriptAccesses = 0   // jeder Aufruf einer TranscriptDirectory-Methode
 
     init(sessions: SessionDirectory = .live,
          projectsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects", isDirectory: true),
@@ -157,6 +159,9 @@ final class AgentSampler {
         slugCache = nil
         resolver.retain(cwds: [])
     }
+
+    /// Transkript- und Subagenten-Cache leeren (Dashboard zu, E15).
+    func dropTranscripts() {}  // K3
 
     // MARK: Zwischenspeicher
 

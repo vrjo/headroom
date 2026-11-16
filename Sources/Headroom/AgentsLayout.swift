@@ -33,6 +33,7 @@ struct AgentsReserve: Equatable {
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {
     static let maxRows = 8
+    static let rowHeight: Double = 28  // K4a: 40
 
     static func sorted(_ chats: [AgentChat], by sort: AgentSort) -> [AgentChat] {
         chats.sorted { lhs, rhs in
@@ -77,6 +78,12 @@ enum AgentsLayout {
         let plan = plan(report.chats, by: .memory, frozen: nil)
         return AgentsReserve(rows: plan.rows.count + (plan.more != nil ? 1 : 0), appsLine: appsLine)
     }
+
+    /// K1b-Gerüst, Logik folgt in K4a.
+    static func slots(reserve: AgentsReserve, used: Int) -> Int { 0 }
+    static func detail(_ chat: AgentChat) -> String { "" }
+    static func agentsText(_ names: [String]) -> String? { nil }
+    static func listHeight(slots: Int, ceiling: Double) -> Double { 0 }
 
     static func label(_ chat: AgentChat) -> (main: String, tool: String?) {
         let title = AgentText.clean(chat.title)
