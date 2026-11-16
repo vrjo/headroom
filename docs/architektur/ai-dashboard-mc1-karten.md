@@ -31,7 +31,14 @@ K1a–K1c ──► Z1 (Tests prüfen) ── muss vor K3 fertig sein ───�
   nach K1c zusätzlich `QueryStateTests` und die drei neuen Tests in `AgentSamplerTests`. Nach K2 grün
   `QueryProtocolTests`; nach K3 grün `QueryServerTests` (der Server läuft aber noch nirgends); nach K4 alles grün,
   die App öffnet den Socket; nach K5 liegt `headroom-query` im Bundle.
-- **Zahlen:** neu 28 + 22 + 14 + 3 = **67 Tests** (233 + 67 = 300). Nach K4: `Executed 300 tests, with 4 tests skipped and 0 failures`.
+- **K1d (Fix-Karte nach Z1, nur Tests, Befunde in `ai-dashboard-mc1-z1.md`):** Tests umgesetzt; Folge: `QueryProtocolTests` 28 → 30
+  (neu `testRunDripAnswerHitsTotalDeadline`, `testRunStopsReadingAtResponseLimit`), `QueryServerTests` 22 → 27 (neu
+  `testSeveralSilentClientsDelayIsBounded`, `testStopWithOpenConnections`, `testSinceFollowsInjectedClock`,
+  `testDirectoryModeRule`, `testForeignOwnerIsRefused`); `QueryTestSockets.swift`: `exchange(…, halfClose:)`,
+  `TestSocketServer.Reply` um `.drip` und `.flood`; `testRemoteReportWithoutTranscripts` neu aufgesetzt (gleiche Zahl).
+  Gleiche Rotlage: erst K3/K4 machen die Server-/State-/Sampler-Tests grün; K2 hält die Protokoll-Tests grün.
+- **Zahlen:** neu 30 + 27 + 14 + 3 = **74 Tests** (233 + 74 = **307**; vor K1d 28 + 22 + 14 + 3 = 67, 300).
+  Nach K4: `Executed 307 tests, with 4 tests skipped and 0 failures`.
 
 ## Für alle Karten (Regeln, die jeder Ausführer kennt)
 
@@ -50,7 +57,7 @@ K1a–K1c ──► Z1 (Tests prüfen) ── muss vor K3 fertig sein ───�
   in `MonitorModel.swift`, alle Oberflächen-Dateien (`*View.swift`, `MenuBar*.swift`, `TransientPanel.swift`,
   `FloatingWindow.swift`, `SharedViews.swift`), `Sources/HeadroomChargeDaemon/`, `Sources/ChargeLimitShared/`,
   `Codex Image *.png`, `docs/` (Ausnahme K5: `docs/architektur/messung-mc1.md`). Nichts committen.
-- **Tests aus K1a–K1c sind fest.** Spätere Karten ändern `QueryProtocolTests.swift`, `QueryServerTests.swift`,
+- **Tests aus K1a–K1d sind fest.** Spätere Karten ändern `QueryProtocolTests.swift`, `QueryServerTests.swift`,
   `QueryStateTests.swift`, `QueryTestSockets.swift` und die drei K1c-Tests in `AgentSamplerTests.swift` **nicht**.
   Hält eine Karte einen Test für falsch: nicht ändern, melden (Test, Sollwert, Begründung).
 - **Nie löschen** (PROJECT-STATE §3 Safety, Plan §3): Der Server entfernt **nur** einen verwaisten Socket
@@ -193,6 +200,15 @@ final class QueryServer {
 }
 ```
 `respond` läuft auf der Server-Queue (`DispatchQueue(label: "com.headroom.query", qos: .utility)`, seriell).
+**Ordner-Regel (Z1 Befund 9, gilt für `start()`):** Der Elternordner des Sockets gehört dem Nutzer (`st_uid == ownUID`) und
+ist weder gruppen- noch welt-schreibbar (`mode & 0o022 == 0`); es zählt **nicht** „genau 0700“. 0700 und 0755 → `.serving`
+(der vorhandene `~/Library/Application Support/Headroom/` hat 0755 und muss funktionieren); 0770/0775/0777, fremder
+Besitzer oder Symlink → `.unsafeDirectory`. Ein fehlender letzter Ordner wird mit 0700 angelegt. Der Socket selbst
+bleibt 0600.
+**Verbindungs-Grenze (Z1 Befund 10):** Verbindungen werden **nacheinander** bedient, je höchstens `serverDeadline` (2 s)
+ab `accept`; bis zu `backlog` (16) können gleichzeitig warten. Drei stumme Clients verzögern eine gültige Anfrage
+daher um höchstens ~6 s (Test: ≤ 8 s); der Server ist nicht parallel und braucht es nicht (eine Anfrage je Sekunde
+und Fernrechner).
 
 **`Sources/Headroom/QueryState.swift`** (K1c Gerüst, K4 Inhalt; `import Foundation`, `import HeadroomQueryCore`):
 ```swift
@@ -279,7 +295,7 @@ aus `QueryProtocolTests`; Stichprobe: `QueryProtocol.swift` hat keine Logik (nur
 - neu `Sources/HeadroomQuery/main.swift` – fertig, Wortlaut aus dem Vertrag.
 - neu `Tests/HeadroomTests/QueryTestSockets.swift` – Hilfen laut Vertrag, **voll funktionsfähig** (Testcode,
   rohe POSIX-Sockets: `socket(AF_UNIX, SOCK_STREAM, 0)`, `sockaddr_un`, `SO_RCVTIMEO`/`SO_SNDTIMEO`).
-- neu `Tests/HeadroomTests/QueryProtocolTests.swift` (28 Tests, `import HeadroomQueryCore`).
+- neu `Tests/HeadroomTests/QueryProtocolTests.swift` (28 Tests, nach K1d 30; `import HeadroomQueryCore`).
 - nicht anfassen: alles andere.
 
 **Tests – `QueryProtocolTests`** (`now` = 1_800_000_000; `p(_ s: String)` = `QueryRequest.parse(Data(s.utf8), now: now)`):
@@ -341,7 +357,7 @@ aus `QueryProtocolTests`; Stichprobe: `QueryProtocol.swift` hat keine Logik (nur
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K1a); `Package.swift`; `Tests/HeadroomTests/AgentSessionTests.swift` Z. 1–20.
 
 **Fertig wenn:** `swift build` → `Build complete!`; `swift test --filter QueryProtocolTests` → `Executed 28 tests`
-mit Fehlern (rot, gewollt; mindestens 20 rot); `swift test --skip QueryProtocolTests` → `0 failures`.
+(nach K1d: 30) mit Fehlern (rot, gewollt; mindestens 20 rot); `swift test --skip QueryProtocolTests` → `0 failures`.
 
 **Grenzen:** Keine Logik in den Stubs. Keine Sockets unter `~/Library`. **Stoppsignal:** ein Sollwert widerspricht
 einem anderen oder NETZ §2/§5, oder `HeadroomQuery` lässt sich als Ziel nicht bauen → nicht raten, melden.
@@ -370,7 +386,7 @@ Tests 21/22 rufen das echte `QueryServer.peerUID(of:)` (kein Ersatz).
 **Dateien:**
 - neu `Sources/Headroom/QueryServer.swift` – Gerüst laut Vertrag: `start` → `.failed(0)`, `stop` leer,
   `peerUID(of:)` → nil. Kopfkommentar „Gerüst aus K1b, Inhalt in K3 (M-C1)“.
-- neu `Tests/HeadroomTests/QueryServerTests.swift` (22 Tests).
+- neu `Tests/HeadroomTests/QueryServerTests.swift` (22 Tests, nach K1d 27: siehe „K1d“ unter Reihenfolge).
 - nicht anfassen: alles andere, insbesondere `QueryTestSockets.swift` (nur benutzen).
 
 **Tests – `QueryServerTests`** (Aufbau: `dir = try makeShortSocketDirectory()`, `path = dir + "/s.sock"`; Server mit
@@ -418,8 +434,8 @@ Lock; `peerUID` als veränderbare Closure; Teardown `server.stop()`):
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K1b); `Tests/HeadroomTests/QueryTestSockets.swift`;
 `Sources/HeadroomQueryCore/QueryProtocol.swift` (nur Signaturen).
 
-**Fertig wenn:** `swift build` → `Build complete!`; `swift test --filter QueryServerTests` → `Executed 22 tests` mit
-Fehlern (rot, gewollt; Tests 21 und 22 sind rot, weil das Gerüst nil bzw. `.failed(0)` liefert);
+**Fertig wenn:** `swift build` → `Build complete!`; `swift test --filter QueryServerTests` → `Executed 22 tests`
+(nach K1d: 27) mit Fehlern (rot, gewollt; Tests 21 und 22 sind rot, weil das Gerüst nil bzw. `.failed(0)` liefert);
 `swift test --skip QueryServerTests --skip QueryProtocolTests --skip QueryStateTests --skip AgentSamplerTests` →
 `0 failures` (K1c läuft ggf. parallel; dessen rote Tests sind dort gewollt, Review Befund 4).
 
@@ -569,7 +585,8 @@ geprüft; Client setzt `SO_NOSIGPIPE` und begrenzt das Lesen auf `maxResponseByt
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K2); `QueryProtocol.swift` (Gerüst);
 `QueryProtocolTests.swift`; `QueryTestSockets.swift`; `AgentSessions.swift` Funktion `read(pid:)`.
 
-**Fertig wenn:** `swift test --filter QueryProtocolTests` → `Executed 28 tests, with 0 failures`; `swift build` →
+**Fertig wenn:** `swift test --filter QueryProtocolTests` → `Executed 30 tests, with 0 failures`
+(28 + die zwei K1d-Tests: tropfender Server, Lesegrenze); `swift build` →
 `Build complete!`.
 
 **Grenzen:** Keine Tests ändern; keine Grenzwerte ändern; kein `Process`, keine Shell; nichts in `Sources/Headroom/`.
@@ -599,9 +616,12 @@ nie hängen bleibt.
 
 **Lösung (fest), `start()`:**
 1. Pfadlänge (UTF-8) > `maxPathBytes` → `.pathTooLong`.
-2. Elternordner: fehlt → **nur dieser letzte Ordner** mit 0o700 anlegen (`mkdir`), Großeltern muss existieren.
-   Dann `lstat`: Ordner (kein Symlink), `st_uid == ownUID`, `st_mode & 0o022 == 0` → sonst `.unsafeDirectory`.
-3. Pfad vorhanden (`lstat`): kein `S_ISSOCK` oder fremder Besitzer → `.pathOccupied`. Socket: Probe-`connect`;
+2. Elternordner (Regel siehe „Vertrag“, Z1 Befund 9): fehlt → **nur dieser letzte Ordner** mit 0o700 anlegen
+   (`mkdir`), Großeltern muss existieren. Dann `lstat`: Ordner (kein Symlink), `st_uid == ownUID` (ein fremder `ownUID`
+   → `.unsafeDirectory`), `st_mode & 0o022 == 0` → sonst `.unsafeDirectory`. **Nicht** „genau 0700“ verlangen: 0700
+   und 0755 → weiter; 0770, 0775, 0777 (und jedes Gruppen-/Welt-Schreibrecht) → `.unsafeDirectory`, nichts angelegt.
+3. Pfad vorhanden (`lstat`, folgt keinem Symlink): kein `S_ISSOCK` oder fremder Besitzer → `.pathOccupied` – auch ein
+   Symlink auf einen verwaisten oder laufenden Socket (Link und Ziel bleiben, nie `.otherServerRunning`). Socket: Probe-`connect`;
    gelingt er → `.otherServerRunning`. `ECONNREFUSED` kann unter macOS auch „Warteschlange eines lebenden Servers
    voll“ heißen (Review Befund 8) → 100 ms warten (`usleep(100_000)`), zweiter Probe-`connect`: gelingt er →
    `.otherServerRunning`; wieder `ECONNREFUSED` → verwaist, `unlink`. Jede andere errno bei einem der beiden
@@ -616,20 +636,25 @@ nie hängen bleibt.
   Schleife verlassen (wartende Verbindungen schließt der Kern mit dem Deskriptor; Review Befund 3). Je Verbindung:
   `FD_CLOEXEC`, `SO_NOSIGPIPE`, ausdrücklich blockierend: `accept` erbt unter macOS `O_NONBLOCK` vom lauschenden
   Socket → `let flags = fcntl(fd, F_GETFL); fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)` (Review Befund 5).
-  `peerUID(fd)` ≠ `ownUID` oder nil → sofort schließen, nichts senden. Frist `serverDeadline` ab `accept`; vor jedem
+  `peerUID(fd)` ≠ `ownUID` oder nil → sofort schließen, nichts senden (auch keine `not-json`-Antwort; unter 1 s).
+  Verbindungen kommen **nacheinander** dran (Verbindungs-Grenze im Vertrag: je ≤ 2 s, 16 wartend). Frist `serverDeadline` ab `accept`; vor jedem
   `read`/`write` `SO_RCVTIMEO`/`SO_SNDTIMEO` auf die Restzeit; Restzeit ≤ 0 → schließen. `EAGAIN`/`EWOULDBLOCK` beim
   blockierenden `read`/`write` = Zeitlimit abgelaufen → schließen. Lesen bis `\n`, EOF oder `maxRequestBytes + 1`
-  Bytes. An `parse` geht nur der Teil bis einschließlich zum **ersten** `\n`; Bytes danach (auch im selben
+  Bytes; mehr als 4096 Bytes ohne `\n` → sofort abbrechen (`too-large` oder schließen, unter 1 s, nicht die 2 s abwarten),
+  genau 4096 Bytes inklusive `\n` → beantworten. An `parse` geht nur der Teil bis einschließlich zum **ersten** `\n`; Bytes danach (auch im selben
   `read`) werden verworfen (Review Befund 12). Dann `QueryRequest.parse(…, now: now())`; Fehler →
   `QueryResponse.error(e)`, sonst `respond(request)`. Ganz schreiben (Teilschreiben fortsetzen, `EPIPE`/Zeitlimit →
-  abbrechen), schließen.
-- `stop()` (Review Befunde 3 und 10): unter Lock `stopping = true` setzen und Source/Semaphor übernehmen (nil →
+  abbrechen), schließen. Kein SIGPIPE (`SO_NOSIGPIPE`), auch wenn der Testprozess `SIGPIPE` auf `SIG_DFL` hat.
+- `stop()` (Review Befunde 3 und 10; Z1 Befund 8: mit offener stummer oder tropfender Verbindung kehrt es in ≤ 3 s
+  zurück und der Client sieht EOF/Reset): unter Lock `stopping = true` setzen und Source/Semaphor übernehmen (nil →
   schon gestoppt, zurück: idempotent); `source.cancel()`; dann `semaphore.wait(timeout: .now() + serverDeadline +
   0.5)` – höchstens so lange, damit Beenden nie an einer laufenden Verbindung hängt (der Cancel-Handler läuft erst,
   wenn die Queue die aktuelle Verbindung fertig hat; ein Zeitablauf ist kein Fehler, der Handler schließt später).
   `stop()` wird nie auf der Server-Queue gerufen (sonst wartet es die volle Frist). Danach die Datei nur entfernen,
   wenn `lstat` dieselben `(st_dev, st_ino)` liefert **und** `S_ISSOCK` **und** `st_uid == ownUID`; sonst nichts
-  löschen.
+  löschen (auch kein fremder Socket mit anderem Inode). Ein abgewiesener Server (`.otherServerRunning`, `.pathOccupied`,
+  `.unsafeDirectory`) löscht beim `stop()` nichts.
+- `now`: nur die eingespeiste Uhr (`since` wird gegen `now()` geprüft, nie gegen `Date()`).
 - `peerUID(of:)`: `getpeereid`; Fehler → nil.
 - Speicher: Lesepuffer je Verbindung ≤ 4097 Bytes, danach frei; kein Zustand je Verbindung über das Schließen hinaus.
 
@@ -639,7 +664,7 @@ den vorsichtigen Umgang mit Pfaden.
 **Lesepaket:** diese Datei („Für alle Karten“, „Vertrag“, K3); `QueryServer.swift` (Gerüst); `QueryServerTests.swift`;
 `QueryTestSockets.swift`; `QueryProtocol.swift` (nur `parse`, `error`, `QueryLimits`).
 
-**Fertig wenn:** `swift test --filter QueryServerTests` → `Executed 22 tests, with 0 failures`; `swift test` →
+**Fertig wenn:** `swift test --filter QueryServerTests` → `Executed 27 tests, with 0 failures`; `swift test` →
 alle außer `QueryStateTests` und den drei K1c-Tests in `AgentSamplerTests` grün.
 
 **Grenzen:** Keine Tests ändern, keine Grenzwerte ändern; kein `umask` (prozessweit, Rennen mit anderen Fäden);
@@ -662,7 +687,7 @@ Agenten werden für Fernanfragen nur gemessen, solange in den letzten 30 s gefra
 **Ausführer:** `umsetzer` sonnet hoch
 **Hängt ab von:** K1c, K3, Z3 (ohne hohen Befund).
 
-**Abnahme:** `swift test` → `Executed 300 tests, with 4 tests skipped and 0 failures`; Diff-Stichprobe: in
+**Abnahme:** `swift test` → `Executed 307 tests, with 4 tests skipped and 0 failures`; Diff-Stichprobe: in
 `MonitorModel.swift` nur die vier genannten Stellen; `tickAgents` ruft `run(keepReport:remote:expanded:system:)`; der
 Server-`respond` fängt nur `QueryState` ein, nicht `MonitorModel`; `QueryState.agents(report:)` liest kein
 `subagents`/`model` (E21).
@@ -723,7 +748,7 @@ Z. 8–64; `MonitorModel.swift` Z. 179–265, 432–470, 586–680, 1004–1154;
 `QueryProtocol.swift` (nur Typen).
 
 **Fertig wenn:** `swift test --filter QueryStateTests` → `Executed 14 tests, with 0 failures`;
-`swift test --filter AgentSamplerTests` → `Executed 12 tests, with 0 failures`; `swift test` → `Executed 300 tests,
+`swift test --filter AgentSamplerTests` → `Executed 11 tests, with 0 failures`; `swift test` → `Executed 307 tests,
 with 4 tests skipped and 0 failures`; `swift build -c release` → `Build complete!`.
 
 **Grenzen:** Keine Tests ändern; Takt-Zahlen (15/5/3 s) und `AgentCadence.interval/tolerance` unverändert; keine
@@ -861,7 +886,7 @@ den Karten nicht vor.
 
 Änderungen:
 - Kopf: Stand `0bb45a8`, 233 Tests (4 skipped).
-- Reihenfolge „Zahlen“: 28 + 22 + **14** + 3 = 67 neue Tests, nach K4 **300** (vorher 66 / 240).
+- Reihenfolge „Zahlen“: 28 + 22 + **14** + 3 = 67 neue Tests, nach K4 **300** (vorher 66 / 240); nach K1d 74 / **307**.
 - Für alle Karten: „Nicht anfassen“ um `AgentWork.swift`, `AgentLoad.swift`, `AgentsLayout.swift` und die
   M-A1e-Teile von `AgentSampler.swift` ergänzt; „E15 bleibt“ um `attachLoad`/Agent-Transkripte und die Zählung (E23)
   ergänzt; neue Regel „E21 und Format V1“ (kein `description`/`model`/`effort`/`runningAgents`/`load` in `QueryAgent`,
@@ -877,7 +902,7 @@ den Karten nicht vor.
   (Scharfschaltung, `system`-Werte, `expandedAgentChats`) angepasst; `keepReport: agentsDashboardOpen && showAIItem`
   (nur Fernbedarf → keine Transkripte); `tickAgents` beginnt mit `wasOff`-Rücksprung (kein Doppellauf);
   `applyAgents`/`aiWorking`/`toggleAgentChat`/`runForQuit` ausdrücklich unberührt; Lesepaket-Bereiche neu;
-  Fertig wenn 14 / 12 / 300 Tests.
+  Fertig wenn 14 / 12 / 300 Tests (nach K1d: 14 / 11 / 307).
 - K5: Vergleich zusätzlich mit M-A1e (24,2 MB), Dashboard während der Messung zu lassen; Lesepaket `messung-ma1e.md`.
 - Z4: Fragen zu E21, Doppellauf und Transkripten bei nur Fernbedarf ergänzt.
 - Offen: O5 ergänzt (Subagenten in der Menüleistenzahl), neu O11 (`model`/`effort`/Subagenten-Zahl erst mit M-N1).

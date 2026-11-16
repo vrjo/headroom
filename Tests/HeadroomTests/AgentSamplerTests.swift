@@ -201,23 +201,58 @@ extension AgentSamplerTests {
         XCTAssertEqual(AgentCadence.mode(itemShown: false, dashboardOpen: false, remoteDemand: false), .off)
     }
 
+    /// Echte Lage wie in AgentSamplerActivityTests: Sitzungsdatei 7000.json, Transkript mit Modell, ein laufender
+    /// Subagent (meta.json + frische jsonl) und cwd. Nur so erreicht der Lauf den Transkriptpfad (annotate).
     func testRemoteReportWithoutTranscripts() throws {
+        let procStart = "Sat Nov 14 20:49:20 2026"
+        let started = SessionFile.procStartSeconds(procStart)! * 1_000_000
         let sessions = try makeTempDirectory()
         let projects = try makeTempDirectory()
-        let fake = [process(pid: 100, ppid: 1, name: "claude", path: "/Users/test/.local/bin/claude")]
-        let sampler = sampler(sessions: sessions, projects: projects, scan: { _ in fake })
-        let result = sampler.run(keepReport: false, remote: true)
+        let root = process(pid: 7000, ppid: 1, name: "claude", path: "/usr/local/bin/claude", start: started)
+        let json = "{\"pid\":7000,\"procStart\":\"\(procStart)\",\"status\":\"busy\",\"name\":\"Chat A\",\"sessionId\":\"s-001\"}"
+        try json.write(to: sessions.appendingPathComponent("7000.json"), atomically: true, encoding: .utf8)
+        let folder = projects.appendingPathComponent("-Users-test-Shooter", isDirectory: true)
+        let subagents = folder.appendingPathComponent("s-001/subagents", isDirectory: true)
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        func line(_ object: [String: Any]) -> String {
+            String(decoding: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), as: UTF8.self) + "\n"
+        }
+        let user = line(["type": "user", "message": ["role": "user", "content": "synthetic"]])
+        let reply = line(["type": "assistant", "message": ["model": "claude-sonnet-5-5", "role": "assistant",
+                                                           "stop_reason": "end_turn",
+                                                           "content": [["type": "text", "text": "synthetic"]]]])
+        try Data((user + reply).utf8).write(to: folder.appendingPathComponent("s-001.jsonl"))
+        try Data("{\"agentType\":\"explorer\",\"description\":\"synthetic\"}".utf8)
+            .write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        try Data("{\"type\":\"user\"}\n".utf8).write(to: subagents.appendingPathComponent("agent-a1.jsonl"))
+        let fake = [root]
+        func makeSampler() -> AgentSampler {
+            sampler(sessions: sessions, projects: projects, scan: { _ in fake },
+                    currentDirectory: { $0 == 7000 ? "/Users/test/Shooter" : nil })
+        }
+
+        // Gegenprobe: offenes Dashboard liest das Transkript und kennt Modell und laufenden Agenten.
+        let open = makeSampler()
+        let full = try XCTUnwrap(try XCTUnwrap(open.run(keepReport: true).report).chats.first)
+        XCTAssertGreaterThan(open.transcriptAccesses, 0)
+        XCTAssertNotNil(full.model)
+        XCTAssertEqual(full.runningAgents, 1)
+
+        // Fernanfrage bei geschlossenem Dashboard: kein Transkriptzugriff, aber die billige Agentenzählung (E23).
+        let closed = makeSampler()
+        let result = closed.run(keepReport: false, remote: true)
         XCTAssertNil(result.report)
         let remote = try XCTUnwrap(result.remote)
-        XCTAssertEqual(sampler.transcriptAccesses, 0)
-        XCTAssertEqual(sampler.transcriptReads, 0)
-        XCTAssertEqual(sampler.agentTailReads, 0)
+        XCTAssertEqual(closed.transcriptAccesses, 0)
+        XCTAssertEqual(closed.transcriptReads, 0)
+        XCTAssertEqual(closed.agentTailReads, 0)
         XCTAssertNil(remote.load)
-        XCTAssertTrue(remote.chats.allSatisfy { $0.subagents.isEmpty && $0.model == nil })
-
-        let other = self.sampler(sessions: sessions, projects: projects, scan: { _ in fake })
-        let full = other.run(keepReport: true).report
-        XCTAssertEqual(remote.chats.count, full?.chats.count)
+        XCTAssertEqual(remote.chats.count, 1)
+        let chat = try XCTUnwrap(remote.chats.first)
+        XCTAssertTrue(chat.subagents.isEmpty)
+        XCTAssertNil(chat.model)
+        XCTAssertNil(chat.role)
+        XCTAssertEqual(chat.runningAgents, 1)
     }
 
     func testNoRemoteReportWhenNotAsked() throws {

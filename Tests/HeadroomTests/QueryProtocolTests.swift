@@ -293,4 +293,30 @@ final class QueryProtocolTests: XCTestCase {
         XCTAssertEqual(outcome.exitCode, QueryExit.failed)
         XCTAssertTrue(outcome.stdout.isEmpty)
     }
+
+    // MARK: Z1: Gesamtfrist und Lesegrenze (K1d)
+
+    func testRunDripAnswerHitsTotalDeadline() throws {
+        let path = try socketPath()
+        let server = try TestSocketServer(path: path, reply: .drip)
+        defer { server.stop() }
+        let started = Date()
+        let outcome = run([], path: path, timeout: 1)
+        // Zeitlimit = Exit 1 (Vertrag QueryExit.failed); jedes Byte kommt rechtzeitig, nur die Gesamtfrist greift.
+        XCTAssertEqual(outcome.exitCode, QueryExit.failed)
+        XCTAssertTrue(outcome.stdout.isEmpty)
+        XCTAssertLessThanOrEqual(Date().timeIntervalSince(started), 2)
+    }
+
+    func testRunStopsReadingAtResponseLimit() throws {
+        let path = try socketPath()
+        let server = try TestSocketServer(path: path, reply: .flood)
+        defer { server.stop() }
+        let started = Date()
+        let outcome = run([], path: path, timeout: 5)
+        // Ein Strom ohne Ende: der Client bricht an der Grenze ab, er liest nicht bis EOF oder bis zur Frist.
+        XCTAssertEqual(outcome.exitCode, QueryExit.failed)
+        XCTAssertTrue(outcome.stdout.isEmpty)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
 }

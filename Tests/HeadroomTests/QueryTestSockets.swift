@@ -80,13 +80,15 @@ enum QueryTestSockets {
 
     /// connect, send schreiben, (closeAfterSend: sofort close ohne Lesen → Data()), sonst shutdown(SHUT_WR)
     /// und bis EOF lesen (≤ 4 MB, Zeitlimit). nil = connect fehlgeschlagen.
-    static func exchange(path: String, send: Data, closeAfterSend: Bool = false, timeout: TimeInterval = 3) -> Data? {
+    /// `halfClose: false` lässt die Schreibseite offen (der Server muss die Anfrage von sich aus beenden).
+    static func exchange(path: String, send: Data, closeAfterSend: Bool = false, halfClose: Bool = true,
+                         timeout: TimeInterval = 3) -> Data? {
         guard let descriptor = makeSocket(timeout: timeout) else { return nil }
         defer { close(descriptor) }
         guard connectSocket(descriptor, path: path) else { return nil }
         _ = writeAll(descriptor, send)
         if closeAfterSend { return Data() }
-        shutdown(descriptor, SHUT_WR)
+        if halfClose { shutdown(descriptor, SHUT_WR) }
         var result = Data()
         let limit = 4 * 1024 * 1024
         let deadline = Date().addingTimeInterval(timeout)
@@ -142,7 +144,8 @@ enum QueryTestSockets {
 
 /// Nur für Client-Tests: nimmt **eine** Verbindung an, liest die Anfrage, antwortet je nach `reply`.
 final class TestSocketServer {
-    enum Reply { case data(Data), closeImmediately, silent }
+    /// `drip`: je 100 ms ein Byte, nie ein Ende (tropfender Server); `flood`: Daten ohne Ende, so schnell der Client liest.
+    enum Reply { case data(Data), closeImmediately, silent, drip, flood }
 
     private let path: String
     private let reply: Reply
@@ -220,6 +223,17 @@ final class TestSocketServer {
             break
         case .silent:
             while !isStopped { usleep(20_000) }
+        case .drip:
+            // Bricht ab, sobald der Client weg ist (SO_SNDTIMEO/EPIPE) oder der Test endet.
+            while !isStopped {
+                if !QueryTestSockets.writeAll(connection, Data("x".utf8)) { break }
+                usleep(100_000)
+            }
+        case .flood:
+            let chunk = Data(repeating: 0x78, count: 64 * 1024)
+            while !isStopped {
+                if !QueryTestSockets.writeAll(connection, chunk) { break }
+            }
         }
     }
 
