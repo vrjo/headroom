@@ -117,6 +117,27 @@ enum RemoteHostList {
         return Array(stored.filter { isValidAlias($0) && available.contains($0) && seen.insert($0).inserted }.prefix(maxHosts))
     }
 
+    static func updatedStored(_ stored: [String], toggling alias: String, enabled: Bool,
+                              available: [String]) -> [String]? {
+        guard available.contains(alias) else { return nil }
+        var updated = stored
+        if enabled {
+            let active = Self.enabled(stored: stored, available: available)
+            guard !active.contains(alias), active.count < maxHosts else { return nil }
+            if !updated.contains(alias) { updated.append(alias) }
+            // Nur bei Platzmangel alte, derzeit fehlende Aliase in Speicherreihenfolge entfernen.
+            let available = Set(available)
+            while updated.count > maxHosts,
+                  let index = updated.firstIndex(where: { !available.contains($0) }) {
+                updated.remove(at: index)
+            }
+            guard updated.count <= maxHosts else { return nil }
+        } else {
+            updated.removeAll { $0 == alias }
+        }
+        return updated
+    }
+
     static func paths(stored: Any?) -> [String: String] {
         guard let stored = stored as? [String: String] else { return [:] }
         return stored.filter { isValidAlias($0.key) && isValidRemotePath($0.value) }

@@ -1603,14 +1603,8 @@ final class MonitorModel: ObservableObject {
     }
 
     func setRemoteHost(_ alias: String, enabled: Bool) {
-        guard availableRemoteHosts.contains(alias) else { return }
-        var stored = defaults.stringArray(forKey: "remoteHosts") ?? []
-        if enabled {
-            guard !remoteHosts.contains(alias), remoteHosts.count < RemoteHostList.maxHosts else { return }
-            if !stored.contains(alias) { stored.append(alias) }
-        } else {
-            stored.removeAll { $0 == alias }
-        }
+        guard let stored = RemoteHostList.updatedStored(defaults.stringArray(forKey: "remoteHosts") ?? [],
+            toggling: alias, enabled: enabled, available: availableRemoteHosts) else { return }
         defaults.set(stored, forKey: "remoteHosts")
         remoteHosts = RemoteHostList.enabled(stored: stored, available: availableRemoteHosts)
         remoteItemsYielded = false

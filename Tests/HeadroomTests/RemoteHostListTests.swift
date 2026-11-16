@@ -152,4 +152,25 @@ final class RemoteHostListTests: XCTestCase {
         }
         XCTAssertTrue(checks.allSatisfy { $0 })
     }
+
+    func testEnableWithMissingStoredHostKeepsLimit() throws {
+        let normal = RemoteHostList.updatedStored(["a", "b"], toggling: "d", enabled: true,
+                                                  available: ["a", "b", "d"])
+        XCTAssertTrue(normal == ["a", "b", "d"], "Positivkontrolle: Dritter Host wird gespeichert")
+
+        let updated = try XCTUnwrap(RemoteHostList.updatedStored(["a", "b", "c"], toggling: "d", enabled: true,
+                                                                available: ["a", "b", "d"]))
+        XCTAssertTrue(updated == ["a", "b", "d"], "Fehlender Host muss vor dem Anschalten Platz machen")
+        XCTAssertTrue(RemoteHostList.enabled(stored: updated, available: ["a", "b", "c", "d"]) == ["a", "b", "d"],
+                      "Wiederkehrender Host darf die Auswahl nicht verdrängen")
+        XCTAssertNil(RemoteHostList.updatedStored(["a", "b", "c"], toggling: "d", enabled: true,
+                                                  available: ["a", "b", "c", "d"]))
+
+        let oldest = RemoteHostList.updatedStored(["a", "b", "c"], toggling: "d", enabled: true,
+                                                  available: ["b", "d"])
+        XCTAssertTrue(oldest == ["b", "c", "d"], "Nur den ältesten fehlenden Host entfernen, bis Platz ist")
+        let disabled = RemoteHostList.updatedStored(["a", "b", "c"], toggling: "b", enabled: false,
+                                                    available: ["b", "d"])
+        XCTAssertTrue(disabled == ["a", "c"], "Abschalten entfernt ausschließlich den geschalteten Alias")
+    }
 }

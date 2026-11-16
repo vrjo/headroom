@@ -325,4 +325,50 @@ final class RemoteMonitorTests: XCTestCase {
         try require(XCTWaiter.wait(for: [done], timeout: 2) == .completed, "Alte Completion geliefert")
         try require(monitor.states == before, "Alte laufende Nummer darf Zustand nicht ändern")
     }
+
+    func testPauseCancelsRunningWithoutFailure() throws {
+        let pairs: [(NotificationCenter, Notification.Name, Notification.Name)] = [
+            (workspace, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
+            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+            (distributed, Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"))
+        ]
+        for (center, pause, resume) in pairs {
+            now = t0
+            let fake = FakeTransport()
+            let monitor = make(fake)
+            activate(monitor)
+            monitor.tick()
+            let first = try firstQuery(fake)
+            let success = expectation(description: "Vorheriger Erfolg verarbeitet")
+            fake.deliver(first, result: validResult()) { success.fulfill() }
+            try require(XCTWaiter.wait(for: [success], timeout: 2) == .completed, "Positivkontrolle: Erfolg zugestellt")
+            let before = monitor.states
+            try require(before.first?.status == .ok, "Positivkontrolle: Host ist nach Erfolg ok")
+
+            monitor.tick()
+            XCTAssertEqual(fake.queries.count, 2)
+            let pending = try XCTUnwrap(fake.queries.last)
+            XCTAssertEqual(pending.cancelCount, 0)
+            center.post(name: pause, object: nil)
+            XCTAssertEqual(pending.cancelCount, 1, "Pause bricht laufende Abfrage genau einmal ab")
+            XCTAssertTrue(monitor.states == before, "Pause bewahrt den vollständigen Hostzustand")
+            XCTAssertTrue(monitor.states.first?.status == .ok)
+            XCTAssertEqual(monitor.states.first?.consecutiveFailures, 0)
+
+            now = t0.addingTimeInterval(RemoteMonitor.watchdogLimit + 1)
+            center.post(name: resume, object: nil)
+            XCTAssertEqual(fake.queries.count, 3, "Aufwachen startet sofort eine neue Abfrage")
+            XCTAssertEqual(pending.cancelCount, 1)
+            XCTAssertTrue(monitor.states == before, "Schlafdauer zählt nicht als Abfragefehler")
+
+            let late = expectation(description: "Verspätete Antwort verworfen")
+            let timeout = TransportResult(exitCode: nil, stdout: Data(), truncated: false, timedOut: true)
+            fake.deliver(pending, result: timeout) { late.fulfill() }
+            try require(XCTWaiter.wait(for: [late], timeout: 2) == .completed, "Verspätete Antwort zugestellt")
+            XCTAssertTrue(monitor.states == before, "Alte Abfragenummer darf keinen Fehler setzen")
+            monitor.tick()
+            XCTAssertEqual(fake.queries.count, 3, "Alte Completion darf neue laufende Abfrage nicht entfernen")
+            monitor.shutdown()
+        }
+    }
 }

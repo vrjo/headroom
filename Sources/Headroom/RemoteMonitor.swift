@@ -82,7 +82,15 @@ final class RemoteMonitor {
         for (name, pauses) in [(pause, true), (resume, false)] {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self = self, !self.stopped else { return }
-                if pauses { self.pauseReasons.insert(reason) } else { self.pauseReasons.remove(reason) }
+                if pauses {
+                    self.pauseReasons.insert(reason)
+                    // Vor dem Abbruch austragen: späte Completions dürfen keinen Fehler zählen.
+                    let queries = self.running
+                    self.running.removeAll()
+                    for query in queries.values { query.handle.cancel() }
+                } else {
+                    self.pauseReasons.remove(reason)
+                }
                 self.updateTimer()
                 if !pauses && !self.isPaused { self.tick() }
             }
