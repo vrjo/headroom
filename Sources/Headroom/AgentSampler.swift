@@ -56,6 +56,11 @@ final class AgentSampler {
     private let gpu: GPUClientReading
 
     private var table: ProcessTable?
+    /// K3: Gesamt-CPU des Rechners aus eigenen Δ-Ticks (nicht `CPUSampler`: anderer Takt). Läuft in jedem Lauf,
+    /// damit das Δ zum Δ der Prozess-CPU passt; nur Zahlen, kein Inhalt.
+    private var hostCPU = HostCPUMemory()
+    /// GPU-Zähler der letzten offenen Läufe; leer, sobald das Dashboard zu ist (erster offener Lauf ohne Rate).
+    private var gpuRates = GPURateMemory()
     /// cwd je Identität; Fehlschläge werden in `cwdMissing` gemerkt, damit nicht jeder Lauf
     /// den teuren Aufruf wiederholt.
     private var cwdCache: [ProcessCore.ProcessIdentity: String] = [:]
@@ -135,6 +140,11 @@ final class AgentSampler {
 
         let scanned = scan(table)
 
+        // K3: ein host_processor_info je Lauf (im Prozess, kein Prozessstart), auch bei geschlossenem Dashboard.
+        let ticks = HostTicks.read()
+        let hostShare = ticks.flatMap { hostCPU.share(ticks: $0) }
+        let cores = (ticks?.count ?? 0) / Int(CPU_STATE_MAX)
+
         // cwd nur für Kandidaten holen, je Identität einmal.
         let candidates = AgentClassifier.cwdCandidates(in: scanned)
         // Nachfahren eines Codex-Servers wechseln mit `cd` das Projekt: bei offenem Dashboard
@@ -186,6 +196,8 @@ final class AgentSampler {
         if keepReport {
             annotate(&report, processes: processes, sessions: sessionFiles, expanded: expanded)
             transcriptCache = transcriptCache.filter { chatIDs.contains($0.key) }
+            attachLoad(&report, processes: processes, system: system, hostShare: hostShare,
+                       cores: cores > 0 ? cores : ProcessInfo.processInfo.activeProcessorCount)
         } else {
             dropTranscripts()
         }
@@ -208,6 +220,7 @@ final class AgentSampler {
         sessionCache = [:]
         slugCache = nil
         agentCountCache = [:]
+        hostCPU = HostCPUMemory()
         dropTranscripts()
         resolver.retain(cwds: [])
     }
@@ -217,6 +230,7 @@ final class AgentSampler {
     /// bleiben); der nächste Zähllauf liest meta.json neu, sodass ein später geöffnetes Dashboard sie wieder hat.
     func dropTranscripts() {
         transcriptCache = [:]
+        gpuRates = GPURateMemory()
         agentModelCache = [:]
         for (key, var entry) in agentCountCache {
             entry.running = entry.running.map {
@@ -225,6 +239,27 @@ final class AgentSampler {
             entry.memory.metas = [:]
             agentCountCache[key] = entry
         }
+    }
+
+    // MARK: Last
+
+    /// `childCPUPercent` je Chat und `report.load` (Ziel 5, E24/E25). Nur bei offenem Dashboard; genau ein
+    /// `gpu.read()` je Lauf. Die GPU-Rate braucht zwei Läufe, der erste liefert keine.
+    private func attachLoad(_ report: inout AgentReport, processes: [ProcessSnapshot], system: [SystemLoad],
+                            hostShare: Double?, cores: Int) {
+        var cpu: [pid_t: Double] = [:]
+        for process in processes { cpu[process.pid] = process.cpuPercent }
+        for index in report.chats.indices {
+            let chat = report.chats[index]
+            report.chats[index].childCPUPercent = chat.memberPIDs.filter { $0 != chat.rootPID }
+                .reduce(0) { $0 + (cpu[$1] ?? 0) }
+        }
+        let samples = gpu.read()
+        var names: [pid_t: String] = [:]
+        for sample in samples where names[sample.pid] == nil { names[sample.pid] = sample.name }
+        let rates = gpuRates.rates(samples, at: ProcessInfo.processInfo.systemUptime)
+        report.load = AgentLoadRules.load(processes: processes, chats: report.chats, gpu: rates, gpuNames: names,
+                                          system: system, hostCPU: hostShare, cores: cores)
     }
 
     // MARK: Tätigkeit
