@@ -55,6 +55,11 @@ zweitblick: 12 Befunde (hoch 3) eingearbeitet, Nachprüfung 8 Befunde (hoch 0) e
 noch nicht von zweitblick geprüft – vor den Karten von M-Ü4 nachholen. Noch nichts gebaut, nichts committet.
 **Nächster Schritt:** Bau von M-N1 nach `ai-dashboard-mn1-karten.md` (Übergabe `docs/uebergabe/2026-11-16-bau-mn1.md`).
 
+**M-X1 gebaut (2026-11-16):** Codex-/agy-Läufe je Projekt als eine aufklappbare Zeile (`codex-agenten.md`).
+**M-L2 erste Runde (2026-11-16, 032be02):** Ruhe-CPU bei geschlossenem Fenster ≈ 0,7 % (≤ 1 % erfüllt, < 0,3 % unrealistisch bei 1-s-Takt);
+`MemoryRelief` gibt Heap 3 s nach Schließen und 30 s nach Start zurück (Footprint 26 MB nach 65 s, vorher 31,8 MB). Wirkung nach dem
+Schließen des Fensters braucht einen Klick des Nutzers, Anleitung in `messung-ml2.md`. 423 Tests, 0 Fehler.
+
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
 `KERN_PROC_ALL`, `top -l 2`, kein Hover-Wachsen, kein Springen der Blase).
