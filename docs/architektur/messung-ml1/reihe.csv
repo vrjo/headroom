@@ -1,0 +1,3 @@
+label;zeit;phys_footprint_MB;peak_MB;rss_MB;cpu
+t0;2026-11-16T11:50:07;31.8;31.9;69.8;1.2
+t5min;2026-11-16T11:55:05;24.9;32.0;69.0;0.7
