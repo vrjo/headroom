@@ -15,7 +15,12 @@ struct TransportResult: Equatable {
 }
 
 final class TransportHandle {
-    func cancel() {}
+    /// Einhängepunkt für den Läufer (K3) und den Fake-Transport der Tests: `cancel()` ruft ihn auf.
+    private let onCancel: (() -> Void)?
+
+    init(onCancel: (() -> Void)? = nil) { self.onCancel = onCancel }
+
+    func cancel() { onCancel?() }
 }
 
 protocol RemoteTransport: AnyObject {
