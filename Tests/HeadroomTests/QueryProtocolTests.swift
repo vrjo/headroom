@@ -43,6 +43,15 @@ final class QueryProtocolTests: XCTestCase {
         XCTAssertEqual(p("{\"v\":1,\"x\":\"y\"}"), .success(QueryRequest()))
     }
 
+    func testParseRejectsDeepNestingAndHugeNumbers() {
+        let deep = String(repeating: "[", count: 2047) + String(repeating: "]", count: 2047)
+        XCTAssertLessThan(deep.utf8.count, 4096)
+        XCTAssertEqual(p(deep), .failure(.notJSON))
+        XCTAssertNotEqual(p("{\"v\":99999999999999999999999}"), .success(QueryRequest()))
+        XCTAssertNotEqual(p("{\"v\":1e400}"), .success(QueryRequest()))
+        XCTAssertEqual(p("{\"v\":1,\"since\":99999999999999999999999}"), .failure(.badSince))
+    }
+
     func testParseRejectsNotJSON() {
         XCTAssertEqual(p("hello"), .failure(.notJSON))
         XCTAssertEqual(p("[1]"), .failure(.notJSON))
@@ -318,5 +327,38 @@ final class QueryProtocolTests: XCTestCase {
         XCTAssertEqual(outcome.exitCode, QueryExit.failed)
         XCTAssertTrue(outcome.stdout.isEmpty)
         XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    }
+
+    func testRunAcceptsHugeTimeouts() throws {
+        for timeout in [TimeInterval.infinity, 1e300, TimeInterval.nan] {
+            let path = try socketPath()
+            let server = try TestSocketServer(path: path, reply: .data(Data("{\"v\":1}\n".utf8)))
+            defer { server.stop() }
+            let outcome = run([], path: path, timeout: timeout)
+            if timeout.isNaN {
+                XCTAssertEqual(outcome.exitCode, QueryExit.failed)
+            } else {
+                XCTAssertEqual(outcome.exitCode, QueryExit.ok, "\(timeout)")
+            }
+        }
+    }
+
+    func testRunRejectsForeignPeerUID() throws {
+        let path = try socketPath()
+        let server = try TestSocketServer(path: path, reply: .data(Data("{\"v\":1}\n".utf8)))
+        defer { server.stop() }
+        let outcome = QueryClient.run(arguments: [], socketPath: path, timeout: 5, peerUID: { _ in getuid() + 1 })
+        XCTAssertEqual(outcome.exitCode, QueryExit.failed)
+        XCTAssertTrue(outcome.stdout.isEmpty)
+        XCTAssertFalse(outcome.stderr.isEmpty)
+    }
+
+    func testRunRejectsUnknownPeerUID() throws {
+        let path = try socketPath()
+        let server = try TestSocketServer(path: path, reply: .data(Data("{\"v\":1}\n".utf8)))
+        defer { server.stop() }
+        let outcome = QueryClient.run(arguments: [], socketPath: path, timeout: 5, peerUID: { _ in nil })
+        XCTAssertEqual(outcome.exitCode, QueryExit.failed)
+        XCTAssertTrue(outcome.stdout.isEmpty)
     }
 }

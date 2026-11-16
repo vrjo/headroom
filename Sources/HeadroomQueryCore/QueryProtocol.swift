@@ -55,6 +55,8 @@ public struct QueryRequest: Equatable {
         guard data.count <= QueryLimits.maxRequestBytes else { return .failure(.tooLarge) }
         // Das erste "\n" beendet die Anfrage; es und alles danach wird verworfen (kein zweites Objekt).
         let line = data.firstIndex(of: 0x0A).map { data.prefix(upTo: $0) } ?? data
+        // Grobe Tiefenbremse vor dem Parser: mehr als 64 Klammern (auch in Strings gezählt) gelten als kein JSON.
+        guard line.reduce(0, { $0 + ($1 == 0x5B || $1 == 0x7B ? 1 : 0) }) <= 64 else { return .failure(.notJSON) }
         guard let parsed = try? JSONSerialization.jsonObject(with: Data(line), options: []),
               let object = parsed as? [String: Any] else { return .failure(.notJSON) }
 

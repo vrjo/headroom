@@ -49,8 +49,17 @@ public enum QueryClient {
         return Int64(text)
     }
 
+    /// UID des Gegenübers eines verbundenen Unix-Sockets (`getpeereid`); nil bei Fehler.
+    public static func peerUID(of descriptor: Int32) -> uid_t? {
+        var uid: uid_t = 0
+        var gid: gid_t = 0
+        return getpeereid(descriptor, &uid, &gid) == 0 ? uid : nil
+    }
+
+    /// `peerUID` ist nur für Tests austauschbar (eine fremde UID ist ohne root nicht herzustellen).
     public static func run(arguments: [String], socketPath: String,
-                           timeout: TimeInterval = QueryLimits.clientTimeout) -> Outcome {
+                           timeout: TimeInterval = QueryLimits.clientTimeout,
+                           peerUID: (Int32) -> uid_t? = QueryClient.peerUID(of:)) -> Outcome {
         guard let request = parseArguments(arguments) else {
             return fail(QueryExit.usage, usageText)
         }
@@ -60,7 +69,7 @@ public enum QueryClient {
         // jeder andere Fehler (Rechte, Pfad kaputt) ist ein Fehler, kein "läuft nicht".
         var info = stat()
         guard lstat(socketPath, &info) == 0 else {
-            if errno == ENOENT { return fail(QueryExit.notRunning, "headroom-query: Headroom is not running") }
+            if errno == ENOENT { return fail(QueryExit.notRunning, "headroom-query: Headroom is not running or busy") }
             return fail(QueryExit.failed, "headroom-query: cannot access the socket")
         }
         guard (info.st_mode & S_IFMT) == S_IFSOCK, info.st_uid == getuid() else {
@@ -98,9 +107,14 @@ public enum QueryClient {
         }
         guard connected == 0 else {
             if errno == ENOENT || errno == ECONNREFUSED {
-                return fail(QueryExit.notRunning, "headroom-query: Headroom is not running")
+                return fail(QueryExit.notRunning, "headroom-query: Headroom is not running or busy")
             }
             return fail(QueryExit.failed, "headroom-query: cannot connect to Headroom")
+        }
+
+        // Auch nach dem Verbinden: nur ein Server desselben Benutzers bekommt eine Anfrage (nichts wird geloggt).
+        guard peerUID(descriptor) == getuid() else {
+            return fail(QueryExit.failed, "headroom-query: the server is not of this user")
         }
 
         guard write(all: request.encoded(), to: descriptor, clock: clock) else {
@@ -128,7 +142,10 @@ public enum QueryClient {
     /// Gesamtfrist über alle Schritte, auf der monotonen Uhr (eine Systemuhr-Änderung verlängert sie nicht).
     private struct Deadline {
         let end: TimeInterval
-        init(_ timeout: TimeInterval) { end = ProcessInfo.processInfo.systemUptime + max(timeout, 0) }
+        init(_ timeout: TimeInterval) {
+            // Begrenzt (und NaN = 0), damit `Int(bounded)` in `arm` nie überläuft.
+            end = ProcessInfo.processInfo.systemUptime + (timeout.isNaN ? 0 : min(max(timeout, 0), 3600))
+        }
         var remaining: TimeInterval { return end - ProcessInfo.processInfo.systemUptime }
     }
 
