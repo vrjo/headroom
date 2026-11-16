@@ -36,7 +36,7 @@ App-Texte Englisch, Kommentare und Doku Deutsch.
 | `headroom-netz-mf1-*.md` | M-F1 Karten und Review (erledigt) |
 
 ## Stand der Meilensteine
-M1 ✓ · M-F1 ✓ · M-P1 ✓ · M-T1 ✓ · M-A1a ✓ · M-A1b ✓ · M-A1c ✓ (9cb83dd, Gerätetest offen) · M-A1d ✓ (alle Chats, Zeile Tätigkeit/Rolle; Gerätetest offen) → **M-L1** (Speicher messen, Ziel ≤ 30 MB) → M-C1 → M-N1 → M-R1 → M-L2.
+M1 ✓ · M-F1 ✓ · M-P1 ✓ · M-T1 ✓ · M-A1a ✓ · M-A1b ✓ · M-A1c ✓ (9cb83dd, Gerätetest offen) · M-A1d ✓ (alle Chats, Zeile Tätigkeit/Rolle; Gerätetest offen) · M-L1 ✓ (24,9 MB geschlossen; 1-h-Wert und Dashboard-offen am Gerät offen, `messung-ml1.md`) → **M-C1** (Karten `ai-dashboard-mc1-karten.md`, Review eingearbeitet; Bau ab K1a) → M-C1 → M-N1 → M-R1 → M-L2.
 
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
