@@ -201,6 +201,10 @@ struct DetailChart: View {
 enum ContentWindow {
     static var current: NSWindow? { FloatingWindow.shared.window ?? TransientPanel.shared.window }
 
+    static func combinedCeiling(_ a: Double, _ b: Double?) -> Double {
+        b.map { min(a, $0) } ?? a
+    }
+
     static func listCeiling(currentListHeight: Double) -> Double? {
         listCeiling(currentListHeight: currentListHeight, window: current)
     }

@@ -149,4 +149,16 @@ final class BoardPlacementTests: XCTestCase {
                        MonitorModel.minimumListHeight)
     }
 
+    @MainActor
+    func testCombinedCeilingTakesMinimum() {
+        XCTAssertEqual(ContentWindow.combinedCeiling(400, 250), 250)
+        XCTAssertEqual(ContentWindow.combinedCeiling(250, 400), 250)
+        XCTAssertEqual(ContentWindow.combinedCeiling(250, 250), 250)
+    }
+
+    @MainActor
+    func testCombinedCeilingWithoutOtherSurface() {
+        XCTAssertEqual(ContentWindow.combinedCeiling(400, nil), 400)
+    }
+
 }

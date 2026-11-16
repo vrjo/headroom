@@ -87,4 +87,31 @@ final class BoardCadenceTests: XCTestCase {
         visibility.set("screen", hidden: false)
         XCTAssertTrue(visibility.isVisible)
     }
+    @MainActor
+    func testHiddenBoardKeepsLastReport() {
+        let held = AgentReport(chats: [], apps: [], cpuMeasured: false)
+        let fresh = AgentReport(chats: [], apps: [])
+        XCTAssertEqual(MonitorModel.heldReport(readsTranscripts: false, dashboardOpen: true,
+                                             fresh: fresh, held: held), held)
+        XCTAssertEqual(MonitorModel.heldReport(readsTranscripts: false, dashboardOpen: true,
+                                             fresh: nil, held: held), held)
+    }
+
+    @MainActor
+    func testClosedDropsReport() {
+        let held = AgentReport(chats: [], apps: [])
+        XCTAssertNil(MonitorModel.heldReport(readsTranscripts: false, dashboardOpen: false,
+                                            fresh: held, held: held))
+    }
+
+    @MainActor
+    func testReadingUsesFresh() {
+        let held = AgentReport(chats: [], apps: [], cpuMeasured: false)
+        let fresh = AgentReport(chats: [], apps: [])
+        XCTAssertEqual(MonitorModel.heldReport(readsTranscripts: true, dashboardOpen: true,
+                                             fresh: fresh, held: held), fresh)
+        XCTAssertNil(MonitorModel.heldReport(readsTranscripts: true, dashboardOpen: true,
+                                            fresh: nil, held: held))
+    }
+
 }

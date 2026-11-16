@@ -47,6 +47,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     private var panel: NSPanel?
     private weak var controller: NSHostingController<AnyView>?
     private var contentWatcher: AnyCancellable?
+    private var boardEventMonitor: Any?
     private var fitScheduled = false
 
     /// Die obere linke Ecke, an der das Fenster erscheinen soll.
@@ -75,6 +76,11 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
 
     static func pinAgentsBoard(model: MonitorModel) {
         agentsBoard.open(model: model)
+        if let panel = agentsBoard.panel {
+            let number = panel.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            BoardPlacement.save(BoardFrame(x: panel.frame.minX, top: panel.frame.maxY,
+                                           screen: number?.uint32Value), to: .standard)
+        }
         BoardPlacement.setPinned(true, .standard)
         TransientPanel.shared.close()
         if shared.isOpen, model.metric == .agents { shared.close() }
@@ -184,6 +190,15 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             }
         }
 
+        if content == .agentsBoard {
+            model.agentsBoardOcclusionChanged(visible: panel.occlusionState.contains(.visible))
+            boardEventMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak panel, weak model] event in
+                    if let panel, event.window === panel { model?.agentsBoardTouched() }
+                    return event
+                }
+        }
+
         // Das transiente Fenster daneben stehen zu lassen, wäre derselbe Inhalt zweimal.
         if content == .surface { TransientPanel.shared.close() }
     }
@@ -200,6 +215,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         placementWork?.cancel()
         placementWork = nil
         contentWatcher = nil
+        if let boardEventMonitor { NSEvent.removeMonitor(boardEventMonitor) }
+        boardEventMonitor = nil
         controller = nil
         panel?.contentViewController = nil
         panel?.close()
@@ -341,9 +358,17 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard content == .agentsBoard, let panel else { return }
+        MonitorModel.shared.agentsBoardOcclusionChanged(visible: panel.occlusionState.contains(.visible))
+    }
+
     func windowWillClose(_ notification: Notification) {
         placementWork?.cancel()
         placementWork = nil
+        contentWatcher = nil
+        if let boardEventMonitor { NSEvent.removeMonitor(boardEventMonitor) }
+        boardEventMonitor = nil
         panel = nil
         anchor = nil
         isOpen = false
@@ -372,6 +397,9 @@ private struct AgentsBoardRoot: View {
     var body: some View {
         AgentsView(model: model, explain: {})
             .environment(\.agentsSurface, .board)
+            .onContinuousHover { phase in
+                if case .active = phase { model.agentsBoardTouched() }
+            }
             .background(Nebula.void)
             .environment(\.colorScheme, .dark)
             .clipShape(BubbleShape(arrowX: nil))

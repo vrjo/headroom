@@ -1076,15 +1076,71 @@ final class MonitorModel: ObservableObject {
     // MARK: Agenten
 
     private(set) var agentsBoardOpen = false
+    private var boardVisibility = BoardVisibility()
+    private var boardTouchedAt: Date?
+    private var boardObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     func agentsBoardOpened() {
+        guard !agentsBoardOpen else { return }
         agentsBoardOpen = true
+        observeBoardVisibility(NSWorkspace.shared.notificationCenter,
+            NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, reason: "screen")
+        observeBoardVisibility(DistributedNotificationCenter.default(),
+            Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), reason: "lock")
         syncAgentsDashboard()
+        agentsBoardVisibilityChanged()
     }
 
     func agentsBoardClosed() {
+        guard agentsBoardOpen else { return }
+        for (center, token) in boardObservers { center.removeObserver(token) }
+        boardObservers.removeAll()
+        boardVisibility = BoardVisibility()
+        boardTouchedAt = nil
         agentsBoardOpen = false
         syncAgentsDashboard()
+        agentsBoardVisibilityChanged()
+    }
+
+    private func observeBoardVisibility(_ center: NotificationCenter, _ pause: Notification.Name,
+                                        _ resume: Notification.Name, reason: String) {
+        for (name, hidden) in [(pause, true), (resume, false)] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                // Der Beobachter wird synchron auf der Hauptwarteschlange ausgeführt.
+                MainActor.assumeIsolated {
+                    guard let self, self.agentsBoardOpen else { return }
+                    self.boardVisibility.set(reason, hidden: hidden)
+                    self.agentsBoardVisibilityChanged()
+                }
+            }
+            boardObservers.append((center, token))
+        }
+    }
+
+    func agentsBoardOcclusionChanged(visible: Bool) {
+        guard agentsBoardOpen else { return }
+        boardVisibility.set("occluded", hidden: !visible)
+        agentsBoardVisibilityChanged()
+    }
+
+    func agentsBoardTouched() {
+        guard agentsBoardOpen else { return }
+        let now = Date()
+        if let boardTouchedAt, now.timeIntervalSince(boardTouchedAt) < 1 { return }
+        boardTouchedAt = now
+        if agentCadence == .pinned { updateAgentCadence() }
+    }
+
+    private func agentsBoardVisibilityChanged() {
+        let before = agentCadence
+        updateAgentCadence()
+        if before == .background && agentCadence.readsTranscripts { tickAgents() }
+    }
+
+    static func heldReport(readsTranscripts: Bool, dashboardOpen: Bool,
+                           fresh: AgentReport?, held: AgentReport?) -> AgentReport? {
+        if readsTranscripts { return fresh }
+        return dashboardOpen ? held : nil
     }
 
     static func agentsShown(bubble: Bool, boardOpen: Bool) -> Bool {
@@ -1110,12 +1166,17 @@ final class MonitorModel: ObservableObject {
     }
 
     func fitAgentListToScreen(window: NSWindow?, board: Bool) {
-        guard board == agentsBoardOpen, agentsDashboardOpen,
-              let ceiling = ContentWindow.listCeiling(
-                currentListHeight: AgentsLayout.listHeight(
-                    slots: AgentsLayout.slots(reserve: agentReserve, used: agentVisibleRows),
-                    ceiling: agentListCeiling), window: window)
+        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        guard agentsDashboardOpen, board ? agentsBoardOpen : bubble else { return }
+        let height = AgentsLayout.listHeight(
+            slots: AgentsLayout.slots(reserve: agentReserve, used: agentVisibleRows),
+            ceiling: agentListCeiling)
+        guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: height, window: window)
         else { return }
+        let otherWindow = board ? (bubble ? ContentWindow.current : nil)
+            : (agentsBoardOpen ? FloatingWindow.agentsBoard.window : nil)
+        let ceiling = ContentWindow.combinedCeiling(ownCeiling,
+            ContentWindow.listCeiling(currentListHeight: height, window: otherWindow))
         if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
 
@@ -1134,7 +1195,10 @@ final class MonitorModel: ObservableObject {
 
     private func updateAgentCadence() {
         updateRemoteDemand()
-        let mode = AgentCadence.mode(itemShown: showAIItem, dashboardOpen: agentsDashboardOpen,
+        let board = BoardDemand.of(open: agentsBoardOpen, visible: boardVisibility.isVisible,
+                                   touchedAt: boardTouchedAt, now: Date())
+        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        let mode = AgentCadence.mode(itemShown: showAIItem, bubbleShowsAgents: bubble, board: board,
                                      remoteDemand: queryState.agentsDemanded(now: Date()))
         guard mode != agentCadence else { return }
         let previous = agentCadence
@@ -1180,11 +1244,15 @@ final class MonitorModel: ObservableObject {
         var system: [SystemLoad] = []
         if let at = systemLoadsAt, ProcessInfo.processInfo.systemUptime - at <= 30 { system = systemLoads }
         // M-C1: Fernbedarf misst Agenten auch ohne AI-Item, aber nie Transkripte (E15): `keepReport` nur im
-        // Takt `.foreground`, sonst bliebe ein offenes Dashboard ohne Item eine Transkript-Lesung.
+        // lesenden Takt, sonst bliebe ein verdecktes Board oder ein Dashboard ohne Item eine Transkript-Lesung.
         let remote = queryState.agentsDemanded(now: Date())
-        let result = agentSampler.run(keepReport: agentsDashboardOpen && showAIItem, remote: remote,
+        let readsTranscripts = agentCadence.readsTranscripts && showAIItem
+        let result = agentSampler.run(keepReport: readsTranscripts, remote: remote,
                                       expanded: expandedAgentChats, system: system)
-        applyAgents(summary: result.summary, report: result.report)
+        applyAgents(summary: result.summary,
+                    report: Self.heldReport(readsTranscripts: readsTranscripts,
+                                            dashboardOpen: agentsDashboardOpen,
+                                            fresh: result.report, held: agentReport))
         if let fresh = result.remote {
             let mapped = QueryState.agents(report: fresh)
             queryState.update(agents: mapped.agents, apps: mapped.apps)
@@ -1248,7 +1316,10 @@ final class MonitorModel: ObservableObject {
         let visible = Self.agentsShown(
             bubble: Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page),
             boardOpen: agentsBoardOpen)
-        guard visible != agentsDashboardOpen else { return }
+        guard visible != agentsDashboardOpen else {
+            agentsBoardVisibilityChanged()
+            return
+        }
         if visible { agentsDashboardOpened() } else { agentsDashboardClosed() }
     }
 
@@ -1661,7 +1732,11 @@ final class MonitorModel: ObservableObject {
     }
 
     private func updateRemoteDemand() {
-        remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded, dashboardOpen: agentsDashboardOpen)
+        let board = BoardDemand.of(open: agentsBoardOpen, visible: boardVisibility.isVisible,
+                                   touchedAt: boardTouchedAt, now: Date())
+        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded,
+                         dashboardOpen: bubble || board == .touched, pinned: board == .shown)
     }
 
     func reloadAvailableRemoteHosts() {
