@@ -217,6 +217,7 @@ final class RemoteMonitorTests: XCTestCase {
         monitor.tick()
         let call = try firstQuery(fake)
         monitor.configure(hosts: [], paths: [:])
+        try require(monitor.interval == nil, "Ohne letzten Host muss der Timer aus sein")
         try require(call.cancelCount == 1 && fake.exits.count == 1, "Abwählen beendet Abfrage und eigenen Master")
         try require(monitor.states.isEmpty && fake.exits.first?.timeout == 2, "Abgewählter Host entfernt, Exit-Frist zwei Sekunden")
         let untouched = FakeTransport()
@@ -236,7 +237,12 @@ final class RemoteMonitorTests: XCTestCase {
             try require(fake.queries.count == 2, "Positivkontrolle: beide Hosts gestartet")
             let start = Date()
             monitor.shutdown()
-            try require(Date().timeIntervalSince(start) <= 2.5, "Shutdown muss begrenzt zurückkehren")
+            let elapsed = Date().timeIntervalSince(start)
+            if answers {
+                try require(elapsed < 1, "Antwortender Fake muss Shutdown vor einer Sekunde freigeben")
+            } else {
+                try require(elapsed <= 2.5, "Shutdown muss begrenzt zurückkehren")
+            }
             try require(fake.exits.count == 2 && fake.queries.allSatisfy { $0.cancelCount == 1 },
                         "Shutdown beendet jeden gestarteten Host einmal")
             for host in ["mac", "other"] {

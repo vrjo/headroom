@@ -30,7 +30,7 @@ final class RemoteHostListTests: XCTestCase {
 
     func testBadAliasesRejected() {
         let invalid = ["a;b", "a b", "-oProxyCommand=x", "-a", "$(x)", "a'b", "",
-                       String(repeating: "a", count: 64), "mäc", "*", "?", "!x"]
+                       String(repeating: "a", count: 64), "mäc", "*", "?", "!x", "mbp\n"]
         let valid = ["mbp", "hermes-server", String(repeating: "a", count: 63)]
         let rejected = invalid.map { RemoteHostList.isValidAlias($0) }
         let accepted = valid.map { RemoteHostList.isValidAlias($0) }
@@ -93,8 +93,9 @@ final class RemoteHostListTests: XCTestCase {
     }
 
     func testEnabledFromDefaults() {
-        let available = ["mbp", "other", "third", "fourth", "a;b"]
+        let available = ["mbp", "other", "third", "fourth", "a;b", "mbp\n"]
         let checks = [
+            RemoteHostList.enabled(stored: ["mbp\n", "mbp"], available: available) == ["mbp"],
             RemoteHostList.enabled(stored: nil, available: available).isEmpty,
             RemoteHostList.enabled(stored: "mbp", available: available).isEmpty,
             RemoteHostList.enabled(stored: ["mbp", 7] as [Any], available: available).isEmpty,
@@ -114,13 +115,15 @@ final class RemoteHostListTests: XCTestCase {
             RemoteHostList.paths(stored: ["mbp": 7]).isEmpty,
             RemoteHostList.paths(stored: ["mbp": path, "other": 7] as [String: Any]).isEmpty,
             RemoteHostList.paths(stored: good) == good,
+            RemoteHostList.paths(stored: ["mbp": path, "mbp\n": path, "other": path + "\n"]) == good,
             RemoteHostList.paths(stored: ["mbp": path, "other": "/a;b", "a;b": path]) == good
         ]
         XCTAssertTrue(checks.allSatisfy { $0 })
     }
 
     func testRemotePathRule() {
-        let invalid = ["/a'b", "/a;b", "/a$b", "/a`b", "/a\\b", "/a/../b", "/a\nb", "rel/x",
+        let invalid = ["/a'b", "/a;b", "/a$b", "/a`b", "/a\\b", "/a/../b", "/a/..", "/../x", "/a\nb", "rel/x",
+                       RemoteHostList.defaultRemotePath + "\n",
                        "/" + String(repeating: "a", count: 201)]
         // Die Regex zählt nach dem führenden Slash 1 bis 200 Zeichen.
         let valid = ["/Applications/Headroom.app/Contents/MacOS/headroom-query",

@@ -194,6 +194,66 @@ final class QueryDecodeTests: XCTestCase {
         XCTAssertEqual(edgeAgent.procs, 100000); XCTAssertEqual(edgeAgent.subagents, 10000); XCTAssertEqual(edgeAgent.cpuPct, 840)
     }
 
+    func testFloatingPointVersionRejected() throws {
+        let text = String(decoding: valid(), as: UTF8.self)
+        XCTAssertTrue(text.contains("\"v\":1"), "Versionsliteral muss vorhanden sein")
+        _ = try snapshot(Data(text.utf8))
+        // JSONSerialization würde 1.0 zu 1 normalisieren: das Drahtliteral gezielt erhalten.
+        failure(Data(text.replacingOccurrences(of: "\"v\":1", with: "\"v\":1.0").utf8), .badVersion)
+    }
+
+    func testBooleanNumbersBecomeNil() throws {
+        let good = try XCTUnwrap(snapshot(valid()).system)
+        XCTAssertEqual(good.cores, 8)
+        XCTAssertEqual(good.pressure, 1)
+        for field in ["cores", "pressure"] {
+            let value = try XCTUnwrap(snapshot(system([field: true])).system)
+            if field == "cores" {
+                XCTAssertNil(value.cores)
+                XCTAssertNil(value.cpuPct)
+                XCTAssertEqual(value.pressure, 1)
+            } else {
+                XCTAssertNil(value.pressure)
+                XCTAssertEqual(value.cores, 8)
+            }
+        }
+    }
+
+    func testAppNumbersOutOfRangeBecomeNil() throws {
+        let good = try XCTUnwrap(snapshot(valid()).apps?.first)
+        XCTAssertEqual(good.ram, 2048)
+        XCTAssertEqual(good.cpuPct, 10)
+        for fields: [String: Any] in [["ram": -1, "cpuPct": -1],
+                                      ["ram": 1_125_899_906_842_625, "cpuPct": 841]] {
+            let data = try changed { root in
+                let rows = try XCTUnwrap(root["apps"] as? [[String: Any]])
+                var app = try XCTUnwrap(rows.first)
+                app.merge(fields) { _, new in new }
+                root["apps"] = [app]
+            }
+            let app = try XCTUnwrap(snapshot(data).apps?.first)
+            XCTAssertNil(app.ram)
+            XCTAssertNil(app.cpuPct)
+            XCTAssertTrue(app.name == good.name)
+        }
+    }
+
+    func testMissingOrNonStringHostRejected() throws {
+        let good = try snapshot(valid())
+        XCTAssertTrue(good.host == "mac")
+        failure(try changed { $0.removeValue(forKey: "host") }, .badResponse)
+        for host: Any in [1, true, NSNull(), ["mac"], ["name": "mac"]] {
+            failure(try changed { $0["host"] = host }, .badResponse)
+        }
+    }
+
+    func testErrorResponseExitZeroRejected() throws {
+        _ = try snapshot(valid())
+        failure(Data("{\"error\":\"too-large\",\"v\":1}".utf8), .badResponse)
+        // Auch ein sonst gültiger Snapshot darf mit diesem Schlüssel kein Erfolg sein.
+        failure(try changed { $0["error"] = "too-large" }, .badResponse)
+    }
+
     func testTextsCleanedAndCapped() throws {
         _ = try snapshot(valid())
         let dirty = " \u{0000}a\nb\t\r\u{202E}\u{200B}\u{2028}\u{2029}c "

@@ -7,6 +7,16 @@ private final class ProcessProbe {
     private let lock = NSLock()
     private var signals: [(pid_t, Int32)] = []
     private var results: [TransportResult] = []
+    private var runReturned = false
+    private var completionBeforeReturn = false
+    var completedBeforeReturn: Bool { lock.lock(); defer { lock.unlock() }; return completionBeforeReturn }
+    func markRunReturned() { lock.lock(); runReturned = true; lock.unlock() }
+    func recordDuringRun(_ result: TransportResult) {
+        lock.lock()
+        if runReturned == false { completionBeforeReturn = true }
+        results.append(result)
+        lock.unlock()
+    }
     var sent: [(pid_t, Int32)] { lock.lock(); defer { lock.unlock() }; return signals }
     var received: [TransportResult] { lock.lock(); defer { lock.unlock() }; return results }
     func signal(_ pid: pid_t, _ number: Int32) -> Int32 {
@@ -83,12 +93,73 @@ final class SSHRunnerProcessTests: XCTestCase {
     }
 
     func testStdoutOverLimit() throws {
+        let positive = try run("echo ok")
+        try require(positive.exitCode == 0 && positive.stdout == Data("ok\n".utf8) &&
+                    positive.truncated == false && positive.timedOut == false,
+                    "Positivkontrolle: begrenzte Ausgabe gelingt ohne Abbruch")
+        let probe = ProcessProbe()
         let start = Date()
-        let result = try run("/bin/dd if=/dev/zero bs=1048576 count=3 2>/dev/null")
+        let result = try run("/bin/dd if=/dev/zero bs=1048576 2>/dev/null", probe: probe)
+        let elapsed = Date().timeIntervalSince(start)
         try require(result.truncated, "Größenlimit muss erkannt werden")
+        try require(result.timedOut == false, "Größenabbruch ist kein Fristablauf")
+        try require(probe.sent.filter { $0.1 == SIGTERM }.count >= 1, "Größenabbruch muss SIGTERM senden")
         try require(result.stdout.count > 0 && result.stdout.count <= QueryLimits.maxResponseBytes + 1,
                     "stdout muss vorhanden und begrenzt sein")
-        try require(Date().timeIntervalSince(start) < 3, "Überlauf muss zügig enden")
+        try require(elapsed < 1, "Überlauf muss vor einer Sekunde enden")
+    }
+
+    func testCancelEndsLikeDeadlineWithoutTimedOut() throws {
+        let probe = ProcessProbe()
+        let runner = SSHRunner(killGrace: 0.5, signal: probe.signal)
+        runners.append(runner)
+        let done = expectation(description: "Abgebrochener Prozess abgeschlossen")
+        done.assertForOverFulfill = false
+        let invocation = SSHInvocation(executable: URL(fileURLWithPath: "/bin/sh"),
+                                       arguments: ["-c", "exec /bin/sleep 30"], environment: [:])
+        let handle = runner.run(invocation, timeout: 5) { result in
+            probe.record(result)
+            done.fulfill()
+        }
+        addTeardownBlock { handle.cancel() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { handle.cancel() }
+        try require(XCTWaiter.wait(for: [done], timeout: 2) == .completed,
+                    "Cancel muss vor der Fünf-Sekunden-Frist abschließen")
+        try require(probe.received.count == 1, "Cancel schließt genau einmal ab")
+        let result = try XCTUnwrap(probe.received.first)
+        try require(result.timedOut == false, "Cancel ist kein Fristablauf")
+        try require(result.exitCode == nil, "Abbruch hat keinen Exit-Code")
+        let pid = try XCTUnwrap(probe.sent.first?.0, "Abbruch muss ein Signal senden")
+        errno = 0
+        try require(Darwin.kill(pid, 0) == -1 && errno == ESRCH, "Abgebrochener Prozess muss eingesammelt sein")
+        try after(0.5) {}
+        try require(probe.received.count == 1, "Auch nach Cancel kein zweiter Abschluss")
+        let positive = try run("exit 0")
+        try require(positive.exitCode == 0 && positive.timedOut == false,
+                    "Positivkontrolle: ohne Cancel gelingt regulärer Exit")
+    }
+
+    func testCompletionNeverSynchronousInRun() throws {
+        let probe = ProcessProbe()
+        let runner = SSHRunner(killGrace: 0.5, signal: probe.signal)
+        runners.append(runner)
+        let done = expectation(description: "Asynchroner Prozessabschluss")
+        done.assertForOverFulfill = false
+        let invocation = SSHInvocation(executable: URL(fileURLWithPath: "/bin/sh"),
+                                       arguments: ["-c", "exec /bin/sleep 0.2"], environment: [:])
+        let handle = runner.run(invocation, timeout: 5) { result in
+            probe.recordDuringRun(result)
+            done.fulfill()
+        }
+        probe.markRunReturned()
+        addTeardownBlock { handle.cancel() }
+        let completedBeforeReturn = probe.completedBeforeReturn
+        try require(XCTWaiter.wait(for: [done], timeout: 2) == .completed,
+                    "Positivkontrolle: Completion kommt nach Rückkehr")
+        try require(completedBeforeReturn == false, "Completion darf nicht vor Rückkehr von run kommen")
+        try after(0.5) {}
+        try require(probe.received.count == 1, "Positivkontrolle: genau ein Abschluss")
+        try require(probe.received.first?.exitCode == 0, "Positivkontrolle: Prozess erfolgreich beendet")
     }
 
     func testNoSignalAfterExit() throws {
@@ -109,7 +180,7 @@ final class SSHRunnerProcessTests: XCTestCase {
     func testGrandchildHoldingPipeStillCompletes() throws {
         let probe = ProcessProbe()
         let start = Date()
-        let result = try run("(/bin/sleep 30 &); echo ok", timeout: 5, probe: probe)
+        let result = try run("(/bin/sleep 5 &); echo ok", timeout: 5, probe: probe)
         try require(result.exitCode == 0, "Direkter Kindprozess muss erfolgreich enden")
         try require(Date().timeIntervalSince(start) < 3, "Offene Enkel-Pipe darf Abschluss nicht verzögern")
         try require(result.stdout == Data("ok\n".utf8) && !result.timedOut, "Antwort trotz offener Pipe erhalten")

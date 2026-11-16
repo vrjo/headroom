@@ -47,8 +47,8 @@ final class SSHCommandTests: XCTestCase {
 
     func testSecondDoorRejects() {
         let badAliases = ["a;b", "a b", "-oProxyCommand=x", "-a", "$(x)", "a'b", "",
-                          String(repeating: "a", count: 64), "mäc", "*", "?", "!x"]
-        let badPaths = ["/a'b", "/a;b", "/a$b", "/a`b", "/a\\b", "/a/../b", "/a\nb", "rel/x",
+                          String(repeating: "a", count: 64), "mäc", "*", "?", "!x", "mbp\n"]
+        let badPaths = ["/a'b", "/a;b", "/a$b", "/a`b", "/a\\b", "/a/../b", "/a\nb", "rel/x", RemoteHostList.defaultRemotePath + "\n",
                         "/" + String(repeating: "a", count: 201)]
         var checks = badAliases.map {
             SSHCommand.query(alias: $0, remotePath: path, agents: false, home: home, environment: [:]) == nil
@@ -57,6 +57,7 @@ final class SSHCommandTests: XCTestCase {
             SSHCommand.query(alias: "mbp", remotePath: $0, agents: false, home: home, environment: [:]) == nil
         }
         checks += badPaths.map { SSHCommand.remoteCommand(path: $0, agents: true) == nil }
+        checks.append(SSHCommand.remoteCommand(path: path, agents: true) == "'" + path + "' --agents")
         checks.append(SSHCommand.query(alias: "mbp", remotePath: path, agents: false,
                                        home: home, environment: [:]) != nil)
         XCTAssertTrue(checks.allSatisfy { $0 })
@@ -119,7 +120,7 @@ final class SSHCommandTests: XCTestCase {
             SSHCommand.exitMaster(alias: "mbp", home: "/" + String(repeating: "a", count: 37), environment: [:]) == nil
         ]
         for alias in ["-oProxyCommand=x", "a;b", "a b", "-a", "$(x)", "a'b", "",
-                      String(repeating: "a", count: 64), "mäc", "*", "?", "!x"] {
+                      String(repeating: "a", count: 64), "mäc", "*", "?", "!x", "mbp\n"] {
             checks.append(SSHCommand.exitMaster(alias: alias, home: home, environment: [:]) == nil)
         }
         XCTAssertTrue(checks.allSatisfy { $0 })
