@@ -306,6 +306,8 @@ laufenden Agenten mit Modell/Stufe; Last-Block nennt bei einem Testlauf „Testi
   Abweichung vom Protokoll-Format oder Bedarf an einem Netzwerk-Port.
 
 ### M-N1 – Fernabfrage per SSH · Risiko: **hoch (Sicherheit)**
+- **Detailkonzept (gilt vor den Stichpunkten hier): `ai-dashboard-mn1.md`** (SSH-Aufruf E1–E6, Format E7/E8, Antwortprüfung §4,
+  Takt §5, Fern-Item §6, Reiter §7, Settings §8, Installation auf `mbp` §9, Pflichttests §10).
 - **Ziel:** `RemoteHost.swift`, zweiter Abschnitt im Dashboard, Fern-Gruppe in der Menüleiste
   (`Headroom.remote.dots`, `.watts`), Settings → Remote (Hosts aus `~/.ssh/config`).
 - **Abnahme:** mit Headroom auf `mbp`: Abschnitt zeigt dessen Chats; Verbindung trennen → grau nach
