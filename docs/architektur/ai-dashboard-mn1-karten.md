@@ -722,8 +722,8 @@ Vertrag → nicht ändern, melden.
 **Ziel:** Der einzige Prozessstart der App: feste Argumente, zwei Türen, Frist ohne Zombie und ohne fremde PID (E1–E6, §5).
 **Ausführer:** `umsetzer` sonnet hoch · **Hängt ab von:** Z2 · **zweitblick:** Z3.
 
-**Abnahme:** die drei Testklassen grün; `grep -rn "Process()" Sources/Headroom` neu nur in `SSHRunner.swift`;
-`grep -rn "/bin/sh\|\"-c\"" Sources/` leer; Diff-Stichprobe: `signal(` nur unter dem Lock mit `reaped`-Prüfung.
+**Abnahme:** die drei Testklassen grün; `grep -rn "Process()" Sources/Headroom` **neu** nur in `SSHRunner.swift` (ältere Starts: `ChargeLimitInstaller`, `ProcessScanner`,
+`CloseEverything`); `grep -n "/bin/sh\|\"-c\"" Sources/Headroom/SSHRunner.swift Sources/Headroom/RemoteHostList.swift` leer; Diff-Stichprobe: `signal(` nur unter dem Lock mit `reaped`-Prüfung.
 
 **Dateien:** geändert `Sources/Headroom/RemoteHostList.swift`, `Sources/Headroom/SSHRunner.swift`. Nichts sonst.
 **Schritte:** 1. `RemoteHostList`: Zeilen `keyword[ \t=]+args` (Schlüsselwort ohne Groß/Klein), nur `Host`/`Include`;
