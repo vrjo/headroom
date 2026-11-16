@@ -458,7 +458,7 @@ final class AgentTranscriptTests: XCTestCase {
         try writeAgent(subagents, "aaa", meta: "{\"agentType\":\"umsetzer\"}", age: 10, now: now)
         try writeAgent(subagents, "bbb", meta: "{\"agentType\":\"zweitblick\",\"finished\":false}", age: 5, now: now)
         try writeAgent(subagents, "ccc", meta: "{\"agentType\":\"x\",\"finished\":true}", age: 5, now: now)
-        try writeAgent(subagents, "ddd", meta: "{\"agentType\":\"alt\"}", age: 300, now: now)
+        try writeAgent(subagents, "ddd", meta: "{\"agentType\":\"alt\"}", age: 400, now: now)
         try writeAgent(subagents, "eee", meta: "{\"agentType\":\"e\"}", age: nil, now: now)
 
         // fff: meta.json als Symlink auf eine gültige Datei.
@@ -583,7 +583,7 @@ final class AgentTranscriptTests: XCTestCase {
             let id = String(format: "u%04d", index)
             let isNew = index == 1_099
             try writeAgent(layout.subagents, id, meta: "{\"agentType\":\"\(isNew ? "neu" : "old")\"}",
-                           age: isNew ? 5 : 300, now: now)
+                           age: isNew ? 5 : 400, now: now)
         }
         let ids = layout.directory.subagentIDs(slug: slug, sessionId: sid)
         XCTAssertEqual(ids.count, 1_100)

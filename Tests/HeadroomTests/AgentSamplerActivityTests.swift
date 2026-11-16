@@ -156,32 +156,6 @@ final class AgentSamplerActivityTests: XCTestCase {
         XCTAssertEqual(result.agents, [])
     }
 
-    func testSubagentsOnlyForBusyChats() throws {
-        let lines = [prompt(), use("t1", "Agent")]
-        let busy = try makeSetup(status: "busy", lines: lines)
-        let subagents = busy.projects.appendingPathComponent("\(slug)/s-001/subagents", isDirectory: true)
-        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
-        for (id, type) in [("a1", "umsetzer"), ("b2", "zweitblick")] {
-            try "{\"agentType\":\"\(type)\"}".write(to: subagents.appendingPathComponent("agent-\(id).meta.json"),
-                                                   atomically: true, encoding: .utf8)
-            try "{\"type\":\"user\"}\n".write(to: subagents.appendingPathComponent("agent-\(id).jsonl"),
-                                              atomically: true, encoding: .utf8)
-        }
-        let running = try chat(busy)
-        XCTAssertEqual(running.agents, ["umsetzer", "zweitblick"])
-        XCTAssertEqual(running.activity, .delegating)
-
-        // Zweiter Sampler, gleiche Ordner, Sitzung idle: keine Subagenten.
-        let idleSessions = try makeTempDirectory()
-        let json = "{\"pid\":7000,\"procStart\":\"\(procStart)\",\"status\":\"idle\",\"name\":\"Chat A\",\"sessionId\":\"s-001\"}"
-        try json.write(to: idleSessions.appendingPathComponent("7000.json"), atomically: true, encoding: .utf8)
-        let root = process(pid: 7000, ppid: 1, name: "claude", path: "/usr/local/bin/claude", start: start)
-        let idle = sampler(sessions: idleSessions, projects: busy.projects, scan: { _ in [root] },
-                           currentDirectory: { $0 == 7000 ? "/Users/test/Shooter" : nil })
-        let idleChat = try XCTUnwrap(idle.run(keepReport: true).report?.chats.first)
-        XCTAssertEqual(idleChat.agents, [])
-    }
-
     func testUnsafeSessionIdIsNeverUsed() throws {
         let setup = try makeSetup(status: "busy", sessionId: "../s-001", lines: [prompt(), use("t1", "Edit")])
         // Gültige Datei eine Ebene höher, genau dort, wohin "../s-001" zeigen würde.

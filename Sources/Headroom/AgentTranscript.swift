@@ -55,7 +55,21 @@ struct FileStamp: Equatable { let modified: Date; let size: Int64 }
 struct TranscriptTail: Equatable { let data: Data; let fromFileStart: Bool }
 
 /// Gelesene meta.json eines laufenden (nicht beendeten) Subagenten; stamp = lstat (mtime, Größe) der meta.json.
-struct SubagentMeta: Equatable { let stamp: FileStamp; let name: String }
+struct SubagentMeta: Equatable {
+    let stamp: FileStamp
+    let name: String
+    var description: String = ""
+    var model: ModelInfo? = nil           // aus meta.json model/effort; beide fehlen → nil
+}
+
+/// Ergebnis von `scanSubagents`: laufende Subagenten und alles, was dabei gelesen wurde (Zähler für die Tests).
+struct SubagentScan: Equatable {
+    var running: [SubagentInfo] = []      // sortiert nach (type, id); model = SubagentMeta.model
+    var expired: [String] = []            // jsonl regulär, Alter ≥ runningWindow (nicht in der Zukunft)
+    var missing: [String] = []            // meta.json da, agent-<id>.jsonl fehlt (lstat scheitert)
+    var lstats = 0                        // lstat-Aufrufe auf agent-<id>.jsonl
+    var metaReads = 0                     // gelesene meta.json (≤ maxMetaFiles)
+}
 
 /// Gedächtnis je Chat über Läufe hinweg (Sampler hält es in subagentCache, E15/E16). Kein Transkript-Text.
 struct SubagentMemory: Equatable {
@@ -350,6 +364,22 @@ struct TranscriptDirectory {
     }
 
     // MARK: Subagenten
+
+    /// Wie runningSubagents, aber ids aus `skip` ohne lstat überspringen und alles Gelesene zurückgeben.
+    func scanSubagents(slug: String, sessionId: String, ids: [String], skip: Set<String>, now: Date,
+                       memory: inout SubagentMemory) -> SubagentScan {
+        SubagentScan()
+    }
+
+    /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.jsonl, regulär → Stempel.
+    func agentStamp(slug: String, sessionId: String, id: String) -> FileStamp? {
+        nil
+    }
+
+    /// Letzte tailBytes von agent-<id>.jsonl, gleiche Regeln wie readTail.
+    func agentTail(slug: String, sessionId: String, id: String) -> TranscriptTail? {
+        nil
+    }
 
     /// lstat url/<slug>/<sessionId>/subagents: alle drei Ebenen echte Ordner → mtime; sonst nil.
     func subagentsStamp(slug: String, sessionId: String) -> Date? {

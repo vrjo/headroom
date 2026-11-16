@@ -7,9 +7,11 @@ struct AgentSummary: Equatable {
     let footprint: UInt64
     /// nil = noch nicht gemessen (erster Lauf einer ProcessTable hat keinen CPU-Vorlauf).
     let cpuPercent: Double?
+    let subagentCount: Int
 
     init(report: AgentReport) {
         busyCount = report.busyCount
+        subagentCount = report.subagentCount
         footprint = report.footprint
         cpuPercent = report.cpuMeasured ? report.cpuPercent : nil
     }
@@ -72,6 +74,8 @@ final class AgentSampler {
     /// Jeder Aufruf einer TranscriptDirectory-Methode; bei `runningSubagents` zusätzlich je nicht beendeter id
     /// ein Zugriff, weil jede ein `lstat` kostet (beendete ids überspringt das Gedächtnis ohne Zugriff).
     private(set) var transcriptAccesses = 0
+    private(set) var subagentAccesses = 0     // +1 je subagentsStamp, +1 je subagentIDs, + scan.lstats + scan.metaReads
+    private(set) var agentTailReads = 0       // Aufrufe von agentTail
 
     init(sessions: SessionDirectory = .live,
          projectsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/projects", isDirectory: true),
@@ -88,7 +92,7 @@ final class AgentSampler {
 
     var isTableAlive: Bool { table != nil }
 
-    func run(keepReport: Bool) -> (summary: AgentSummary, report: AgentReport?) {
+    func run(keepReport: Bool, expanded: Set<String> = []) -> (summary: AgentSummary, report: AgentReport?) {
         let result = measure(keepReport: keepReport)
         return (result.0, keepReport ? result.1 : nil)
     }

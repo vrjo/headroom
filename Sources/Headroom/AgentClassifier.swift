@@ -30,6 +30,10 @@ struct AgentChat: Equatable, Identifiable {
     var activity: AgentActivity? = nil
     var role: AgentRole? = nil
     var agents: [String] = []      // laufende Subagenten (agentType, bereinigt), sortiert
+    var model: ModelInfo? = nil            // Hauptchat, nur offenes Dashboard (E20)
+    var runningAgents = 0                  // laufende Subagenten, auch bei geschlossenem Dashboard (E23, R3)
+    var subagents: [SubagentInfo] = []     // nur offenes Dashboard, sortiert (type, id)
+    var childCPUPercent: Double = 0        // Summe CPU der Mitglieder ohne Wurzel, roh wie top; nur offen (Ziel 5)
 
     /// E7: Anteil der ganzen Maschine, nicht eines Kerns.
     func compute(cores: Int) -> Double {
@@ -56,6 +60,7 @@ struct AgentReport: Equatable {
     /// Nur Chats – die App-Grundlast steht nicht im Summenwert des AI-Items.
     var footprint: UInt64 { chats.reduce(0) { $0 + $1.footprint } }
     var cpuPercent: Double { chats.reduce(0) { $0 + $1.cpuPercent } }
+    var subagentCount: Int { chats.reduce(0) { $0 + $1.runningAgents } }
 }
 
 /// Teilt die Prozesse des eigenen Nutzers auf Chats und App-Grundlast auf (LITE §3).
