@@ -881,3 +881,7 @@ den Karten nicht vor.
 - K5: Vergleich zusätzlich mit M-A1e (24,2 MB), Dashboard während der Messung zu lassen; Lesepaket `messung-ma1e.md`.
 - Z4: Fragen zu E21, Doppellauf und Transkripten bei nur Fernbedarf ergänzt.
 - Offen: O5 ergänzt (Subagenten in der Menüleistenzahl), neu O11 (`model`/`effort`/Subagenten-Zahl erst mit M-N1).
+
+## Nachtrag zweitblick zum Abgleich (2026-11-16, 2 niedrig, angenommen)
+- **K1c Test 14:** `report.load = AgentLoad(other: [LoadPart(label: "loadpart-zz", percent: 5)])` setzen, `activity`/`role` mit Werten, `childCPUPercent = 7`; zusätzlich prüfen, dass `"loadpart-zz"` nicht im Antworttext steht.
+- **K4 d):** `measuredByUpdate` bleibt unverändert; mit verstecktem AI-Item ist das Dashboard nicht erreichbar (MenuBarController Z. 807). Keine Änderung nötig.
