@@ -817,19 +817,26 @@ private struct AgentMoreRow: View {
 /// Hängt `AgentsDashboard` ans Modell.
 struct AgentsView: View {
     @Environment(\.agentsSurface) private var surface
-    @ObservedObject var model: MonitorModel
+    let model: MonitorModel
+    @ObservedObject var feed: AgentsFeed
     let explain: () -> Void
+
+    init(model: MonitorModel, explain: @escaping () -> Void) {
+        self.model = model
+        self.feed = model.agentsFeed
+        self.explain = explain
+    }
 
     var body: some View {
         AgentsDashboard(
             sections: [localSection] + remoteSections,
-            reserve: model.agentReserve,
-            groups: model.agentGroups,
-            sinceMinutes: model.agentSinceMinutes,
-            expanded: model.expandedAgentChats,
-            onToggle: { model.toggleAgentChat($0) },
-            armedID: model.armedLeftRunning,
-            listCeiling: model.agentListCeiling,
+            reserve: feed.state.reserve[surface],
+            groups: feed.state.groups,
+            sinceMinutes: feed.state.sinceMinutes,
+            expanded: feed.state.expanded,
+            onToggle: { model.toggleAgentChat($0, surface: surface) },
+            armedID: feed.state.armedID,
+            listCeiling: feed.state.listCeiling,
             onQuit: { model.quitLeftRunning($0) },
             onSettings: {
                 if surface == .board { AppDelegate.menuBar?.openBubbleFromBoard(page: .settings) }
@@ -840,14 +847,14 @@ struct AgentsView: View {
                 else { explain() }
             },
             selectedTab: selectedTab,
-            onSelectTab: { model.agentsTab = AgentsLayout.storageKey($0) },
+            onSelectTab: { model.selectAgentsTab(AgentsLayout.storageKey($0), surface: surface) },
             surface: surface,
             onPin: {
                 if surface == .board { FloatingWindow.unpinAgentsBoard() }
                 else { FloatingWindow.pinAgentsBoard(model: model) }
             },
-            keepExpanded: model.agentsKeepExpanded,
-            onKeepExpanded: { model.agentsKeepExpanded.toggle() },
+            keepExpanded: feed.state.keepExpanded,
+            onKeepExpanded: { model.setAgentsKeepExpanded(!feed.state.keepExpanded, surface: surface) },
             allRowsLimit: allRowsLimit
         )
         .onAppear { growReserve() }
@@ -856,7 +863,7 @@ struct AgentsView: View {
     }
 
     private var selectedTab: AgentsTab {
-        AgentsLayout.selectedTab(stored: model.agentsTab, enabledHosts: model.remoteHosts)
+        AgentsLayout.selectedTab(stored: feed.state.agentsTab, enabledHosts: feed.state.remoteHosts)
     }
 
     private var allRowsLimit: Int {
@@ -864,21 +871,21 @@ struct AgentsView: View {
     }
 
     private var visibleRows: Int {
-        if model.remoteHosts.isEmpty || selectedTab == .local {
-            return max(1, AgentsLayout.rows(model.agentReport?.chats ?? [], groups: model.agentGroups,
-                                          expanded: model.expandedAgentChats, frozen: nil).count)
+        if feed.state.remoteHosts.isEmpty || selectedTab == .local {
+            return max(1, AgentsLayout.rows(feed.state.report?.chats ?? [], groups: feed.state.groups,
+                                          expanded: feed.state.expanded, frozen: nil).count)
         }
-        return AgentsLayout.visibleRows(tab: selectedTab, report: model.agentReport,
-                                        remoteStates: model.remoteStates, groups: model.agentGroups, expanded: model.expandedAgentChats, limit: allRowsLimit)
+        return AgentsLayout.visibleRows(tab: selectedTab, report: feed.state.report,
+                                        remoteStates: feed.state.remoteStates, groups: feed.state.groups, expanded: feed.state.expanded, limit: allRowsLimit)
     }
 
-    private var appsLine: Bool { model.agentReport?.apps.contains { $0.footprint > 0 } == true }
+    private var appsLine: Bool { feed.state.report?.apps.contains { $0.footprint > 0 } == true }
 
-    private func growReserve() { model.growAgentReserve(visibleRows: visibleRows, appsLine: appsLine) }
+    private func growReserve() { model.growAgentReserve(visibleRows: visibleRows, appsLine: appsLine, surface: surface) }
 
     private var remoteSections: [AgentHostSection] {
-        model.remoteHosts.map { alias in
-            Self.remoteSection(model.remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias))
+        feed.state.remoteHosts.map { alias in
+            Self.remoteSection(feed.state.remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias))
         }
     }
 
@@ -907,20 +914,17 @@ struct AgentsView: View {
     }
 
     private var localSection: AgentHostSection {
-        // `displayMeasured` ist privat: „noch nicht gemessen“ zeigt sich daran, dass der
-        // Menüleisten-Punkt grau (nil) ist.
-        let measured = model.menuBar.steps.compute != nil
-        let gpu = model.gpu.available ? model.displayGPU : 0
+        let head = feed.state.head
         return AgentHostSection(
             id: "local", name: "This Mac", isLocal: true,
-            ramStep: model.menuBar.steps.ram,
-            computeStep: model.menuBar.steps.compute,
-            computePercent: measured ? max(model.displayCPU, gpu) : nil,
-            usedBytes: model.sample.used,
-            totalBytes: model.sample.total,
-            watts: model.menuBar.watts?.systemTotal,
-            cores: model.cpu.coreCount,
-            report: model.agentReport
+            ramStep: head.ramStep,
+            computeStep: head.computeStep,
+            computePercent: head.computePercent,
+            usedBytes: head.usedBytes,
+            totalBytes: head.totalBytes,
+            watts: head.watts,
+            cores: head.cores,
+            report: feed.state.report
         )
     }
 }

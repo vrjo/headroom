@@ -91,6 +91,19 @@ struct AgentsReserve: Equatable {
     }
 }
 
+/// Beide Oberflächen haben eigene Reserven; Änderungen melden weiterhin denselben Höhenzustand.
+struct AgentsSurfaceReserves: Equatable {
+    var bubble = AgentsReserve()
+    var board = AgentsReserve()
+
+    subscript(surface: AgentsSurface) -> AgentsReserve {
+        get { surface == .board ? board : bubble }
+        set {
+            if surface == .board { board = newValue } else { bubble = newValue }
+        }
+    }
+}
+
 /// Alles, was über Reihenfolge und Höhe der Agentenliste entscheidet – rein, ohne Oberfläche,
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {

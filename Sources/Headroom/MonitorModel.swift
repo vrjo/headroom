@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftUI
 import AppKit
 import ServiceManagement
@@ -182,6 +183,9 @@ final class MonitorModel: ObservableObject {
     // MARK: Messwerte
 
     let menuBar = MenuBarState()
+    let agentsFeed = AgentsFeed()
+    private var agentsHead = AgentsHeadValues()
+    private var feedWatcher: AnyCancellable?
 
     @Published private(set) var sample: MemorySample
     @Published private(set) var history: [MemorySample] = []
@@ -242,7 +246,7 @@ final class MonitorModel: ObservableObject {
         }
     }
     /// Reservierte Höhe: Blase wächst nur, das Board schrumpft verzögert.
-    @Published private(set) var agentReserve = AgentsReserve()
+    @Published private(set) var agentReserve = AgentsSurfaceReserves()
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
     @Published private(set) var agentGroups: [String: AgentGroup] = [:]
     @Published private(set) var agentSinceMinutes: [String: Int] = [:]
@@ -251,6 +255,10 @@ final class MonitorModel: ObservableObject {
     private var collapsedAgentChats: [String: AgentGroup] = [:]
     private var reserveLowSince: Date?
     private var reserveUserActionPending = false
+    private var agentActionSurface: AgentsSurface = .board
+    // Auch der nachgelagerte Board-Callback darf eine Blasenaktion nicht zum Schrumpfen nutzen.
+    // Ein regulärer Agentenlauf oder die nächste Boardaktion gibt das Schrumpfen wieder frei.
+    private var reserveActionFromBubble = false
     /// Aufgeklappte Hauptchats (ids). Nur im Speicher, nie auf der Platte; leer beim Schließen (R12).
     @Published private(set) var expandedAgentChats: Set<String> = []
     /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
@@ -481,16 +489,18 @@ final class MonitorModel: ObservableObject {
     @Published var agentsTab: String {
         didSet {
             defaults.set(agentsTab, forKey: "agentsTab")
-            reserveUserActionPending = true
+            if agentActionSurface == .board { reserveUserActionPending = true }
+            reserveActionFromBubble = agentActionSurface == .bubble
             refreshAgentVisibleRows()
         }
     }
     @Published var agentsKeepExpanded: Bool {
         didSet {
             Self.saveKeepExpanded(agentsKeepExpanded, defaults: defaults)
-            reserveUserActionPending = true
+            if agentActionSurface == .board { reserveUserActionPending = true }
+            reserveActionFromBubble = agentActionSurface == .bubble
             if !agentsKeepExpanded { collapsedAgentChats.removeAll() }
-            updateAgentExpansion()
+            updateAgentExpansion(actionSurface: agentActionSurface)
         }
     }
 
@@ -507,7 +517,7 @@ final class MonitorModel: ObservableObject {
             if remoteItemsYielded != oldValue { updateRemoteDemand() }
         }
     }
-    private var agentVisibleRows = 0
+    private var agentVisibleRows = (bubble: 0, board: 0)
 
     private var pressureTimer: Timer?
     private var processTimer: Timer?
@@ -1174,15 +1184,21 @@ final class MonitorModel: ObservableObject {
 
     func agentsDashboardOpened() {
         agentsDashboardOpen = true
+        agentsHead = currentAgentsHead()
         refreshAgentVisibleRows()
         // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
-        agentReserve = AgentsReserve()
+        agentReserve = AgentsSurfaceReserves()
         reserveLowSince = nil
         reserveUserActionPending = false
+        reserveActionFromBubble = false
         // Aus → an misst `updateAgentCadence` schon sofort; ein zweiter Lauf direkt danach wäre sinnlos.
         let measuredByUpdate = agentCadence == .off && showAIItem
         updateAgentCadence()
         if !measuredByUpdate { tickAgents() }
+        refreshAgentsFeed()
+        feedWatcher = objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.refreshAgentsFeed()
+        }
     }
 
     /// Von beiden Fenstern nach jedem Anpassen gerufen (Vorbild `fitListToScreen`). Die Plätze
@@ -1196,25 +1212,32 @@ final class MonitorModel: ObservableObject {
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
         guard agentsDashboardOpen, board ? agentsBoardOpen : bubble else { return }
         let height = AgentsLayout.listHeight(
-            slots: AgentsLayout.slots(reserve: agentReserve, used: agentVisibleRows),
+            slots: AgentsLayout.slots(reserve: agentReserve[board ? .board : .bubble],
+                used: board ? agentVisibleRows.board : agentVisibleRows.bubble),
             ceiling: agentListCeiling)
         guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: height, window: window)
         else { return }
         let otherWindow = board ? (bubble ? ContentWindow.current : nil)
             : (agentsBoardOpen ? FloatingWindow.agentsBoard.window : nil)
+        let otherHeight = AgentsLayout.listHeight(
+            slots: AgentsLayout.slots(reserve: agentReserve[board ? .bubble : .board],
+                used: board ? agentVisibleRows.bubble : agentVisibleRows.board),
+            ceiling: agentListCeiling)
         let ceiling = ContentWindow.combinedCeiling(ownCeiling,
-            ContentWindow.listCeiling(currentListHeight: height, window: otherWindow))
+            ContentWindow.listCeiling(currentListHeight: otherHeight, window: otherWindow))
         if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
 
     func agentsDashboardClosed() {
-        agentVisibleRows = 0
+        feedWatcher = nil
+        agentVisibleRows = (bubble: 0, board: 0)
         agentsDashboardOpen = false
         agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
-        agentReserve = AgentsReserve()
+        agentReserve = AgentsSurfaceReserves()
         reserveLowSince = nil
         reserveUserActionPending = false
+        collapsedAgentChats.removeAll()
         if !expandedAgentChats.isEmpty { expandedAgentChats = [] }
         // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.
         leftRunningArming.reset()
@@ -1299,19 +1322,36 @@ final class MonitorModel: ObservableObject {
         if !wasOff && !queryState.hasAgents { tickAgents() }
     }
 
+    /// Der Ursprung einer Aktion entscheidet, ob das Board sofort schrumpfen darf.
+    func selectAgentsTab(_ tab: String, surface: AgentsSurface) {
+        agentActionSurface = surface
+        agentsTab = tab
+        agentActionSurface = .board
+    }
+
+    func setAgentsKeepExpanded(_ keep: Bool, surface: AgentsSurface) {
+        agentActionSurface = surface
+        agentsKeepExpanded = keep
+        agentActionSurface = .board
+    }
+
     /// Klappt einen Hauptchat auf oder zu; merkt manuelles Zuklappen bis zum Gruppenwechsel.
     /// Danach misst ein Lauf die Modelle der Agenten (R4: nur für aufgeklappte Chats).
-    func toggleAgentChat(_ id: String) {
+    func toggleAgentChat(_ id: String, surface: AgentsSurface = .board) {
         guard agentsDashboardOpen else { return }
-        reserveUserActionPending = true
-        if expandedAgentChats.contains(id) {
-            expandedAgentChats.remove(id)
+        agentActionSurface = surface
+        defer { agentActionSurface = .board }
+        if surface == .board { reserveUserActionPending = true }
+        reserveActionFromBubble = surface == .bubble
+        var expanded = expandedAgentChats
+        if expanded.contains(id) {
+            expanded.remove(id)
             if agentsKeepExpanded { collapsedAgentChats[id] = agentGroups[id] }
         } else {
-            expandedAgentChats.insert(id)
+            expanded.insert(id)
             collapsedAgentChats.removeValue(forKey: id)
         }
-        refreshAgentVisibleRows()
+        updateAgentExpansion(current: expanded, actionSurface: surface)
         tickAgents()
     }
 
@@ -1358,6 +1398,8 @@ final class MonitorModel: ObservableObject {
     /// Einzige Stelle, die Summe, Bericht und die Zahl im Item setzt — und nur bei
     /// Änderung, damit gleiche Messungen keine Ansicht neu zeichnen.
     private func applyAgents(summary: AgentSummary?, report: AgentReport?, held: Bool = false) {
+        agentsHead = currentAgentsHead()
+        if agentActionSurface == .board { reserveActionFromBubble = false }
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
         // Gruppen zuerst: automatisches Aufklappen verwendet schon diese Messung.
@@ -1377,25 +1419,45 @@ final class MonitorModel: ObservableObject {
         updateAgentExpansion()
         let working = summary.map { AIWorking(chats: $0.workingChats, subagents: $0.subagentCount) }
         if menuBar.aiWorking != working { menuBar.aiWorking = working }
+        refreshAgentsFeed()
     }
 
-    private func updateAgentExpansion() {
+    private func currentAgentsHead() -> AgentsHeadValues {
+        let measured = menuBar.steps.compute != nil
+        let gpu = self.gpu.available ? displayGPU : 0
+        return AgentsHeadValues(ramStep: menuBar.steps.ram, computeStep: menuBar.steps.compute,
+            computePercent: measured ? max(displayCPU, gpu) : nil,
+            usedBytes: sample.used, totalBytes: sample.total,
+            watts: menuBar.watts?.systemTotal, cores: cpu.coreCount)
+    }
+
+    private func refreshAgentsFeed() {
         guard agentsDashboardOpen else { return }
-        let next = AgentsLayout.expansionState(current: expandedAgentChats,
+        agentsFeed.publish(AgentsFeedState(head: agentsHead, report: agentReport, reserve: agentReserve,
+            groups: agentGroups, expanded: expandedAgentChats, armedID: armedLeftRunning,
+            listCeiling: agentListCeiling, agentsTab: agentsTab, remoteHosts: remoteHosts,
+            remoteStates: remoteStates, keepExpanded: agentsKeepExpanded, sinceMinutes: agentSinceMinutes))
+    }
+
+    private func updateAgentExpansion(current: Set<String>? = nil, actionSurface: AgentsSurface? = nil) {
+        guard agentsDashboardOpen else { return }
+        let next = AgentsLayout.expansionState(current: current ?? expandedAgentChats,
             chats: agentReport?.chats ?? [], groups: agentGroups, collapsed: collapsedAgentChats,
             keepExpanded: agentsKeepExpanded,
             tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates, reserve: agentReserve,
-            limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows)
+            report: agentReport, remoteStates: remoteStates, reserve: agentReserve.bubble,
+            limit: AgentsLayout.maxAllRows)
         collapsedAgentChats = next.collapsed
-        agentVisibleRows = next.visibleRows
-        // Die Reserve vor den Zeilen veröffentlichen: beide passen schon im selben Durchlauf.
+        // Beide Reserven entstehen vor der Veröffentlichung des Aufklappzustands.
+        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
+        let appsLine = agentReport?.apps.contains { $0.footprint > 0 } == true
+        growAgentReserve(visibleRows: next.visibleRows, appsLine: appsLine, surface: .bubble)
         if agentsBoardOpen {
-            growAgentReserve(visibleRows: next.visibleRows,
-                appsLine: agentReport?.apps.contains { $0.footprint > 0 } == true)
-        } else {
-            reserveUserActionPending = false
-            if next.reserve != agentReserve { agentReserve = next.reserve }
+            let count = AgentsLayout.visibleRows(tab: tab, report: agentReport, remoteStates: remoteStates,
+                groups: agentGroups, expanded: next.expanded, limit: AgentsLayout.maxAllRowsBoard)
+            // Blasenaktionen dürfen die ausstehende Boardaktion nicht verbrauchen.
+            growAgentReserve(visibleRows: count, appsLine: appsLine, surface: .board,
+                             consumeUserAction: actionSurface != .bubble)
         }
         if next.expanded != expandedAgentChats { expandedAgentChats = next.expanded }
     }
@@ -1783,10 +1845,13 @@ final class MonitorModel: ObservableObject {
     // MARK: Fernrechner (M-N1)
 
     private func refreshAgentVisibleRows() {
-        agentVisibleRows = agentsDashboardOpen ? AgentsLayout.visibleRows(
-            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates, groups: agentGroups, expanded: expandedAgentChats,
-            limit: agentsBoardOpen ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows) : 0
+        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
+        agentVisibleRows.bubble = agentsDashboardOpen ? AgentsLayout.visibleRows(
+            tab: tab, report: agentReport, remoteStates: remoteStates, groups: agentGroups,
+            expanded: expandedAgentChats, limit: AgentsLayout.maxAllRows) : 0
+        agentVisibleRows.board = agentsDashboardOpen ? AgentsLayout.visibleRows(
+            tab: tab, report: agentReport, remoteStates: remoteStates, groups: agentGroups,
+            expanded: expandedAgentChats, limit: AgentsLayout.maxAllRowsBoard) : 0
     }
 
     static func boardRemoteActive(board: BoardDemand, itemShown: Bool, cadence: AgentCadence) -> Bool {
@@ -1831,23 +1896,79 @@ final class MonitorModel: ObservableObject {
         return true
     }
 
-    func growAgentReserve(visibleRows: Int, appsLine: Bool) {
-        agentVisibleRows = visibleRows
+    func growAgentReserve(visibleRows: Int, appsLine: Bool, surface: AgentsSurface) {
+        growAgentReserve(visibleRows: visibleRows, appsLine: appsLine, surface: surface, consumeUserAction: true)
+    }
+
+    private func growAgentReserve(visibleRows: Int, appsLine: Bool, surface: AgentsSurface,
+                                  consumeUserAction: Bool) {
+        if surface == .board { agentVisibleRows.board = visibleRows }
+        else { agentVisibleRows.bubble = visibleRows }
         let needed = AgentsLayout.needed(visibleRows: visibleRows, appsLine: appsLine)
         let next: AgentsReserve
-        if agentsBoardOpen {
+        if surface == .board && (reserveActionFromBubble || !consumeUserAction) {
+            next = agentReserve.board.grown(to: needed)
+        } else if surface == .board {
             let pointerInside = FloatingWindow.agentsBoard.window?.frame.contains(NSEvent.mouseLocation) ?? false
-            let settled = AgentsReserve.settled(current: agentReserve, needed: needed,
+            let settled = AgentsReserve.settled(current: agentReserve.board, needed: needed,
                 lowSince: reserveLowSince, now: Date(), userAction: reserveUserActionPending,
                 pointerInside: pointerInside)
             next = settled.reserve
             reserveLowSince = settled.lowSince
+            reserveUserActionPending = false
         } else {
-            next = agentReserve.grown(to: needed)
-            reserveLowSince = nil
+            next = agentReserve.bubble.grown(to: needed)
         }
-        reserveUserActionPending = false
-        if next != agentReserve { agentReserve = next }
+        if next != agentReserve[surface] { agentReserve[surface] = next }
     }
 
 }
+
+#if DEBUG
+extension MonitorModel {
+    // nur für Tests
+    func testSetHeadSources(cpu: Double, gpu: Double, sample: MemorySample, steps: DotSteps) {
+        displayCPU = cpu
+        displayGPU = gpu
+        self.sample = sample
+        menuBar.steps = steps
+    }
+
+    // nur für Tests
+    func testApplyAgents(summary: AgentSummary?, report: AgentReport?) {
+        applyAgents(summary: summary, report: report)
+    }
+
+    // nur für Tests
+    func testSetExpanded(_ expanded: Set<String>) {
+        expandedAgentChats = expanded
+    }
+
+    // nur für Tests
+    func testSetDashboardOpen(_ open: Bool, board: Bool) {
+        agentsDashboardOpen = open
+        agentsBoardOpen = board
+    }
+
+    // nur für Tests
+    func testSetReserveUserActionPending(_ pending: Bool) {
+        reserveUserActionPending = pending
+        reserveActionFromBubble = false
+    }
+
+    // nur für Tests
+    func testSetDisplayState(armedID: String?, listCeiling: Double, remoteHosts: [String],
+                             remoteStates: [RemoteHostState], sinceMinutes: [String: Int]) {
+        armedLeftRunning = armedID
+        agentListCeiling = listCeiling
+        self.remoteHosts = remoteHosts
+        self.remoteStates = remoteStates
+        agentSinceMinutes = sinceMinutes
+    }
+
+    // nur für Tests
+    func testCollapsedChats() -> [String: AgentGroup] {
+        collapsedAgentChats
+    }
+}
+#endif

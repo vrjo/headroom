@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 @testable import Headroom
 
 final class AgentsReserveTests: XCTestCase {
@@ -75,5 +76,97 @@ final class AgentsReserveTests: XCTestCase {
     func testPointerInsideStillGrows() {
         XCTAssertEqual(settle(large, small, inside: true).reserve, large)
         XCTAssertEqual(settle(small, large, inside: true).reserve, large)
+    }
+
+    @MainActor
+    func testBubbleNeverShrinksWhileBoardOpen() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        model.showAIItem = false
+        defer { model.showAIItem = shown }
+        model.testSetDashboardOpen(true, board: true)
+        defer { model.agentsDashboardClosed(); model.testSetDashboardOpen(false, board: false) }
+        model.growAgentReserve(visibleRows: 40, appsLine: true, surface: .board)
+        model.growAgentReserve(visibleRows: 8, appsLine: true, surface: .bubble)
+        model.testSetReserveUserActionPending(true)
+        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .bubble)
+        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve(rows: 8, appsLine: true))
+        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
+    }
+
+    @MainActor
+    func testBubbleTabChangeDoesNotConsumeBoardUserAction() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        model.showAIItem = false
+        defer { model.showAIItem = shown }
+        let tab = model.agentsTab
+        model.testSetDashboardOpen(true, board: true)
+        defer {
+            model.agentsDashboardClosed()
+            model.testSetDashboardOpen(false, board: false)
+            model.agentsTab = tab
+        }
+        model.growAgentReserve(visibleRows: 40, appsLine: false, surface: .board)
+        model.testSetReserveUserActionPending(true)
+        model.selectAgentsTab("local", surface: .bubble)
+        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .bubble)
+        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .board)
+        XCTAssertEqual(model.agentReserve.board.rows, 40)
+        // Der nächste reguläre Agentenlauf kann die unverbrauchte Boardaktion noch anwenden.
+        model.testApplyAgents(summary: nil, report: AgentReport(chats: [], apps: []))
+        XCTAssertEqual(model.agentReserve.board.rows, 1)
+        model.growAgentReserve(visibleRows: 40, appsLine: false, surface: .board)
+        model.testSetReserveUserActionPending(true)
+        model.growAgentReserve(visibleRows: 1, appsLine: false, surface: .bubble)
+        model.growAgentReserve(visibleRows: 1, appsLine: false, surface: .board)
+        XCTAssertEqual(model.agentReserve.board.rows, 1)
+    }
+
+    @MainActor
+    func testTogglePublishesReserveBeforeExpanded() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        model.showAIItem = false
+        defer { model.showAIItem = shown }
+        model.testSetDashboardOpen(true, board: true)
+        defer { model.agentsDashboardClosed(); model.testSetDashboardOpen(false, board: false) }
+        let chat = AgentChat(id: "reserve-test", kind: .chat(.claude), project: nil, title: "Test",
+            status: .busy, rootPID: 1, rootStartMicroseconds: 1, memberPIDs: [1],
+            footprint: 100, cpuPercent: 0, runningAgents: 2,
+            subagents: [SubagentInfo(id: "a", type: "worker", description: "Test"),
+                        SubagentInfo(id: "b", type: "worker", description: "Test")])
+        model.testApplyAgents(summary: nil, report: AgentReport(chats: [chat], apps: []))
+        var reserves: [Int] = []
+        let subscription = model.$expandedAgentChats.dropFirst().sink { expanded in
+            if expanded.contains(chat.id) { reserves.append(model.agentReserve.board.rows) }
+        }
+        model.toggleAgentChat(chat.id, surface: .bubble)
+        XCTAssertEqual(reserves.first, 3)
+        withExtendedLifetime(subscription) {}
+    }
+
+    @MainActor
+    func testDashboardCloseClearsCollapsedChats() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        model.showAIItem = false
+        defer { model.showAIItem = shown }
+        let keep = model.agentsKeepExpanded
+        model.testSetDashboardOpen(true, board: true)
+        defer {
+            model.agentsDashboardClosed()
+            model.testSetDashboardOpen(false, board: false)
+            model.agentsKeepExpanded = keep
+        }
+        let chat = AgentChat(id: "collapsed-test", kind: .chat(.claude), project: nil, title: "Test",
+            status: .busy, rootPID: 1, rootStartMicroseconds: 1, memberPIDs: [1],
+            footprint: 100, cpuPercent: 0, runningAgents: 1)
+        model.agentsKeepExpanded = true
+        model.testApplyAgents(summary: nil, report: AgentReport(chats: [chat], apps: []))
+        model.toggleAgentChat(chat.id)
+        XCTAssertFalse(model.testCollapsedChats().isEmpty)
+        model.agentsDashboardClosed()
+        XCTAssertTrue(model.testCollapsedChats().isEmpty)
     }
 }
