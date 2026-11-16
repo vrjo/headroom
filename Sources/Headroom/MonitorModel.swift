@@ -1001,6 +1001,7 @@ final class MonitorModel: ObservableObject {
 
     func agentsDashboardClosed() {
         agentsDashboardOpen = false
+        agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
         agentReserve = AgentsReserve()
         // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.

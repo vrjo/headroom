@@ -365,16 +365,21 @@ struct TranscriptDirectory {
     func subagentIDs(slug: String, sessionId: String) -> [String] {
         guard Self.isSafeSlug(slug), Self.isSafeID(sessionId),
               subagentsStamp(slug: slug, sessionId: sessionId) != nil,
-              let names = try? FileManager.default.contentsOfDirectory(
-                atPath: subagentsFolder(slug: slug, sessionId: sessionId).path) else { return [] }
+              let directory = opendir(subagentsFolder(slug: slug, sessionId: sessionId).path) else { return [] }
+        defer { closedir(directory) }
         var ids: [String] = []
-        for name in names where name.hasPrefix("agent-") && name.hasSuffix(".meta.json") && name.count > 16 {
+        // maxSubagentListing ist reiner Sicherheitsdeckel gegen eine endlose Ordnerliste, kein fachlicher
+        // Schnitt (der liegt in runningSubagents hinter dem Frische-Filter). Gelesen wird deshalb nur, bis
+        // so viele passende Namen da sind – nicht erst die ganze Liste und dann abschneiden.
+        while ids.count < Self.maxSubagentListing, let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            guard name.hasPrefix("agent-") && name.hasSuffix(".meta.json") && name.count > 16 else { continue }
             let id = String(name.dropFirst(6).dropLast(10))
             if Self.isSafeID(id) { ids.append(id) }
         }
-        // Reiner Sicherheitsdeckel gegen eine endlose Ordnerliste, kein fachlicher Schnitt: der liegt
-        // in runningSubagents hinter dem Frische-Filter (sonst fielen laufende Agenten hinten heraus).
-        return Array(ids.sorted().prefix(Self.maxSubagentListing))
+        return ids.sorted()
     }
 
     /// Läuft = agent-<id>.jsonl regulär und frisch UND meta.json regulär ohne finished == true.
@@ -393,7 +398,9 @@ struct TranscriptDirectory {
             let path = folder.appendingPathComponent("agent-\(id).jsonl", isDirectory: false).path
             guard let info = Self.lstatInfo(path, kind: S_IFREG) else { continue }
             let modified = Self.modificationDate(info)
-            if now.timeIntervalSince(modified) < Self.runningWindow { fresh.append((id, modified)) }
+            // Eine mtime in der Zukunft (Uhr, touch) darf nicht dauerhaft „laufend“ machen: nur ab -5 s Toleranz.
+            let age = now.timeIntervalSince(modified)
+            if age > -5 && age < Self.runningWindow { fresh.append((id, modified)) }
         }
         fresh.sort { $0.modified != $1.modified ? $0.modified > $1.modified : $0.id < $1.id }
 
