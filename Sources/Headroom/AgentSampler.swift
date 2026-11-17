@@ -92,11 +92,61 @@ struct BoardVisibility: Equatable {
     }
 }
 
+/// Nur Strukturwerte und geprüfte Kennungen; Namen leben getrennt in historyNames.
+struct HistoryEntry {
+    let slug: String
+    let sessionId: String
+    var cursor: HistoryCursor
+    var agents: [String: (stamp: FileStamp, start: TranscriptHistoryReader.AgentStart?, run: AgentRun?)] = [:]
+    var closedAt: Date? = nil
+    var shown: ChatHistory? = nil
+    var shownKey: HistoryRefreshKey? = nil
+    var agentFolder: Date? = nil
+    var agentStamps: [String: FileStamp] = [:]
+}
+
+/// Das Ende des letzten Abschnitts und lastEvent dürfen innerhalb eines Schritts weiterlaufen.
+struct HistoryRefreshKey: Equatable {
+    struct Section: Equatable {
+        let start: TimeInterval
+        let state: PhaseState
+        let model: ModelAlias?
+        let effort: Effort?
+        let planning: Bool
+        let promptOffset: Int64?
+    }
+    struct Lane: Equatable {
+        let agentID: String
+        let running: Bool
+        let end: TimeInterval?
+    }
+    let step: TimeInterval
+    let phaseCount: Int
+    let last: Section?
+    let loadedFrom: TimeInterval?
+    let lanes: [Lane]
+}
+
 /// Ein Besitzer, Hauptfaden. Hält die ProcessTable, solange er lebt (CPU-Vorlauf).
 final class AgentSampler {
     static let maxSessionReadsPerRun = 200
     static let cwdRetryRuns = 4
     static let launchMaxAttempts = 3
+    static let historyBytesPerRun = 2_097_152
+    static let historyKeep: TimeInterval = 600
+    static let maxHistoryAgents = 40
+    static let historyStep: TimeInterval = 15
+
+    private let now: () -> Date
+    private(set) var historyCache: [String: HistoryEntry] = [:]
+    private(set) var historyNames: [String: [String: SubagentInfo]] = [:]
+    private(set) var historyBuilds = 0
+    private(set) var historyAdvances = 0
+    private(set) var historyAgentHeads = 0
+    private(set) var historyAgentReads = 0
+    private(set) var historyBytesThisRun = 0
+    private(set) var metaReadsThisRun = 0
+    private var historyRoundRobin = 0
 
     private let sessions: SessionDirectory
     private let projectsDirectory: URL
@@ -163,7 +213,9 @@ final class AgentSampler {
          scan: @escaping (ProcessTable) -> [ProcessSnapshot] = { $0.scan() },
          currentDirectory: @escaping (pid_t) -> String? = { ProcessTable.currentDirectory($0) },
          gpu: GPUClientReading = IOKitGPUClients(),
-         launchEnvironment: @escaping (pid_t) -> ClaudeLaunch? = { LaunchEnvironment.read(pid: $0) }) {
+         launchEnvironment: @escaping (pid_t) -> ClaudeLaunch? = { LaunchEnvironment.read(pid: $0) },
+         now: @escaping () -> Date = Date.init) {
+        self.now = now
         self.sessions = sessions
         self.projectsDirectory = projectsDirectory
         self.resolver = resolver
@@ -198,6 +250,8 @@ final class AgentSampler {
 
     private func measure(keepReport: Bool, expanded: Set<String>,
                          system: [SystemLoad]) -> (AgentSummary, AgentReport, [ProcessSnapshot]) {
+        historyBytesThisRun = 0
+        metaReadsThisRun = 0
         // Ohne Vorlauf liefert die Tabelle CPU 0 – der Lauf meldet das als „nicht gemessen“.
         let firstRun = table == nil
         let table = self.table ?? ProcessTable()
@@ -283,9 +337,20 @@ final class AgentSampler {
         let chatIDs = Set(report.chats.map(\.id))
         agentCountCache = agentCountCache.filter { chatIDs.contains($0.key) }
 
+        // Ablauf auch bei geschlossenem Dashboard, bevor ein Wiederöffnen den Stempel löscht.
+        let measuredAt = now()
+        historyCache = historyCache.filter {
+            chatIDs.contains($0.key) && ($0.value.closedAt.map { measuredAt.timeIntervalSince($0) <= Self.historyKeep } ?? true)
+        }
+        historyNames = historyNames.filter { historyCache[$0.key] != nil }
+        for id in historyCache.keys where !expanded.contains(id) || !keepReport {
+            if historyCache[id]?.closedAt == nil { historyCache[id]?.closedAt = measuredAt }
+        }
+
         // E15: Transkripte nur bei offenem Dashboard anfassen; sonst kein Zugriff und kein Cache.
         if keepReport {
             annotate(&report, processes: processes, sessions: sessionFiles, expanded: expanded)
+            attachHistory(&report, processes: processes, sessions: sessionFiles, expanded: expanded, at: measuredAt)
             transcriptCache = transcriptCache.filter { chatIDs.contains($0.key) }
             attachLoad(&report, processes: processes, system: system, hostShare: hostShare,
                        cores: cores > 0 ? cores : ProcessInfo.processInfo.activeProcessorCount)
@@ -320,6 +385,9 @@ final class AgentSampler {
         agentCountCache = [:]
         hostCPU = HostCPUMemory()
         dropTranscripts()
+        historyCache = [:]
+        historyNames = [:]
+        historyRoundRobin = 0
         resolver.retain(cwds: [])
     }
 
@@ -327,6 +395,11 @@ final class AgentSampler {
     /// Freitext: `description` wird aus `running` geleert, die Gedächtnis-Einträge fallen weg (ids und Zähler
     /// bleiben); der nächste Zähllauf liest meta.json neu, sodass ein später geöffnetes Dashboard sie wieder hat.
     func dropTranscripts() {
+        historyNames = [:]
+        let closed = now()
+        for id in historyCache.keys where historyCache[id]?.closedAt == nil {
+            historyCache[id]?.closedAt = closed
+        }
         transcriptCache = [:]
         gpuRates = GPURateMemory()
         agentModelCache = [:]
@@ -463,14 +536,25 @@ final class AgentSampler {
         }
         let settled = entry.memory.finished.union(entry.expired).union(entry.missing)
         if folderChanged || !entry.running.isEmpty || entry.ids.contains(where: { !settled.contains($0) }) {
+            // Der Verlauf teilt die Meta-Grenze mit der Zählung, auch über mehrere Chats.
+            var skipped = entry.expired.union(entry.missing)
+            if metaReadsThisRun > 0 {
+                var remaining = max(0, TranscriptDirectory.maxMetaFiles - metaReadsThisRun)
+                for agentID in entry.ids where !skipped.contains(agentID) && !entry.memory.finished.contains(agentID) {
+                    if let known = entry.memory.metas[agentID],
+                       transcripts.metaStamp(slug: slug, sessionId: sessionId, id: agentID) == known.stamp { continue }
+                    if remaining > 0 { remaining -= 1 } else { skipped.insert(agentID) }
+                }
+            }
             let scan = transcripts.scanSubagents(slug: slug, sessionId: sessionId, ids: entry.ids,
-                                                 skip: entry.expired.union(entry.missing), now: Date(),
+                                                 skip: skipped, now: now(),
                                                  memory: &entry.memory)
             entry.expired.formUnion(scan.expired)
             for (id, stamp) in scan.expiredMeta { entry.expiredMeta[id] = stamp }
             entry.missing.formUnion(scan.missing)
             entry.running = scan.running
             subagentAccesses += scan.lstats + scan.metaReads
+            metaReadsThisRun += scan.metaReads
         }
         agentCountCache[id] = entry
         return entry.running
@@ -525,6 +609,182 @@ final class AgentSampler {
         }
         transcriptCache[id] = (slug, sessionId, stamp, signals, model)
         return (signals, model)
+    }
+
+    // MARK: Verlauf
+
+    private func attachHistory(_ report: inout AgentReport, processes: [ProcessSnapshot],
+                               sessions: [pid_t: SessionFile], expanded: Set<String>, at date: Date) {
+        let time = date.timeIntervalSince1970
+        let directories = Dictionary(processes.compactMap { process in
+            process.cwd.map { (process.pid, $0) }
+        }, uniquingKeysWith: { first, _ in first })
+        var eligible: [String: (index: Int, slug: String, sid: String, path: String)] = [:]
+        for index in report.chats.indices {
+            let chat = report.chats[index]
+            guard expanded.contains(chat.id), case .chat(.claude) = chat.kind,
+                  let session = sessions[chat.rootPID], session.matches(startedAtMicroseconds: chat.rootStartMicroseconds),
+                  let sid = session.sessionId, let cwd = directories[chat.rootPID] else { continue }
+            let slug = ProjectResolver.slug(cwd)
+            guard TranscriptDirectory.isSafeSlug(slug), TranscriptDirectory.isSafeID(sid),
+                  transcripts.stamp(slug: slug, sessionId: sid) != nil,
+                  let url = transcripts.transcriptURL(slug: slug, sessionId: sid) else { continue }
+            eligible[chat.id] = (index, slug, sid, url.path)
+            if let entry = historyCache[chat.id], entry.slug != slug || entry.sessionId != sid {
+                historyCache[chat.id] = nil
+                historyNames[chat.id] = nil
+            }
+            historyCache[chat.id]?.closedAt = nil
+        }
+        var budget = Self.historyBytesPerRun
+        let ids = eligible.keys.sorted()
+        let loaded = ids.filter { historyCache[$0]?.cursor.loaded == true }
+        let loading = ids.filter { historyCache[$0]?.cursor.loaded == false }
+        var rotated = loading
+        if !loading.isEmpty {
+            let offset = historyRoundRobin % loading.count
+            rotated = Array(loading[offset...]) + Array(loading[..<offset])
+            historyRoundRobin = (offset + 1) % loading.count
+        }
+        for id in loaded + rotated {
+            guard budget > 0, var entry = historyCache[id], let target = eligible[id] else { continue }
+            switch TranscriptHistoryReader.advance(&entry.cursor, path: target.path, now: time, budget: &budget) {
+            case .rebuild:
+                historyCache[id] = nil
+                historyNames[id] = nil
+            case .advanced:
+                historyAdvances += 1
+                historyCache[id] = entry
+            case .unchanged:
+                historyCache[id] = entry
+            }
+        }
+        for id in ids where historyCache[id] == nil {
+            guard budget > 0, let target = eligible[id] else { continue }
+            historyBuilds += 1
+            if let cursor = TranscriptHistoryReader.build(path: target.path, now: time, budget: &budget) {
+                historyCache[id] = HistoryEntry(slug: target.slug, sessionId: target.sid, cursor: cursor)
+            }
+        }
+        for id in ids {
+            guard let target = eligible[id], var entry = historyCache[id] else { continue }
+            if budget > 0 {
+                updateHistoryAgents(&entry, chat: report.chats[target.index], budget: &budget, now: time)
+            }
+            var runs = entry.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID }
+            if entry.cursor.loaded {
+                let past = pastHistoryAgents(runs, chatID: id, entry: entry)
+                let models = Dictionary(past.compactMap { info in info.model.map { (info.id, $0) } },
+                                        uniquingKeysWith: { first, _ in first })
+                for index in runs.indices where !runs[index].running {
+                    if let model = models[runs[index].agentID] {
+                        runs[index].model = ModelAlias.of(display: model.model)
+                        runs[index].effort = model.effort.flatMap(Effort.init(rawValue:))
+                    }
+                }
+                let step = floor(time / Self.historyStep) * Self.historyStep
+                let last = entry.cursor.builder.phases.last.map {
+                    HistoryRefreshKey.Section(start: $0.start, state: $0.state, model: $0.model,
+                        effort: $0.effort, planning: $0.planning, promptOffset: $0.promptOffset)
+                }
+                let key = HistoryRefreshKey(step: step, phaseCount: entry.cursor.builder.phases.count,
+                    last: last, loadedFrom: entry.cursor.builder.loadedFrom,
+                    lanes: runs.map { HistoryRefreshKey.Lane(agentID: $0.agentID, running: $0.running, end: $0.end) })
+                if key != entry.shownKey {
+                    entry.shown = entry.cursor.builder.history(runs: runs, now: step)
+                    entry.shownKey = key
+                }
+                report.chats[target.index].history = entry.shown
+                report.chats[target.index].pastAgents = past
+            }
+            historyCache[id] = entry
+        }
+        historyBytesThisRun = Self.historyBytesPerRun - budget
+    }
+
+    /// Dateikennung ohne Inhaltslesung; Ersetzen einer Datei invalidiert auch den gemerkten Kopf.
+    private func historyIdentity(path: String) -> FileIdentity? {
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        guard let file = FileIdentity.of(descriptor: descriptor), file.regular else { return nil }
+        return file.identity
+    }
+
+    private func updateHistoryAgents(_ entry: inout HistoryEntry, chat: AgentChat,
+                                     budget: inout Int, now: TimeInterval) {
+        guard let count = agentCountCache[chat.id] else {
+            entry.agents = [:]
+            entry.agentStamps = [:]
+            return
+        }
+        let running = Dictionary(chat.subagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let changed = entry.agentFolder != count.folder
+        let known = Set(count.ids)
+        entry.agentStamps = entry.agentStamps.filter { known.contains($0.key) }
+        for id in count.ids where changed || running[id] != nil || entry.agents[id]?.run?.running == true {
+            entry.agentStamps[id] = transcripts.agentStamp(slug: entry.slug, sessionId: entry.sessionId, id: id)
+        }
+        entry.agentFolder = count.folder
+        let newest = entry.agentStamps.filter { $0.value.modified.timeIntervalSince1970 >= now - HistoryBuilder.window }
+            .sorted { $0.value.modified == $1.value.modified ? $0.key < $1.key : $0.value.modified > $1.value.modified }
+            .prefix(Self.maxHistoryAgents)
+        let selected = Set(newest.map(\.key))
+        entry.agentStamps = entry.agentStamps.filter { selected.contains($0.key) }
+        entry.agents = entry.agents.filter { selected.contains($0.key) }
+        historyNames[chat.id] = historyNames[chat.id]?.filter { selected.contains($0.key) }
+        for (id, stamp) in newest {
+            guard budget > 0 else { break }
+            let cached = entry.agents[id]
+            if let cached, cached.stamp == stamp, cached.start != nil,
+               cached.run?.running == false, running[id] == nil { continue }
+            guard let path = transcripts.agentFilePath(slug: entry.slug, sessionId: entry.sessionId, id: id) else { continue }
+            var start = cached?.start
+            if let known = start, historyIdentity(path: path) != known.identity { start = nil }
+            if start == nil {
+                historyAgentHeads += 1
+                start = TranscriptHistoryReader.agentStart(path: path, budget: &budget)
+            }
+            var run = cached?.run
+            if cached?.start != start || (running[id] == nil && cached?.stamp != stamp) { run = nil }
+            if let start {
+                if let info = running[id] {
+                    run = AgentRun(agentID: id, start: start.start, end: nil, running: true,
+                        model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)))
+                } else if budget > 0 && (cached?.stamp != stamp || run == nil || run?.running == true || cached?.start != start) {
+                    historyAgentReads += 1
+                    run = TranscriptHistoryReader.agentRun(path: path, id: id, start: start, budget: &budget)
+                }
+            } else {
+                run = nil
+            }
+            // Ein fehlender Tail bleibt nil und wird im nächsten Lauf mit Budget nachgeholt.
+            entry.agents[id] = (stamp, start, run)
+        }
+    }
+
+    private func pastHistoryAgents(_ runs: [AgentRun], chatID: String, entry: HistoryEntry) -> [SubagentInfo] {
+        var result: [SubagentInfo] = []
+        for run in runs.filter({ !$0.running }).sorted(by: {
+            $0.end == $1.end ? $0.agentID < $1.agentID : ($0.end ?? 0) > ($1.end ?? 0)
+        }) {
+            var info = historyNames[chatID]?[run.agentID]
+            if info == nil && metaReadsThisRun < TranscriptDirectory.maxMetaFiles {
+                metaReadsThisRun += 1
+                if let read = transcripts.meta(slug: entry.slug, sessionId: entry.sessionId, id: run.agentID) {
+                    info = SubagentInfo(id: run.agentID, type: read.meta.name,
+                        description: read.meta.description, model: read.meta.model)
+                    historyNames[chatID, default: [:]][run.agentID] = info
+                }
+            }
+            if var info {
+                let model = ModelInfo(model: info.model?.model ?? run.model?.display,
+                                      effort: info.model?.effort ?? run.effort?.rawValue)
+                info.model = model.model == nil && model.effort == nil ? nil : model
+                result.append(info)
+            }
+        }
+        return result
     }
 
     // MARK: Zwischenspeicher
