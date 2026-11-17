@@ -96,6 +96,7 @@ struct BoardVisibility: Equatable {
 final class AgentSampler {
     static let maxSessionReadsPerRun = 200
     static let cwdRetryRuns = 4
+    static let launchMaxAttempts = 3
 
     private let sessions: SessionDirectory
     private let projectsDirectory: URL
@@ -103,6 +104,7 @@ final class AgentSampler {
     private let scan: (ProcessTable) -> [ProcessSnapshot]
     private let currentDirectory: (pid_t) -> String?
     private let gpu: GPUClientReading
+    private let launchEnvironment: (pid_t) -> ClaudeLaunch?
 
     private var table: ProcessTable?
     /// K3: Gesamt-CPU des Rechners aus eigenen Δ-Ticks (nicht `CPUSampler`: anderer Takt). Läuft in jedem Lauf,
@@ -115,6 +117,9 @@ final class AgentSampler {
     private var cwdCache: [ProcessCore.ProcessIdentity: String] = [:]
     /// Läufe seit dem Fehlschlag; nach `cwdRetryRuns` wird neu gefragt (cwd kann später lesbar sein).
     private var cwdMissing: [ProcessCore.ProcessIdentity: Int] = [:]
+    /// Nur geprüfte Startwerte je lebender Laufidentität; Fehlschläge höchstens dreimal lesen.
+    private var launchCache: [ProcessCore.ProcessIdentity: ClaudeLaunch] = [:]
+    private var launchMissing: [ProcessCore.ProcessIdentity: (attempts: Int, runs: Int)] = [:]
     /// Sitzungsdatei je Identität samt mtime – neu gelesen nur bei geänderter mtime.
     private var sessionCache: [ProcessCore.ProcessIdentity: (mtime: Date, file: SessionFile?)] = [:]
     private var slugCache: (mtime: Date?, slugs: Set<String>)?
@@ -143,6 +148,7 @@ final class AgentSampler {
         var running: [SubagentInfo]
     }
 
+    private(set) var launchReads = 0
     private(set) var sessionFileReads = 0
     private(set) var transcriptReads = 0      // Aufrufe von readTail
     /// Jeder Aufruf einer TranscriptDirectory-Methode; bei `runningSubagents` zusätzlich je nicht beendeter id
@@ -156,13 +162,15 @@ final class AgentSampler {
          resolver: ProjectResolver = ProjectResolver(),
          scan: @escaping (ProcessTable) -> [ProcessSnapshot] = { $0.scan() },
          currentDirectory: @escaping (pid_t) -> String? = { ProcessTable.currentDirectory($0) },
-         gpu: GPUClientReading = IOKitGPUClients()) {
+         gpu: GPUClientReading = IOKitGPUClients(),
+         launchEnvironment: @escaping (pid_t) -> ClaudeLaunch? = { LaunchEnvironment.read(pid: $0) }) {
         self.sessions = sessions
         self.projectsDirectory = projectsDirectory
         self.resolver = resolver
         self.scan = scan
         self.currentDirectory = currentDirectory
         self.gpu = gpu
+        self.launchEnvironment = launchEnvironment
         self.transcripts = TranscriptDirectory(url: projectsDirectory)
     }
 
@@ -235,10 +243,36 @@ final class AgentSampler {
             ))
         }
 
+        let launchCandidates = AgentClassifier.launchCandidates(in: processes)
+        var launches: [pid_t: ClaudeLaunch] = [:]
+        for process in processes where launchCandidates.contains(process.pid) {
+            let identity = process.identity
+            if let cached = launchCache[identity] {
+                launches[process.pid] = cached
+                continue
+            }
+            let missing = launchMissing[identity]
+            if let missing {
+                if missing.attempts >= Self.launchMaxAttempts { continue }
+                if missing.runs < Self.cwdRetryRuns {
+                    launchMissing[identity] = (missing.attempts, missing.runs + 1)
+                    continue
+                }
+            }
+            launchReads += 1
+            if let launch = launchEnvironment(process.pid) {
+                launchCache[identity] = launch
+                launchMissing[identity] = nil
+                launches[process.pid] = launch
+            } else {
+                launchMissing[identity] = ((missing?.attempts ?? 0) + 1, 1)
+            }
+        }
+
         let sessionFiles = readSessions(for: processes)
         var report = {
             var report = AgentClassifier.classify(processes, sessions: sessionFiles,
-                                                  projectSlugs: projectSlugs(), resolver: resolver)
+                                                  projectSlugs: projectSlugs(), resolver: resolver, launches: launches)
             report.cpuMeasured = !firstRun
             return report
         }()
@@ -259,11 +293,15 @@ final class AgentSampler {
             dropTranscripts()
         }
 
+        report = RunNesting.nest(report)
+
         // Aufräumen: nur lebende Identitäten und gesehene cwds bleiben im Speicher.
         let alive = Set(processes.map(\.identity))
         cwdCache = cwdCache.filter { alive.contains($0.key) }
         cwdMissing = cwdMissing.filter { alive.contains($0.key) }
         sessionCache = sessionCache.filter { alive.contains($0.key) }
+        launchCache = launchCache.filter { alive.contains($0.key) }
+        launchMissing = launchMissing.filter { alive.contains($0.key) }
         resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
 
         let names = Dictionary(processes.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
@@ -275,6 +313,8 @@ final class AgentSampler {
         table = nil
         cwdCache = [:]
         cwdMissing = [:]
+        launchCache = [:]
+        launchMissing = [:]
         sessionCache = [:]
         slugCache = nil
         agentCountCache = [:]

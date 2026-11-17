@@ -487,3 +487,36 @@ final class SnapshotTests: XCTestCase {
     }
 
 }
+
+extension SnapshotTests {
+    /// Codex-Lauf als eingerückte Agentenzeile unter seinem Hauptchat.
+    @MainActor
+    func testRenderCodexUnderClaude() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        let parent = AgentChat(id: "parent", kind: .chat(.claude), project: nil,
+            title: "Ram Monitor Mac", status: .busy, rootPID: 100, rootStartMicroseconds: 1,
+            memberPIDs: [100], footprint: 600 * 1_048_576, cpuPercent: 12)
+        let run = AgentChat(id: "codex-run:@parent", kind: .chat(.codex), project: nil,
+            title: "Codex", status: nil, rootPID: 200, rootStartMicroseconds: 2,
+            memberPIDs: [200], footprint: 200 * 1_048_576, cpuPercent: 8, runningAgents: 1,
+            subagents: [SubagentInfo(id: "200:2", type: "codex exec", description: "since 23:33")],
+            parentID: parent.id)
+        let report = RunNesting.nest(AgentReport(chats: [parent, run], apps: []))
+        XCTAssertEqual(report.chats.count, 1)
+        XCTAssertEqual(report.chats.first?.runCount, 1)
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        try render(AgentsDashboard(sections: [section],
+            reserve: AgentsLayout.needed(for: report, expanded: [parent.id]),
+            groups: [parent.id: .working], expanded: [parent.id])
+            .background(Nebula.void).environment(\.colorScheme, .dark),
+            name: "agents-codex-under-claude", into: output)
+    }
+}
