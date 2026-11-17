@@ -261,7 +261,8 @@ struct StripTopic: View {
 
             The thin lines underneath are the agents this chat started — up to three, \
             and “+n” at the right edge for any further ones. The line under the strip \
-            lists the minutes per model and effort level; its dots use the same colours.
+            lists the minutes per model. The colours are named in the small legend at \
+            the bottom edge; the effort level shows when you point at a stretch.
 
             Point at a stretch for its details. With “Show your prompt on hover” \
             switched on in the settings, the start of the prompt that began it shows \

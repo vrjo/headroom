@@ -155,6 +155,14 @@ enum AgentsLayout {
     static let rowHeight: Double = 40
     static let maxAgentRows = 8
     static let loadBlockHeight: Double = 60
+    /// Dünne Legende der Verlauf-Streifen unten im Dashboard; zählt zur Fensterhöhe außerhalb der Liste
+    /// (der Deckel rechnet „Fensterhöhe minus Liste“, die Zeile ist also schon eingerechnet).
+    static let legendHeight: Double = 14
+
+    /// Die Legende steht nur, solange irgendwo ein Verlauf-Streifen sichtbar ist.
+    static func showsLegend(rows: [AgentRow]) -> Bool {
+        rows.contains { if case .timeline = $0 { return true } else { return false } }
+    }
 
     /// Gruppe ohne Hysterese. Codex und agy haben keinen Status: dort zählt die Tätigkeit.
     static func signal(_ chat: AgentChat) -> AgentGroup {

@@ -228,29 +228,16 @@ final class HistoryRulesTests: XCTestCase {
         let summary = HistorySummary(models: [ModelMinutes(model: .opus, effort: .xhigh, seconds: 1560),
                                                ModelMinutes(model: .sonnet, effort: .medium, seconds: 720)],
                                      waited: 480, delegated: 180, paused: 300)
-        XCTAssertEqual(HistoryText.summaryLine(summary), "Opus xhigh 26 min · Sonnet medium 12 min · delegated 3 min · waited for you 8 min · paused 5 min")
+        XCTAssertEqual(HistoryText.summaryLine(summary), "Opus 26 min · Sonnet 12 min · delegated 3 min · waited for you 8 min · paused 5 min")
         XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [], waited: 0, delegated: 0, paused: 0)), "No activity in the last hour")
         XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [ModelMinutes(model: .other, effort: nil, seconds: 30),
                                                                      ModelMinutes(model: .opus, effort: .high, seconds: 0)],
                                                             waited: 0, delegated: 0, paused: 0)), "Other <1 min")
-    }
-
-    func testSummarySegmentsCarryModelAndMatchLine() {
-        let summary = HistorySummary(models: [ModelMinutes(model: .opus, effort: .xhigh, seconds: 1560),
-                                               ModelMinutes(model: .sonnet, effort: .medium, seconds: 720),
-                                               ModelMinutes(model: .haiku, effort: .low, seconds: 0)],
-                                     waited: 480, delegated: 180, paused: 300)
-        let segments = HistoryText.summarySegments(summary)
-        XCTAssertEqual(segments, [HistoryText.SummarySegment(text: "Opus xhigh 26 min", model: .opus),
-                                  HistoryText.SummarySegment(text: "Sonnet medium 12 min", model: .sonnet),
-                                  HistoryText.SummarySegment(text: "delegated 3 min", model: nil),
-                                  HistoryText.SummarySegment(text: "waited for you 8 min", model: nil),
-                                  HistoryText.SummarySegment(text: "paused 5 min", model: nil)])
-        XCTAssertEqual(segments.map(\.text).joined(separator: " · "), HistoryText.summaryLine(summary))
-        XCTAssertEqual(HistoryText.summarySegments(HistorySummary(models: [], waited: 0, delegated: 0, paused: 0)), [])
-        XCTAssertEqual(HistoryText.summarySegments(HistorySummary(models: [ModelMinutes(model: .other, effort: nil, seconds: 30)],
-                                                                  waited: 0, delegated: 0, paused: 0)),
-                       [HistoryText.SummarySegment(text: "Other <1 min", model: .other)])
+        // Gleiches Modell mit zwei Stufen: ein Segment, Sekunden zusammengezählt, Platz des ersten Auftretens.
+        XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [ModelMinutes(model: .opus, effort: .xhigh, seconds: 900),
+                                                                     ModelMinutes(model: .sonnet, effort: .medium, seconds: 720),
+                                                                     ModelMinutes(model: .opus, effort: .high, seconds: 660)],
+                                                            waited: 0, delegated: 0, paused: 0)), "Opus 26 min · Sonnet 12 min")
     }
 
     func testDurationTexts() {

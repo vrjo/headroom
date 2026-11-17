@@ -61,6 +61,19 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertEqual(rows(other), [.chat(other), .agent(chatID: other.id, other.subagents[0])])
     }
 
+    func testLegendOnlyWithVisibleStrip() {
+        let main = chat(running: 1)
+        let other = chat("other", running: 1, main: false, kind: .chat(.codex))
+        XCTAssertTrue(AgentsLayout.showsLegend(rows: rows(main)))
+        XCTAssertFalse(AgentsLayout.showsLegend(rows: rows(main, expanded: false)))
+        XCTAssertFalse(AgentsLayout.showsLegend(rows: rows(other)))
+        XCTAssertFalse(AgentsLayout.showsLegend(rows: []))
+        // Ein aufgeklappter Hauptchat genügt, auch wenn ein anderer zu bleibt.
+        let both = AgentsLayout.rows([main, other], groups: [:], expanded: [main.id], frozen: nil)
+        XCTAssertTrue(AgentsLayout.showsLegend(rows: both))
+        XCTAssertEqual(AgentsLayout.legendHeight, 14)
+    }
+
     func testRunningBeforePast() {
         let chat = chat(running: 2, past: 2)
         XCTAssertEqual(rows(chat), [.chat(chat), .timeline(chatID: chat.id), .summary(chatID: chat.id)]

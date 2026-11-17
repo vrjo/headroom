@@ -301,33 +301,20 @@ enum HistoryText {
         return "\(time) (\(duration(end - start)))"
     }
 
+    /// Summenzeile ohne Stufe: je Modell eine Minutenangabe (gleiche Modelle mit verschiedenen Stufen
+    /// werden zusammengezählt, Reihenfolge = erstes Auftreten). Die Stufe zeigt der Hover.
     static func summaryLine(_ summary: HistorySummary) -> String {
-        var parts = summary.models.filter { $0.seconds > 0 }.map {
-            [$0.model.display, $0.effort?.rawValue, duration($0.seconds)].compactMap { $0 }.joined(separator: " ")
+        var order: [ModelAlias] = []
+        var seconds: [ModelAlias: TimeInterval] = [:]
+        for entry in summary.models where entry.seconds > 0 {
+            if seconds[entry.model] == nil { order.append(entry.model) }
+            seconds[entry.model, default: 0] += entry.seconds
         }
+        var parts = order.map { "\($0.display) \(duration(seconds[$0] ?? 0))" }
         for (name, seconds) in [("delegated", summary.delegated), ("waited for you", summary.waited), ("paused", summary.paused)] {
             if seconds > 0 { parts.append("\(name) \(duration(seconds))") }
         }
         return parts.isEmpty ? "No activity in the last hour" : parts.joined(separator: " · ")
-    }
-
-    /// Ein Teil der Summenzeile; `model` nur bei Modell-Segmenten (bekommen einen Farbpunkt), sonst nil.
-    struct SummarySegment: Equatable {
-        let text: String
-        let model: ModelAlias?
-    }
-
-    /// Wie `summaryLine`, aber in Segmenten mit Modell; `joined(" · ")` ergibt dieselbe Zeile.
-    /// Ohne Aktivität: leere Liste (die Zeile „No activity in the last hour“ liefert `summaryLine`).
-    static func summarySegments(_ summary: HistorySummary) -> [SummarySegment] {
-        var parts = summary.models.filter { $0.seconds > 0 }.map {
-            SummarySegment(text: [$0.model.display, $0.effort?.rawValue, duration($0.seconds)]
-                .compactMap { $0 }.joined(separator: " "), model: $0.model)
-        }
-        for (name, seconds) in [("delegated", summary.delegated), ("waited for you", summary.waited), ("paused", summary.paused)] {
-            if seconds > 0 { parts.append(SummarySegment(text: "\(name) \(duration(seconds))", model: nil)) }
-        }
-        return parts
     }
 
     static func phaseHeader(_ phase: Phase, zone: TimeZone = .current) -> String {

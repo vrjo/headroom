@@ -211,6 +211,15 @@ struct AgentsDashboard: View {
                                     remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
     }
 
+    /// Sichtbare Zeilen wie in den Abschnitten (Reihenfolge egal): gibt es einen Verlauf-Streifen?
+    private var showsLegend: Bool {
+        if let combined { return AgentsLayout.showsLegend(rows: combined.rows) }
+        return activeSections.contains { section in
+            section.remoteRows == nil && AgentsLayout.showsLegend(
+                rows: AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
+        }
+    }
+
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
     /// Werte laufen weiter, nur die Plätze bleiben, Neues kommt ans Ende. Eigener Zustand,
     /// nicht der der Programmliste.
@@ -230,6 +239,7 @@ struct AgentsDashboard: View {
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
                 )
             }
+            if showsLegend { AgentsLegend() }
             footer
         }
         .padding(.horizontal, 18)
@@ -357,6 +367,55 @@ struct AgentsDashboard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Eine kleine Legende für alle Verlauf-Streifen: Modellfarben, wenn Platz ist auch Hauptchat und Agenten.
+/// Steht über der Fußzeile; die Breite reicht für beide Teile, sonst entfällt der rechte (`ViewThatFits`).
+struct AgentsLegend: View {
+    private static let models: [(String, ModelAlias)] = [
+        ("Fable", .fable), ("Sonnet", .sonnet), ("Opus", .opus), ("Haiku", .haiku), ("Other", .other)]
+
+    private func text(_ value: String) -> some View {
+        Text(value).font(.system(size: 9)).foregroundStyle(Nebula.mute).lineLimit(1).fixedSize()
+    }
+
+    private var modelItems: some View {
+        HStack(spacing: 7) {
+            ForEach(Self.models, id: \.0) { name, model in
+                HStack(spacing: 3) {
+                    Circle().fill(HistoryPalette.color(model)).frame(width: 6, height: 6)
+                    text(name)
+                }
+            }
+        }
+    }
+
+    private var shapeItems: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 3) {
+                RoundedRectangle(cornerRadius: 1).fill(Nebula.mute).frame(width: 10, height: 4)
+                text("main chat")
+            }
+            HStack(spacing: 3) {
+                VStack(spacing: 1.5) {
+                    Rectangle().fill(Nebula.mute).frame(width: 10, height: 1)
+                    Rectangle().fill(Nebula.mute).frame(width: 10, height: 1)
+                }
+                text("agents")
+            }
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) { modelItems; Spacer(minLength: 8); shapeItems }
+            HStack(spacing: 0) { modelItems; Spacer(minLength: 0) }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: CGFloat(AgentsLayout.legendHeight))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Colour is the model. Wide bar main chat, thin lines agents.")
     }
 }
 
