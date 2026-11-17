@@ -97,7 +97,15 @@ struct HistoryEntry {
     let slug: String
     let sessionId: String
     var cursor: HistoryCursor
-    var agents: [String: (stamp: FileStamp, start: TranscriptHistoryReader.AgentStart?, run: AgentRun?)] = [:]
+    struct Agent {
+        let stamp: FileStamp
+        let identity: FileIdentity?
+        let start: TranscriptHistoryReader.AgentStart?
+        let run: AgentRun?
+        let headFailed: Bool
+        let tailFailed: Bool
+    }
+    var agents: [String: Agent] = [:]
     var closedAt: Date? = nil
     var shown: ChatHistory? = nil
     var shownKey: HistoryRefreshKey? = nil
@@ -536,18 +544,8 @@ final class AgentSampler {
         }
         let settled = entry.memory.finished.union(entry.expired).union(entry.missing)
         if folderChanged || !entry.running.isEmpty || entry.ids.contains(where: { !settled.contains($0) }) {
-            // Der Verlauf teilt die Meta-Grenze mit der Zählung, auch über mehrere Chats.
-            var skipped = entry.expired.union(entry.missing)
-            if metaReadsThisRun > 0 {
-                var remaining = max(0, TranscriptDirectory.maxMetaFiles - metaReadsThisRun)
-                for agentID in entry.ids where !skipped.contains(agentID) && !entry.memory.finished.contains(agentID) {
-                    if let known = entry.memory.metas[agentID],
-                       transcripts.metaStamp(slug: slug, sessionId: sessionId, id: agentID) == known.stamp { continue }
-                    if remaining > 0 { remaining -= 1 } else { skipped.insert(agentID) }
-                }
-            }
             let scan = transcripts.scanSubagents(slug: slug, sessionId: sessionId, ids: entry.ids,
-                                                 skip: skipped, now: now(),
+                                                 skip: entry.expired.union(entry.missing), now: now(),
                                                  memory: &entry.memory)
             entry.expired.formUnion(scan.expired)
             for (id, stamp) in scan.expiredMeta { entry.expiredMeta[id] = stamp }
@@ -722,7 +720,8 @@ final class AgentSampler {
         let changed = entry.agentFolder != count.folder
         let known = Set(count.ids)
         entry.agentStamps = entry.agentStamps.filter { known.contains($0.key) }
-        for id in count.ids where changed || running[id] != nil || entry.agents[id]?.run?.running == true {
+        for id in count.ids where changed || running[id] != nil || entry.agents[id]?.run?.running == true
+            || entry.agents[id]?.headFailed == true || entry.agents[id]?.tailFailed == true {
             entry.agentStamps[id] = transcripts.agentStamp(slug: entry.slug, sessionId: entry.sessionId, id: id)
         }
         entry.agentFolder = count.folder
@@ -736,30 +735,42 @@ final class AgentSampler {
         for (id, stamp) in newest {
             guard budget > 0 else { break }
             let cached = entry.agents[id]
-            if let cached, cached.stamp == stamp, cached.start != nil,
-               cached.run?.running == false, running[id] == nil { continue }
             guard let path = transcripts.agentFilePath(slug: entry.slug, sessionId: entry.sessionId, id: id) else { continue }
-            var start = cached?.start
-            if let known = start, historyIdentity(path: path) != known.identity { start = nil }
-            if start == nil {
+            let identity = historyIdentity(path: path)
+            let sameIdentity = cached?.identity == identity
+            let unchanged = cached?.stamp == stamp && sameIdentity
+            if unchanged, cached?.run?.running == false, running[id] == nil { continue }
+            var start = sameIdentity ? cached?.start : nil
+            var headFailed = unchanged && cached?.headFailed == true
+            var tailFailed = unchanged && cached?.tailFailed == true
+            if start == nil && !headFailed {
+                let available = budget
                 historyAgentHeads += 1
                 start = TranscriptHistoryReader.agentStart(path: path, budget: &budget)
+                // Nur vollständige Fehlversuche merken; Restbudget wird im nächsten Lauf nachgeholt.
+                let required = min(stamp.size, Int64(TranscriptHistoryReader.maxHead))
+                headFailed = start == nil && (budget > 0 || Int64(available) >= required)
             }
             var run = cached?.run
-            if cached?.start != start || (running[id] == nil && cached?.stamp != stamp) { run = nil }
+            if cached?.start != start || !sameIdentity || (running[id] == nil && !unchanged) { run = nil }
             if let start {
                 if let info = running[id] {
                     run = AgentRun(agentID: id, start: start.start, end: nil, running: true,
                         model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)))
-                } else if budget > 0 && (cached?.stamp != stamp || run == nil || run?.running == true || cached?.start != start) {
+                    tailFailed = false
+                } else if budget > 0 && !tailFailed && (!unchanged || run == nil || run?.running == true || cached?.start != start) {
+                    let available = budget
                     historyAgentReads += 1
                     run = TranscriptHistoryReader.agentRun(path: path, id: id, start: start, budget: &budget)
+                    let required = min(stamp.size, Int64(TranscriptDirectory.tailBytes))
+                    tailFailed = run == nil && (budget > 0 || Int64(available) >= required)
                 }
             } else {
                 run = nil
             }
-            // Ein fehlender Tail bleibt nil und wird im nächsten Lauf mit Budget nachgeholt.
-            entry.agents[id] = (stamp, start, run)
+            // Nur Stempel, Kennung und Strukturwerte halten, keinen gelesenen Text.
+            entry.agents[id] = HistoryEntry.Agent(stamp: stamp, identity: identity, start: start, run: run,
+                                                  headFailed: headFailed, tailFailed: tailFailed)
         }
     }
 

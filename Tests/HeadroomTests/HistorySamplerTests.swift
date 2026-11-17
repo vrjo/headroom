@@ -199,7 +199,10 @@ final class HistorySamplerTests: XCTestCase {
                    to: s.agents[0].appendingPathComponent("agent-a1.jsonl"))
         try FileManager.default.setAttributes([.modificationDate: s.clock.date],
             ofItemAtPath: s.agents[0].appendingPathComponent("agent-a1.jsonl").path)
+        let agentTime = try XCTUnwrap(s.sampler.historyCache[first.id]?.agents["a1"]?.stamp.modified)
         XCTAssertEqual(try report(s, expanded: [first.id]).chats.first, first)
+        XCTAssertEqual(s.sampler.historyAdvances, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(s.sampler.historyCache[first.id]?.agents["a1"]?.stamp.modified), agentTime)
         s.clock.date.addTimeInterval(15)
         XCTAssertNotEqual(try report(s, expanded: [first.id]).chats.first?.history, first.history)
     }
@@ -266,6 +269,105 @@ final class HistorySamplerTests: XCTestCase {
         XCTAssertEqual(s.sampler.historyAgentReads, 1)
     }
 
+    func testFailedAgentHeadNotReadAgain() throws {
+        let s = try setup()
+        try agent(s, id: "bad")
+        let file = s.agents[0].appendingPathComponent("agent-bad.jsonl")
+        try Data((String(repeating: "x", count: 1_048_577) + "\n").utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: s.clock.date], ofItemAtPath: file.path)
+        let first = try opened(s)
+        XCTAssertEqual(s.sampler.historyAgentHeads, 1)
+        XCTAssertNil(s.sampler.historyCache[first.id]?.agents["bad"]?.start)
+        _ = try report(s, expanded: [first.id])
+        XCTAssertEqual(s.sampler.historyAgentHeads, 1)
+        try append("x\n", to: file)
+        try FileManager.default.setAttributes([.modificationDate: s.clock.date.addingTimeInterval(1)], ofItemAtPath: file.path)
+        _ = try report(s, expanded: [first.id])
+        XCTAssertEqual(s.sampler.historyAgentHeads, 2)
+        try agent(s, id: "valid")
+        _ = try report(s, expanded: [first.id])
+        XCTAssertEqual(s.sampler.historyAgentHeads, 3)
+        XCTAssertNotNil(s.sampler.historyCache[first.id]?.agents["valid"]?.start)
+        XCTAssertTrue(try XCTUnwrap(s.sampler.historyCache[first.id]?.agents["valid"]?.run).running)
+
+        // Ein nur wegen Restbudget unvollständiger Kopf muss nachgeholt werden.
+        let limited = try setup()
+        for id in ["a", "b"] {
+            try agent(limited, id: id)
+            let url = limited.agents[0].appendingPathComponent("agent-\(id).jsonl")
+            try Data((String(repeating: "x", count: 1_048_577) + "\n").utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: limited.clock.date], ofItemAtPath: url.path)
+        }
+        let loading = try opened(limited)
+        XCTAssertEqual(limited.sampler.historyAgentHeads, 2)
+        _ = try report(limited, expanded: [loading.id])
+        XCTAssertEqual(limited.sampler.historyAgentHeads, 3)
+        _ = try report(limited, expanded: [loading.id])
+        XCTAssertEqual(limited.sampler.historyAgentHeads, 3)
+
+        // Auch ein vollständig gelesener Tail ohne Zeitangabe wird erst bei Änderung erneut gelesen.
+        let tail = try setup()
+        try agent(tail, finished: true)
+        let tailFile = tail.agents[0].appendingPathComponent("agent-a1.jsonl")
+        try append(String(repeating: "x", count: 70_000) + "\n", to: tailFile)
+        try FileManager.default.setAttributes([.modificationDate: tail.clock.date], ofItemAtPath: tailFile.path)
+        let ended = try opened(tail)
+        XCTAssertEqual(tail.sampler.historyAgentReads, 1)
+        XCTAssertNil(tail.sampler.historyCache[ended.id]?.agents["a1"]?.run)
+        _ = try report(tail, expanded: [ended.id])
+        XCTAssertEqual(tail.sampler.historyAgentReads, 1)
+        try append(line(tail.clock.date.timeIntervalSince1970 - 1, sidechain: true), to: tailFile)
+        _ = try report(tail, expanded: [ended.id])
+        XCTAssertEqual(tail.sampler.historyAgentReads, 2)
+        XCTAssertNotNil(tail.sampler.historyCache[ended.id]?.agents["a1"]?.run)
+
+        // Reicht das Restbudget nicht für den Tail, folgt der vollständige Versuch im nächsten Lauf.
+        let deferred = try setup()
+        let mainLine = line(deferred.clock.date.timeIntervalSince1970 - 60)
+        let main = String(repeating: mainLine, count: 375_000 / mainLine.utf8.count)
+        try Data(main.utf8).write(to: deferred.files[0])
+        try agent(deferred, id: "a")
+        let bad = deferred.agents[0].appendingPathComponent("agent-a.jsonl")
+        try Data((String(repeating: "x", count: 1_048_577) + "\n").utf8).write(to: bad)
+        try agent(deferred, id: "b", finished: true)
+        let pending = deferred.agents[0].appendingPathComponent("agent-b.jsonl")
+        try append(String(repeating: "x", count: 300_000) + "\n"
+                   + line(deferred.clock.date.timeIntervalSince1970 - 1, sidechain: true), to: pending)
+        for url in [bad, pending] {
+            try FileManager.default.setAttributes([.modificationDate: deferred.clock.date], ofItemAtPath: url.path)
+        }
+        let waiting = try opened(deferred)
+        XCTAssertEqual(deferred.sampler.historyAgentReads, 1)
+        XCTAssertNotNil(deferred.sampler.historyCache[waiting.id]?.agents["b"]?.start)
+        XCTAssertNil(deferred.sampler.historyCache[waiting.id]?.agents["b"]?.run)
+        _ = try report(deferred, expanded: [waiting.id])
+        XCTAssertEqual(deferred.sampler.historyAgentReads, 2)
+        XCTAssertNotNil(deferred.sampler.historyCache[waiting.id]?.agents["b"]?.run)
+    }
+
+    func testRunningAgentSurvivesMetaBudgetOfEarlierChat() throws {
+        for open in [false, true] {
+            let s = try setup(count: 2)
+            let initial = try report(s)
+            let earlier = try XCTUnwrap(initial.chats.first)
+            let later = try XCTUnwrap(initial.chats.last)
+            let index = earlier.rootPID == 7000 ? 0 : 1
+            for number in 0..<32 { try agent(s, id: "done-\(number)", finished: true, index: index) }
+            try agent(s, id: "live", index: 1 - index)
+            let result = try report(s, expanded: open ? [later.id] : [])
+            // 32 Metadateien des ersten Chats plus die des laufenden Agenten wurden gelesen.
+            XCTAssertEqual(s.sampler.metaReadsThisRun, 33)
+            let chat = try XCTUnwrap(result.chats.first { $0.id == later.id })
+            XCTAssertEqual(chat.runningAgents, 1)
+            if open {
+                XCTAssertEqual(chat.subagents.map(\.id), ["live"])
+                XCTAssertNotNil(chat.history)
+            } else {
+                XCTAssertNil(chat.history)
+            }
+        }
+    }
+
     func testDropClearsNames() throws {
         let s = try setup()
         try agent(s, finished: true)
@@ -304,14 +406,19 @@ final class HistorySamplerTests: XCTestCase {
         }
         XCTAssertEqual(s.sampler.historyNames[first.id]?.count, 40)
         let shared = try setup(count: 2)
+        let expanded = try ids(shared)
         for index in 0..<2 {
             for number in 0..<24 { try agent(shared, id: "a\(number)", finished: true, index: index) }
         }
-        let expanded = try ids(shared)
-        XCTAssertEqual(shared.sampler.metaReadsThisRun, 32)
+        _ = try report(shared, expanded: expanded)
+        XCTAssertEqual(shared.sampler.metaReadsThisRun, 48)
+        XCTAssertEqual(shared.sampler.historyNames.values.reduce(0) { $0 + $1.count }, 0)
         for _ in 0..<5 {
+            let before = shared.sampler.historyNames.values.reduce(0) { $0 + $1.count }
             _ = try report(shared, expanded: expanded)
+            let added = shared.sampler.historyNames.values.reduce(0) { $0 + $1.count } - before
             XCTAssertLessThanOrEqual(shared.sampler.metaReadsThisRun, 32)
+            XCTAssertEqual(added, shared.sampler.metaReadsThisRun)
         }
         XCTAssertEqual(shared.sampler.historyNames.values.reduce(0) { $0 + $1.count }, 48)
     }
