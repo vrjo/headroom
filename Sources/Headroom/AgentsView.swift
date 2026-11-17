@@ -175,6 +175,7 @@ struct AgentsDashboard: View {
     /// Gruppe je Chat-id mit Hysterese (R6), vom Modell geführt; fehlt ein Eintrag, gilt idle.
     var groups: [String: AgentGroup] = [:]
     var sinceMinutes: [String: Int] = [:]
+    var historyNow: TimeInterval? = nil
     /// Aufgeklappte Hauptchats (ids); ihre laufenden Agenten stehen als eingerückte Zeilen darunter.
     var expanded: Set<String> = []
     var onToggle: (String) -> Void = { _ in }
@@ -221,7 +222,7 @@ struct AgentsDashboard: View {
             ForEach(Array(activeSections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
-                    section: section, groups: groups, sinceMinutes: sinceMinutes, expanded: expanded, reserve: reserve, frozen: frozenOrder,
+                    section: section, groups: groups, sinceMinutes: sinceMinutes, historyNow: historyNow, expanded: expanded, reserve: reserve, frozen: frozenOrder,
                     armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
                     onFreeze: { frozenOrder = $0 },
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
@@ -423,6 +424,7 @@ private struct AgentHostSectionView: View {
     let section: AgentHostSection
     let groups: [String: AgentGroup]
     let sinceMinutes: [String: Int]
+    let historyNow: TimeInterval?
     let expanded: Set<String>
     let reserve: AgentsReserve
     let frozen: [String]?
@@ -840,6 +842,7 @@ struct AgentsView: View {
             reserve: feed.state.reserve[surface],
             groups: feed.state.groups,
             sinceMinutes: feed.state.sinceMinutes,
+            historyNow: feed.state.historyNow,
             expanded: feed.state.expanded,
             onToggle: { model.toggleAgentChat($0, surface: surface) },
             armedID: feed.state.armedID,

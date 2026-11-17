@@ -2,6 +2,7 @@ import XCTest
 import Combine
 import SwiftUI
 import AppKit
+import ProcessCore
 @testable import Headroom
 
 final class AgentsFeedTests: XCTestCase {
@@ -212,4 +213,102 @@ final class AgentsFeedTests: XCTestCase {
             XCTAssertEqual(feed.publishCount, count)
         }
     }
+
+    private final class HistoryClock {
+        var date = Date(timeIntervalSince1970: 1_794_890_010)
+    }
+
+    private func historyLine(_ date: Date, user: Bool = false) -> String {
+        let timestamp = ISO8601DateFormatter().string(from: date)
+        return "{\"type\":\"\(user ? "user" : "assistant")\",\"timestamp\":\"\(timestamp)\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-4-6\",\"content\":\"Plane die Karten für K6\"}}\n"
+    }
+
+    private func historySetup() throws -> (sampler: AgentSampler, clock: HistoryClock, file: URL) {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+        let sessions = base.appendingPathComponent("sessions")
+        let projects = base.appendingPathComponent("projects")
+        let folder = projects.appendingPathComponent("-Users-test-History")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let clock = HistoryClock()
+        let procStart = "Sat Nov 14 20:49:20 2026"
+        let start = try XCTUnwrap(SessionFile.procStartSeconds(procStart)) * 1_000_000
+        let processes = [ProcessSnapshot(identity: ProcessCore.ProcessIdentity(pid: 7000, startedAtMicroseconds: start),
+            ppid: 1, uid: getuid(), name: "claude", path: "/usr/local/bin/claude",
+            cwd: "/Users/test/History", footprint: 10, cpuPercent: 1)]
+        try Data("{\"pid\":7000,\"procStart\":\"\(procStart)\",\"status\":\"busy\",\"sessionId\":\"s-0\"}".utf8)
+            .write(to: sessions.appendingPathComponent("7000.json"))
+        let file = folder.appendingPathComponent("s-0.jsonl")
+        let text = historyLine(clock.date.addingTimeInterval(-100), user: true)
+            + historyLine(clock.date.addingTimeInterval(-80))
+            + historyLine(clock.date.addingTimeInterval(-60))
+        try Data(text.utf8).write(to: file)
+        let sampler = AgentSampler(sessions: SessionDirectory(url: sessions), projectsDirectory: projects,
+            resolver: ProjectResolver(uid: getuid(), fileExists: { _ in false }),
+            scan: { _ in processes }, currentDirectory: { _ in "/Users/test/History" },
+            launchEnvironment: { _ in nil }, now: { clock.date })
+        return (sampler, clock, file)
+    }
+
+    func testHistoryNowNilWithoutHistory() throws {
+        let s = try historySetup()
+        let report = try XCTUnwrap(s.sampler.run(keepReport: true).report)
+        XCTAssertFalse(report.chats.isEmpty)
+        XCTAssertTrue(report.chats.allSatisfy { $0.history == nil })
+        XCTAssertNil(AgentsLayout.historyNow(s.clock.date, chats: []))
+        XCTAssertNil(AgentsLayout.historyNow(s.clock.date, chats: report.chats))
+    }
+
+    func testHistoryNowRoundsToFifteen() throws {
+        let s = try historySetup()
+        let ids = Set(try XCTUnwrap(s.sampler.run(keepReport: true).report).chats.map(\.id))
+        let report = try XCTUnwrap(s.sampler.run(keepReport: true, expanded: ids).report)
+        XCTAssertNotNil(report.chats.first?.history)
+        let minute: TimeInterval = 1_794_890_040
+        XCTAssertEqual(AgentsLayout.historyNow(Date(timeIntervalSince1970: minute + 7), chats: report.chats), minute)
+        XCTAssertEqual(AgentsLayout.historyNow(Date(timeIntervalSince1970: minute + 16), chats: report.chats), minute + 15)
+    }
+
+    @MainActor
+    func testFeedPublishesOnlyOnHistoryNowStep() throws {
+        let s = try historySetup()
+        let ids = Set(try XCTUnwrap(s.sampler.run(keepReport: true).report).chats.map(\.id))
+        // Die echte Systemlast des Rechners schwankt von Lauf zu Lauf und gehört nicht zu dieser Prüfung.
+        func steady(_ run: (summary: AgentSummary, report: AgentReport?)) -> AgentReport? {
+            var report = run.report
+            report?.load = nil
+            return report
+        }
+        let first = s.sampler.run(keepReport: true, expanded: ids)
+        let firstReport = try XCTUnwrap(steady(first))
+        XCTAssertNotNil(firstReport.chats.first?.history)
+        let firstDate = s.clock.date
+        s.clock.date.addTimeInterval(2)
+        let handle = try FileHandle(forWritingTo: s.file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(historyLine(s.clock.date.addingTimeInterval(-5)).utf8))
+        try handle.close()
+        let second = s.sampler.run(keepReport: true, expanded: ids)
+        XCTAssertEqual(steady(second), steady(first))
+        XCTAssertEqual(s.sampler.historyAdvances, 1)
+        let secondDate = s.clock.date
+        s.clock.date.addTimeInterval(15)
+        let third = s.sampler.run(keepReport: true, expanded: ids)
+        XCTAssertNotEqual(steady(third)?.chats.first?.history, firstReport.chats.first?.history)
+        withView { model, host in
+            model.testApplyAgents(summary: first.summary, report: steady(first), now: firstDate)
+            let feed = host.rootView.feed
+            let count = feed.publishCount
+            XCTAssertEqual(feed.state.historyNow, firstDate.timeIntervalSince1970)
+            model.testApplyAgents(summary: second.summary, report: steady(second), now: secondDate)
+            XCTAssertEqual(feed.publishCount, count)
+            model.testApplyAgents(summary: third.summary, report: steady(third), now: s.clock.date)
+            XCTAssertEqual(feed.publishCount, count + 1)
+            XCTAssertEqual(feed.state.historyNow, firstDate.timeIntervalSince1970 + 15)
+            model.testApplyAgents(summary: nil, report: nil, now: s.clock.date)
+            XCTAssertNil(feed.state.historyNow)
+        }
+    }
+
 }

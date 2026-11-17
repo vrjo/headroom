@@ -184,6 +184,11 @@ enum AgentsLayout {
         return "for \(hours) h" + (rest == 0 ? "" : " \(rest) min")
     }
 
+    static func historyNow(_ now: Date, chats: [AgentChat]) -> TimeInterval? {
+        guard chats.contains(where: { $0.history != nil }) else { return nil }
+        return floor(now.timeIntervalSince1970 / 15) * 15
+    }
+
     static func sinceMinutes(since: [String: Date], groups: [String: AgentGroup], now: Date) -> [String: Int] {
         since.reduce(into: [:]) { result, entry in
             if groups[entry.key] == .working || groups[entry.key] == .waiting {

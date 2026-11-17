@@ -250,6 +250,7 @@ final class MonitorModel: ObservableObject {
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
     @Published private(set) var agentGroups: [String: AgentGroup] = [:]
     @Published private(set) var agentSinceMinutes: [String: Int] = [:]
+    private(set) var agentHistoryNow: TimeInterval?
     private var agentGroupMemory = AgentGroupMemory()
     private var agentReportHeld = false
     private var collapsedAgentChats: [String: AgentGroup] = [:]
@@ -1403,13 +1404,12 @@ final class MonitorModel: ObservableObject {
 
     /// Einzige Stelle, die Summe, Bericht und die Zahl im Item setzt — und nur bei
     /// Änderung, damit gleiche Messungen keine Ansicht neu zeichnen.
-    private func applyAgents(summary: AgentSummary?, report: AgentReport?, held: Bool = false) {
+    private func applyAgents(summary: AgentSummary?, report: AgentReport?, held: Bool = false, now: Date = Date()) {
         agentsHead = currentAgentsHead()
         if agentActionSurface == .board { reserveActionFromBubble = false }
         if agentSummary != summary { agentSummary = summary }
         if agentReport != report { agentReport = report }
         // Gruppen zuerst: automatisches Aufklappen verwendet schon diese Messung.
-        let now = Date()
         if held {
             agentReportHeld = true
         } else {
@@ -1420,6 +1420,8 @@ final class MonitorModel: ObservableObject {
             if report == nil { agentGroupMemory = AgentGroupMemory() }
             if agentGroups != groups { agentGroups = groups }
         }
+        let historyNow = AgentsLayout.historyNow(now, chats: report?.chats ?? [])
+        if agentHistoryNow != historyNow { agentHistoryNow = historyNow }
         let minutes = AgentsLayout.sinceMinutes(since: agentGroupMemory.since, groups: agentGroups, now: now)
         if agentSinceMinutes != minutes { agentSinceMinutes = minutes }
         updateAgentExpansion()
@@ -1442,7 +1444,8 @@ final class MonitorModel: ObservableObject {
         agentsFeed.publish(AgentsFeedState(head: agentsHead, report: agentReport, reserve: agentReserve,
             groups: agentGroups, expanded: expandedAgentChats, armedID: armedLeftRunning,
             listCeiling: agentListCeiling, agentsTab: agentsTab, remoteHosts: remoteHosts,
-            remoteStates: remoteStates, keepExpanded: agentsKeepExpanded, sinceMinutes: agentSinceMinutes))
+            remoteStates: remoteStates, keepExpanded: agentsKeepExpanded, sinceMinutes: agentSinceMinutes,
+            historyNow: agentHistoryNow))
     }
 
     private func updateAgentExpansion(current: Set<String>? = nil, actionSurface: AgentsSurface? = nil) {
@@ -1941,8 +1944,8 @@ extension MonitorModel {
     }
 
     // nur für Tests
-    func testApplyAgents(summary: AgentSummary?, report: AgentReport?) {
-        applyAgents(summary: summary, report: report)
+    func testApplyAgents(summary: AgentSummary?, report: AgentReport?, now: Date = Date()) {
+        applyAgents(summary: summary, report: report, now: now)
     }
 
     // nur für Tests
@@ -1969,12 +1972,13 @@ extension MonitorModel {
 
     // nur für Tests
     func testSetDisplayState(armedID: String?, listCeiling: Double, remoteHosts: [String],
-                             remoteStates: [RemoteHostState], sinceMinutes: [String: Int]) {
+                             remoteStates: [RemoteHostState], sinceMinutes: [String: Int], historyNow: TimeInterval? = nil) {
         armedLeftRunning = armedID
         agentListCeiling = listCeiling
         self.remoteHosts = remoteHosts
         self.remoteStates = remoteStates
         agentSinceMinutes = sinceMinutes
+        agentHistoryNow = historyNow
     }
 
     // nur für Tests

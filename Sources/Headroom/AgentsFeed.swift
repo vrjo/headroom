@@ -39,6 +39,7 @@ struct AgentsFeedState: Equatable {
     var remoteStates: [RemoteHostState] = []
     var keepExpanded = false
     var sinceMinutes: [String: Int] = [:]
+    var historyNow: TimeInterval? = nil
 }
 
 @MainActor
