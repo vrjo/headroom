@@ -2,7 +2,8 @@
 
 Quelle: `docs/architektur/uebersicht-konzept.md` §2a (Spalten „Letzte 60 min“ und „Unter der Maus“), §5 (E10–E13b, O2–O4), §9 (DASH-E12, -E15, -E16),
 §10 (Zeile M-Ü2), §12. **Nicht Teil:** Geräteleiste (M-Ü3), Export/`sid` (M-Ü4), Fern-Verlauf (M-Ü6), Codex/agy-Streifen (O4), Umschalter 15 min/3 h (O3).
-Stand des Codes: HEAD `1ec925c` (M-Ü1 und M-X2 gebaut, 582 Tests grün). Anker unten an diesem Stand geprüft.
+Stand des Codes: HEAD `1ec925c` (M-Ü1 und M-X2 gebaut, 582 Tests grün). Anker unten an diesem Stand geprüft; nach dem Review bei `099a1dd` überarbeitet
+(Abschnitt „Änderungen nach Review“ am Ende; Anker `agentSampler` privat, `boardEventMonitor`, `AgentsBoardRoot.onContinuousHover`, `QueryText.clean` erneut geprüft).
 Codex-/agy-Läufe stehen seit M-X2 gefaltet unter dem Hauptchat (`RunNesting`, `AgentChat.runCount`/`workingAgents`): In der Liste „wer war dran“ sind
 **laufende** Läufe Agentenzeilen (`chat.subagents`, wie heute); beendete Läufe kennt Headroom nicht (kein Transkript, O4) und sie erscheinen nicht.
 Risiko des Meilensteins: mittel (Parser über fremde, bis 82 MB große Dateien; Speicherspitzen) und **Datenschutz** (Eingabe-Anfang E13b).
@@ -12,16 +13,23 @@ Risiko-Pfadliste wird berührt (`SettingsView.swift` ist nicht `settings.json`).
 ## Abweichungen vom Konzept (am Code geprüft, Entscheidung steht in den Karten)
 
 1. **Es gibt keine Sampler-Queue.** `MonitorModel.tickAgents` ruft `agentSampler.run` synchron auf dem Hauptfaden (Timer im Main-RunLoop). Der Verlauf
-   läuft darum im selben Lauf, begrenzt auf **2 Erstaufbauten je Lauf** (E12). Ob das reicht, misst K11 (Tor: Erstaufbau ≤ 50 ms je 10 MB); eine eigene
-   Queue wäre ein neuer Meilenstein-Schritt und wird nicht still eingebaut.
+   läuft darum im selben Lauf, aber mit einem **Bytebudget je Lauf** (`AgentSampler.historyBytesPerRun` = 4 MiB, alle Chats und Agent-Dateien zusammen;
+   ein Lesezugriff ≤ 256 KB, Überschreitung also < 256 KB). Ein Erstaufbau ist **fortsetzbar** (`HistoryCursor.searchFrom`/`loaded`) und verteilt sich über
+   mehrere Läufe; bis er fertig ist, zeigt der Chat „Reading the last hour…“. 4 MiB ≈ 20 ms bei 50 ms je 10 MB. Ob das stimmt, prüft das **Bench-Tor K3b**
+   direkt nach K3 (Release-Build, Grenze: Stillstand je Lauf ≤ 20 ms, ≤ 50 ms je 10 MB), nicht erst K11. Eine eigene Queue wäre ein neuer Meilenstein-Schritt
+   und wird nicht still eingebaut. (Ersetzt „2 Erstaufbauten je Lauf“ nach Review, Befund 1.)
 2. **`meta.json` trägt manchmal doch `model`/`effort`** (`scanSubagents` liest sie, `SubagentMeta.model`). Für Agenten-Bahnen gilt: `meta.json` zuerst,
    fehlende Teile aus dem Tail der Agent-Datei (wie `AgentSampler.agentModel` heute).
 3. **Zeilenmodell der Liste:** Die Agentenliste rechnet Höhe in festen 40-pt-Plätzen (`AgentsLayout.rowHeight`, `visibleRows`, `AgentsReserve`).
    Der Streifen wird darum **zwei Plätze** à 40 pt: Zeile „Streifen“ (Bahnen) und Zeile „Achse + Summe“. Kein neuer Höhenmechanismus.
 4. **„Neuzeichnen alle 15 s“:** Der rechte Rand („jetzt“) läuft über einen auf 15 s abgerundeten Wert `historyNow` im `AgentsFeedState`, gesetzt nur,
-   wenn ein Chat einen Verlauf trägt. Gespeicherte Abschnitte enden nie bei „jetzt“; der offene Abstand entsteht erst beim Zeichnen.
+   wenn ein Chat einen Verlauf trägt. Gespeicherte Abschnitte enden nie bei „jetzt“; laufende Agent-Bahnen tragen **kein Ende** (`end == nil`) und werden
+   beim Zeichnen bis `historyNow` verlängert. Der Sampler gibt einem Chat innerhalb desselben 15-s-Schritts denselben `ChatHistory`-Wert zurück, solange
+   kein neuer Abschnitt beginnt und keine Bahn hinzukommt oder endet (K4, „Auffrischschlüssel“) – sonst änderte `AgentChat` sich jeden Takt.
 5. **Tooltip:** Im nicht aktivierenden Board ist ein `.help`-Tooltip unsicher (M-Ü1, Abweichung 8). „Unter der Maus“ zeigt darum keinen Tooltip, sondern
-   ersetzt den Inhalt der Zeile „Achse + Summe“ (gleiche Höhe, kein Hover-Wachsen) und hebt die Listenzeile hervor.
+   ersetzt den Inhalt der Zeile „Achse + Summe“ (gleiche Höhe, kein Hover-Wachsen) und hebt die Listenzeile hervor. Ob `.onContinuousHover` im Board
+   eines inaktiven Programms überhaupt ankommt, ist nicht belegt (der Ereignis-Monitor aus M-Ü1, `FloatingWindow.swift` `boardEventMonitor`, fängt nur
+   Klick und Scrollrad) – das misst die Vorkarte **H0** am heutigen Build.
 6. **E7-Rest aus M-Ü1** (Abweichung 6 dort): Aufklappen für jeden Claude-Chat mit passender Sitzung (`role == .main`), auch ohne laufende Agenten – kommt in K5.
 7. **Timestamp-Lage:** In Claude-Zeilen steht `timestamp` meist **hinter** `message`. Der Scanner arbeitet darum strombasiert über Puffergrenzen und gibt
    einen Datensatz erst am Zeilenende aus; der „Kopf“ einer Agent-Datei ist die erste vollständige Zeile (höchstens 1 MiB), nicht feste 4 KB.
@@ -61,12 +69,14 @@ struct TranscriptScan {
 
 // K2 – Sources/Headroom/HistoryRules.swift (neu)
 enum PhaseState: Equatable { case working, waiting, delegated, paused, stale, notLoaded }
+    // Im Builder steht der „delegiert-Kandidat“ als .delegated; erst history(runs:now:) entscheidet delegated/paused.
 struct Phase: Equatable { var start: TimeInterval; var end: TimeInterval; var state: PhaseState
     var model: ModelAlias?; var effort: Effort?; var planning: Bool; var promptOffset: Int64? }
-struct AgentRun: Equatable { let agentID: String; var start: TimeInterval; var end: TimeInterval; var running: Bool
+struct AgentRun: Equatable { let agentID: String; var start: TimeInterval; var end: TimeInterval? /* nil = läuft */; var running: Bool
     var model: ModelAlias?; var effort: Effort? }
-struct AgentLane: Equatable { let agentID: String; let lane: Int /* 1…3 */; let start: TimeInterval; let end: TimeInterval
+struct AgentLane: Equatable { let agentID: String; let lane: Int /* 1…3 */; let start: TimeInterval; let end: TimeInterval? /* nil = läuft, gezeichnet bis historyNow */
     let running: Bool; let model: ModelAlias?; let effort: Effort? }
+extension ModelAlias { static func of(display: String?) -> ModelAlias? }   // QueryState.modelAlias(display) → Fall; nil → nil (für laufende Bahnen aus SubagentInfo.model)
 struct ChatHistory: Equatable {
     var phases: [Phase] = []            // abgeschlossene Abstände Bahn 0, ältestes zuerst, ≤ 400, nie bis „jetzt“
     var lastEvent: TimeInterval? = nil; var lastEndedTurn = false
@@ -100,21 +110,35 @@ enum HistoryText {
 // AgentChat (AgentClassifier.swift): var history: ChatHistory? = nil; var pastAgents: [SubagentInfo] = []
 
 // K3 – Sources/Headroom/TranscriptHistory.swift (neu)
-struct HistoryCursor: Equatable { let identity: FileIdentity; var readOffset: Int64; var builder: HistoryBuilder }
+struct HistoryCursor: Equatable { let identity: FileIdentity; var readOffset: Int64; var builder: HistoryBuilder
+    var searchFrom: Int64?   // nicht nil: Rückwärtssuche läuft noch, nächster Sprung endet hier (Startwert = Größe)
+    var loaded: Bool }       // true, sobald der Vorwärtslauf einmal die damalige Dateigröße erreicht hat; bleibt true
+// Budget: `budget` = noch erlaubte Bytes in diesem Lauf; jeder pread zieht seine Länge ab; vor jedem pread gilt budget > 0, sonst Halt.
+// Verbrauchte Bytes = Budget vorher − nachher (so messen Tests „gelesen“).
 enum TranscriptHistoryReader {
     static let jump = 262_144, maxBack = 25_165_824, maxHead = 1_048_576
-    static func build(path: String, now: TimeInterval) -> HistoryCursor?           // Erstaufbau
+    static func build(path: String, now: TimeInterval, budget: inout Int) -> HistoryCursor?   // Erstaufbau beginnen (fortsetzbar)
+    static func build(path: String, now: TimeInterval) -> HistoryCursor?   // = build(..., budget: Int.max), für Tests und Bench
     enum Advance: Equatable { case unchanged, advanced, rebuild }
-    static func advance(_ cursor: inout HistoryCursor, path: String, now: TimeInterval) -> Advance
-    static func agentRun(path: String, id: String, running: Bool, now: TimeInterval) -> AgentRun?
+    static func advance(_ cursor: inout HistoryCursor, path: String, now: TimeInterval, budget: inout Int) -> Advance
+        // setzt eine laufende Rückwärtssuche/einen Vorwärtslauf fort; danach neue Bytes
+    struct AgentStart: Equatable { let identity: FileIdentity; let start: TimeInterval }
+    static func agentStart(path: String, budget: inout Int) -> AgentStart?       // Kopf, einmal je Datei-Identität
+    static func agentRun(path: String, id: String, start: AgentStart, budget: inout Int) -> AgentRun?   // nur Tail, nur beendete Agenten
 }
 // TranscriptDirectory: func agentFilePath(slug:sessionId:id:) -> String?   (heute private agentPath, nur umbenannt + intern)
 //                      func meta(slug:sessionId:id:) -> (meta: SubagentMeta, finished: Bool)?   (Leseblock aus scanSubagents herausgezogen)
 
 // K4 – AgentSampler
-// static let historyBuildsPerRun = 2, historyKeep: TimeInterval = 600, maxHistoryAgents = 40
-// private(set) var historyBuilds = 0, historyAdvances = 0, historyAgentReads = 0, metaReadsThisRun = 0
-// func promptPreview(chatID: String, offset: Int64) -> String?      (K9)
+// static let historyBytesPerRun = 4_194_304, historyKeep: TimeInterval = 600, maxHistoryAgents = 40, historyStep: TimeInterval = 15
+// private(set) var historyBuilds = 0, historyAdvances = 0, historyAgentReads = 0, historyAgentHeads = 0, metaReadsThisRun = 0
+// private(set) var historyBytesThisRun = 0          // am Anfang von measure auf 0
+// private(set) var historyCache: [String: HistoryEntry] = [:]; private(set) var historyNames: [String: [String: SubagentInfo]] = [:]
+// struct HistoryEntry (in AgentSampler.swift, intern): slug, sessionId, cursor: HistoryCursor,
+//     agents: [String: (stamp: FileStamp, start: TranscriptHistoryReader.AgentStart?, run: AgentRun?)], closedAt: Date?,
+//     shown: ChatHistory?, shownKey: HistoryRefreshKey?      (HistoryRefreshKey: Equatable, nur Zahlen/Aufzählungen/IDs)
+// init(... , now: @escaping () -> Date = Date.init)    (neuer letzter Parameter; Uhr für Tests)
+// func promptPreview(chatID: String, offset: Int64) -> String?      (K9);  private(set) var promptReads = 0 (K9)
 
 // K5 – AgentsLayout / AgentRow
 // AgentRow: + case timeline(chatID: String), summary(chatID: String), pastAgent(chatID: String, SubagentInfo), earlier(chatID: String, count: Int)
@@ -135,24 +159,33 @@ enum PromptPeek { static let maxBytes = 4096, maxCharacters = 80
 // K8 – Sources/Headroom/AgentsHistoryView.swift (neu): enum HistoryPalette, struct AgentsTimelineRow, struct AgentsSummaryRow, struct AgentPastRow
 // K9 – MonitorModel: @Published var agentsPromptOnHover: Bool (UserDefaults "agentsPromptOnHover", Default true)
 //      func agentPromptPreview(chatID: String, offset: Int64) -> String?
+//      static func promptPreviewAllowed(setting: Bool, dashboardOpen: Bool, readsTranscripts: Bool, showAIItem: Bool) -> Bool   // rein, alle vier true
+//      AgentsFeedState: var promptOnHover = false   (Bool, kein Text)
 // K10 – struct HistoryHover: Equatable { let chatID: String; let phase: Phase?; let agentID: String? }  (nur View-@State)
+//       AgentsLayout.hoverStillValid(_ hover: HistoryHover, expanded: Set<String>, promptOnHover: Bool) -> Bool
+//       AgentsDashboard/AgentHostSectionView: + let promptPreview: (String, Int64) -> String?   (Closure aus AgentsView: { model.agentPromptPreview(chatID: $0, offset: $1) })
 ```
 
 ## Reihenfolge
 
 ```
-M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ─────────────┐
-               │       └─► K5 ─► K6 ─► K8 ───────┼─► K10 ─► K11
-               └─► K7 (∥ K2…K6) ─► K9 (nach K4, K6, K7) ┘
+M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-Tor) ─► K4 ─┬─► K6 ─► K8 ─┐
+                     │       └─► K5 ──────────────────────────┘             ├─► K10 ─► K11
+                     └─► K7 (∥ K2…K5) ─► K9 (nach K4, K6, K7) ──────────────┘
 ```
-- **M0 zuerst** (Konzept §10). **Tor nach M0:** Der Chat prüft `messung-mu2.md` gegen die Annahmen A1–A7 (unten in M0). Widerspricht eine,
-  startet keine Baukarte – melden. O2 (Rechteabfrage) blockiert nicht: ohne Befund gilt der Default.
-- K2 braucht die Typen aus K1. Danach parallel möglich: **K3 ∥ K5 ∥ K7** (getrennte Dateien). K4 nach K3. K6 nach K5. K8 nach K6. K9 nach K4, K6 und K7
-  (`AgentSampler.swift`, `MonitorModel.swift`). K10 nach K8 und K9. K11 zuletzt, allein.
+- **M0 zuerst** (Konzept §10), dann **H0** (Hover-Vorabtest am heutigen Build, vor jedem M-Ü2-Code; nicht parallel zu M0, weil H0 baut und M0 Lesezeiten misst).
+  **Tor nach M0/H0:** Der Chat prüft `messung-mu2.md` gegen die Annahmen A1–A7 (unten in M0). Widerspricht eine, startet keine Baukarte – melden.
+  O2 (Rechteabfrage) blockiert nicht: ohne Befund gilt der Default. Das H0-Ergebnis blockiert nicht (siehe „Offen“ 3), steuert aber K10.
+- K2 braucht die Typen aus K1. Danach parallel möglich: **K3 ∥ K5 ∥ K7** (getrennte Dateien). **K3b nach K3, allein** (Release-Build). K4 nach K3b
+  (verfehlt K3b seine Grenze: K4 startet nicht – melden). K6 nach K4 **und** K5 (Feed-Test mit Sampler-Daten). K8 nach K6. K9 nach K4, K6 und K7
+  (`AgentSampler.swift`, `MonitorModel.swift`, `AgentsFeed.swift`). K8 und K9 nicht parallel (beide ändern nichts Gemeinsames, aber beide bauen; nacheinander).
+  K10 nach K8 und K9. K11 zuletzt, allein.
 - **Rechenlast:** alle bauen im selben `.build`. Nie zwei `swift build`/`swift test` gleichzeitig; scheitert ein Build an einer Datei außerhalb der eigenen
-  Karte (paralleler Kollege): nicht anfassen, 2 min warten, neu bauen, nach dem dritten Mal melden. M0 und K11 laufen ohne parallele Builds.
-- **Zwischenstände:** nach jeder Karte `swift test` ganz grün. Nach K4 trägt `AgentChat.history`, aber nichts zeigt es. Nach K5 haben aufgeklappte Chats zwei
-  leere 40-pt-Plätze (Platzhalter) und beendete Agenten als normale Agentenzeilen. Erst K8 zeichnet; erst K10 zeigt „unter der Maus“.
+  Karte (paralleler Kollege): nicht anfassen, 2 min warten, neu bauen, nach dem dritten Mal melden. M0, H0, K3b und K11 laufen ohne parallele Builds.
+  Release-Tests (`swift test -c release -Xswiftc -enable-testing`) bauen in `.build/release` – trotzdem allein, sie belegen alle Kerne.
+- **Zwischenstände:** nach jeder Karte `swift test` ganz grün. Nach K4 trägt `AgentChat.history`, aber nichts zeigt es. Nach K5 haben aufgeklappte
+  Hauptchats (`role == .main`) zwei leere 40-pt-Plätze (Platzhalter, auch solange `history == nil`) und beendete Agenten als normale Agentenzeilen.
+  Erst K8 zeichnet; erst K10 zeigt „unter der Maus“.
 
 ## Regeln für alle Karten (aus `CLAUDE.md`/`docs/PROJECT-STATE.md` §3 und Konzept, gelten wörtlich)
 
@@ -212,6 +245,33 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   **Stoppsignal:** Ist A1 oder A6 widerlegt (z. B. viele Nutzereingaben ohne `origin`), nicht deuten – Zahlen aufschreiben, melden.
 - **Risiko:** niedrig (nur lesen; Datenschutz durch Ausgaberegel). **Größe:** 1 Datei, ≈ 30 Aufrufe, Laufzeit ≈ 25 min (D2 im Hintergrund).
 
+## H0 – Vorabtest: kommt Hover im Board eines inaktiven Programms an? (nur messen)
+
+- **Ziel:** Belegen, ob `.onContinuousHover` im nicht aktivierenden Board-Panel ankommt, während ein anderes Programm vorn ist. Warum: K10 („unter der Maus“)
+  setzt das voraus; der Ereignis-Monitor aus M-Ü1 fängt nur Klick und Scrollrad. Der heutige Build hat schon einen Hover am Board-Root
+  (`AgentsBoardRoot` in `FloatingWindow.swift`: `.onContinuousHover` → `model.agentsBoardTouched()`), der den Takt von `.pinned` (10 s) auf `.foreground` (3 s) hebt.
+- **Ausführer:** `umsetzer` sonnet high (Messung am Gerät, kein Code).
+- **Abnahme:** `messung-mu2.md` Abschnitt „H Hover im Board“ lesen: zwei Messfenster mit Zahlen, Urteil „kommt an / kommt nicht an / unklar“.
+- **Dateien:** geändert `docs/architektur/messung-mu2.md` (Abschnitt H anhängen). Hilfsskripte nur im Scratch-Ordner. Kein Quellcode.
+- **Vorbild:** `docs/architektur/messung-mu0.md` (Methode `ps -o time`).
+- **Lesepaket:** `Sources/Headroom/FloatingWindow.swift` Z. 180–220 und 395–410; `Sources/Headroom/MonitorModel.swift` `agentsBoardTouched` und `updateAgentCadence`
+  (≈ Z. 1160–1170, 1249–1260); `Sources/Headroom/AgentSampler.swift` Z. 37–55 (`AgentCadence`); `Sources/Headroom/AgentsFeed.swift` Z. 40–60 (Log „publish“); `build.sh`.
+- **Ablauf (fest):**
+  1. `./build.sh` (HEAD, ohne M-Ü2-Code); `defaults write com.headroom.app agentsBoardPinned -bool true`; `open Headroom.app`; ein anderes Programm nach vorn
+     (`osascript -e 'tell application "Finder" to activate'`).
+  2. Fenster A (Zeiger fern vom Board, 120 s): CPU-Zeit-Zuwachs per `ps -o time= -p <pid>` vorher/nachher; parallel
+     `log stream --predicate 'subsystem == "com.headroom.app" AND category == "feed"' --style compact` → Zahl der Zeilen „publish“.
+  3. Fenster B (Zeiger auf dem Board, 120 s, ohne Klick): Zeiger per Swift-Skript im Scratch-Ordner bewegen – Board-Rahmen über `CGWindowListCopyWindowInfo`
+     (Eigentümer Headroom, Fensterebene über normal), alle 2 s ein `CGEvent` `.mouseMoved` an eine Stelle im Board (`post(tap: .cghidEventTap)`). Prüfen,
+     dass der Zeiger wirklich dort steht (`NSEvent.mouseLocation` im selben Skript). Steht er nicht dort (keine Bedienungshilfen-Rechte): Fenster B
+     **nicht** fälschen, Urteil „unklar – braucht Nutzer“, Schritte für den Nutzer im Abschnitt notieren.
+  4. Urteil: Hover kommt an, wenn in B die Taktzeichen deutlich steigen (CPU-Zuwachs ≥ 2× A oder „publish“ mehr als in A); sonst „kommt nicht an“.
+- **Fertig wenn:** Abschnitt H enthält Tabelle A/B (CPU-Sekunden, „publish“-Zahl), Zeigerprüfung ja/nein und Urteil.
+- **Grenzen/Verboten:** keinen Code ändern, keinen Klick ins Board (Klick löst den Monitor aus und verfälscht), Einstellungen danach zurück
+  (`defaults delete com.headroom.app agentsBoardPinned`, falls vorher nicht gesetzt – vorher lesen). **Stoppsignal:** Lässt sich das Board nicht
+  anheften oder nicht finden – nicht umbauen, melden.
+- **Risiko:** niedrig. **Größe:** 1 Datei, ≈ 25 Aufrufe, Laufzeit ≈ 15 min.
+
 ## K1 – `TranscriptScan`: Strukturfelder in einem Byte-Durchlauf
 
 - **Ziel:** Reiner Baustein, der JSONL-Bytes in Stücken liest und je vollständiger Zeile einen `ScanRecord` ausgibt – nur die Vertragsfelder, ohne
@@ -264,12 +324,14 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   (nur `struct AgentChat`: zwei Felder `history`, `pastAgents` nach `workingAgents`).
 - **Vorbild:** `AgentsLayout.sinceText`/`sinceMinutes` (reine Funktionen mit `now`), Tests wie `Tests/HeadroomTests/AgentSinceTests.swift`.
 - **Lesepaket:** Vertrag oben (K1, K2); Konzept §5 Z. 141–253; `Sources/Headroom/TranscriptScan.swift` (K1); `Sources/Headroom/AgentClassifier.swift` Z. 1–45;
-  `Sources/Headroom/AgentTranscript.swift` Z. 1–40 (`AgentActivity`); `Sources/Headroom/AgentsLayout.swift` Z. 161–176; `Tests/HeadroomTests/AgentSinceTests.swift` Z. 1–40.
+  `Sources/Headroom/AgentTranscript.swift` Z. 1–40 (`AgentActivity`); `Sources/Headroom/AgentsLayout.swift` Z. 161–176; `Tests/HeadroomTests/AgentSinceTests.swift` Z. 1–40;
+  `Sources/Headroom/QueryState.swift` Z. 96–102 (`modelAlias`).
 - **Regeln (fest):**
   - **Ereignisse** = Sätze mit `kind` user/assistant, `time != nil`, `sidechain == false`. Zeit `t = min(max(time, letzte t), now)`.
   - Art eines `user`-Satzes: `isInput` → Eingabe; sonst `toolResult` → Werkzeugergebnis; sonst Systemzeile.
   - **Abstand** p → e (je zwei aufeinanderfolgende Ereignisse): e = `assistant` → `working`; e = Werkzeugergebnis → `working`; e = Eingabe → `waiting`, wenn
     p `assistant` mit `endTurn`, sonst `paused`; e = Systemzeile → „delegiert-Kandidat“, wenn p `assistant` mit `endTurn`, sonst `paused`.
+    Der Kandidat wird im Builder als **`.delegated`** gespeichert (es gibt keinen eigenen Fall); erst `history(runs:now:)` entscheidet.
     `waiting` länger als `waitCap` → `waiting` bis start+300, Rest `paused`.
   - **Modell/Stufe:** `working`, das mit einer `assistant`-Zeile mit `model != nil` endet → deren Alias/`effort`; sonst (Werkzeugergebnis, `<synthetic>`)
     und für alle anderen Zustände: zuletzt bekanntes (`lastModel`/`lastEffort`). Eine `assistant`-Zeile mit `model` setzt `lastModel`/`lastEffort`.
@@ -277,10 +339,12 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
     `planning = false`, `promptOffset = nil`.
   - Anfügen: gleicher (state, model, effort, planning, promptOffset) und lückenlos → letzten Abschnitt verlängern, sonst neu. Abschnitte mit `end < now − window`
     fallen weg; mehr als `maxPhases` → ältesten entfernen.
-  - `history(runs:now:)`: Kandidat → `delegated`, wenn eine `AgentRun` mit dem Abstand überlappt, sonst `paused`. Dann Abschnitte < `minPhase` in den
-    Vorgänger (sonst Nachfolger) aufgehen lassen, danach gleiche Nachbarn verschmelzen. `loadedFrom` übernehmen.
-    Bahnen: `runs` mit Ende ≥ now − window (laufend: Ende = now), sortiert nach (start, agentID); jeweils kleinste Bahn 1…3, deren letztes Ende ≤ start;
-    keine frei → `hiddenAgents += 1`.
+  - `history(runs:now:)` (der Sampler übergibt als `now` den 15-s-Schritt, K4): `.delegated` aus dem Builder bleibt `delegated`, wenn eine `AgentRun` mit
+    dem Abstand überlappt (laufende: Ende = +∞), sonst `paused`. Dann Abschnitte < `minPhase` in den Vorgänger (sonst Nachfolger) aufgehen lassen,
+    danach gleiche Nachbarn verschmelzen. Abschnitte mit `start ≥ now` fallen weg, Enden über `now` werden auf `now` gekappt. `loadedFrom` übernehmen.
+    Bahnen: `runs` mit `end == nil` (laufend) oder `end ≥ now − window`, sortiert nach (start, agentID); jeweils kleinste Bahn 1…3, deren letztes Ende ≤ start
+    (eine laufende belegt ihre Bahn bis +∞); keine frei → `hiddenAgents += 1`. `AgentLane.end` = `run.end` (laufend **nil**, nie `now`).
+  - `ModelAlias.of(display:)`: `QueryState.modelAlias(display)` → `ModelAlias(rawValue:)`, unbekannte Familie → `.other`, `nil`/leer → `nil`.
   - `phases(history, live:, agentsRunning:, now:)`: gespeicherte Abschnitte + offener Abstand ab `lastEvent`: `live == .waiting` → `waiting` (Deckel 5 min, Rest
     `paused`); `.working` → `working` mit `lastModel/lastEffort/lastPlanning/lastPrompt`, nach 10 min ohne Zeile Rest `stale`; `.idle` → `delegated`, wenn
     `agentsRunning`, sonst `paused`. `loadedFrom` > now − window → `notLoaded` von now − window bis `loadedFrom`. Alles auf [now − 3600, now] schneiden.
@@ -297,8 +361,10 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   `testMetaAndToolResultAreNotInput`; `testBackwardTimeUsesMax`; `testFutureTimeIsNow`; `testShortPhaseMerges` (4 s); `testCapsFourHundredPhases`;
   `testOldPhasesDropped`; `testOpenGapWorkingStaleAfterTenMinutes`; `testOpenGapLiveWaiting`; `testOpenGapIdleWithAgentsDelegated`; `testNotLoadedLeftEdge`;
   `testLanesPackThreeAndHide` (5 gleichzeitige → 3 Bahnen, `hiddenAgents == 2`); `testSummaryOrderAndExclusions`; `testSummaryLineText`;
-  `testDurationTexts`; `testPhaseHeaderText`; `testSpanTexts`; `testSyntheticKeepsLastModel`.
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 22 Tests oben stehen in `HistoryRulesTests`.
+  `testDurationTexts`; `testPhaseHeaderText`; `testSpanTexts`; `testSyntheticKeepsLastModel`; `testCandidateStoredAsDelegated` (Builder-Abschnitt
+  `.delegated`, `history(runs: [])` → `paused`); `testRunningLaneHasNoEnd` (laufende `AgentRun` → `AgentLane.end == nil`; `history(runs:now:)` mit
+  `now` und `now + 14` aus demselben Schritt-Wert gleich); `testModelAliasOfDisplay` („Opus 5.5“ → `.opus`, „Foo 1“ → `.other`, nil → nil).
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 25 Tests oben stehen in `HistoryRulesTests`.
 - **Grenzen/Verboten:** kein Dateizugriff, keine Ansicht. In `AgentClassifier.swift` nur die zwei Felder. **Stoppsignal:** Wenn eine Regel oben mit einer
   anderen widerspricht (Testfall nicht gleichzeitig erfüllbar) – nicht wählen, melden.
 - **Risiko:** mittel (Regeln). **Größe:** 3 Dateien, ≈ 35 Aufrufe.
@@ -317,72 +383,128 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 - **Lesepaket:** Vertrag oben (K1–K3); Konzept §5 E12 (Z. 178–201); `Sources/Headroom/TranscriptScan.swift`; `Sources/Headroom/HistoryRules.swift` (`HistoryBuilder`);
   `Sources/Headroom/AgentTranscript.swift` Z. 259–534; `Tests/HeadroomTests/AgentTranscriptTests.swift` Z. 1–115.
 - **Regeln (fest):**
-  - `build`: öffnen wie `tail(of:)`; `FileIdentity.of`; Größe 0 → leerer Cursor. `pos = size`; Schleife: `pos = max(0, pos − jump)`, Stück `[pos, min(pos+jump, size))`
-    mit `TranscriptScan(startOffset: pos, skipFirstPartial: pos > 0)` bis zum **ersten** Satz mit `time`; ist dessen Zeit < now − 3600 → Ende; sonst weiter,
-    solange `size − pos < maxBack` und `pos > 0`. Endete die Schleife ohne alte Zeile und `pos > 0` → `builder.loadedFrom` = Zeit des ersten Satzes im
-    Vorwärtslauf. Vorwärtslauf ab `pos` in Stücken à `TranscriptScan.chunkBytes` bis `size` → `builder.add`. `readOffset = scan.consumedOffset`.
-  - `advance`: Datei neu öffnen; andere Identität oder Größe < `readOffset` → `.rebuild` (Cursor unverändert); Größe == `readOffset` → `.unchanged`;
-    sonst ab `readOffset` (kein `skipFirstPartial`) bis Größe lesen → `.advanced`.
+  - **Budget:** jede Lesefunktion nimmt `budget: inout Int`; vor jedem `pread` muss `budget > 0` sein, sonst hält sie an (Zustand im Cursor, nächster Lauf
+    setzt fort); nach dem `pread` `budget −= gelesene Bytes`. Ein `pread` liest höchstens `jump` (= `TranscriptScan.chunkBytes`) Bytes.
+  - `build(path:now:budget:)`: öffnen wie `tail(of:)`; `FileIdentity.of`; Größe 0 → Cursor mit `searchFrom = nil`, `loaded = true`. Sonst Cursor mit
+    `searchFrom = size`, `readOffset = size`, `loaded = false`, dann sofort wie `advance` weiter (gleiche Datei, gleiches Budget). Rückgabe nil nur bei
+    Fehler (öffnen, Symlink, nicht regulär).
+  - **Rückwärtssuche** (solange `searchFrom != nil`): `pos = max(0, searchFrom − jump)`, Stück `[pos, searchFrom)` mit `TranscriptScan(startOffset: pos,
+    skipFirstPartial: pos > 0)` bis zum **ersten** Satz mit `time`; ist dessen Zeit < now − 3600 → Suche fertig bei `pos`; sonst `searchFrom = pos` und weiter,
+    solange `size − pos < maxBack` und `pos > 0`. Endet die Suche ohne alte Zeile und `pos > 0` → `builder.loadedFrom` = Zeit des ersten Satzes im
+    Vorwärtslauf. Suche fertig → `searchFrom = nil`, `readOffset = pos`, Vorwärtslauf beginnt (Scanner mit `skipFirstPartial: pos > 0`).
+  - **Vorwärtslauf** ab `readOffset` in Stücken à `chunkBytes` bis zur aktuellen Größe → `builder.add`; `readOffset = scan.consumedOffset` nach jedem Stück.
+    Erreicht er die Größe dieses Aufrufs (bis auf eine unvollständige letzte Zeile) → `loaded = true` (bleibt true).
+  - `advance`: Datei neu öffnen; andere Identität oder Größe < `readOffset` → `.rebuild` (Cursor unverändert). `loaded == true` und
+    Größe − `readOffset` > `maxBack` → `.rebuild` (lange nicht fortgeschrieben). Läuft noch die Suche oder ist Größe > `readOffset` → fortsetzen (Suche,
+    dann Vorwärtslauf, budgetbegrenzt) → `.advanced`, wenn Bytes gelesen wurden; sonst `.unchanged`. Ein Vorwärtslauf, der mitten im Stück einer Zeile
+    anhält, setzt mit `skipFirstPartial: false` an `readOffset` (Zeilenanfang) fort.
   - Je Aufruf genau ein Puffer von 256 KB (lokal); keine `Data`-Kopie der ganzen Datei.
-  - `agentRun`: Kopf = ab 0 lesen, bis der erste Satz mit `time` kommt, höchstens `maxHead`; Tail = letzte 64 KB (`skipFirstPartial`, wenn nicht ab 0).
-    `start` = erste gefundene Zeit, `end` = letzte Zeit im Tail; Modell/Stufe = letzte `assistant`-Zeile mit `model` im Tail. Keine Zeit gefunden → `nil`.
+  - `agentStart`: Kopf = ab 0 lesen, bis der erste Satz mit `time` kommt, höchstens `maxHead` (budgetbegrenzt; Budget aus → nil, nächster Lauf beginnt neu);
+    Rückgabe Identität + erste Zeit. Keine Zeit → nil.
+  - `agentRun(path:id:start:budget:)`: Datei öffnen, Identität ≠ `start.identity` → nil (Aufrufer holt neuen Start). Tail = letzte 64 KB
+    (`skipFirstPartial`, wenn nicht ab 0); `end` = letzte Zeit im Tail; Modell/Stufe = letzte `assistant`-Zeile mit `model` im Tail; `running = false`.
+    Keine Zeit im Tail → nil.
   - `meta(slug:sessionId:id:)`: genau der bisherige Block (`readSmallFile`, `JSONSerialization` der kleinen meta.json, `agentName`, `agentDescription`,
     `ModelName`), Rückgabe `finished` statt Gedächtnis-Änderung; `scanSubagents` nutzt ihn und behält Zähler und Gedächtnis wie heute.
-  - **Messhilfe (opt-in):** Test `testBenchRealTranscript` läuft nur, wenn `HEADROOM_HISTORY_BENCH` auf eine Datei zeigt; gibt nur Zahlen aus
-    (Bytes gelesen, ms für `build`, Sätze, Abschnitte, Sprünge). Ohne Variable `XCTSkip`.
+  - **Messhilfe (opt-in):** Test `testBenchRealTranscript` läuft nur, wenn `HEADROOM_HISTORY_BENCH` auf eine Datei zeigt; gibt nur Zahlen aus:
+    (a) `build(path:now:)` ohne Budget: Bytes gelesen, ms, ms je 10 MB, Sätze, Abschnitte, Sprünge; (b) fortsetzbar mit Budget 4_194_304 je Aufruf
+    (`build(…budget:)`, dann `advance` bis `loaded`): Zahl der Aufrufe, ms je Aufruf Mittel und **Max**. Zeit mit `DispatchTime.now().uptimeNanoseconds`.
+    Ohne Variable `XCTSkip`. Keine Pfade, keine Inhalte ausgeben.
 - **Testbefehl:** `swift test --filter TranscriptHistoryTests`, danach `swift test` (enthält `AgentTranscriptTests`, `AgentSubagentTests` unverändert grün).
-- **Testfälle (zuerst, rot):** `testBuildStopsAfterOldLine` (3 MB Vorlauf älter als 2 h, dann 30 min Zeilen → gelesen < 1 MB + Vorwärtslauf, `loadedFrom == nil`);
-  `testBuildCapsAtMaxBack` (26 MB nur junge Zeilen → `loadedFrom` gesetzt, gelesen ≤ maxBack + jump); `testBuildHugeLineBetweenJumps` (Zeile 600 KB);
-  `testAdvanceReadsOnlyNewBytes`; `testAdvanceIncompleteLineWaits` (halbe Zeile, dann Rest → ein Satz); `testAdvanceRebuildOnTruncate`;
-  `testAdvanceRebuildOnReplace` (gleicher Pfad, neue Datei); `testSymlinkRefused`; `testEmptyFile`; `testAgentRunHeadAndTail` (Agent-Datei 3 MB, erste
-  Zeile 200 KB mit `timestamp` hinter `message`); `testAgentRunNoTimestamp`; `testMetaHelperMatchesScan` (gleiche `SubagentMeta` wie vorher über `scanSubagents`);
+- **Testfälle (zuerst, rot; „gelesen“ = Budget vorher − nachher):** `testBuildStopsAfterOldLine` (3 MB Vorlauf älter als 2 h, dann 30 min Zeilen →
+  gelesen < 1 MB + Größe des Vorwärtslaufs, `loadedFrom == nil`); `testBuildCapsAtMaxBack` (26 MB nur junge Zeilen → `loadedFrom` gesetzt, Rückwärts gelesen ≤ maxBack + jump);
+  `testBuildHugeLineBetweenJumps` (Zeile 600 KB); `testBuildResumesWithinBudget` (6 MB junge Zeilen, Budget 1 MiB je Aufruf → jeder Aufruf liest
+  ≤ 1 MiB + jump, `loaded` erst im letzten, Endergebnis gleich `build(path:now:)` ohne Budget); `testAdvanceReadsOnlyNewBytes`;
+  `testAdvanceIncompleteLineWaits` (halbe Zeile, dann Rest → ein Satz); `testAdvanceRebuildOnTruncate`; `testAdvanceRebuildOnReplace` (gleicher Pfad,
+  neue Datei); `testAdvanceRebuildOnGrowthBeyondMaxBack` (geladener Cursor, dann > maxBack angehängt → `.rebuild`, nichts gelesen); `testSymlinkRefused`;
+  `testEmptyFile`; `testAgentStartReadsHeadOnce` (Agent-Datei 3 MB, erste Zeile 200 KB mit `timestamp` hinter `message` → Start; `agentRun` danach liest
+  ≤ 64 KB); `testAgentRunNewIdentityIsNil`; `testAgentRunNoTimestamp`; `testMetaHelperMatchesScan` (gleiche `SubagentMeta` wie vorher über `scanSubagents`);
   `testBenchRealTranscript` (opt-in).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 13 Tests oben stehen in `TranscriptHistoryTests`.
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 16 Tests oben stehen in `TranscriptHistoryTests`.
 - **Grenzen/Verboten:** kein Sampler, keine Ansicht; in `AgentTranscript.swift` nur die zwei genannten Änderungen. **Stoppsignal:** Wenn das Herausziehen von
   `meta(...)` einen bestehenden Test in `AgentSubagentTests` rot macht – nicht den Test ändern, melden.
-- **Risiko:** mittel (Dateizugriff, Kosten). **Größe:** 3 Dateien, ≈ 35 Aufrufe.
+- **Risiko:** mittel (Dateizugriff, Kosten). **Größe:** 3 Dateien, ≈ 40 Aufrufe.
+
+## K3b – Bench-Tor: Stillstand je Lauf am Release-Build (nur messen)
+
+- **Ziel:** Vor dem Einbau in den Sampler belegen, dass ein Lauf mit 4-MiB-Budget den Hauptfaden ≤ 20 ms aufhält und der Erstaufbau ≤ 50 ms je 10 MB kostet.
+  Warum: Der Verlauf läuft auf dem Hauptfaden (Abweichung 1); verfehlt das Budget die Grenze, darf K4 nicht starten.
+- **Ausführer:** `umsetzer` sonnet high (läuft allein, keine Builds parallel).
+- **Abnahme:** `messung-mu2.md` Abschnitt „B3 Bench“ lesen: Tabelle T1–T3, Urteil je Grenze, kein Pfad.
+- **Dateien:** geändert `docs/architektur/messung-mu2.md` (Abschnitt B3 anhängen). Hilfsskripte nur im Scratch-Ordner. Kein Quellcode.
+- **Vorbild:** Abschnitt A in `messung-mu2.md` (T1–T3 = die drei größten Transkripte mit mtime < 24 h, gleiche Auswahl wie M0).
+- **Lesepaket:** `docs/architektur/messung-mu2.md` Abschnitte A und C; `Tests/HeadroomTests/TranscriptHistoryTests.swift` (`testBenchRealTranscript`).
+- **Ablauf (fest):** T1–T3 wie in M0 bestimmen (Pfade nur im Scratch); je Datei 3× (der erste Lauf baut, er zählt nicht als Messung; dann 3 Messläufe)
+  `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter TranscriptHistoryTests/testBenchRealTranscript`.
+  Tabelle: Größe der 60-min-Spanne (MB), ms je 10 MB (Mittel, Max), Aufrufe mit Budget, ms je Aufruf (Mittel, **Max**).
+  Grenzen: ms je 10 MB ≤ 50 (Max über alle Läufe); ms je Aufruf mit Budget ≤ 20 (Max).
+- **Fertig wenn:** Abschnitt B3 enthält die Tabelle und das Urteil „erfüllt/verfehlt“ je Grenze.
+- **Grenzen/Verboten:** keinen Code ändern, Budget nicht selbst anpassen, keine Grenze umdeuten. **Stoppsignal:** Wird eine Grenze verfehlt oder baut
+  `-c release -Xswiftc -enable-testing` nicht – Zahlen/Fehlermeldung aufschreiben, nicht nachbessern, melden (Entscheidung beim Nutzer, siehe „Offen“ 2).
+- **Risiko:** niedrig. **Größe:** 1 Datei, ≈ 15 Aufrufe, Laufzeit ≈ 15 min (Release-Build).
 
 ## K4 – Sampler: Verlauf je aufgeklapptem Chat, 10 min Halten, beendete Agenten
 
-- **Ziel:** `AgentSampler` füllt `AgentChat.history` und `pastAgents` für aufgeklappte Claude-Chats (E12, E13a), höchstens 2 Erstaufbauten je Lauf, und hält
+- **Ziel:** `AgentSampler` füllt `AgentChat.history` und `pastAgents` für aufgeklappte Claude-Chats (E12, E13a), höchstens 4 MiB gelesen je Lauf, und hält
   nur die Zahlen 10 min nach dem Schließen (§9 zu DASH-E15). Warum: Ohne Halten kostete jedes Öffnen mit „immer aufgeklappt“ einen Erstaufbau je Chat.
 - **Ausführer:** `umsetzer` sonnet high. Empfohlen `zweitblick` auf den Diff (Halten nach dem Schließen, Zähler).
 - **Abnahme:** `swift test --filter HistorySamplerTests`; Diff-Stichprobe `dropTranscripts` (Namen weg, Cursor bleibt) und `measure` (Ablauf 10 min).
-- **Dateien:** geändert `Sources/Headroom/AgentSampler.swift` (Felder bei `transcriptCache`, `measure`, `stop`, `dropTranscripts`, `annotate`, neue private
-  Hilfen); neu `Tests/HeadroomTests/HistorySamplerTests.swift`. Nicht anfassen: `RunNesting.swift`, `QueryState.swift`, `MonitorModel.swift`.
+- **Dateien:** geändert `Sources/Headroom/AgentSampler.swift` (`init` um `now:` als letzten Parameter mit Default, Felder bei `transcriptCache`, `measure`,
+  `stop`, `dropTranscripts`, `annotate`, neue private Hilfen, `struct HistoryEntry`/`HistoryRefreshKey`); neu `Tests/HeadroomTests/HistorySamplerTests.swift`.
+  Nicht anfassen: `RunNesting.swift`, `QueryState.swift`, `MonitorModel.swift` (der Default von `now:` hält `AgentSampler()` dort gültig).
 - **Vorbild:** `transcriptSignals(for:slug:sessionId:)` (Cache mit slug/sessionId/Stempel) und `countAgents(for:slug:sessionId:)`; Tests wie
   `AgentSubagentTests.makeSetup`/`chat(_:expanded:)`.
 - **Lesepaket:** Vertrag oben (K2–K4); Konzept §5 E12–E13a (Z. 178–233), §9 Z. 397–401; `Sources/Headroom/AgentSampler.swift` Z. 100–175 und 199–528;
   `Sources/Headroom/TranscriptHistory.swift`; `Sources/Headroom/HistoryRules.swift` (Typen); `Tests/HeadroomTests/AgentSubagentTests.swift` Z. 1–125 und 296–337.
 - **Regeln (fest):**
-  - Neuer Cache `historyCache: [String: (slug, sessionId, cursor: HistoryCursor, runs: [String: (stamp: FileStamp, run: AgentRun)], closedAt: Date?)]`,
-    Schlüssel `AgentChat.id`. Getrennt davon `historyNames: [String: [String: SubagentInfo]]` (Rolle/Beschreibung beendeter Agenten).
-  - In `annotate`, nur für Chats in `expanded` mit `kind == .chat(.claude)`, passender Sitzung und sicherem slug (gleiche Bedingungen wie heute): Eintrag mit
-    gleichem slug/sessionId → `advance` (`.rebuild` behandeln wie fehlend); fehlt er → `build`, solange `historyBuilds` in diesem Lauf < `historyBuildsPerRun`,
-    sonst `history = nil` in diesem Lauf. `closedAt = nil`.
+  - Neuer Cache `private(set) var historyCache: [String: HistoryEntry]` (Vertrag), Schlüssel `AgentChat.id`. Getrennt davon
+    `private(set) var historyNames: [String: [String: SubagentInfo]]` (Rolle/Beschreibung beendeter Agenten). `private(set)` nur, damit Tests lesen können.
+  - Uhr: überall `now()` aus dem `init` statt `Date()` im neuen Code. `historyBytesThisRun = 0` am Anfang von `measure`; jede Lesung zieht vom gemeinsamen
+    Budget `historyBytesPerRun − historyBytesThisRun` ab (inout-Variable je Lauf, am Ende in `historyBytesThisRun` übernommen).
+  - **Reihenfolge je Lauf** (nur für Chats in `expanded` mit `kind == .chat(.claude)`, passender Sitzung und sicherem slug – gleiche Bedingungen wie heute):
+    (1) Einträge mit `cursor.loaded` → `advance` (`historyAdvances += 1` bei `.advanced`); (2) Einträge, die noch laden, nach Chat-id sortiert → `advance`;
+    (3) Chats ohne Eintrag (oder anderer slug/sessionId, oder `.rebuild`) nach Chat-id sortiert → `build(…budget:)`, `historyBuilds += 1`; (4) Agent-Bahnen.
+    Ist das Budget aus, bleiben spätere Schritte für diesen Lauf aus (Eintrag/Stand bleibt, nächster Lauf setzt fort). `closedAt = nil` für jeden
+    aufgeklappten Chat.
+  - **Zuklappen bei offenem Board:** Hat ein Eintrag einen lebenden Chat, der in diesem Lauf **nicht** in `expanded` ist → `closedAt = now()` (falls nil),
+    nicht fortschreiben, `history = nil`. Wieder aufgeklappt binnen 10 min → `advance` (großer Zuwachs → `.rebuild` aus K3, dann wie fehlend).
   - Agent-Bahnen: ids aus `agentCountCache[chat.id].ids`; je id `agentStamp` nur bei geändertem Ordnerstempel oder für laufende Agenten (`chat.subagents`);
-    mtime < now − 3600 → überspringen; die `maxHistoryAgents` jüngsten; `agentRun` nur bei geändertem Stempel. `running` = id in `chat.subagents`.
+    mtime < now − 3600 → überspringen; die `maxHistoryAgents` jüngsten. Je id: `agentStart` **einmal je Datei-Identität** (`historyAgentHeads += 1`;
+    gemerkt in `HistoryEntry.agents[id].start`). **Laufende** Agenten (id in `chat.subagents`): kein Tail-Lesen; `AgentRun(start: start.start, end: nil,
+    running: true, model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)))` aus dem vorhandenen
+    `SubagentInfo`. **Beendete:** `agentRun(…start:budget:)` nur bei geändertem Stempel (`historyAgentReads += 1`); nil wegen neuer Identität → Start neu holen.
   - `pastAgents`: Bahnen, die nicht laufen; Name/Beschreibung aus `historyNames`, sonst `transcripts.meta(...)`, solange `metaReadsThisRun < 32`
     (`metaReadsThisRun` am Anfang von `measure` auf 0, `countAgents` addiert `scan.metaReads`). Modell: meta.json zuerst, sonst `ModelInfo(model: alias.display,
     effort: effort?.rawValue)`. Sortiert nach Ende absteigend, dann id.
-  - `chat.history = cursor.builder.history(runs:now:)`. Chats, die nicht aufgeklappt sind, bekommen `nil`; ihr Eintrag bleibt (für Wiederaufklappen) bis zur Ablaufregel.
-  - `dropTranscripts()`: `historyNames = [:]`, bei allen Einträgen `closedAt = now` (falls nil); Cursor bleibt. In **jedem** `measure` (auch geschlossen):
+  - **Veröffentlichen (Auffrischschlüssel):** Nur bei `cursor.loaded` bekommt der Chat einen Verlauf, sonst `history = nil` (Ansicht: „Reading the last
+    hour…“). `step = floor(now()/historyStep) × historyStep`. `HistoryRefreshKey` = (step, `builder.phases.count`, Startzeit und (state, model, effort,
+    planning, promptOffset) des letzten Builder-Abschnitts, `builder.loadedFrom`, sortierte Liste (agentID, running, end) der Bahnen-Eingaben).
+    Gleicher Schlüssel wie `shownKey` → `chat.history = shown` (unverändert); sonst `shown = cursor.builder.history(runs:now: step)`, `shownKey` = Schlüssel.
+    Damit ändert sich `AgentChat` innerhalb eines 15-s-Schritts nur bei neuem Abschnitt oder neuer/endender Bahn (E13). Chats, die nicht aufgeklappt sind,
+    bekommen `nil`; ihr Eintrag bleibt (für Wiederaufklappen) bis zur Ablaufregel.
+  - `dropTranscripts()`: `historyNames = [:]`, bei allen Einträgen `closedAt = now()` (falls nil); Cursor bleibt. In **jedem** `measure` (auch geschlossen):
     Einträge mit `closedAt` älter als `historyKeep` oder deren Chat-id nicht mehr lebt → entfernen. `stop()`: alles leeren.
   - Nach `RunNesting.nest` bleiben `history`/`pastAgents` am Eltern-Chat (RunNesting ändert sie nicht – prüfen, nicht ändern).
 - **Testbefehl:** `swift test --filter HistorySamplerTests`, danach `swift test`.
-- **Testfälle (zuerst, rot):** `testHistoryOnlyForExpandedClaudeChat`; `testClosedReadsNothing` (`keepReport: false` → `historyBuilds == 0`, `historyAdvances == 0`);
-  `testTwoBuildsPerRun` (3 aufgeklappte Chats → Lauf 1: 2, Lauf 2: 1); `testIncrementAfterAppend` (nur `historyAdvances`, kein Build);
+- **Testfälle (zuerst, rot; Uhr über `init(now:)`):** `testHistoryOnlyForExpandedClaudeChat`; `testClosedReadsNothing` (`keepReport: false` →
+  `historyBuilds == 0`, `historyAdvances == 0`, `historyBytesThisRun == 0`); `testByteBudgetPerRun` (3 aufgeklappte Chats à 3 MB junger Zeilen → je Lauf
+  `historyBytesThisRun ≤ historyBytesPerRun + 262_144`; Chats ohne fertigen Aufbau haben `history == nil`; nach genügend Läufen alle drei mit Verlauf);
+  `testLoadedAdvanceBeforeBuilds` (ein geladener Chat bekommt seinen Zuwachs, auch wenn ein neuer Aufbau das Budget aufbraucht); `testIncrementAfterAppend`
+  (nur `historyAdvances`, kein Build); `testHistoryStableWithinStep` (zwei Läufe im selben 15-s-Schritt, dazwischen working-Zeilen desselben Modells und
+  ein laufender Agent schreibt → `chat.history` gleich; Lauf im nächsten Schritt → anders); `testNewPhaseRefreshesWithinStep` (Stufenwechsel im selben
+  Schritt → anders); `testCollapsedWhileOpenGetsClosedAt` (Chat bei offenem Board zugeklappt → `closedAt` gesetzt, keine Lesung; +11 min → Eintrag weg);
   `testReopenWithinTenMinutesNoRebuild` (drop, Zeit +9 min, wieder offen → kein Build); `testExpiresAfterTenMinutes` (+11 min geschlossen → Build);
-  `testDropClearsNames` (nach `dropTranscripts` keine Beschreibung in `historyNames`, Cursor da); `testPastAgentsFromFinishedMeta` (finished meta → `pastAgents`
-  mit Rolle/Beschreibung, laufende nicht darin); `testMetaReadsShareThirtyTwo`; `testFortyNewestAgents`; `testQueryAgentsUnchangedByHistory`
-  (`QueryState.agents(report:)` gleich mit und ohne `history`/`pastAgents`, JSON-kodiert verglichen); `testHistoryHoldsNoText` (Mirror über `ChatHistory`
-  und `HistoryCursor` rekursiv: keine `String`-Werte außer `agentID`).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 12 Tests oben stehen in `HistorySamplerTests`; bestehende Zähler-Tests (`transcriptAccesses`,
+  `testAgentHeadReadOnce` (laufender Agent über 3 Läufe mit wachsender Datei → `historyAgentHeads == 1`, `historyAgentReads == 0`; nach Ende ein Tail);
+  `testDropClearsNames` (nach `dropTranscripts` ist `historyNames` leer, `historyCache[chatID]?.cursor` da); `testPastAgentsFromFinishedMeta` (finished
+  meta → `pastAgents` mit Rolle/Beschreibung, laufende nicht darin); `testMetaReadsShareThirtyTwo`; `testFortyNewestAgents`; `testQueryAgentsUnchangedByHistory`
+  (`QueryState.agents(report:)` gleich mit und ohne `history`/`pastAgents`, JSON-kodiert verglichen); `testHistoryHoldsNoText` (Hilfsfunktion
+  `strings(in:)` sammelt per Mirror rekursiv alle `String`-Werte; **Positivkontrolle:** auf einen Hilfs-Struct mit `"Plane die Karten für K3"` angewandt
+  findet sie ihn; `strings(in:)` ist eine interne Funktion auf Dateiebene, K9 und K10 nutzen sie mit; auf `ChatHistory` und `HistoryEntry` nach einem Lauf mit Eingabe „Plane die Karten für K3“ in der Vorlage nur `agentID`-Werte, kein Eingabetext).
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 17 Tests oben stehen in `HistorySamplerTests`; bestehende Zähler-Tests (`transcriptAccesses`,
   `subagentAccesses`) unverändert grün.
-- **Grenzen/Verboten:** keine Lesung bei `keepReport == false`; `transcriptCache`/`agentCountCache` unverändert in Bedeutung. **Stoppsignal:** Brauchen die
-  Tests eine Uhr, die `AgentSampler` nicht injizieren lässt – kein `Date()`-Austausch per globaler Variable; einen `now: () -> Date = Date.init`-Parameter im
-  `init` ergänzen ist erlaubt; geht das nicht, melden.
-- **Risiko:** mittel (Speicher, Halten nach dem Schließen). **Größe:** 2 Dateien, ≈ 40 Aufrufe.
+- **Grenzen/Verboten:** keine Lesung bei `keepReport == false`; `transcriptCache`/`agentCountCache` unverändert in Bedeutung; kein `Date()`-Austausch per
+  globaler Variable. **Stoppsignal:** Bricht der neue `init`-Parameter einen bestehenden Aufrufer oder Test – nicht umbauen, melden.
+- **Risiko:** mittel (Speicher, Halten nach dem Schließen, Hauptfaden). **Größe:** 2 Dateien, ≈ 45 Aufrufe.
 
 ## K5 – Liste: Aufklappen ohne Agenten, Zeilenarten, „wer war dran“
 
@@ -398,7 +520,8 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   `Sources/Headroom/AgentsView.swift` Z. 422–512 und 700–816; `Sources/Headroom/HistoryRules.swift` (`HistoryText`, `AgentLane`); `Tests/HeadroomTests/KeepExpandedTests.swift`.
 - **Regeln (fest):**
   - `canExpand(chat)` = `chat.workingAgents > 0 || chat.role == .main`. `pruneExpanded` und die Auto-Menge in `keepExpanded` nutzen `canExpand` statt `workingAgents > 0`.
-  - `rows`: unter einem aufgeklappten Chat zuerst `.timeline(chatID)` und `.summary(chatID)`, **nur wenn `chat.history != nil`**; dann Agentenzeilen:
+  - `rows`: unter einem aufgeklappten Chat zuerst `.timeline(chatID)` und `.summary(chatID)`, **immer wenn `chat.role == .main`** – auch solange
+    `chat.history == nil` (Aufbau läuft, Budget aus, nach Wiederöffnen); so springt die Liste nicht um zwei Zeilen. Dann Agentenzeilen:
     `chat.subagents` (laufend, Reihenfolge wie heute) als `.agent`, danach `chat.pastAgents` als `.pastAgent`, zusammen höchstens `maxAgentRows`.
     Überlauf: fehlt mindestens ein laufender → `.more(count: alle nicht gezeigten)`; sonst fehlen nur beendete → `.earlier(count:)`.
   - `agentDetail(agent, lane:)`: mit Bahn `"<ModelName.text> · since 14:41 (11 min) · Working"`, ohne Bahn wie heute. `pastAgentDetail`:
@@ -408,7 +531,8 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   - Höhe: jede neue Zeile ist ein 40-pt-Platz; `visibleRows`/`needed` zählen sie über `rows` automatisch mit – keine eigene Höhenrechnung.
 - **Testbefehl:** `swift test --filter HistoryRowsTests`, danach `swift test`.
 - **Testfälle (zuerst, rot):** `testMainChatWithoutAgentsCanExpand`; `testChatWithoutSessionCannotExpand` (`role == nil`, 0 Agenten); `testKeepExpandedOpensWaitingMainChat`;
-  `testTimelineRowsOnlyWithHistory`; `testRunningBeforePast`; `testEightRowsThenEarlier` (2 laufend + 9 beendet → 8 Zeilen + `.earlier(count: 3)`);
+  `testTimelineRowsReservedForMainChat` (aufgeklappt, `role == .main`, `history == nil` → beide Plätze; aufgeklappter Chat ohne `role == .main` mit
+  laufenden Agenten → keine); `testRunningBeforePast`; `testEightRowsThenEarlier` (2 laufend + 9 beendet → 8 Zeilen + `.earlier(count: 3)`);
   `testRunningOverflowShowsMore` (10 laufend + 2 beendet → `.more(count: 4)`); `testVisibleRowsCountHistoryRows`; `testRowIDsUnique`; `testAgentDetailSince`;
   `testPastAgentDetailSpan`; `testCodexRunAgentsStayRunningRows` (gefaltete Läufe in `subagents` bleiben `.agent`).
 - **Fertig wenn:** `swift test` → `with 0 failures`; die 12 Tests oben stehen in `HistoryRowsTests`.
@@ -419,31 +543,35 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 ## K6 – „Jetzt“ im 15-s-Raster bis zur Ansicht
 
 - **Ziel:** Ein auf 15 s abgerundeter Zeitwert `historyNow` fließt über Modell und Feed in die Ansicht, nur wenn ein Chat einen Verlauf trägt.
-  Warum: Neuzeichnen nur bei geänderten Abschnitten oder alle 15 s (E13), nicht in jedem Takt.
+  Warum: Neuzeichnen nur bei geänderten Abschnitten oder alle 15 s (E13), nicht in jedem Takt. Voraussetzung: K4 (Auffrischschlüssel) und K5.
 - **Ausführer:** `umsetzer` sonnet high.
 - **Abnahme:** `swift test --filter AgentsFeedTests`; Diff-Stichprobe `refreshAgentsFeed`.
 - **Dateien:** geändert `Sources/Headroom/AgentsFeed.swift` (`AgentsFeedState.historyNow`), `Sources/Headroom/AgentsLayout.swift` (neu `historyNow(_:chats:)`),
-  `Sources/Headroom/MonitorModel.swift` (Bereiche: `applyAgents` ≈ Z. 1406–1429, `refreshAgentsFeed` ≈ Z. 1440–1446, Testhilfe `testSetDisplayState` ≈ Z. 1970),
+  `Sources/Headroom/MonitorModel.swift` (Bereiche: `applyAgents` ≈ Z. 1406–1429, `refreshAgentsFeed` ≈ Z. 1440–1446, Testhilfen `testApplyAgents` ≈ Z. 1944 und `testSetDisplayState` ≈ Z. 1970),
   `Sources/Headroom/AgentsView.swift` (nur `AgentsView.body` → neuer Parameter `historyNow` an `AgentsDashboard` und weiter an `AgentHostSectionView`, noch ungenutzt),
   `Tests/HeadroomTests/AgentsFeedTests.swift` (neue Tests anhängen).
 - **Vorbild:** `sinceMinutes` (gleicher Weg: Modell → `AgentsFeedState` → `AgentsView` → `AgentsDashboard` → `AgentHostSectionView`).
-- **Lesepaket:** Vertrag oben (K6); `Sources/Headroom/AgentsFeed.swift`; `Sources/Headroom/MonitorModel.swift` Z. 245–255, 1404–1446, 1966–1985;
-  `Sources/Headroom/AgentsView.swift` Z. 172–230, 422–445, 818–870; `Tests/HeadroomTests/AgentsFeedTests.swift`.
+- **Lesepaket:** Vertrag oben (K6); `Sources/Headroom/AgentsFeed.swift`; `Sources/Headroom/MonitorModel.swift` Z. 245–255, 1404–1446, 1936–1985;
+  `Sources/Headroom/AgentsView.swift` Z. 172–230, 422–445, 818–870; `Tests/HeadroomTests/AgentsFeedTests.swift`;
+  `Tests/HeadroomTests/HistorySamplerTests.swift` (nur Aufbau-Hilfen und `testHistoryStableWithinStep`, als Vorlage für Sampler-Daten).
 - **Regeln (fest):** `historyNow(now, chats)` = `nil`, wenn kein Chat `history != nil` hat; sonst `floor(now.timeIntervalSince1970 / 15) * 15`. In `applyAgents`
   nach den Gruppen berechnen, `agentHistoryNow` nur bei Änderung setzen; `refreshAgentsFeed` übergibt ihn. Kein Timer.
 - **Testbefehl:** `swift test --filter AgentsFeedTests`, danach `swift test`.
 - **Testfälle (zuerst, rot):** `testHistoryNowNilWithoutHistory`; `testHistoryNowRoundsToFifteen` (… :07 → :00, :16 → :15); `testFeedPublishesOnlyOnHistoryNowStep`
-  (zwei Läufe im selben 15-s-Fenster mit gleichen Daten → `publishCount` +0).
+  (Daten **vom Sampler**: `AgentSampler` mit Testordner und `init(now:)` wie in `HistorySamplerTests`, zwei `run` im selben 15-s-Schritt, dazwischen
+  working-Zeilen angehängt; beide Berichte über `testApplyAgents` → `publishCount` +0; dritter Lauf im nächsten Schritt → +1). Uhr: `applyAgents`
+  bekommt einen letzten Parameter `now: Date = Date()` (für `historyNow`), die Testhilfe `testApplyAgents(summary:report:now:)` reicht ihn durch
+  (Default `Date()`, bestehende Aufrufer unverändert). Kein öffentlicher Setter.
 - **Fertig wenn:** `swift test` → `with 0 failures`; Snapshots unverändert.
 - **Grenzen/Verboten:** keine weitere Änderung in `MonitorModel.swift`. **Stoppsignal:** Wenn der Feed-Test nur über eine neue öffentliche Setter-API ginge – melden.
 - **Risiko:** niedrig. **Größe:** 5 Dateien (je wenige Zeilen), ≈ 30 Aufrufe.
 
 ## K7 – Eingabe-Anfang lesen und schwärzen (`PromptPeek`, `SecretRedaction`)
 
-- **Ziel:** An einer gemerkten Dateistelle höchstens 4 KB lesen, den Anfang der Eingabe finden, Geheimnisse schwärzen, säubern, auf 80 Zeichen kürzen (E13b).
+- **Ziel:** An einer gemerkten Dateistelle höchstens 4 KB lesen, den Anfang der Eingabe finden, säubern, Geheimnisse schwärzen, auf 80 Zeichen kürzen (E13b).
   Warum: einzige Stelle, an der Headroom Gesprächstext zeigt – eng, prüfbar, ohne Speicher.
 - **Ausführer:** `umsetzer` sonnet high. **Risiko-Muster:** Tests zuerst, nach der Umsetzung `zweitblick` auf den Diff.
-- **Abnahme:** `swift test --filter PromptPeekTests`; `PromptPeek.swift` lesen (≤ 220 Zeilen): kein Feld mit Text, kein Log, Puffer lokal, Schwärzung vor dem Kürzen.
+- **Abnahme:** `swift test --filter PromptPeekTests`; `PromptPeek.swift` lesen (≤ 220 Zeilen): kein Feld mit Text, kein Log, Puffer lokal, Reihenfolge säubern → schwärzen → kürzen.
 - **Dateien:** neu `Sources/Headroom/PromptPeek.swift`, neu `Tests/HeadroomTests/PromptPeekTests.swift`. Sonst nichts.
 - **Vorbild:** `TranscriptDirectory.readSmallFile` (open/fstat/Grenze); `QueryText.clean` in `Sources/HeadroomQueryCore/QueryText.swift`.
 - **Lesepaket:** Vertrag oben (K1, K7); Konzept §5 E13b (Z. 234–245, 250–252); `Sources/Headroom/TranscriptScan.swift` (Zustandsmaschine als Muster, `FileIdentity`);
@@ -454,7 +582,9 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   - `text(line:)`: eigener Byte-Scanner (Tiefe, Zeichenkette, Escape) bis zum ersten Byte 10 oder Pufferende. Gesucht: Tiefe 1 `message` → Tiefe 2 `content`.
     Ist der Wert eine Zeichenkette → diese; ist er ein Feld → im ersten Objekt, das einen Schlüssel `text` mit Zeichenkette trägt, dieser Wert. Sonst nil.
     JSON-Escapes dekodieren (`\n \t \r \" \\ \/ \b \f \uXXXX` inkl. Ersatzpaaren); abgeschnittene Escape oder ungültige Folge am Ende → dort aufhören.
-  - Danach: `SecretRedaction.redact` auf den ganzen dekodierten Text, dann `QueryText.clean(_, maxLength: maxCharacters)`; leer → nil.
+  - Danach in dieser Reihenfolge: (1) **säubern** `QueryText.clean(decoded, maxLength: Int.max)` (entfernt Format-/Nullbreiten-/Steuerzeichen, die ein
+    Geheimnis sonst am Muster vorbeischmuggeln); (2) **schwärzen** `SecretRedaction.redact` auf den ganzen gesäuberten Text; (3) **kürzen**
+    `QueryText.clean(redacted, maxLength: maxCharacters)`; leer → nil.
   - `SecretRedaction` (statisch kompilierte `NSRegularExpression`, in dieser Reihenfolge, Ersatz `[redacted]`): `-----BEGIN [A-Z ]+-----` und alles danach;
     `(?i)bearer\s+\S+`; `sk-[A-Za-z0-9_-]{8,}`; `gh[pousr]_[A-Za-z0-9]{20,}`; `github_pat_[A-Za-z0-9_]{20,}`; `xox[abprs]-[A-Za-z0-9-]{10,}`; `AKIA[0-9A-Z]{16}`;
     `(?i)\b(token|key|secret|password|passwort|pwd|api[_-]?key)\b\s*[:=]\s*\S+` → Name bleibt, `=[redacted]`; `\b[A-Fa-f0-9]{32,}\b`; `[A-Za-z0-9+/_-]{40,}={0,2}`.
@@ -464,8 +594,10 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
   `testDecodesEscapesAndUnicode` (`ä`, Ersatzpaar 😀); `testTruncatedEscapeStops`; `testControlCharactersRemoved` (U+202E, `\n` → Leerzeichen);
   `testRedactsEachPattern` (je Muster ein erfundenes Beispiel → `[redacted]`, Rest bleibt); `testRedactsBeforeCut` (Geheimnis über Zeichen 70–110 → kein Teil
   davon im Ergebnis); `testKeyValueKeepsName` (`password=FAKEhunter2` → `password=[redacted]`); `testReadChecksIdentity` (Datei ersetzt → nil);
-  `testReadRequiresLineStart` (Offset mitten in der Zeile → nil); `testReadRefusesSymlink`; `testNegativeOrPastEndOffset`; `testRandomBytesNeverCrash`.
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 15 Tests oben stehen in `PromptPeekTests`.
+  `testReadRequiresLineStart` (Offset mitten in der Zeile → nil); `testReadRefusesSymlink`; `testNegativeOrPastEndOffset`; `testRandomBytesNeverCrash`;
+  `testNormalTextUntouched` („Plane die Karten für K3“, „Fix the build in SSHRunner.swift“ → unverändert, kein `[redacted]`);
+  `testZeroWidthSplitSecretRedacted` (`sk-FAKE` + U+200B + `0000000000000000` und `AKIA` + U+2060 + 16 Zeichen → `[redacted]`, kein Rest).
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 17 Tests oben stehen in `PromptPeekTests`.
 - **Grenzen/Verboten:** keine andere Datei, kein Aufrufer (kommt in K9). **Stoppsignal:** Wenn ein Muster oben einen der erfundenen Normaltexte der Tests
   („Plane die Karten für K3“, „Fix the build in SSHRunner.swift“) schwärzt – Muster nicht lockern, melden.
 - **Risiko:** **Datenschutz** (Risiko-Muster). **Größe:** 2 Dateien, ≈ 30 Aufrufe.
@@ -495,6 +627,10 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
     Beschriftung an den Teilstrichen; Zeile 2 (Höhe 14) `HistoryText.summaryLine`, 10 pt `Nebula.body`, `lineLimit(1)`, `.truncationMode(.tail)`.
   - **Beendete Agentenzeile** (`AgentPastRow`): Aufbau wie `AgentSubRow`; statt Statuspunkt ein Ring 7 pt, 1 pt `Nebula.mute`; Zeile 1 Rolle `Nebula.body`,
     Beschreibung `Nebula.mute`; Zeile 2 `AgentsLayout.pastAgentDetail` 10 pt `Nebula.mute`. Laufende Agentenzeilen nutzen in Zeile 2 `agentDetail(agent, lane:)`.
+  - Laufende Agent-Bahnen (`end == nil`) und der offene Abstand reichen bis `historyNow`.
+  - **Verlauf fehlt noch** (`chat.history == nil`, Plätze aus K5 reserviert): Zeile „Streifen“ nur die drei Haarlinien; Zeile „Achse + Summe“ Zeile 1
+    Achse wie unten (ohne Uhrzeit: `now`), Zeile 2 `Reading the last hour…` 10 pt `Nebula.mute`. Ist `historyNow == nil` (kein Chat mit Verlauf), gilt
+    für die Achse `now` ohne Uhrzeit und der Streifen bleibt leer bis auf die Haarlinien.
   - Neuzeichnen nur über geänderte Eingaben (`ChatHistory`, `historyNow`); keine Animation, kein `TimelineView`, kein `onAppear`-Zähler.
 - **Frei (du entscheidest, im Kommentar begründen):** die fünf Töne von `HistoryPalette` (fable, opus, sonnet, haiku, other = Grau). Vorgaben: auf dunklem
   Grund (`Nebula.void`) unterscheidbar auch bei Rot-Grün-Schwäche (Helligkeit gestaffelt), **nicht** die Ampelfarben der Punkte, **nicht** die
@@ -502,8 +638,9 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 - **Testbefehl:** `HOME=/tmp/headroom-home CFFIXED_USER_HOME=/tmp/headroom-home HEADROOM_SNAPSHOTS=/tmp/headroom-mu2 swift test --filter SnapshotTests`, danach `swift test`.
 - **Testfälle:** `testRenderHistory` rendert Blase und Board mit dem Beispiel aus Konzept E13 (Fable high 9 min · Opus xhigh 26 min Planning · Sonnet medium
   12 min · waiting 8 min · paused 5 min; Agenten umsetzer/zweitblick laufend, kartenplaner/leser beendet; ein `stale`-Rest; `hiddenAgents = 1`) als
-  `history-bubble.png`, `history-board.png`, dazu `history-notloaded.png` (linker Rand schraffiert).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die drei PNGs zeigen: fünf Stufenhöhen unterscheidbar, Beschriftung im breiten Abschnitt, „+1“,
+  `history-bubble.png`, `history-board.png`, dazu `history-notloaded.png` (linker Rand schraffiert) und `history-loading.png` (aufgeklappter Hauptchat
+  mit `history == nil`: gleiche Höhe wie mit Verlauf, „Reading the last hour…“).
+- **Fertig wenn:** `swift test` → `with 0 failures`; `history-loading.png` hat dieselbe Listenhöhe wie `history-board.png` bei gleicher Zeilenzahl; die drei übrigen PNGs zeigen: fünf Stufenhöhen unterscheidbar, Beschriftung im breiten Abschnitt, „+1“,
   Schraffur, Summenzeile ohne Abschneiden bei 384 pt Breite (sonst mit „…“ am Ende), beendete Zeilen sichtbar gedimmt.
 - **Grenzen/Verboten:** keine Hover-Logik (K10), keine neue Höhe, keine Änderung an `AgentChatRow`. **Stoppsignal:** Passt die Zeile „Streifen“ mit den
   festen Maßen nicht in 40 pt, oder wäre eine Vorgabe der Töne nicht gleichzeitig erfüllbar – nicht Maße ändern, melden.
@@ -516,30 +653,41 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 - **Ausführer:** `umsetzer` sonnet high. **Risiko-Muster:** Tests zuerst, nach der Umsetzung `zweitblick` auf den Diff.
 - **Abnahme:** `swift test --filter PromptPreviewTests`; Diff-Stichprobe `agentPromptPreview` (Wächter) und `promptPreview` (Offset-Prüfung); Settings-Snapshot ansehen.
 - **Dateien:** geändert `Sources/Headroom/AgentSampler.swift` (neu `promptPreview(chatID:offset:)`, Zähler `promptReads`), `Sources/Headroom/MonitorModel.swift`
-  (Bereich bei `agentsKeepExpanded` ≈ Z. 497–513: neues Setting; neue Methode `agentPromptPreview` hinter `toggleAgentChat` ≈ Z. 1341),
-  `Sources/Headroom/SettingsView.swift` (Zeile unter „AI agents“), neu `Tests/HeadroomTests/PromptPreviewTests.swift`.
+  (Bereich bei `agentsKeepExpanded` ≈ Z. 497–513: neues Setting; neue Methoden `agentPromptPreview` und `static promptPreviewAllowed` hinter
+  `toggleAgentChat` ≈ Z. 1341; `refreshAgentsFeed` ≈ Z. 1440–1446: `promptOnHover` übergeben), `Sources/Headroom/AgentsFeed.swift` (nur
+  `AgentsFeedState.promptOnHover: Bool = false`), `Sources/Headroom/SettingsView.swift` (Zeile unter „AI agents“), neu `Tests/HeadroomTests/PromptPreviewTests.swift`.
 - **Vorbild:** `agentsKeepExpanded` mit `keepExpandedSetting`/`saveKeepExpanded` (UserDefaults mit Testweg); `SettingRow` + `Switch` in `SettingsView`.
 - **Lesepaket:** Vertrag oben (K4, K7, K9); Konzept §5 E13b (Z. 234–245); `Sources/Headroom/AgentSampler.swift` Z. 120–160 und K4-Bereich `historyCache`;
-  `Sources/Headroom/PromptPeek.swift`; `Sources/Headroom/MonitorModel.swift` Z. 490–515, 1282–1316, 1339–1357; `Sources/Headroom/SettingsView.swift` Z. 95–125, 460–505.
+  `Sources/Headroom/PromptPeek.swift`; `Sources/Headroom/MonitorModel.swift` Z. 490–515, 1282–1316, 1339–1357, 1440–1446; `Sources/Headroom/AgentsFeed.swift`;
+  `Sources/Headroom/SettingsView.swift` Z. 95–125, 460–505; `Tests/HeadroomTests/HistorySamplerTests.swift` (Aufbau-Hilfen, `strings(in:)`).
 - **Regeln (fest):**
   - `promptPreview`: Eintrag in `historyCache` für `chatID` mit `closedAt == nil`; `offset` muss der `promptOffset` eines Abschnitts in `cursor.builder`/`history`
     oder `lastPrompt` sein **und** < `cursor.readOffset`; Pfad über `transcripts.transcriptURL(slug:sessionId:)`; dann `PromptPeek.read(path:, offset:, identity: cursor.identity)`.
     Sonst nil. `promptReads += 1` je echtem Lesen. Kein Cache des Ergebnisses.
-  - `agentPromptPreview`: nil, wenn `!agentsPromptOnHover`, `!agentsDashboardOpen` oder `!agentCadence.readsTranscripts`; sonst `agentSampler?.promptPreview`.
-    Ergebnis wird **nicht** gespeichert, nicht veröffentlicht, nicht geloggt.
+  - `static func promptPreviewAllowed(setting:dashboardOpen:readsTranscripts:showAIItem:)` = alle vier true (rein, keine Felder). `agentPromptPreview`:
+    `guard Self.promptPreviewAllowed(setting: agentsPromptOnHover, dashboardOpen: agentsDashboardOpen, readsTranscripts: agentCadence.readsTranscripts,
+    showAIItem: showAIItem) else { return nil }`; dann `agentSampler?.promptPreview`. Keine andere Bedingung, kein zweiter Weg zum Sampler.
+    (Verdecktes Board und geschlossenes Dashboard fallen über `readsTranscripts`/`dashboardOpen` heraus.) Ergebnis wird **nicht** gespeichert, nicht
+    veröffentlicht, nicht geloggt.
   - Setting: `@Published var agentsPromptOnHover: Bool`, UserDefaults-Schlüssel `agentsPromptOnHover`, fehlt → `true`; `static func promptOnHoverSetting(defaults:)`/`savePromptOnHover`.
+    `didSet` speichert und ruft `refreshAgentsFeed()`; `refreshAgentsFeed` setzt `AgentsFeedState.promptOnHover = agentsPromptOnHover` (nur der Bool).
   - Settings-Zeile (nur sichtbar, wenn `model.showAIItem`): Titel `Show your prompt on hover`, Hinweis `Pointing at a stretch of a chat's last hour shows
     the start of the prompt that began it. Read from disk only while you point, never saved, never sent. Off: Headroom never reads it.`; `Switch` wie „AI agents“, `divider: true`.
 - **Testbefehl:** `swift test --filter PromptPreviewTests`, danach `swift test`.
-- **Testfälle (zuerst, rot):** `testPreviewForKnownOffset` (Vorlage mit Eingabe „Plane die Karten für K3 sk-FAKE0000000000000000“ → Anfang mit `[redacted]`);
-  `testUnknownOffsetReadsNothing` (`promptReads == 0`); `testOffsetBeyondReadOffsetRefused`; `testClosedEntryRefused` (nach `dropTranscripts`);
-  `testSettingOffReadsNothing`; `testSettingDefaultsOn`; `testNotStoredAnywhere` (nach Vorschau: Mirror über `AgentsFeedState`, `AgentReport` und den
-  `historyCache`-Eintrag enthält den Eingabetext nicht); `testQueryOutputWithoutPrompt` (`QueryState.agents` JSON ohne den Text).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 8 Tests oben stehen in `PromptPreviewTests`; rendert ein bestehender Snapshot die Settings-Seite, zeigt er die neue Zeile
+- **Testfälle (zuerst, rot; Sampler-Tests direkt an `AgentSampler` mit Testordner wie `HistorySamplerTests`, nie über `MonitorModel`):**
+  `testPreviewForKnownOffset` (Vorlage mit Eingabe „Plane die Karten für K3 sk-FAKE0000000000000000“ → Anfang mit `[redacted]`, **`promptReads == 1`**
+  als Positivkontrolle); `testUnknownOffsetReadsNothing` (`promptReads == 0`); `testOffsetBeyondReadOffsetRefused` (`promptReads == 0`);
+  `testClosedEntryRefused` (nach `dropTranscripts`, `promptReads == 0`); `testAllowedNeedsAllFour` (alle 16 Kombinationen von
+  `promptPreviewAllowed` → nur alle-true ergibt true; benannt: Schalter aus, Dashboard zu, verdecktes Board = `readsTranscripts: false`, AI-Item aus);
+  `testSettingDefaultsOn`; `testSettingReachesFeed` (`agentsPromptOnHover = false` → `AgentsFeedState.promptOnHover == false`, mit `UserDefaults(suiteName:)`
+  wie `KeepExpandedTests`); `testNotStoredAnywhere` (nach Vorschau: `strings(in:)` aus K4 über `AgentsFeedState`, `AgentReport` und
+  `historyCache[chatID]` findet den Eingabetext nicht; Positivkontrolle: dieselbe Hilfe findet ihn im Rückgabewert); `testQueryOutputWithoutPrompt`
+  (`QueryState.agents` JSON ohne den Text).
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 9 Tests oben stehen in `PromptPreviewTests`; rendert ein bestehender Snapshot die Settings-Seite, zeigt er die neue Zeile
   (sonst keinen neuen Snapshot bauen, im Bericht nennen).
 - **Grenzen/Verboten:** keine Ansicht außer der Settings-Zeile; kein Hover. **Stoppsignal:** Kommt `promptPreview` an slug/sessionId nur über eine neue
   Lesung der Sitzungsdatei – nicht lesen, melden.
-- **Risiko:** **Datenschutz** (Risiko-Muster). **Größe:** 4 Dateien, ≈ 35 Aufrufe.
+- **Risiko:** **Datenschutz** (Risiko-Muster). **Größe:** 5 Dateien, ≈ 40 Aufrufe.
 
 ## K10 – Aufgabe unter der Maus
 
@@ -548,33 +696,47 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 - **Ausführer:** `umsetzer` sonnet high (Aussehen hier festgelegt).
 - **Abnahme:** `swift test --filter HistoryHoverTests`; Snapshot `history-hover.png` ansehen; Diff-Stichprobe: Eingabetext nur in `@State` von `AgentHostSectionView`.
 - **Dateien:** geändert `Sources/Headroom/AgentsHistoryView.swift` (Treffer-Rechnung, Hover-Inhalt), `Sources/Headroom/AgentsView.swift`
-  (`AgentHostSectionView`: `@State private var historyHover: HistoryHover?`, `@State private var hoverPrompt: String?`; Hervorhebung in `AgentSubRow`/`AgentPastRow`),
-  `Sources/Headroom/AgentsLayout.swift` (neu, rein: `static func historyHit(x: Double, y: Double, width: Double, phases: [Phase], lanes: [AgentLane], now: TimeInterval) -> HistoryHover?`
-  – mit `chatID` vom Aufrufer), `Tests/HeadroomTests/HistoryHoverTests.swift` (neu), `Tests/HeadroomTests/SnapshotTests.swift` (`testRenderHistory` um `history-hover.png`).
+  (`AgentsView.body`: Closure `promptPreview: { model.agentPromptPreview(chatID: $0, offset: $1) }` und `feed.state.promptOnHover` an `AgentsDashboard`,
+  von dort an `AgentHostSectionView` – gleicher Weg wie `historyNow` aus K6; `AgentHostSectionView`: `let promptPreview: (String, Int64) -> String?`,
+  `let promptOnHover: Bool`, `@State private var historyHover: HistoryHover?`, `@State private var hoverPrompt: String?`; Hervorhebung in
+  `AgentSubRow`/`AgentPastRow`), `Sources/Headroom/AgentsLayout.swift` (neu, rein: `static func historyHit(x: Double, y: Double, width: Double,
+  phases: [Phase], lanes: [AgentLane], now: TimeInterval) -> HistoryHover?` – mit `chatID` vom Aufrufer – und `hoverStillValid(_:expanded:promptOnHover:)`),
+  `Tests/HeadroomTests/HistoryHoverTests.swift` (neu), `Tests/HeadroomTests/SnapshotTests.swift` (`testRenderHistory` um `history-hover.png`).
+  Kein `model` in `AgentHostSectionView` (nur die Closure).
 - **Vorbild:** `.onHover { inside in onFreeze(…) }` in `AgentHostSectionView`; K8-Zeilen.
 - **Lesepaket:** Vertrag oben (K2, K5, K8–K10); Konzept §5 E13b (Z. 234–245); `Sources/Headroom/AgentsHistoryView.swift`; `Sources/Headroom/AgentsView.swift`
-  Z. 172–230, 422–512, 777–816; `Sources/Headroom/AgentsLayout.swift` Z. 109–160; `Tests/HeadroomTests/SnapshotTests.swift` Z. 494–522 und `testRenderHistory`.
+  Z. 172–230, 422–512, 777–870; `Sources/Headroom/AgentsLayout.swift` Z. 109–160; `Sources/Headroom/AgentsFeed.swift` (`promptOnHover`);
+  `Tests/HeadroomTests/SnapshotTests.swift` Z. 494–522 und `testRenderHistory`; `Tests/HeadroomTests/HistorySamplerTests.swift` (nur `strings(in:)`);
+  `docs/architektur/messung-mu2.md` Abschnitt H (Ergebnis H0: kommt Hover im Board an – sonst gilt K10 im Board als „ungeprüft“, siehe „Offen“ 3).
 - **Fest:**
   - `.onContinuousHover` auf `AgentsTimelineRow`: `.active(p)` → `historyHit`; y im 12-pt-Band → Abschnitt aus `HistoryRules.phases(...)` (der unter x);
-    y in Bahn k → `AgentLane` mit `lane == k` unter x; sonst nil. `.ended` → `historyHover = nil`, `hoverPrompt = nil`.
-  - Bei neuem Hauptchat-Abschnitt mit `promptOffset`: `hoverPrompt = model.agentPromptPreview(chatID:, offset:)` – einmal je Wechsel des Abschnitts, nicht je Mausbewegung.
-  - `AgentsSummaryRow` während Hover: Zeile 1 `HistoryText.phaseHeader(phase)` (Agent: `"<Rolle> · " + phaseHeader` der Bahn, Rolle aus `subagents`/`pastAgents`),
-    10 pt `Nebula.ink`; Zeile 2 Hauptchat: `hoverPrompt` 10 pt `Nebula.body` (fehlt → Summenzeile wie ohne Hover); Agent: Beschreibung 10 pt `Nebula.body`.
+    y in Bahn k → `AgentLane` mit `lane == k` unter x (laufende Bahn bis `historyNow`); sonst nil. `.ended` → `historyHover = nil`, `hoverPrompt = nil`.
+  - Bei neuem Hauptchat-Abschnitt mit `promptOffset` und `promptOnHover == true`: `hoverPrompt = promptPreview(chatID, offset)` – einmal je Wechsel des
+    Abschnitts, nicht je Mausbewegung.
+  - **Leeren** (`historyHover = nil`, `hoverPrompt = nil`) außer bei `.ended` auch: `.onChange(of: historyNow)`, `.onChange(of: promptOnHover)`,
+    `.onChange(of: expanded)` wenn `!AgentsLayout.hoverStillValid(hover, expanded:, promptOnHover:)`, und `.onDisappear` (Board/Blase zu oder verdeckt
+    entfernt die Ansicht). `hoverStillValid` = `expanded.contains(hover.chatID)` und (für Hauptchat-Abschnitte) `promptOnHover`; reine Funktion.
+    Nach dem Leeren durch `historyNow` liest erst die nächste Mausbewegung neu (kein Nachlesen ohne Bewegung).
+  - `AgentsSummaryRow` während Hover: Zeile 1 Hauptchat `"Main chat · " + HistoryText.phaseHeader(phase)`; Agent `"<Rolle> · " + phaseHeader` der Bahn
+    (Rolle aus `subagents`/`pastAgents`); 10 pt `Nebula.ink`, `lineLimit(1)`, `.truncationMode(.tail)`; Zeile 2 Hauptchat: `hoverPrompt` 10 pt
+    `Nebula.body` (fehlt → Summenzeile wie ohne Hover); Agent: Beschreibung 10 pt `Nebula.body`.
   - Hervorhebung: die Agentenzeile mit `agentID == historyHover.agentID` bekommt Hintergrund `Color.white.opacity(0.06)` statt `0.02`; im Streifen der
     getroffene Abschnitt eine 1-pt-Kontur `Nebula.ink`. Keine Höhenänderung, keine Animation.
   - Der Text lebt nur in `hoverPrompt` (`@State`), nie im Modell, Feed, in `HistoryHover` oder einem Log.
 - **Testbefehl:** `swift test --filter HistoryHoverTests`, danach Snapshot-Befehl wie K8 und `swift test`.
-- **Testfälle (zuerst, rot):** `testHitMainPhase`; `testHitAgentLane`; `testHitGapIsNil`; `testHitOpenGapAtNow`; `testHitOutsideBandsIsNil`; `testHoverHasNoText`
-  (Mirror über `HistoryHover`: keine `String` außer `chatID`/`agentID`).
+- **Testfälle (zuerst, rot):** `testHitMainPhase`; `testHitAgentLane`; `testHitRunningLaneUntilNow`; `testHitGapIsNil`; `testHitOpenGapAtNow`;
+  `testHitOutsideBandsIsNil`; `testHoverInvalidWhenCollapsedOrSettingOff` (`hoverStillValid`: Chat nicht in `expanded` → false; Hauptchat-Abschnitt mit
+  Schalter aus → false; Agent-Bahn mit Schalter aus → true); `testHoverHasNoText` (`strings(in:)` aus K4 über `HistoryHover` → nur `chatID`/`agentID`;
+  Positivkontrolle: findet beide IDs).
 - **Fertig wenn:** `swift test` → `with 0 failures`; `history-hover.png` (Hover simuliert über einen Testeinstieg mit gesetztem `historyHover` und erfundenem
   `hoverPrompt`) zeigt Kopfzeile, Text, Hervorhebung, gleiche Höhe wie ohne Hover.
 - **Grenzen/Verboten:** keine neue Lesung außer `agentPromptPreview`; kein `.help`-Tooltip für den Eingabetext. **Stoppsignal:** Braucht der Snapshot-Testeinstieg
   einen Weg, Text ins Modell zu legen – nicht bauen, melden.
-- **Risiko:** mittel (Datenschutz an der Anzeige). **Größe:** 5 Dateien, ≈ 40 Aufrufe.
+- **Risiko:** mittel (Datenschutz an der Anzeige). **Größe:** 5 Dateien, ≈ 45 Aufrufe.
 
 ## K11 – Messkarte am Gerät: Kosten des Verlaufs
 
-- **Ziel:** Zielwerte E12/§10 und Budget E8 mit Verlauf belegen: Erstaufbau ≤ 50 ms je 10 MB, Zuwachs < 1 ms, Footprint-Spitze + < 1 MB je Erstaufbau,
+- **Ziel:** Zielwerte E12/§10 und Budget E8 mit Verlauf belegen: Erstaufbau ≤ 50 ms je 10 MB, Stillstand je Lauf ≤ 20 ms, Zuwachs < 1 ms, Footprint-Spitze + < 1 MB je Erstaufbau,
   Board angeheftet mit „immer aufgeklappt“ 1 h ≤ 1,5 % CPU und Footprint-Mittel ≤ 40 MB (Spitze ≤ 60 MB); Hover im Board geht. Ergebnis an `messung-mu2.md`.
 - **Ausführer:** `umsetzer` sonnet high (läuft allein, keine Builds parallel).
 - **Abnahme:** `messung-mu2.md` Abschnitt „E Gerät“ lesen: Tabellen, Urteil je Grenze, Rohdaten-Ordner.
@@ -582,13 +744,16 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 - **Vorbild:** `docs/architektur/messung-mu0.md` (Methode `ps -o time`, `footprint`, `sample`), M-Ü1-K11 in `uebersicht-mu1-karten.md` (Ablauf angeheftet).
 - **Lesepaket:** `docs/architektur/messung-mu0.md`; `docs/architektur/uebersicht-mu1-karten.md` Abschnitt K11; `docs/architektur/messung-mu2.md`; `build.sh`.
 - **Ablauf (fest):**
-  1. Bench: für T1–T3 aus M0 `HEADROOM_HISTORY_BENCH=<pfad> swift test --filter TranscriptHistoryTests/testBenchRealTranscript` je 3× → ms je 10 MB, Mittel und Max.
-     Im Dokument nur T1–T3, nie Pfade.
+  1. Bench am **Release-Build**: für T1–T3 aus M0 `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter
+     TranscriptHistoryTests/testBenchRealTranscript` je 3× (erster Lauf baut, zählt nicht) → ms je 10 MB und ms je Aufruf mit Budget, je Mittel und Max;
+     Vergleich mit K3b. Im Dokument nur T1–T3, nie Pfade. Zusätzlich am laufenden Programm: Stillstand je Lauf aus `sample <pid> 10` (Zeit in
+     `TranscriptScan`/`TranscriptHistoryReader` ÷ Zahl der Läufe in den 10 s, Takt 3 s bzw. 10 s) – Grenze ≤ 20 ms je Lauf.
   2. `./build.sh`; `defaults write com.headroom.app agentsBoardPinned -bool true`; `defaults write com.headroom.app agentsKeepExpanded -bool true`; `open Headroom.app`.
      Footprint vor dem ersten Takt mit Board und 30 s danach (Erstaufbauten) → Differenz.
   3. 1 h angeheftet, sichtbar: je 10 min CPU-Mittel 30 s, Footprint jede Minute, Zahl aufgeklappter Chats mit Verlauf (sichtbar im Board; aus Snapshot nicht
      messbar – per `headroom-query --agents` Zahl arbeitender Chats als Näherung, Einschränkung nennen). Bei t = 30 `sample <pid> 10`: Anteil `TranscriptScan`/`TranscriptHistoryReader`.
-  4. Hover im Board: Zeiger per `osascript`/`cliclick` nicht verlässlich – nur prüfen, ob der Nutzer das später bestätigt; als „ungeprüft am Gerät“ notieren.
+  4. Hover im Board: gleiches Verfahren wie H0 (Swift-Skript mit `CGEvent` `.mouseMoved`, Zeigerprüfung), jetzt mit einem aufgeklappten Hauptchat:
+     Nachweis über den Takt wie in H0. Ob die Kopfzeile erscheint, ist ohne Bildschirmaufnahme nicht messbar – „Anzeige ungeprüft am Gerät“ notieren.
 - **Fertig wenn:** Abschnitt E enthält Bench-Tabelle, Footprint-Differenz, 1-h-Tabelle mit Mittel/Spitze, Sample-Anteile und Urteil „erfüllt/verfehlt“ je Grenze.
 - **Grenzen/Verboten:** keinen Code ändern, keine Grenze umdeuten. **Stoppsignal:** Wird eine Grenze verfehlt – Zahlen aufschreiben, **nicht** nachbessern,
   melden (E8: Entscheidung beim Nutzer; Abweichung 1: eigene Queue wäre ein neuer Schritt).
@@ -598,7 +763,7 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
 
 | Kriterium | Karte |
 |---|---|
-| Zuerst Messkarte (Erstaufbau, Spitze, `status` bei Rechteabfrage) | M0 (vorab), K11 (Erstaufbau/Spitze am gebauten Stand) |
+| Zuerst Messkarte (Erstaufbau, Spitze, `status` bei Rechteabfrage) | M0 (vorab), H0 (Hover im Board), K3b (Stillstand je Lauf, Release), K11 (Erstaufbau/Spitze am gebauten Stand) |
 | `TranscriptScan` nur Struktur, Riesenzeile, kaputte Zeile, `"model"` in Werkzeug-Eingabe | K1 |
 | Modell-/Stufenwechsel, Planmodus, Abbruch, rückwärts laufende und künftige Zeit, Hintergrund-Agent-Meldung keine Eingabe | K2 |
 | Erstaufbau/Zuwachs begrenzt, 10 min Halten nur Zahlen, DASH-E15/-E16 wie §9 | K3, K4 |
@@ -614,8 +779,31 @@ M0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K4 ──────�
    gilt der Konzept-Default (hängende Rechteabfrage = „arbeitet“, begrenzt durch die 10-min-Schraffur). Eine echte Messung braucht den Nutzer
    (in einem Chat eine Rechteabfrage offen lassen, während M0 aufzeichnet). Findet M0 einen Wert, ist „wartet auf dich“ dafür eine **neue** Karte
    (`AgentStatus`, `combine`, `HistoryRules.live`) – nicht Teil dieses Satzes.
-2. **Hauptfaden statt Queue (Abweichung 1):** Verfehlt K11 „≤ 50 ms je 10 MB“ oder die Board-Grenze, entscheidet der Nutzer (Grenze, eigene Queue als neuer
-   Schritt, oder weniger Erstaufbauten je Lauf).
-3. **Hover im Board am Gerät ungeprüft:** `.onContinuousHover` in einem nicht aktivierenden Panel eines inaktiven Programms ist unsicher (M-Ü1 Abweichung 8).
-   Die Pflichtangaben stehen auch ohne Hover lesbar (Liste, Summenzeile); geht Hover im Board nicht, ist ein Ereignis-Monitor wie in M-Ü1 K6 eine Folgekarte.
+2. **Hauptfaden statt Queue (Abweichung 1):** Verfehlt K3b oder K11 „≤ 50 ms je 10 MB“, „≤ 20 ms je Lauf“ oder die Board-Grenze, entscheidet der Nutzer
+   (Grenze, eigene Queue als neuer Schritt, oder kleineres Budget `historyBytesPerRun` – Vorschlag dann 2 MiB). Bis dahin startet K4 nicht.
+3. **Hover im Board:** H0 misst, ob `.onContinuousHover` im nicht aktivierenden Panel eines inaktiven Programms ankommt. Kann H0 den Zeiger nicht
+   bewegen (keine Bedienungshilfen-Rechte), braucht es den Nutzer: 2 min den Zeiger auf das angeheftete Board halten, während ein anderes Programm vorn ist
+   (Ablauf steht in H0). Kommt Hover nicht an, baut K10 trotzdem (in der Blase geht es); für das Board ist ein Ereignis-Monitor `.mouseMoved` wie in M-Ü1 K6
+   eine Folgekarte – ob sie in M-Ü2 gehört, entscheidet der Nutzer. Die Pflichtangaben stehen auch ohne Hover lesbar (Liste, Summenzeile).
 4. **Beendete Codex-/agy-Läufe** erscheinen in „wer war dran“ nicht (keine Daten; O4). Laufende stehen als Agentenzeilen da.
+5. **`messung-mu2.md` lag bei der Überarbeitung nach Review noch nicht vor** (M0 läuft). Die Karten hängen weiter an A1–A7: K1 (A2–A6: Felder und
+   Tiefen, Zeitformat), K2 (A1 Eingabe = `origin.kind == "human"`, A3 Planmodus), K3 (A6 Zeitstempel, A7 Pfad der Agent-Dateien), K4 (A5 `isSidechain`
+   in Agent-Dateien, A7). Das Tor nach M0/H0 bleibt die Prüfstelle; weicht eine Annahme ab, sind diese Karten vor dem Start nachzuziehen.
+
+## Änderungen nach Review (zweitblick zu HEAD `099a1dd`, 13 Befunde)
+
+| # | Befund | Entscheidung |
+|---|---|---|
+| 1 | hoch: bis 2 Erstaufbauten je Lauf auf dem Hauptfaden, Tor misst Stillstand nicht und kommt zu spät | **übernommen:** Bytebudget 4 MiB je Lauf für alle Lesungen (K4), Erstaufbau fortsetzbar (`searchFrom`/`loaded`, K3); neues Bench-Tor **K3b** direkt nach K3 am Release-Build mit Grenze ≤ 20 ms je Lauf; `historyBuildsPerRun` entfällt. |
+| 2 | mittel: laufende Bahnen `end = now`, `AgentChat` ändert sich jeden Takt | **übernommen und erweitert:** laufende Bahnen `end == nil`, gezeichnet bis `historyNow` (K2, K8); zusätzlich Auffrischschlüssel im Sampler (K4), weil auch der wachsende letzte Abschnitt und `lastEvent` jeden Takt wandern; K6-Test mit Sampler-Daten aus zwei Läufen. |
+| 3 | mittel: `advance` ohne Byte-Deckel, bei offenem Board zugeklappter Chat ohne `closedAt` | **übernommen:** Budget gilt auch für `advance`; `closedAt` für jeden lebenden, nicht aufgeklappten Eintrag (K4); Zuwachs > `maxBack` → `.rebuild` (K3). |
+| 4 | mittel: `agentRun` liest Kopf + Tail je Stempeländerung | **übernommen:** `agentStart` einmal je Datei-Identität; laufende Agenten lesen für den Verlauf gar keinen Tail (Modell/Stufe aus dem vorhandenen `SubagentInfo.model`), beendete einen Tail je Stempeländerung (K3, K4). |
+| 5 | mittel: K9-Tests über privaten Sampler/echtes Home nicht ausführbar, `testSettingOffReadsNothing` immer grün | **übernommen:** Wächter `promptPreviewAllowed` rein und statisch, alle 16 Kombinationen; Sampler-Tests direkt an `AgentSampler` mit Testordner; Positivkontrolle `promptReads == 1`. |
+| 6 | mittel: `hoverPrompt` nur bei `.ended` geleert | **übernommen:** Leeren auch bei `historyNow`, Schalter, Aufklappzustand (`hoverStillValid`), `onDisappear`; Schalter erreicht die Ansicht über `AgentsFeedState.promptOnHover` (K9, K10). |
+| 7 | mittel: Bench im Debug-Build | **übernommen:** `swift test -c release -Xswiftc -enable-testing` in K3b und K11 (`-enable-testing`, weil die Tests `@testable import` nutzen). |
+| 8 | niedrig: Tests auf private Zustände, Mirror ohne Positivkontrolle, K7 ohne Normaltext-Test | **übernommen:** „gelesen“ über das Budget (K3); `historyCache`/`historyNames` `private(set)` (K4); gemeinsame Hilfe `strings(in:)` mit Positivkontrolle (K4, K9, K10); `testNormalTextUntouched` (K7). |
+| 9 | niedrig: Liste springt ±2 Zeilen | **übernommen:** Plätze reserviert, solange aufgeklappt und `role == .main` (K5); Ladezustand „Reading the last hour…“ gestaltet (K8). |
+| 10 | niedrig: Schwärzen vor `clean` | **übernommen:** säubern → schwärzen → kürzen, Test mit Nullbreitenzeichen (K7). |
+| 11 | niedrig: Kopfzeile ohne „Main chat“, Weg ohne `model` offen, Kandidat in `PhaseState` | **übernommen:** `"Main chat · …"`; Closure `promptPreview` über `AgentsDashboard` (K10); Kandidat als `.delegated` gespeichert, Test (K2). |
+| 12 | Hover im Board nicht belegt | **übernommen:** Vorkarte **H0** (umsetzer, nur messen) – abweichend vom Vorschlag „vor K8“ direkt nach M0, weil sie den heutigen Build ohne M-Ü2-Code braucht und keine Baukarte stören soll. |
+| 13 | geschlossen (15-s-Takt) unkritisch | **keine Änderung** (bestätigt: ohne `keepReport` keine Lesung; `testClosedReadsNothing` prüft auch `historyBytesThisRun == 0`). |
