@@ -427,13 +427,19 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   - **Rückwärtssuche** (solange `searchFrom != nil`): `pos = max(0, searchFrom − jump)`, Stück `[pos, searchFrom)` mit `TranscriptScan(startOffset: pos,
     skipFirstPartial: pos > 0)` bis zum **ersten** Satz mit `time`; ist dessen Zeit < now − 3600 → Suche fertig bei `pos`; sonst `searchFrom = pos` und weiter,
     solange `size − pos < maxBack` und `pos > 0`. Endet die Suche ohne alte Zeile und `pos > 0` → `builder.loadedFrom` = Zeit des ersten Satzes im
-    Vorwärtslauf. Suche fertig → `searchFrom = nil`, `readOffset = pos`, Vorwärtslauf beginnt (Scanner mit `skipFirstPartial: pos > 0`).
+    Vorwärtslauf. Suche fertig → `searchFrom = nil`, `readOffset = pos`, Vorwärtslauf beginnt. **Review K1 (2026-11-17):** Beginnt der Lesepunkt `pos > 0` genau auf einem
+    Zeilenanfang, verwirft `skipFirstPartial` diese gültige Zeile (und in K3 ginge sie dauerhaft verloren). Darum starten Rückwärtssuche und Vorwärtslauf bei `pos − 1`
+    (`TranscriptScan(startOffset: pos − 1, skipFirstPartial: true)`): Steht dort ein Byte 10, endet das Überspringen sofort und die Zeile bekommt den Versatz `pos`.
+    Ein Lesebeginn bei 0 braucht kein Überspringen (`skipFirstPartial: false`). Test: `testLineStartingExactlyAtReadOffsetKept` (Datei mit zwei Zeilen, `pos` genau auf dem
+    Anfang der zweiten → beide Zeilen/Datensätze erscheinen mit richtigen Versätzen; Positivkontrolle: `pos` mitten in der zweiten Zeile → nur die folgenden).
   - **Vorwärtslauf** ab `readOffset` in Stücken à `chunkBytes` bis zur aktuellen Größe → `builder.add`; `readOffset = scan.consumedOffset` nach jedem Stück.
     Erreicht er die Größe dieses Aufrufs (bis auf eine unvollständige letzte Zeile) → `loaded = true` (bleibt true).
   - `advance`: Datei neu öffnen; andere Identität oder Größe < `readOffset` → `.rebuild` (Cursor unverändert). `loaded == true` und
     Größe − `readOffset` > `maxBack` → `.rebuild` (lange nicht fortgeschrieben). Läuft noch die Suche oder ist Größe > `readOffset` → fortsetzen (Suche,
     dann Vorwärtslauf, budgetbegrenzt) → `.advanced`, wenn Bytes gelesen wurden; sonst `.unchanged`. Ein Vorwärtslauf, der mitten im Stück einer Zeile
-    anhält, setzt mit `skipFirstPartial: false` an `readOffset` (Zeilenanfang) fort.
+    anhält, setzt an `readOffset` fort: `skipFirstPartial: false` nur, wenn `readOffset` ein **bestätigter Zeilenanfang** ist (0 oder `consumedOffset` hinter einem Byte 10);
+    war das Bytebudget zu Ende, bevor im Überspring-Abschnitt das erste Byte 10 kam (`consumedOffset == pos`, Mitte einer Zeile), bleibt `skipFirstPartial: true` (Review K1,
+    niedrig). Test: `testBudgetEndsBeforeFirstNewlineKeepsSkipping`.
   - Je Aufruf genau ein Puffer von 256 KB (lokal); keine `Data`-Kopie der ganzen Datei.
   - `agentStart`: Kopf = ab 0 lesen, bis der erste Satz mit `time` kommt, höchstens `maxHead` (budgetbegrenzt; Budget aus → nil, nächster Lauf beginnt neu);
     Rückgabe Identität + erste Zeit. Keine Zeit → nil.

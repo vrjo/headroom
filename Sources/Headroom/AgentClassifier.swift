@@ -37,6 +37,8 @@ struct AgentChat: Equatable, Identifiable {
     var parentID: String? = nil
     var runCount = 0
     var workingAgents: Int { runningAgents + runCount }
+    var history: ChatHistory? = nil
+    var pastAgents: [SubagentInfo] = []
 
     /// E7: Anteil der ganzen Maschine, nicht eines Kerns.
     func compute(cores: Int) -> Double {
