@@ -118,6 +118,7 @@ enum AgentsLayout {
             return .working
         }
         if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
+        if chat.runCount > 0 { return .working }
         return .idle
     }
 
@@ -187,8 +188,8 @@ enum AgentsLayout {
         } else {
             parts.append("—")
         }
-        if chat.runningAgents > 0 {
-            parts.append("\(chat.runningAgents) agent" + (chat.runningAgents == 1 ? "" : "s") + " working")
+        if chat.workingAgents > 0 {
+            parts.append("\(chat.workingAgents) agent" + (chat.workingAgents == 1 ? "" : "s") + " working")
         }
         if let text = sinceText(minutes: sinceMinutes) { parts.append(text) }
         return parts.joined(separator: " · ")
@@ -199,9 +200,9 @@ enum AgentsLayout {
         [ModelName.text(agent.model), "Working"].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// R12: behält nur ids von Chats in `chats` mit runningAgents > 0 (Review 9).
+    /// R12: behält nur ids von Chats in `chats` mit workingAgents > 0 (Review 9).
     static func pruneExpanded(_ expanded: Set<String>, chats: [AgentChat]) -> Set<String> {
-        let open = Set(chats.filter { $0.runningAgents > 0 }.map(\.id))
+        let open = Set(chats.filter { $0.workingAgents > 0 }.map(\.id))
         return expanded.intersection(open)
     }
 
@@ -210,7 +211,7 @@ enum AgentsLayout {
         -> (expanded: Set<String>, collapsed: [String: AgentGroup]) {
         let collapsedNext = collapsed.filter { groups[$0.key] == $0.value }
         let auto = Set(chats.filter {
-            (groups[$0.id] == .working || groups[$0.id] == .waiting) && $0.runningAgents > 0
+            (groups[$0.id] == .working || groups[$0.id] == .waiting) && $0.workingAgents > 0
         }.map(\.id))
         return (pruneExpanded(current.union(auto).subtracting(collapsedNext.keys), chats: chats), collapsedNext)
     }

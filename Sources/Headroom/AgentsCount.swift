@@ -42,7 +42,7 @@ enum AgentsCounting {
 
     static func header(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow]) -> AgentsCount {
         AgentsCount(chats: local.filter(isWorkingChat).count + remote.filter { $0.agent.status == "busy" }.count,
-                    agents: local.reduce(0) { $0 + $1.runningAgents }
+                    agents: local.reduce(0) { $0 + $1.workingAgents }
                         + remote.reduce(0) { $0 + ($1.agent.subagents ?? 0) },
                     waiting: local.filter { isChat($0) && groups[$0.id] == .waiting }.count)
     }

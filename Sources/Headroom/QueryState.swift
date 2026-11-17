@@ -125,7 +125,7 @@ final class QueryState {
                 procs: chat.memberPIDs.count,
                 model: modelAlias(chat.model?.model),
                 effort: effortValue(chat.model?.effort),
-                subagents: min(max(chat.runningAgents, 0), 10_000)))
+                subagents: min(max(chat.workingAgents, 0), 10_000)))
         }
         let apps = report.apps.map {
             QueryApp(name: AgentText.clean($0.name), ram: $0.footprint, cpuPct: report.cpuMeasured ? $0.cpuPercent : nil)

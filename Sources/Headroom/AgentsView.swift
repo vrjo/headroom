@@ -710,7 +710,7 @@ private struct AgentChatRow: View {
     /// Pfeil nur mit laufenden Agenten; ohne bleibt die Spalte leer. Keine Animation beim Umschalten.
     @ViewBuilder
     private var chevron: some View {
-        if allowsExpansion && chat.runningAgents > 0 {
+        if allowsExpansion && chat.workingAgents > 0 {
             Button { onToggle(chat.id) } label: {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8))
