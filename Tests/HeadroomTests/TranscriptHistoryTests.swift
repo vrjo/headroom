@@ -250,6 +250,33 @@ final class TranscriptHistoryTests: XCTestCase {
         XCTAssertEqual(2 * mib - budget, TranscriptHistoryReader.maxHead)
     }
 
+    func testAgentTailAtConfirmedLineStartKeepsWholeLine() throws {
+        let base = line(10, model: "opus")
+        let tail = line(10, padding: TranscriptDirectory.tailBytes - base.utf8.count, model: "opus")
+        XCTAssertEqual(tail.utf8.count, TranscriptDirectory.tailBytes)
+        let url = try file(line(200) + tail)
+        var budget = mib
+        let start = try XCTUnwrap(TranscriptHistoryReader.agentStart(path: url.path, budget: &budget))
+        budget = TranscriptDirectory.tailBytes
+        let run = TranscriptHistoryReader.agentRun(path: url.path, id: "a", start: start, budget: &budget)
+        XCTAssertEqual(run?.end, now - 10)
+        XCTAssertEqual(run?.model, .opus)
+        XCTAssertEqual(budget, 0)
+    }
+
+    func testAgentTailInsideLineStillSkipsPartialLine() throws {
+        // Der Tail sieht wie JSON aus, sein voriges Byte bestätigt aber keinen Zeilenanfang.
+        let base = line(10)
+        let tail = line(10, padding: TranscriptDirectory.tailBytes - base.utf8.count)
+        let url = try file(line(200) + "x" + tail)
+        var budget = mib
+        let start = try XCTUnwrap(TranscriptHistoryReader.agentStart(path: url.path, budget: &budget))
+        budget = TranscriptDirectory.tailBytes
+        XCTAssertNil(TranscriptHistoryReader.agentRun(path: url.path, id: "a", start: start, budget: &budget))
+        XCTAssertEqual(budget, 0)
+        try control()
+    }
+
     func testAgentRunNewIdentityIsNil() throws {
         let url = try file(line())
         var budget = mib

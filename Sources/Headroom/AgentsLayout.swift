@@ -256,18 +256,18 @@ enum AgentsLayout {
 
     /// Zweite Zeile eines Subagenten: Modell und Stufe, mit Bahn auch Zeitraum, dann „Working“.
     static func agentDetail(_ agent: SubagentInfo, lane: AgentLane? = nil,
-                            zone: TimeZone = .current) -> String {
+                            zone: TimeZone = .current, now: TimeInterval? = nil) -> String {
         let span = lane.map {
-            HistoryText.span($0.start, $0.end ?? Date().timeIntervalSince1970, running: true, zone: zone)
+            HistoryText.span($0.start, $0.end ?? now ?? Date().timeIntervalSince1970, running: true, zone: zone)
         }
         return [ModelName.text(agent.model), span, "Working"].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Beendete Agenten tragen Zeitraum und Dauer statt einer laufenden Tätigkeit.
     static func pastAgentDetail(_ agent: SubagentInfo, lane: AgentLane?,
-                                zone: TimeZone = .current) -> String {
+                                zone: TimeZone = .current, now: TimeInterval? = nil) -> String {
         let span = lane.map {
-            HistoryText.span($0.start, $0.end ?? Date().timeIntervalSince1970, running: false, zone: zone)
+            HistoryText.span($0.start, $0.end ?? now ?? Date().timeIntervalSince1970, running: false, zone: zone)
         }
         let parts = [ModelName.text(agent.model), span].compactMap { $0 }
         return parts.isEmpty ? "Finished" : parts.joined(separator: " · ")

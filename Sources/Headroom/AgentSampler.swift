@@ -264,8 +264,8 @@ final class AgentSampler {
     }
 
     /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.
-    func runForQuit() -> (summary: AgentSummary, report: AgentReport, processes: [ProcessSnapshot]) {
-        let result = measure(keepReport: true, expanded: [], system: [])
+    func runForQuit(expanded: Set<String> = []) -> (summary: AgentSummary, report: AgentReport, processes: [ProcessSnapshot]) {
+        let result = measure(keepReport: true, expanded: expanded, system: [])
         return (result.0, result.1, result.2)
     }
 
@@ -684,7 +684,7 @@ final class AgentSampler {
             }
             var runs = entry.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID }
             if entry.cursor.loaded {
-                let past = pastHistoryAgents(runs, chatID: id, entry: entry)
+                let past = pastHistoryAgents(runs, chatID: id, entry: entry, now: time)
                 let models = Dictionary(past.compactMap { info in info.model.map { (info.id, $0) } },
                                         uniquingKeysWith: { first, _ in first })
                 for index in runs.indices where !runs[index].running {
@@ -787,9 +787,9 @@ final class AgentSampler {
         }
     }
 
-    private func pastHistoryAgents(_ runs: [AgentRun], chatID: String, entry: HistoryEntry) -> [SubagentInfo] {
+    private func pastHistoryAgents(_ runs: [AgentRun], chatID: String, entry: HistoryEntry, now: TimeInterval) -> [SubagentInfo] {
         var result: [SubagentInfo] = []
-        for run in runs.filter({ !$0.running }).sorted(by: {
+        for run in runs.filter({ !$0.running && ($0.end ?? -.infinity) >= now - HistoryBuilder.window }).sorted(by: {
             $0.end == $1.end ? $0.agentID < $1.agentID : ($0.end ?? 0) > ($1.end ?? 0)
         }) {
             var info = historyNames[chatID]?[run.agentID]

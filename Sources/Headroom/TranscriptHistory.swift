@@ -207,7 +207,15 @@ enum TranscriptHistoryReader {
         guard file.identity == start.identity else { return nil }
         var buffer = [UInt8](repeating: 0, count: jump)
         var position = max(0, file.size - Int64(TranscriptDirectory.tailBytes))
-        var scan = TranscriptScan(startOffset: position, skipFirstPartial: position > 0)
+        var skipFirstPartial = position > 0
+        if position > 0 {
+            // Das Prüfbyte bestätigt den Zeilenanfang und zählt nicht zum Tail-Budget.
+            var previous: UInt8 = 0
+            if pread(file.descriptor, &previous, 1, off_t(position - 1)) == 1, previous == 10 {
+                skipFirstPartial = false
+            }
+        }
+        var scan = TranscriptScan(startOffset: position, skipFirstPartial: skipFirstPartial)
         var end: TimeInterval?
         var model: ModelAlias?
         var effort: Effort?

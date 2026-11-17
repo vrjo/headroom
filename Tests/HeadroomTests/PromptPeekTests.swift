@@ -120,6 +120,41 @@ final class PromptPeekTests: XCTestCase {
         }
     }
 
+    func testQuotedAssignmentValuesAreFullyRedacted() throws {
+        for input in [#""password": "alpha beta""#, "password='x y z'",
+                      #""password": " FAKEhunter2""#, #"password: "abc def"#] {
+            let expected = input.hasPrefix("\"") ? "\"password=[redacted]" : "password=[redacted]"
+            same(SecretRedaction.redact(input), expected)
+            same(PromptPeek.text(line: try line(input)), expected)
+        }
+        same(SecretRedaction.redact("password=FAKEhunter2"), "password=[redacted]")
+        for input in ["Das password ist wichtig", #"he said "key findings""#] {
+            same(SecretRedaction.redact(input), input)
+            same(PromptPeek.text(line: try line(input)), input)
+        }
+    }
+
+    func testTruncatedConfirmedWordBoundaryKeepsCleanText() {
+        for ending in [" ", #"\n"#, #"\t"#] {
+            let input = Data((#"{"message":{"content":"Anfang Wort"# + ending).utf8)
+            same(PromptPeek.text(line: input), "Anfang Wort")
+        }
+    }
+
+    func testTruncatedOtherControlsDoNotConfirmWordBoundary() {
+        for ending in [#"\f"#, #"\r"#] {
+            let input = Data((#"{"message":{"content":"Anfang sk-AB"# + ending).utf8)
+            same(PromptPeek.text(line: input), "Anfang")
+        }
+    }
+
+    func testTruncatedControlSplitSecretDropsWholeTokenAfterCleaning() throws {
+        let input = Data(#"{"message":{"content":"Anfang sk-AB\fCDEFGHIJKLMNOPQ"#.utf8)
+        same(PromptPeek.text(line: input), "Anfang")
+        same(PromptPeek.text(line: try line("Anfang sk-AB\u{0C}CDEFGHIJKLMNOPQ")), "Anfang [redacted]")
+        same(PromptPeek.text(line: Data(#"{"message":{"content":"Anfang Rest"#.utf8)), "Anfang")
+    }
+
     func testRedactsURLCredentials() throws {
         let input = "mysql://root:fakepass@db.invalid/x"
         let expected = "mysql://[redacted]@db.invalid/x"

@@ -554,7 +554,7 @@ struct AgentHostSectionView: View {
                                          hostName: allRows == nil ? nil : "Mac", allowsExpansion: true,
                                          sinceMinutes: sinceMinutes[chat.id])
                         case .agent(let chatID, let agent):
-                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID),
+                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow,
                                         highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
                         case .more(_, let count):
                             AgentMoreRow(count: count)
@@ -575,7 +575,7 @@ struct AgentHostSectionView: View {
                                              agent: hoveredAgent(in: chat), hoverPrompt: hoverPrompt)
                                 .equatable()
                         case .pastAgent(let chatID, let agent):
-                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID),
+                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow,
                                          highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
                         case .earlier(_, let count):
                             AgentMoreRow(count: count, word: "earlier")
@@ -879,6 +879,7 @@ private struct AgentChatRow: View {
 private struct AgentSubRow: View {
     let agent: SubagentInfo
     var lane: AgentLane? = nil
+    var now: TimeInterval? = nil
     var highlighted = false
 
     var body: some View {
@@ -889,7 +890,7 @@ private struct AgentSubRow: View {
                 (Text(agent.type).foregroundStyle(Nebula.ink)
                     + Text(" " + agent.description).foregroundStyle(Nebula.body))
                     .font(.system(size: 12))
-                Text(AgentsLayout.agentDetail(agent, lane: lane))
+                Text(AgentsLayout.agentDetail(agent, lane: lane, now: now))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
             }

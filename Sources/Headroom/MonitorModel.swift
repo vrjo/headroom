@@ -1392,7 +1392,7 @@ final class MonitorModel: ObservableObject {
             return
         }
         armedLeftRunning = nil
-        let fresh = agentSampler.runForQuit()
+        let fresh = agentSampler.runForQuit(expanded: expandedAgentChats)
         applyAgents(summary: fresh.summary, report: fresh.report)
         let verdict = LeftRunningQuit.check(chat, fresh: fresh.report, processes: fresh.processes, ownUID: getuid())
         guard case .quit(let entry) = verdict else { return }

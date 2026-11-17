@@ -330,6 +330,7 @@ struct AgentsSummaryRow: View, Equatable {
 struct AgentPastRow: View {
     let agent: SubagentInfo
     let lane: AgentLane?
+    var now: TimeInterval? = nil
     var highlighted = false
 
     var body: some View {
@@ -342,7 +343,7 @@ struct AgentPastRow: View {
                 (Text(agent.type).foregroundStyle(Nebula.body)
                     + Text(" " + agent.description).foregroundStyle(Nebula.mute))
                     .font(.system(size: 12))
-                Text(AgentsLayout.pastAgentDetail(agent, lane: lane))
+                Text(AgentsLayout.pastAgentDetail(agent, lane: lane, now: now))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
             }

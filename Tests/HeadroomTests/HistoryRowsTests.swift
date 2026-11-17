@@ -112,6 +112,19 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertTrue(rows.contains { $0.id == "first/earlier" })
     }
 
+    func testOpenLaneDetailsUseSuppliedNow() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let agent = SubagentInfo(id: "live", type: "builder", description: "Synthetic task")
+        let lane = AgentLane(agentID: agent.id, lane: 1, start: 52_860, end: nil,
+                             running: true, model: nil, effort: nil)
+        XCTAssertEqual(AgentsLayout.agentDetail(agent, lane: lane, zone: zone, now: 53_520),
+                       "since 14:41 (11 min) · Working")
+        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: lane, zone: zone, now: 53_520),
+                       "14:41–14:52 (11 min)")
+        XCTAssertTrue(AgentsLayout.agentDetail(agent, lane: lane, zone: zone, now: 53_580)
+            .contains("(12 min)"))
+    }
+
     func testAgentDetailSince() throws {
         let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let agent = SubagentInfo(id: "live", type: "builder", description: "Synthetic task",

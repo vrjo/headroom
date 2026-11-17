@@ -13,7 +13,7 @@ enum SecretRedaction {
         (#"xox[abprs]-[A-Za-z0-9-]{10,}"#, mark),
         (#"AKIA[0-9A-Z]{16}"#, mark),
         // Der kürzeste Präfix erhält vollständige Schlüsselwörter wie api_key in Gruppe 1.
-        (#"(?i)[A-Za-z0-9_]*?(token|key|secret|password|passwort|pwd|api[_-]?key)["']?\s*[:=]\s*["']?\S+"#, "$1=" + mark),
+        (#"(?i)[A-Za-z0-9_]*?(token|key|secret|password|passwort|pwd|api[_-]?key)["']?\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)"#, "$1=" + mark),
         (#"://[^\s:/@]+:[^\s@]+@"#, "://" + mark + "@"),
         (#"\b[A-Fa-f0-9]{32,}\b"#, mark),
         (#"[A-Za-z0-9+/_-]{40,}={0,2}"#, mark)
@@ -141,9 +141,18 @@ enum PromptPeek {
                     if decoded.closed {
                         selected = decoded.text
                     } else {
-                        // Das letzte Token könnte ein abgeschnittenes Geheimnis sein.
-                        let boundary = decoded.text.lastIndex(where: { $0.isWhitespace }) ?? decoded.text.startIndex
-                        selected = String(decoded.text[..<boundary])
+                        // Nur diese dekodierten Endzeichen bestätigen ein vollständiges Wort.
+                        let endsAtWordBoundary = decoded.text.unicodeScalars.last.map {
+                            $0 == " " || $0 == "\n" || $0 == "\t"
+                        } ?? false
+                        let clean = QueryText.clean(decoded.text, maxLength: Int.max)
+                        if endsAtWordBoundary {
+                            selected = clean
+                        } else {
+                            // Das letzte Token könnte ein abgeschnittenes Geheimnis sein.
+                            let boundary = clean.lastIndex(of: " ") ?? clean.startIndex
+                            selected = String(clean[..<boundary])
+                        }
                     }
                 }
                 if !decoded.closed { valid = false }

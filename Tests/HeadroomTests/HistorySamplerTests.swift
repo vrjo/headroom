@@ -97,6 +97,36 @@ final class HistorySamplerTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: s.clock.date.addingTimeInterval(-age)], ofItemAtPath: file.path)
     }
 
+    func testQuitPreservesExpandedHistory() throws {
+        let s = try setup()
+        try agent(s, finished: true)
+        let first = try opened(s)
+        XCTAssertNotNil(first.history)
+        XCTAssertFalse(first.pastAgents.isEmpty)
+        let quit = try XCTUnwrap(s.sampler.runForQuit(expanded: [first.id]).report.chats.first)
+        XCTAssertEqual(quit.history, first.history)
+        XCTAssertTrue(quit.pastAgents == first.pastAgents)
+        let collapsed = try XCTUnwrap(s.sampler.runForQuit().report.chats.first)
+        XCTAssertNil(collapsed.history)
+        XCTAssertTrue(collapsed.pastAgents.isEmpty)
+    }
+
+    func testPastAgentsUseEventWindowDespiteFreshMtime() throws {
+        let s = try setup()
+        let now = s.clock.date.timeIntervalSince1970
+        for (id, age) in [("old", 7200.0), ("recent", 600.0), ("boundary", HistoryBuilder.window)] {
+            try agent(s, id: id, finished: true)
+            let file = s.agents[0].appendingPathComponent("agent-\(id).jsonl")
+            try Data((line(now - age - 120, sidechain: true) + line(now - age, sidechain: true)
+                      + "{}\n").utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: s.clock.date], ofItemAtPath: file.path)
+        }
+        let chat = try opened(s)
+        XCTAssertEqual(Set(chat.pastAgents.map(\.id)), ["recent", "boundary"])
+        XCTAssertFalse(chat.history?.lanes.contains { $0.agentID == "old" } ?? true)
+        XCTAssertNotNil(s.sampler.historyCache[chat.id]?.agents["old"]?.run)
+    }
+
     func testHistoryOnlyForExpandedClaudeChat() throws {
         let s = try setup()
         XCTAssertNil(try report(s).chats.first?.history)
