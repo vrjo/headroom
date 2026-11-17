@@ -176,6 +176,8 @@ struct AgentsDashboard: View {
     var groups: [String: AgentGroup] = [:]
     var sinceMinutes: [String: Int] = [:]
     var historyNow: TimeInterval? = nil
+    var promptPreview: (String, Int64) -> String? = { _, _ in nil }
+    var promptOnHover = false
     /// Aufgeklappte Hauptchats (ids); ihre laufenden Agenten stehen als eingerückte Zeilen darunter.
     var expanded: Set<String> = []
     var onToggle: (String) -> Void = { _ in }
@@ -222,7 +224,7 @@ struct AgentsDashboard: View {
             ForEach(Array(activeSections.enumerated()), id: \.element.id) { index, section in
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 AgentHostSectionView(
-                    section: section, groups: groups, sinceMinutes: sinceMinutes, historyNow: historyNow, expanded: expanded, reserve: reserve, frozen: frozenOrder,
+                    section: section, groups: groups, sinceMinutes: sinceMinutes, historyNow: historyNow, promptPreview: promptPreview, promptOnHover: promptOnHover, expanded: expanded, reserve: reserve, frozen: frozenOrder,
                     armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
                     onFreeze: { frozenOrder = $0 },
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
@@ -420,11 +422,15 @@ private struct MetricColumn: View {
 }
 
 /// Kopf, Zeilenblock und Apps-Zeile eines Rechners. Die Höhe kommt allein aus der Reserve.
-private struct AgentHostSectionView: View {
+struct AgentHostSectionView: View {
     let section: AgentHostSection
     let groups: [String: AgentGroup]
     let sinceMinutes: [String: Int]
     let historyNow: TimeInterval?
+    let promptPreview: (String, Int64) -> String?
+    let promptOnHover: Bool
+    @State private var historyHover: HistoryHover?
+    @State private var hoverPrompt: String?
     let expanded: Set<String>
     let reserve: AgentsReserve
     let frozen: [String]?
@@ -437,6 +443,56 @@ private struct AgentHostSectionView: View {
     var allRows: (rows: [AgentRow], more: Int)? = nil
     var allSections: [AgentHostSection] = []
     var fixedChrome = false
+
+    /// Der Testeinstieg setzt nur View-Zustand, niemals Modell- oder Feed-Felder.
+    init(section: AgentHostSection, groups: [String: AgentGroup], sinceMinutes: [String: Int] = [:],
+         historyNow: TimeInterval?, promptPreview: @escaping (String, Int64) -> String? = { _, _ in nil },
+         promptOnHover: Bool = false, expanded: Set<String>, reserve: AgentsReserve, frozen: [String]? = nil,
+         armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
+         onQuit: ((AgentChat) -> Void)? = nil, onToggle: @escaping (String) -> Void = { _ in },
+         onFreeze: @escaping ([String]?) -> Void = { _ in },
+         allRows: (rows: [AgentRow], more: Int)? = nil, allSections: [AgentHostSection] = [],
+         fixedChrome: Bool = false, historyHover: HistoryHover? = nil, hoverPrompt: String? = nil) {
+        self.section = section
+        self.groups = groups
+        self.sinceMinutes = sinceMinutes
+        self.historyNow = historyNow
+        self.promptPreview = promptPreview
+        self.promptOnHover = promptOnHover
+        self.expanded = expanded
+        self.reserve = reserve
+        self.frozen = frozen
+        self.armedID = armedID
+        self.listCeiling = listCeiling
+        self.onQuit = onQuit
+        self.onToggle = onToggle
+        self.onFreeze = onFreeze
+        self.allRows = allRows
+        self.allSections = allSections
+        self.fixedChrome = fixedChrome
+        _historyHover = State(initialValue: historyHover)
+        _hoverPrompt = State(initialValue: hoverPrompt)
+    }
+
+    private func clearHistoryHover() {
+        historyHover = nil
+        hoverPrompt = nil
+    }
+
+    private func updateHistoryHover(_ hit: HistoryHover?, chatID: String) {
+        let next = hit.map { HistoryHover(chatID: chatID, phase: $0.phase, agentID: $0.agentID) }
+        guard next != historyHover else { return }
+        historyHover = next
+        hoverPrompt = nil
+        if let next, next.agentID == nil, let offset = next.phase?.promptOffset, promptOnHover {
+            hoverPrompt = promptPreview(chatID, offset)
+        }
+    }
+
+    private func hoveredAgent(in chat: AgentChat?) -> SubagentInfo? {
+        guard let id = historyHover?.agentID else { return nil }
+        return ((chat?.subagents ?? []) + (chat?.pastAgents ?? [])).first { $0.id == id }
+    }
 
     private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
@@ -498,21 +554,27 @@ private struct AgentHostSectionView: View {
                                          hostName: allRows == nil ? nil : "Mac", allowsExpansion: true,
                                          sinceMinutes: sinceMinutes[chat.id])
                         case .agent(let chatID, let agent):
-                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID))
+                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID),
+                                        highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
                         case .more(_, let count):
                             AgentMoreRow(count: count)
                         case .timeline(let chatID):
                             let chat = chat(chatID)
                             AgentsTimelineRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
                                               agentsRunning: (chat?.workingAgents ?? 0) > 0,
-                                              now: historyNow, indent: AgentColumns.indent).equatable()
+                                              now: historyNow, indent: AgentColumns.indent,
+                                              hover: historyHover?.chatID == chatID ? historyHover : nil,
+                                              onHover: { updateHistoryHover($0, chatID: chatID) })
                         case .summary(let chatID):
                             let chat = chat(chatID)
                             AgentsSummaryRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
                                              agentsRunning: (chat?.workingAgents ?? 0) > 0,
-                                             now: historyNow, indent: AgentColumns.indent).equatable()
+                                             now: historyNow, indent: AgentColumns.indent,
+                                             hover: historyHover?.chatID == chatID ? historyHover : nil,
+                                             agent: hoveredAgent(in: chat), hoverPrompt: $hoverPrompt)
                         case .pastAgent(let chatID, let agent):
-                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID))
+                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID),
+                                         highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
                         case .earlier(_, let count):
                             AgentMoreRow(count: count, word: "earlier")
                         }
@@ -538,6 +600,15 @@ private struct AgentHostSectionView: View {
                 if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }
             }
         }
+        .onChange(of: historyNow) { _, _ in clearHistoryHover() }
+        .onChange(of: promptOnHover) { _, _ in clearHistoryHover() }
+        .onChange(of: expanded) { _, value in
+            if let historyHover,
+               !AgentsLayout.hoverStillValid(historyHover, expanded: value, promptOnHover: promptOnHover) {
+                clearHistoryHover()
+            }
+        }
+        .onDisappear { clearHistoryHover() }
     }
 
     // MARK: Kopf
@@ -806,6 +877,7 @@ private struct AgentChatRow: View {
 private struct AgentSubRow: View {
     let agent: SubagentInfo
     var lane: AgentLane? = nil
+    var highlighted = false
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
@@ -826,7 +898,7 @@ private struct AgentSubRow: View {
         .padding(.leading, AgentColumns.indent)
         .padding(.trailing, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.02)))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(highlighted ? 0.06 : 0.02)))
     }
 }
 
@@ -865,6 +937,8 @@ struct AgentsView: View {
             groups: feed.state.groups,
             sinceMinutes: feed.state.sinceMinutes,
             historyNow: feed.state.historyNow,
+            promptPreview: { model.agentPromptPreview(chatID: $0, offset: $1) },
+            promptOnHover: feed.state.promptOnHover,
             expanded: feed.state.expanded,
             onToggle: { model.toggleAgentChat($0, surface: surface) },
             armedID: feed.state.armedID,

@@ -2,7 +2,7 @@ import SwiftUI
 
 // M-Ü2 K8: Streifen „Letzte 60 min“, Achse + Summe und beendete Agentenzeilen.
 // Reine Gestaltung: Zahlen und Texte kommen aus `HistoryRules`/`HistoryText`/`AgentsLayout`;
-// gezeichnet wird nur bei geänderten Eingaben (Equatable-Zeilen), ohne Animation und ohne Zeitgeber.
+// gezeichnet wird bei geänderten Eingaben und Hover, ohne Animation und ohne Zeitgeber.
 
 /// Töne der Modelle im Streifen und in den Agent-Bahnen – die einzige Farbausnahme neben der Ampel.
 ///
@@ -92,16 +92,33 @@ private enum HistoryGeometry {
 }
 
 /// Zeile „Streifen“: Bahn 0 (Hauptchat) und bis zu drei Agent-Bahnen in einem `Canvas`.
-struct AgentsTimelineRow: View, Equatable {
+struct AgentsTimelineRow: View {
     let history: ChatHistory?
     let live: LiveState
     let agentsRunning: Bool
     let now: TimeInterval?
     let indent: CGFloat
 
+    var hover: HistoryHover? = nil
+    var onHover: (HistoryHover?) -> Void = { _ in }
+
     var body: some View {
-        Canvas { context, size in
-            Self.draw(&context, size: size, history: history, live: live, agentsRunning: agentsRunning, now: now)
+        GeometryReader { geometry in
+            Canvas { context, size in
+                Self.draw(&context, size: size, history: history, live: live, agentsRunning: agentsRunning, now: now, hover: hover)
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    guard let history, let now else { onHover(nil); return }
+                    onHover(AgentsLayout.historyHit(x: point.x, y: point.y, width: geometry.size.width,
+                        phases: HistoryRules.phases(history, live: live, agentsRunning: agentsRunning, now: now),
+                        lanes: history.lanes, now: now))
+                case .ended:
+                    onHover(nil)
+                }
+            }
         }
         .padding(.leading, indent)
         .padding(.trailing, 6)
@@ -111,7 +128,7 @@ struct AgentsTimelineRow: View, Equatable {
     }
 
     private static func draw(_ context: inout GraphicsContext, size: CGSize, history: ChatHistory?,
-                             live: LiveState, agentsRunning: Bool, now: TimeInterval?) {
+                             live: LiveState, agentsRunning: Bool, now: TimeInterval?, hover: HistoryHover?) {
         var lines = Path()
         for fraction in [0.25, 0.5, 0.75] {
             let x = (size.width * fraction).rounded() + 0.5
@@ -123,10 +140,10 @@ struct AgentsTimelineRow: View, Equatable {
 
         let phases = HistoryRules.phases(history, live: live, agentsRunning: agentsRunning, now: now)
         for phase in phases {
-            drawPhase(&context, phase, now: now, width: size.width)
+            drawPhase(&context, phase, now: now, width: size.width, selected: hover?.agentID == nil && hover?.phase == phase)
         }
         for lane in history.lanes where (1...3).contains(lane.lane) {
-            drawLane(&context, lane, now: now, width: size.width)
+            drawLane(&context, lane, now: now, width: size.width, selected: hover?.agentID == lane.agentID)
         }
         if history.hiddenAgents > 0 {
             let laneY = HistoryGeometry.lanesTop + 2 * (HistoryGeometry.laneHeight + HistoryGeometry.laneGap)
@@ -136,10 +153,21 @@ struct AgentsTimelineRow: View, Equatable {
         }
     }
 
-    private static func drawPhase(_ context: inout GraphicsContext, _ phase: Phase, now: TimeInterval, width: CGFloat) {
+    private static func drawPhase(_ context: inout GraphicsContext, _ phase: Phase, now: TimeInterval, width: CGFloat, selected: Bool) {
         let left = HistoryGeometry.x(phase.start, now: now, width: width)
         let right = HistoryGeometry.x(phase.end, now: now, width: width)
         let span = max(right - left, 0.5)
+        defer {
+            if selected {
+                let height: CGFloat
+                switch phase.state {
+                case .working, .delegated, .waiting: height = HistoryGeometry.barHeight(phase.effort)
+                case .paused, .stale, .notLoaded: height = HistoryGeometry.band
+                }
+                let bar = CGRect(x: left, y: HistoryGeometry.bandBottom - height, width: span, height: height)
+                context.stroke(Path(bar.insetBy(dx: 0.5, dy: 0.5)), with: .color(Nebula.ink), lineWidth: 1)
+            }
+        }
         switch phase.state {
         case .paused:
             return
@@ -177,7 +205,7 @@ struct AgentsTimelineRow: View, Equatable {
         clipped.draw(clipped.resolve(text), at: CGPoint(x: bar.minX + 3, y: centre), anchor: .leading)
     }
 
-    private static func drawLane(_ context: inout GraphicsContext, _ lane: AgentLane, now: TimeInterval, width: CGFloat) {
+    private static func drawLane(_ context: inout GraphicsContext, _ lane: AgentLane, now: TimeInterval, width: CGFloat, selected: Bool) {
         let left = HistoryGeometry.x(lane.start, now: now, width: width)
         let right = HistoryGeometry.x(lane.end ?? now, now: now, width: width)
         guard right > left else { return }
@@ -186,6 +214,10 @@ struct AgentsTimelineRow: View, Equatable {
         let bar = CGRect(x: left, y: top + (HistoryGeometry.laneHeight - thickness) / 2,
                          width: max(right - left, 1), height: thickness)
         context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(HistoryPalette.color(lane.model)))
+        if selected {
+            context.stroke(Path(roundedRect: bar.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 0.5),
+                           with: .color(Nebula.ink), lineWidth: 1)
+        }
     }
 
     /// Dünne Diagonalen in `Nebula.mute`, 4 pt Abstand, auf dem Raster der ganzen Zeile (Nachbarn laufen durch).
@@ -205,12 +237,22 @@ struct AgentsTimelineRow: View, Equatable {
 }
 
 /// Zeile „Achse + Summe“: Teilstriche mit Uhrzeit rechts, darunter eine Zeile Minuten je Modell und Stufe.
-struct AgentsSummaryRow: View, Equatable {
+struct AgentsSummaryRow: View {
     let history: ChatHistory?
     let live: LiveState
     let agentsRunning: Bool
     let now: TimeInterval?
     let indent: CGFloat
+
+    var hover: HistoryHover? = nil
+    var agent: SubagentInfo? = nil
+    @Binding var hoverPrompt: String?
+
+    private var hoverHeader: String? {
+        guard let hover, let phase = hover.phase else { return nil }
+        return (hover.agentID == nil ? "Main chat" : (agent?.type ?? "Agent"))
+            + " · " + HistoryText.phaseHeader(phase)
+    }
 
     private var summary: String? {
         guard let history, let now else { return nil }
@@ -227,12 +269,22 @@ struct AgentsSummaryRow: View, Equatable {
     var body: some View {
         let nowLabel = nowLabel
         VStack(alignment: .leading, spacing: 0) {
-            Canvas { context, size in
-                Self.drawAxis(&context, size: size, nowLabel: nowLabel)
+            if let hoverHeader {
+                Text(hoverHeader)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Nebula.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(height: 14)
+            } else {
+                Canvas { context, size in
+                    Self.drawAxis(&context, size: size, nowLabel: nowLabel)
+                }
+                .frame(height: 14)
+                .accessibilityHidden(true)
             }
-            .frame(height: 14)
-            .accessibilityHidden(true)
-            Text(summary ?? "Reading the last hour…")
+            Text(hover?.agentID != nil ? (agent?.description ?? summary ?? "")
+                 : (hover != nil ? hoverPrompt ?? summary ?? "Reading the last hour…" : summary ?? "Reading the last hour…"))
                 .font(.system(size: 10))
                 .foregroundStyle(summary == nil ? Nebula.mute : Nebula.body)
                 .lineLimit(1)
@@ -261,6 +313,7 @@ struct AgentsSummaryRow: View, Equatable {
 struct AgentPastRow: View {
     let agent: SubagentInfo
     let lane: AgentLane?
+    var highlighted = false
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
@@ -283,6 +336,6 @@ struct AgentPastRow: View {
         .padding(.leading, AgentColumns.indent)
         .padding(.trailing, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.02)))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(highlighted ? 0.06 : 0.02)))
     }
 }

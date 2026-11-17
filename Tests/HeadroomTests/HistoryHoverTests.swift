@@ -1,0 +1,88 @@
+import XCTest
+@testable import Headroom
+
+final class HistoryHoverTests: XCTestCase {
+    private let now: TimeInterval = 7200
+    private var phase: Phase {
+        Phase(start: 4000, end: 4600, state: .working, model: .opus,
+              effort: .high, planning: true, promptOffset: 42)
+    }
+    private func lane(end: TimeInterval? = 5000) -> AgentLane {
+        AgentLane(agentID: "agent-fake", lane: 2, start: 4300, end: end,
+                  running: end == nil, model: .sonnet, effort: .medium)
+    }
+    private func hit(_ time: TimeInterval, y: Double, phases: [Phase]? = nil,
+                     lanes: [AgentLane] = []) -> HistoryHover? {
+        AgentsLayout.historyHit(x: (time - (now - 3600)) / 10, y: y, width: 360,
+                                phases: phases ?? [phase], lanes: lanes, now: now)
+    }
+
+    func testHitMainPhase() {
+        let result = hit(4200, y: 3)
+        XCTAssertEqual(result?.phase, phase)
+        XCTAssertNil(result?.agentID)
+        XCTAssertEqual(hit(4000, y: 13)?.phase, phase)
+        XCTAssertNil(hit(4600, y: 13))
+    }
+
+    func testHitAgentLane() {
+        let result = hit(4500, y: 24, lanes: [lane()])
+        XCTAssertEqual(result?.agentID, "agent-fake")
+        XCTAssertEqual(result?.phase?.start, 4300)
+        XCTAssertEqual(result?.phase?.end, 5000)
+        XCTAssertEqual(result?.phase?.model, .sonnet)
+        XCTAssertNil(result?.phase?.promptOffset)
+        XCTAssertNil(hit(4500, y: 18, lanes: [lane()]))
+    }
+
+    func testHitRunningLaneUntilNow() {
+        XCTAssertEqual(hit(now - 1, y: 26, lanes: [lane(end: nil)])?.agentID, "agent-fake")
+        XCTAssertEqual(hit(now, y: 26, lanes: [lane(end: nil)])?.phase?.end, now)
+        XCTAssertNil(hit(now + 1, y: 26, lanes: [lane(end: nil)]))
+    }
+
+    func testHitGapIsNil() {
+        XCTAssertNil(hit(4700, y: 5))
+        XCTAssertNil(hit(5100, y: 24, lanes: [lane()]))
+        XCTAssertNil(hit(4500, y: 22, lanes: [lane()]))
+    }
+
+    func testHitOpenGapAtNow() {
+        var history = ChatHistory()
+        history.lastEvent = now - 60
+        history.lastModel = .fable
+        history.lastEffort = .max
+        history.lastPrompt = 99
+        let phases = HistoryRules.phases(history, live: .working, agentsRunning: false, now: now)
+        XCTAssertEqual(hit(now, y: 8, phases: phases)?.phase?.promptOffset, 99)
+        XCTAssertEqual(hit(now - 30, y: 8, phases: phases)?.phase?.state, .working)
+    }
+
+    func testHitOutsideBandsIsNil() {
+        for y in [-1.0, 0, 1.99, 14, 16, 21, 22.99, 27, 28.99, 33, 39, 40] {
+            XCTAssertNil(hit(4500, y: y, lanes: [lane()]), "y=\(y)")
+        }
+        for x in [-1.0, 361, Double.nan, Double.infinity] {
+            XCTAssertNil(AgentsLayout.historyHit(x: x, y: 5, width: 360,
+                                                 phases: [phase], lanes: [], now: now))
+        }
+        XCTAssertNil(AgentsLayout.historyHit(x: 0, y: 5, width: 0, phases: [phase], lanes: [], now: now))
+    }
+
+    func testHoverInvalidWhenCollapsedOrSettingOff() {
+        let main = HistoryHover(chatID: "chat-fake", phase: phase, agentID: nil)
+        let agent = HistoryHover(chatID: "chat-fake", phase: phase, agentID: "agent-fake")
+        XCTAssertFalse(AgentsLayout.hoverStillValid(main, expanded: [], promptOnHover: true))
+        XCTAssertFalse(AgentsLayout.hoverStillValid(agent, expanded: [], promptOnHover: true))
+        XCTAssertFalse(AgentsLayout.hoverStillValid(main, expanded: ["chat-fake"], promptOnHover: false))
+        XCTAssertTrue(AgentsLayout.hoverStillValid(main, expanded: ["chat-fake"], promptOnHover: true))
+        XCTAssertTrue(AgentsLayout.hoverStillValid(agent, expanded: ["chat-fake"], promptOnHover: false))
+    }
+
+    func testHoverHasNoText() {
+        struct Control { let text = "Plan the imaginary cards" }
+        XCTAssertEqual(strings(in: Control()), ["Plan the imaginary cards"])
+        let hover = HistoryHover(chatID: "chat-fake", phase: phase, agentID: "agent-fake")
+        XCTAssertEqual(Set(strings(in: hover)), ["chat-fake", "agent-fake"])
+    }
+}

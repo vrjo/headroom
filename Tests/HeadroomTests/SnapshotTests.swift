@@ -626,6 +626,28 @@ extension SnapshotTests {
         try render(dashboard(withHistory, surface: .board), name: "history-board", into: output)
         try render(dashboard(makeChat(ladder), surface: .board), name: "history-notloaded", into: output)
         try render(dashboard(makeChat(nil), surface: .board), name: "history-loading", into: output)
+        // Zwei Ansichten mit rein lokal gesetztem Hover: Eingabe-Anfang und Agenten-Hervorhebung.
+        func hoverSection(_ hover: HistoryHover?, prompt: String? = nil) -> some View {
+            let report = AgentReport(chats: [withHistory], apps: [])
+            let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+                ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+                totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+            return AgentHostSectionView(section: section, groups: [withHistory.id: .working],
+                historyNow: now, promptOnHover: true, expanded: [withHistory.id],
+                reserve: AgentsLayout.needed(for: report, expanded: [withHistory.id]),
+                historyHover: hover, hoverPrompt: prompt)
+                .padding(18).frame(width: 384)
+                .background(Nebula.void).environment(\.colorScheme, .dark)
+        }
+        let mainHover = HistoryHover(chatID: withHistory.id, phase: example.phases[2], agentID: nil)
+        let agentHover = HistoryHover(chatID: withHistory.id,
+            phase: Phase(start: now - 19 * 60, end: now, state: .working, model: .sonnet,
+                         effort: .high, planning: false, promptOffset: nil), agentID: "umsetzer")
+        let mainPreview = hoverSection(mainHover, prompt: "Plan the imaginary history cards and check the layout.")
+        let agentPreview = hoverSection(agentHover)
+        XCTAssertEqual(height(mainPreview), height(hoverSection(nil)))
+        XCTAssertEqual(height(agentPreview), height(hoverSection(nil)))
+        try render(HStack(spacing: 0) { mainPreview; agentPreview }, name: "history-hover", into: output)
         // Gleiche Zeilenzahl, gleiche Höhe: die Liste springt nicht, wenn der Verlauf nachkommt.
         XCTAssertEqual(height(dashboard(makeChat(nil), surface: .board)),
                        height(dashboard(withHistory, surface: .board)))

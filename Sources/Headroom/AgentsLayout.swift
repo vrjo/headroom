@@ -112,9 +112,46 @@ struct AgentsSurfaceReserves: Equatable {
     }
 }
 
+/// Ausschließlich Strukturwerte; Eingabetext bleibt im Zustand der Ansicht.
+struct HistoryHover: Equatable {
+    let chatID: String
+    let phase: Phase?
+    let agentID: String?
+}
+
 /// Alles, was über Reihenfolge und Höhe der Agentenliste entscheidet – rein, ohne Oberfläche,
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {
+    /// Koordinaten relativ zum Canvas; die Chat-ID ergänzt der Aufrufer.
+    static func historyHit(x: Double, y: Double, width: Double, phases: [Phase],
+                           lanes: [AgentLane], now: TimeInterval) -> HistoryHover? {
+        guard x.isFinite, y.isFinite, width.isFinite, now.isFinite,
+              width > 0, x >= 0, x <= width else { return nil }
+        let time = now - HistoryBuilder.window + x / width * HistoryBuilder.window
+        func contains(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
+            end > start && time >= start && (time < end || (time == now && end == now))
+        }
+        if y >= 2 && y < 14 {
+            guard let phase = phases.first(where: { contains($0.start, $0.end) }) else { return nil }
+            return HistoryHover(chatID: "", phase: phase, agentID: nil)
+        }
+        for number in 1...3 {
+            let top = Double(17 + (number - 1) * 6)
+            guard y >= top && y < top + 4 else { continue }
+            guard let lane = lanes.first(where: {
+                $0.lane == number && contains($0.start, $0.end ?? now)
+            }) else { return nil }
+            let phase = Phase(start: lane.start, end: lane.end ?? now, state: .working,
+                              model: lane.model, effort: lane.effort, planning: false, promptOffset: nil)
+            return HistoryHover(chatID: "", phase: phase, agentID: lane.agentID)
+        }
+        return nil
+    }
+
+    static func hoverStillValid(_ hover: HistoryHover, expanded: Set<String>, promptOnHover: Bool) -> Bool {
+        expanded.contains(hover.chatID) && (hover.agentID != nil || promptOnHover)
+    }
+
     static let rowHeight: Double = 40
     static let maxAgentRows = 8
     static let loadBlockHeight: Double = 60
