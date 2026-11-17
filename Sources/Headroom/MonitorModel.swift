@@ -505,6 +505,21 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    @Published var agentsPromptOnHover: Bool {
+        didSet {
+            Self.savePromptOnHover(agentsPromptOnHover, defaults: defaults)
+            refreshAgentsFeed()
+        }
+    }
+
+    static func promptOnHoverSetting(defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "agentsPromptOnHover") as? Bool ?? true
+    }
+
+    static func savePromptOnHover(_ value: Bool, defaults: UserDefaults) {
+        defaults.set(value, forKey: "agentsPromptOnHover")
+    }
+
     static func keepExpandedSetting(defaults: UserDefaults) -> Bool {
         defaults.bool(forKey: "agentsKeepExpanded")
     }
@@ -600,6 +615,7 @@ final class MonitorModel: ObservableObject {
         remoteHostPaths = RemoteHostList.paths(stored: UserDefaults.standard.object(forKey: "remoteHostPaths"))
         agentsTab = UserDefaults.standard.string(forKey: "agentsTab") ?? "all"
         agentsKeepExpanded = Self.keepExpandedSetting(defaults: UserDefaults.standard)
+        agentsPromptOnHover = Self.promptOnHoverSetting(defaults: UserDefaults.standard)
 
         // Leistung und Temperatur sprechen mit demselben SMC-Kanal. Zwei nahezu
         // identische Verbindungen samt doppeltem Parser brachten keinen Parallelitäts-
@@ -1357,6 +1373,16 @@ final class MonitorModel: ObservableObject {
         tickAgents()
     }
 
+    static func promptPreviewAllowed(setting: Bool, dashboardOpen: Bool, readsTranscripts: Bool, showAIItem: Bool) -> Bool {
+        setting && dashboardOpen && readsTranscripts && showAIItem
+    }
+
+    func agentPromptPreview(chatID: String, offset: Int64) -> String? {
+        guard Self.promptPreviewAllowed(setting: agentsPromptOnHover, dashboardOpen: agentsDashboardOpen,
+            readsTranscripts: agentCadence.readsTranscripts, showAIItem: showAIItem) else { return nil }
+        return agentSampler?.promptPreview(chatID: chatID, offset: offset)
+    }
+
     /// Quit an einer „left running“-Zeile (DASH §2.2): zwei Klicks, dann frisch messen, prüfen, SIGTERM
     /// nur an die Waisen-PID. Kinder und Chats sind nie Ziel; im Zweifel passiert nichts.
     func quitLeftRunning(_ chat: AgentChat) {
@@ -1445,7 +1471,7 @@ final class MonitorModel: ObservableObject {
             groups: agentGroups, expanded: expandedAgentChats, armedID: armedLeftRunning,
             listCeiling: agentListCeiling, agentsTab: agentsTab, remoteHosts: remoteHosts,
             remoteStates: remoteStates, keepExpanded: agentsKeepExpanded, sinceMinutes: agentSinceMinutes,
-            historyNow: agentHistoryNow))
+            historyNow: agentHistoryNow, promptOnHover: agentsPromptOnHover))
     }
 
     private func updateAgentExpansion(current: Set<String>? = nil, actionSurface: AgentsSurface? = nil) {

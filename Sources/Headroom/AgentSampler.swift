@@ -148,6 +148,7 @@ final class AgentSampler {
     private let now: () -> Date
     private(set) var historyCache: [String: HistoryEntry] = [:]
     private(set) var historyNames: [String: [String: SubagentInfo]] = [:]
+    private(set) var promptReads = 0
     private(set) var historyBuilds = 0
     private(set) var historyAdvances = 0
     private(set) var historyAgentHeads = 0
@@ -232,6 +233,18 @@ final class AgentSampler {
         self.gpu = gpu
         self.launchEnvironment = launchEnvironment
         self.transcripts = TranscriptDirectory(url: projectsDirectory)
+    }
+
+    /// Liest nur gemerkte Eingabestellen eines noch geöffneten Verlaufs; behält keinen Text.
+    func promptPreview(chatID: String, offset: Int64) -> String? {
+        guard let entry = historyCache[chatID], entry.closedAt == nil,
+              offset >= 0, offset < entry.cursor.readOffset else { return nil }
+        let history = entry.cursor.builder.history(runs: [], now: now().timeIntervalSince1970)
+        guard entry.cursor.builder.phases.contains(where: { $0.promptOffset == offset })
+                || history.lastPrompt == offset,
+              let url = transcripts.transcriptURL(slug: entry.slug, sessionId: entry.sessionId) else { return nil }
+        promptReads += 1
+        return PromptPeek.read(path: url.path, offset: offset, identity: entry.cursor.identity)
     }
 
     var isTableAlive: Bool { table != nil }

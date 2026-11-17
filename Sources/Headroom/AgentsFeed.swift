@@ -40,6 +40,7 @@ struct AgentsFeedState: Equatable {
     var keepExpanded = false
     var sinceMinutes: [String: Int] = [:]
     var historyNow: TimeInterval? = nil
+    var promptOnHover: Bool = false
 }
 
 @MainActor

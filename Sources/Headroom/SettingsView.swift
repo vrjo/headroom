@@ -109,6 +109,15 @@ struct SettingsView: View {
                         ) {
                             Switch(isOn: $model.showAIItem, accent: accent)
                         }
+                        if model.showAIItem {
+                            SettingRow(
+                                title: "Show your prompt on hover",
+                                note: "Pointing at a stretch of a chat's last hour shows the start of the prompt that began it. Read from disk only while you point, never saved, never sent. Off: Headroom never reads it.",
+                                divider: true
+                            ) {
+                                Switch(isOn: $model.agentsPromptOnHover, accent: accent)
+                            }
+                        }
                         if model.dotsHidden {
                             // Sagen, statt raten lassen: die Punkte sind nicht abgestürzt,
                             // sie haben keinen Platz mehr.
