@@ -18,6 +18,16 @@ enum ModelName {
             guard !reserved.contains(raw), isFamily(raw) else { return nil }
             return capitalized(raw)
         }
+        if parts[0] == "gpt" {
+            guard parts.count == 3, isRunFamily(parts[2]) else { return nil }
+            let version = parts[1].split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard (1...2).contains(version.count), version.allSatisfy({ isDigits($0, count: 1...2) }) else { return nil }
+            return capitalized(parts[2])
+        }
+        if parts[0] == "gemini" {
+            guard validGemini(parts) else { return nil }
+            return capitalized(parts[2])
+        }
         guard parts.count >= 3, parts.count <= 5, parts[0] == "claude", isFamily(parts[1]) else { return nil }
         var numbers = Array(parts.dropFirst(2))
         // Ein achtstelliges Datum am Ende ist nur Beiwerk der Modell-ID.
@@ -25,6 +35,24 @@ enum ModelName {
         guard numbers.count <= 2, numbers.allSatisfy({ isDigits($0, count: 1...2) }) else { return nil }
         let version = numbers.joined(separator: ".")
         return "\(capitalized(parts[1])) \(version)"
+    }
+
+    /// Nur die geprüfte Endstufe eines gültigen Gemini-Namens.
+    static func trailingEffort(_ raw: String?) -> String? {
+        guard let raw, raw.utf8.count <= 80 else { return nil }
+        let parts = raw.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 4, validGemini(parts) else { return nil }
+        return effort(parts[3])
+    }
+
+    private static func validGemini(_ parts: [String]) -> Bool {
+        guard (3...4).contains(parts.count), parts[0] == "gemini",
+              isDigits(parts[1], count: 1...2), isRunFamily(parts[2]) else { return false }
+        return parts.count == 3 || effort(parts[3]) != nil
+    }
+
+    private static func isRunFamily(_ text: String) -> Bool {
+        isFamily(text) && text.utf8.count <= 12
     }
 
     private static let reserved: Set<String> = ["inherit", "default"]
@@ -65,6 +93,7 @@ struct SubagentInfo: Equatable, Identifiable {
     let type: String              // AgentActivityRules.agentName(agentType), ≤ 20
     let description: String       // AgentActivityRules.agentDescription, ≤ 40, nur Anzeige (E21)
     var model: ModelInfo? = nil
+    var tool: AgentTool = .claude
 }
 
 extension AgentActivityRules {

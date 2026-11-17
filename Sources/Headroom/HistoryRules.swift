@@ -13,6 +13,20 @@ struct Phase: Equatable {
     var promptOffset: Int64?
 }
 
+struct LaneSegment: Equatable {
+    enum State: Equatable { case working, waiting, stale }
+    var start: TimeInterval
+    var end: TimeInterval?
+    var state: State = .working
+    var effort: Effort? = nil
+    var model: String? = nil
+}
+
+struct RunTotal: Equatable {
+    let name: String
+    let seconds: TimeInterval
+}
+
 struct AgentRun: Equatable {
     let agentID: String
     var start: TimeInterval
@@ -20,6 +34,8 @@ struct AgentRun: Equatable {
     var running: Bool
     var model: ModelAlias?
     var effort: Effort?
+    var tool: AgentTool = .claude
+    var segments: [LaneSegment] = []
 }
 
 struct AgentLane: Equatable {
@@ -30,6 +46,18 @@ struct AgentLane: Equatable {
     let running: Bool
     let model: ModelAlias?
     let effort: Effort?
+    var tool: AgentTool = .claude
+    var segments: [LaneSegment] = []
+}
+
+extension AgentLane {
+    var tone: DotTone {
+        switch tool {
+        case .claude: return .model(model ?? .other)
+        case .codex: return .tool(.codex)
+        case .agy: return .tool(.agy)
+        }
+    }
 }
 
 extension ModelAlias {
@@ -50,6 +78,7 @@ struct ChatHistory: Equatable {
     var lanes: [AgentLane] = []
     var hiddenAgents = 0
     var loadedFrom: TimeInterval? = nil
+    var runTotals: [RunTotal] = []
 }
 
 /// Nur Strukturwerte: kein Dateiinhalt und keine an jetzt gebundene offene Phase im Cache.
@@ -172,8 +201,17 @@ struct HistoryBuilder: Equatable {
                 continue
             }
             ends[lane] = run.end ?? .infinity
+            let segments = run.segments.compactMap { stored -> LaneSegment? in
+                let left = now - Self.window
+                if let end = stored.end, end < left { return nil }
+                var segment = stored
+                segment.start = max(left, segment.start)
+                if let end = segment.end { segment.end = min(end, now) }
+                return segment
+            }
             result.lanes.append(AgentLane(agentID: run.agentID, lane: lane + 1, start: run.start,
-                                         end: run.end, running: run.running, model: run.model, effort: run.effort))
+                                         end: run.end, running: run.running, model: run.model, effort: run.effort,
+                                         tool: run.tool, segments: segments))
         }
         return result
     }
@@ -345,6 +383,34 @@ enum HistoryText {
         }
         return [full, compact(order, delegated: true),
                 compact(order.filter { ranked.contains($0) }, delegated: false)]
+    }
+
+    static func runHover(_ lane: AgentLane, agent: SubagentInfo?, now: TimeInterval,
+                         zone: TimeZone = .current) -> [String] {
+        let state: String? = lane.running
+            ? (lane.segments.last?.state == .stale ? "No activity" : "Working") : nil
+        let end = lane.end ?? now
+        let endText = lane.running ? "now" : clock(end, zone: zone)
+        let parts = [lane.tool.rawValue, agent?.model?.model, agent?.model?.effort, state,
+                     "\(clock(lane.start, zone: zone))–\(endText)", duration(end - lane.start)]
+        let description = agent?.description
+        return [parts.compactMap { $0 }.joined(separator: " · "), description == "run" ? "" : (description ?? "")]
+    }
+
+    static func runSummaryLines(_ totals: [RunTotal]) -> [String] {
+        guard !totals.isEmpty else { return Array(repeating: "No activity in the last hour", count: 3) }
+        let full = totals.map { "\($0.name) \(duration($0.seconds))" }.joined(separator: " · ")
+        func compact(_ entries: [RunTotal]) -> String {
+            entries.map {
+                let minutes = $0.seconds < 60 ? "<1" : String(Int(($0.seconds / 60).rounded()))
+                return "\($0.name) \(minutes)"
+            }.joined(separator: " · ") + " min"
+        }
+        let ranked = totals.indices.sorted {
+            totals[$0].seconds == totals[$1].seconds ? $0 < $1 : totals[$0].seconds > totals[$1].seconds
+        }.prefix(2)
+        let top = totals.indices.filter { ranked.contains($0) }.map { totals[$0] }
+        return [full, compact(totals), compact(top)]
     }
 
     static func phaseHeader(_ phase: Phase, zone: TimeZone = .current) -> String {

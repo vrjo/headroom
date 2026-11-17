@@ -28,7 +28,8 @@ final class AgentSamplerTests: XCTestCase {
             projectsDirectory: projects,
             resolver: ProjectResolver(uid: 501, fileExists: { _ in false }),
             scan: scan,
-            currentDirectory: currentDirectory
+            currentDirectory: currentDirectory,
+            openFiles: { _ in [] }, runHome: projects.path
         )
     }
 

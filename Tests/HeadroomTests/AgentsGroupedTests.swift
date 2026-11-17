@@ -122,7 +122,8 @@ final class AgentsGroupedTests: XCTestCase {
     func testRemoteDetailText() {
         XCTAssertEqual(AgentsLayout.remoteDetail(remote("mbp", model: "opus", effort: "high", subagents: 2).agent), "Opus · high · 2 agents working")
         XCTAssertEqual(AgentsLayout.remoteDetail(remote("mbp").agent), "")
-        XCTAssertEqual(AgentsLayout.remoteDetail(remote("mbp", model: "gpt-6.1-sol", effort: "xhigh", subagents: 1).agent), "xhigh · 1 agent working")
+        // K1: gpt-Namen
+        XCTAssertEqual(AgentsLayout.remoteDetail(remote("mbp", model: "gpt-6.1-sol", effort: "xhigh", subagents: 1).agent), "Sol · xhigh · 1 agent working")
         XCTAssertEqual(AgentsLayout.remoteDetail(remote("mbp", effort: "ultra").agent), "")
     }
 

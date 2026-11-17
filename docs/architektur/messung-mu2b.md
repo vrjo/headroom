@@ -151,3 +151,45 @@ agy: Stufe B
 [B3] in Swift: geht
 
 Nachlauf des agy-Transkripts: nicht gemessen; maximal beobachteter mtime-Rückstand zur Lebendprobe 301 s, ohne belegte Zuordnung oder Aktivitätsreferenz.
+
+
+## K6 Farbprüfung
+
+sRGB → lineares RGB → XYZ (D65) → CIE-Lab; ΔE 1976. Machado, Oliveira, Fernandes 2009, Stärke 1,0; simuliertes lineares RGB auf [0, 1] begrenzt.
+
+Grenzen: normal ≥ 30 für Paare mit Codex oder agy, Simulationen ≥ 14; alle sieben Töne zu Nebula.void normal ≥ 43. Codex #10A37F und agy #4285F4 bleiben unverändert. Keine Aufhellung nötig.
+
+Begründung: Das schwächste Paar der bestehenden Claude-Palette liegt bei 11,9 (Opus/Sonnet Deutan); 14 liegt darüber.
+
+| Paar | Normal | Protan | Deutan | Tritan |
+|---|---:|---:|---:|---:|
+| Fable / Opus | 66.7 | 45.0 | 29.7 | 65.0 |
+| Fable / Sonnet | 39.0 | 14.9 | 25.1 | 48.8 |
+| Fable / Haiku | 90.3 | 78.6 | 83.5 | 61.4 |
+| Fable / Other | 48.0 | 47.1 | 47.9 | 48.0 |
+| Fable / Codex | 63.5 | 39.6 | 38.9 | 52.1 |
+| Fable / agy | 65.2 | 60.3 | 69.7 | 48.7 |
+| Opus / Sonnet | 91.2 | 30.1 | 11.9 | 105.4 |
+| Opus / Haiku | 53.8 | 35.7 | 58.3 | 82.8 |
+| Opus / Other | 67.7 | 31.8 | 23.7 | 66.2 |
+| Opus / Codex | 112.8 | 51.8 | 26.9 | 97.5 |
+| Opus / agy | 60.1 | 22.7 | 47.7 | 91.1 |
+| Sonnet / Haiku | 93.5 | 64.2 | 59.0 | 51.9 |
+| Sonnet / Other | 44.8 | 36.9 | 35.6 | 52.4 |
+| Sonnet / Codex | 40.9 | 38.4 | 37.0 | 21.2 |
+| Sonnet / agy | 61.5 | 46.5 | 45.3 | 26.2 |
+| Haiku / Other | 75.0 | 60.1 | 63.0 | 23.1 |
+| Haiku / Codex | 118.8 | 84.2 | 77.9 | 36.9 |
+| Haiku / agy | 35.1 | 22.8 | 20.4 | 25.9 |
+| Other / Codex | 49.1 | 27.0 | 17.6 | 36.6 |
+| Other / agy | 57.5 | 53.9 | 59.0 | 32.0 |
+| Codex / agy | 92.6 | 74.1 | 71.6 | 17.6 |
+| Fable / Nebula.void | 91.1 | – | – | – |
+| Opus / Nebula.void | 89.5 | – | – | – |
+| Sonnet / Nebula.void | 82.8 | – | – | – |
+| Haiku / Nebula.void | 84.3 | – | – | – |
+| Other / Nebula.void | 43.4 | – | – | – |
+| Codex / Nebula.void | 73.3 | – | – | – |
+| agy / Nebula.void | 80.9 | – | – | – |
+
+Urteil: erfüllt mit Grenze 14 (Nutzerentscheidung 2026-11-17)

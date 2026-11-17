@@ -122,7 +122,7 @@ final class LaunchSamplerTests: XCTestCase {
         XCTAssertEqual(closed.summary.subagentCount, 1)
         let open = try XCTUnwrap(sampler.run(keepReport: true).report)
         checkNested(open)
-        XCTAssertEqual(open.chats.first?.subagents.map(\.type), ["codex exec"])
+        XCTAssertEqual(open.chats.first?.subagents.map(\.type), ["codex"])
         checkNested(try XCTUnwrap(sampler.run(keepReport: false, remote: true).remote))
         checkNested(sampler.runForQuit().report)
     }

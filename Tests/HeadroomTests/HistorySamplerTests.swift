@@ -62,7 +62,7 @@ final class HistorySamplerTests: XCTestCase {
         let sampler = AgentSampler(sessions: SessionDirectory(url: sessions), projectsDirectory: projects,
             resolver: ProjectResolver(uid: getuid(), fileExists: { _ in false }),
             scan: { _ in processes }, currentDirectory: { _ in "/Users/test/History" },
-            launchEnvironment: { _ in nil }, now: { clock.date })
+            launchEnvironment: { _ in nil }, openFiles: { _ in [] }, runHome: base.path, now: { clock.date })
         return Setup(sampler: sampler, clock: clock, files: files, agents: agents, sessions: sessions)
     }
 
@@ -140,7 +140,8 @@ final class HistorySamplerTests: XCTestCase {
         let codex = try setup(tool: "codex")
         let other = try opened(codex)
         XCTAssertEqual(other.kind, .chat(.codex))
-        XCTAssertNil(other.history)
+        XCTAssertNotNil(other.history)
+        XCTAssertTrue(other.history?.lanes.isEmpty == true)
         XCTAssertEqual(codex.sampler.historyBuilds, 0)
         XCTAssertEqual(codex.sampler.historyBytesThisRun, 0)
         let linked = try setup()

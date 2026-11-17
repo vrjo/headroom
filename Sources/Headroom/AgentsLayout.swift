@@ -138,6 +138,12 @@ struct HistoryHover: Equatable {
 /// Alles, was über Reihenfolge und Höhe der Agentenliste entscheidet – rein, ohne Oberfläche,
 /// damit es als Zustandstest belegbar ist.
 enum AgentsLayout {
+    static func laneBlocks(_ lane: AgentLane, now: TimeInterval) -> [LaneSegment] {
+        if !lane.segments.isEmpty { return lane.segments }
+        guard lane.tool == .claude else { return [] }
+        return [LaneSegment(start: lane.start, end: lane.end ?? now, state: .working, effort: lane.effort)]
+    }
+
     /// Koordinaten relativ zum Canvas; die Chat-ID ergänzt der Aufrufer.
     static func historyHit(x: Double, y: Double, width: Double, phases: [Phase],
                            lanes: [AgentLane], now: TimeInterval) -> HistoryHover? {
@@ -157,6 +163,9 @@ enum AgentsLayout {
             guard let lane = lanes.first(where: {
                 $0.lane == number && contains($0.start, $0.end ?? now)
             }) else { return nil }
+            guard laneBlocks(lane, now: now).contains(where: { contains($0.start, $0.end ?? now) }) else {
+                return nil
+            }
             let phase = Phase(start: lane.start, end: lane.end ?? now, state: .working,
                               model: lane.model, effort: lane.effort, planning: false, promptOffset: nil)
             return HistoryHover(chatID: "", phase: phase, agentID: lane.agentID)
@@ -219,7 +228,7 @@ enum AgentsLayout {
         for chat in ordered {
             result.append(.chat(chat))
             guard expanded.contains(chat.id) else { continue }
-            if chat.role == .main {
+            if chat.role == .main || (isStandaloneRun(chat) && chat.history != nil) {
                 result.append(.timeline(chatID: chat.id))
                 result.append(.summary(chatID: chat.id))
             }
@@ -337,13 +346,78 @@ enum AgentsLayout {
         return [.fable, .opus, .sonnet, .haiku, .other].filter { tones.contains($0) }
     }
 
-    /// Zweite Zeile eines Subagenten: Modell und Stufe, mit Bahn auch Zeitraum, dann „Working“.
+    static func agentDot(_ agent: SubagentInfo, lane: AgentLane?) -> DotTone {
+        switch agent.tool {
+        case .claude: return .model(ModelAlias.of(display: agent.model?.model) ?? .other)
+        case .codex: return .tool(.codex)
+        case .agy: return .tool(.agy)
+        }
+    }
+
+    /// Nur sichtbare Punkte und Streifen tragen zur Legende bei; Werkzeugläufe sind keine Modelle.
+    static func legendEntries(rows: [AgentRow], chats: [AgentChat], now: TimeInterval?) -> [DotTone] {
+        var tones: [DotTone] = []
+        func add(_ tone: DotTone) {
+            guard tone != .tool(.claude), !tones.contains(tone) else { return }
+            tones.append(tone)
+        }
+        for row in rows {
+            switch row {
+            case .chat(let chat):
+                if case .working(let tone) = chatDot(chat) { add(tone) }
+            case .remote(let row):
+                if case .working(let tone) = remoteDot(row.agent) { add(tone) }
+            case .agent(let id, let agent), .pastAgent(let id, let agent):
+                let lane = chats.first { $0.id == id }?.history?.lanes.first { $0.agentID == agent.id }
+                add(agentDot(agent, lane: lane))
+            case .timeline(let id):
+                guard let now, let chat = chats.first(where: { $0.id == id }),
+                      let history = chat.history else { continue }
+                let phases = HistoryRules.phases(history, live: HistoryRules.live(for: chat),
+                                                agentsRunning: chat.workingAgents > 0, now: now)
+                switch chat.kind {
+                case .chat(.claude):
+                    for phase in phases where phase.state == .working || phase.state == .delegated || phase.state == .waiting {
+                        add(.model(phase.model ?? .other))
+                    }
+                case .chat(let tool):
+                    if phases.contains(where: { $0.state == .working }) { add(.tool(tool)) }
+                case .leftRunning: break
+                }
+                for lane in history.lanes
+                    where min(lane.end ?? now, now) > max(lane.start, now - HistoryBuilder.window) {
+                    if lane.tool == .claude { add(.model(lane.model ?? .other)) }
+                    if case .tool(let tool) = lane.tone { add(.tool(tool)) }
+                }
+            default: break
+            }
+        }
+        let order: [DotTone] = [.model(.fable), .model(.opus), .model(.sonnet), .model(.haiku),
+                                .tool(.codex), .tool(.agy), .model(.other)]
+        return order.filter { tones.contains($0) }
+    }
+
+    /// Erste Zeile: Werkzeug und Modell für Läufe, sonst Typ und Beschreibung.
+    static func agentTitle(_ agent: SubagentInfo) -> (name: String, rest: String) {
+        switch agent.tool {
+        case .codex:
+            guard let model = agent.model?.model else { return ("Codex", "") }
+            let rest = [model, agent.model?.effort].compactMap { $0 }.joined(separator: " ")
+            return ("Codex", rest)
+        case .agy:
+            return ("agy", "")
+        case .claude:
+            return (agent.type, agent.description)
+        }
+    }
+
+    /// Zweite Zeile: bei Claude Modell und Stufe, mit Bahn Zeitraum, dann Tätigkeit.
     static func agentDetail(_ agent: SubagentInfo, lane: AgentLane? = nil,
                             zone: TimeZone = .current, now: TimeInterval? = nil) -> String {
         let span = lane.map {
             HistoryText.span($0.start, $0.end ?? now ?? Date().timeIntervalSince1970, running: true, zone: zone)
         }
-        return [ModelName.text(agent.model), span, "Working"].compactMap { $0 }.joined(separator: " · ")
+        return [agent.tool == .claude ? ModelName.text(agent.model) : nil, span, lane?.segments.last?.state == .stale ? "No activity" : "Working"].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// Beendete Agenten tragen Zeitraum und Dauer statt einer laufenden Tätigkeit.
@@ -352,12 +426,18 @@ enum AgentsLayout {
         let span = lane.map {
             HistoryText.span($0.start, $0.end ?? now ?? Date().timeIntervalSince1970, running: false, zone: zone)
         }
-        let parts = [ModelName.text(agent.model), span].compactMap { $0 }
+        let parts = [agent.tool == .claude ? ModelName.text(agent.model) : nil, span].compactMap { $0 }
         return parts.isEmpty ? "Finished" : parts.joined(separator: " · ")
     }
 
     static func canExpand(_ chat: AgentChat) -> Bool {
         chat.workingAgents > 0 || chat.role == .main
+            || (isStandaloneRun(chat) && !chat.id.hasPrefix("codex-run:"))
+    }
+
+    static func isStandaloneRun(_ chat: AgentChat) -> Bool {
+        chat.kind == .chat(.codex) && chat.parentID == nil
+            && (chat.id.hasPrefix("codex-run:") || chat.id == "codex:\(chat.rootPID):\(chat.rootStartMicroseconds)")
     }
 
     /// R12: behält nur ids vorhandener, aufklappbarer Chats.

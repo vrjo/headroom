@@ -368,8 +368,8 @@ final class SnapshotTests: XCTestCase {
                       memberPIDs: pids, footprint: footprint, cpuPercent: 24,
                       runningAgents: pids.count,
                       subagents: pids.enumerated().map { index, pid in
-                          SubagentInfo(id: "\(pid):1800000000000000", type: "codex exec",
-                                       description: index == 0 ? "since 09:15" : "since 09:18")
+                          SubagentInfo(id: "\(pid):1800000000000000", type: "codex",
+                                       description: "run", tool: .codex)
                       })
         }
         let expanded = group("Shooter", pids: [100, 200], footprint: 820 * 1_048_576)
@@ -562,7 +562,7 @@ extension SnapshotTests {
         let run = AgentChat(id: "codex-run:@parent", kind: .chat(.codex), project: nil,
             title: "Codex", status: nil, rootPID: 200, rootStartMicroseconds: 2,
             memberPIDs: [200], footprint: 200 * 1_048_576, cpuPercent: 8, runningAgents: 1,
-            subagents: [SubagentInfo(id: "200:2", type: "codex exec", description: "since 23:33")],
+            subagents: [SubagentInfo(id: "200:2", type: "codex", description: "run", tool: .codex)],
             parentID: parent.id)
         let report = RunNesting.nest(AgentReport(chats: [parent, run], apps: []))
         XCTAssertEqual(report.chats.count, 1)
@@ -711,5 +711,184 @@ extension SnapshotTests {
         // Gleiche Zeilenzahl, gleiche Höhe: die Liste springt nicht, wenn der Verlauf nachkommt.
         XCTAssertEqual(height(dashboard(makeChat(nil), surface: .board)),
                        height(dashboard(withHistory, surface: .board)))
+    }
+}
+
+// M-Ü2b K6-2: Läufe (Codex, agy) im Streifen, als Zeilen und in der Legende. Alle Daten erfunden.
+extension SnapshotTests {
+    private static let runsNow = (Date().timeIntervalSince1970 / 15).rounded(.down) * 15
+
+    private func runSegment(_ from: Double, _ to: Double?, _ state: LaneSegment.State = .working,
+                            _ effort: Effort? = nil, model: String? = nil) -> LaneSegment {
+        LaneSegment(start: Self.runsNow + from * 60, end: to.map { Self.runsNow + $0 * 60 },
+                    state: state, effort: effort, model: model)
+    }
+
+    private func runLane(_ id: String, _ number: Int, _ from: Double, _ to: Double?, tool: AgentTool,
+                         effort: Effort?, model: ModelAlias? = nil, _ segments: [LaneSegment]) -> AgentLane {
+        AgentLane(agentID: id, lane: number, start: Self.runsNow + from * 60, end: to.map { Self.runsNow + $0 * 60 },
+                  running: to == nil, model: model, effort: effort, tool: tool, segments: segments)
+    }
+
+    private func runPhase(_ from: Double, _ to: Double, _ state: PhaseState, _ model: ModelAlias?, _ effort: Effort?) -> Phase {
+        Phase(start: Self.runsNow + from * 60, end: Self.runsNow + to * 60, state: state, model: model, effort: effort,
+              planning: false, promptOffset: nil)
+    }
+
+    @MainActor
+    private func runsSection(_ chat: AgentChat) -> some View {
+        let report = AgentReport(chats: [chat], apps: [])
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        return AgentsDashboard(sections: [section],
+            reserve: AgentsLayout.needed(for: report, expanded: [chat.id]),
+            groups: [chat.id: .working], historyNow: Self.runsNow, expanded: [chat.id],
+            surface: .board, allRowsLimit: AgentsLayout.maxAllRowsBoard)
+            .background(Nebula.void).environment(\.colorScheme, .dark)
+    }
+
+    /// Nur der lokale Abschnitt mit gesetztem Hover (wie `hoverSection` in `testRenderHistory`).
+    @MainActor
+    private func runsHoverSection(_ chat: AgentChat, hover: HistoryHover) -> some View {
+        let report = AgentReport(chats: [chat], apps: [])
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        return AgentHostSectionView(section: section, groups: [chat.id: .working],
+            historyNow: Self.runsNow, expanded: [chat.id],
+            reserve: AgentsLayout.needed(for: report, expanded: [chat.id]), historyHover: hover)
+            .padding(18).frame(width: 384)
+            .background(Nebula.void).environment(\.colorScheme, .dark)
+    }
+
+    @MainActor
+    private func runsOutput() throws -> String {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        return output
+    }
+
+    /// Hauptchat mit Codex-Lauf aus drei Stücken (mit Lücke), beendetem Codex-Lauf und Claude-Subagent.
+    @MainActor
+    func testRenderHistoryRuns() throws {
+        let output = try runsOutput()
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var history = ChatHistory()
+        history.phases = [
+            runPhase(-60, -44, .working, .opus, .high),
+            runPhase(-44, -40, .waiting, .opus, .high),
+            runPhase(-40, -4, .working, .opus, .high),
+        ]
+        history.lastEvent = Self.runsNow - 60
+        history.lastModel = .opus
+        history.lastEffort = .high
+        history.lanes = [
+            runLane("codex-1", 1, -42, nil, tool: .codex, effort: .high, [
+                runSegment(-42, -31, .working, .medium, model: "Sol"),
+                runSegment(-27, -14, .working, .high, model: "Sol"),
+                runSegment(-10, nil, .working, .medium, model: "Sol"),
+            ]),
+            runLane("codex-0", 2, -49, -41, tool: .codex, effort: .low, [runSegment(-49, -41, .working, .low, model: "Astra")]),
+            runLane("sonnet-1", 3, -25, nil, tool: .claude, effort: .high, model: .sonnet, []),
+        ]
+        var chat = AgentChat(id: "main", kind: .chat(.claude), project: nil, title: "Plan the cards",
+            status: .busy, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
+            footprint: 900 * 1_048_576, cpuPercent: 12)
+        chat.role = .main
+        chat.model = ModelInfo(model: "Opus 5.5", effort: "high")
+        chat.runningAgents = 2
+        chat.subagents = [
+            SubagentInfo(id: "codex-1", type: "codex", description: "run",
+                         model: ModelInfo(model: "Sol", effort: "medium"), tool: .codex),
+            SubagentInfo(id: "sonnet-1", type: "umsetzer", description: "Write the first card",
+                         model: ModelInfo(model: "Sonnet 5.5", effort: "high")),
+        ]
+        chat.pastAgents = [
+            SubagentInfo(id: "codex-0", type: "codex", description: "run",
+                         model: ModelInfo(model: "Astra", effort: "low"), tool: .codex),
+        ]
+        chat.history = history
+        let rows = AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil)
+        XCTAssertEqual(rows.count, 6)
+        let tones = AgentsLayout.legendEntries(rows: rows, chats: [chat], now: Self.runsNow)
+        XCTAssertTrue(tones.contains(.tool(.codex)))
+        XCTAssertFalse(tones.contains(.tool(.agy)))
+        try render(runsSection(chat), name: "history-runs", into: output)
+        // Maus auf einem Stück des Codex-Laufs: Zeile 1 aus `runHover`.
+        let hit = AgentsLayout.historyHit(x: 120, y: 18, width: 342 - 24, phases: [], lanes: history.lanes,
+                                          now: Self.runsNow)
+        let hover = HistoryHover(chatID: chat.id, phase: hit?.phase, agentID: hit?.agentID)
+        XCTAssertEqual(hit?.agentID, "codex-1")
+        try render(runsHoverSection(chat, hover: hover), name: "history-runs-hover", into: output)
+    }
+
+    /// Eigenständige Codex-Gruppe mit Band in Grün, zwei Bahnen und der Summe je Name.
+    @MainActor
+    func testRenderHistoryStandaloneCodex() throws {
+        let output = try runsOutput()
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var history = ChatHistory()
+        history.loadedFrom = Self.runsNow - 60 * 60
+        history.phases = [
+            runPhase(-46, -38, .working, nil, .medium),
+            runPhase(-38, -30, .working, nil, .high),
+            runPhase(-30, -22, .stale, nil, nil),
+            runPhase(-22, -9, .working, nil, .medium),
+            runPhase(-7, -4, .working, nil, nil),
+        ]
+        history.lanes = [
+            runLane("run-a", 1, -46, nil, tool: .codex, effort: .high, [
+                runSegment(-46, -30, .working, .medium, model: "Sol"),
+                runSegment(-30, -22, .stale),
+                runSegment(-22, -9, .working, .high, model: "Sol"),
+            ]),
+            runLane("run-b", 2, -7, -4, tool: .codex, effort: nil, [runSegment(-7, -4, .working)]),
+        ]
+        history.runTotals = [RunTotal(name: "Sol", seconds: 14 * 60), RunTotal(name: "Codex", seconds: 3 * 60)]
+        var chat = AgentChat(id: "codex-run:/Users/test/Projects/Headroom", kind: .chat(.codex),
+            project: AgentProject(path: "/Users/test/Projects/Headroom", name: "Headroom"),
+            title: "Headroom", status: nil, rootPID: 300, rootStartMicroseconds: 1_800_000_000_000_000,
+            memberPIDs: [300, 400], footprint: 640 * 1_048_576, cpuPercent: 18, runningAgents: 1)
+        chat.subagents = [
+            SubagentInfo(id: "run-a", type: "codex", description: "run",
+                         model: ModelInfo(model: "Sol", effort: "high"), tool: .codex),
+        ]
+        chat.pastAgents = [SubagentInfo(id: "run-b", type: "codex", description: "run", tool: .codex)]
+        chat.history = history
+        XCTAssertTrue(AgentsLayout.isStandaloneRun(chat))
+        let rows = AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil)
+        XCTAssertEqual(rows.count, 5)
+        try render(runsSection(chat), name: "history-standalone-codex", into: output)
+    }
+
+    /// Claude-Chat mit einem laufenden agy-Lauf: blauer Block ohne Stufe.
+    @MainActor
+    func testRenderHistoryAgyB() throws {
+        let output = try runsOutput()
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var history = ChatHistory()
+        history.phases = [runPhase(-30, -2, .working, .sonnet, .medium)]
+        history.lastEvent = Self.runsNow - 60
+        history.lastModel = .sonnet
+        history.lastEffort = .medium
+        history.lanes = [runLane("agy-1", 1, -9, nil, tool: .agy, effort: nil, [runSegment(-9, nil)])]
+        var chat = AgentChat(id: "main", kind: .chat(.claude), project: nil, title: "Review the layout",
+            status: .busy, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
+            footprint: 700 * 1_048_576, cpuPercent: 10)
+        chat.role = .main
+        chat.model = ModelInfo(model: "Sonnet 5.5", effort: "medium")
+        chat.runningAgents = 1
+        chat.subagents = [SubagentInfo(id: "agy-1", type: "agy", description: "run", tool: .agy)]
+        chat.history = history
+        let tones = AgentsLayout.legendEntries(
+            rows: AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil),
+            chats: [chat], now: Self.runsNow)
+        XCTAssertTrue(tones.contains(.tool(.agy)))
+        try render(runsSection(chat), name: "history-agy-b", into: output)
     }
 }

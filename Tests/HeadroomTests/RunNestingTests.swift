@@ -14,8 +14,8 @@ final class RunNestingTests: XCTestCase {
         AgentChat(id: "\(tool.rawValue)-run:\(parentID.map { "@\($0)" } ?? "/Users/test/Projects/Test")", kind: .chat(tool), project: nil, title: "Run",
                   status: nil, rootPID: pid, rootStartMicroseconds: 2, memberPIDs: [110, pid],
                   footprint: 300, cpuPercent: 7, runningAgents: 1,
-                  subagents: [SubagentInfo(id: "\(pid):2", type: tool == .codex ? "codex exec" : "agy",
-                                           description: "since 23:33")], parentID: parentID)
+                  subagents: [SubagentInfo(id: "\(pid):2", type: tool == .codex ? "codex" : "agy",
+                                           description: "run")], parentID: parentID)
     }
 
     func testFoldsRunIntoParent() throws {
@@ -67,7 +67,7 @@ final class RunNestingTests: XCTestCase {
         chat.subagents = [SubagentInfo(id: "claude-agent", type: "Explore", description: "Test")]
         var codex = runRow()
         codex.runningAgents = 2
-        codex.subagents.append(SubagentInfo(id: "201:3", type: "codex exec", description: "since 23:34"))
+        codex.subagents.append(SubagentInfo(id: "201:3", type: "codex", description: "run"))
         let agy = runRow(.agy, pid: 300)
         let nested = try XCTUnwrap(RunNesting.nest(AgentReport(chats: [agy, chat, codex], apps: [])).chats.first)
         XCTAssertEqual(nested.subagents, chat.subagents + codex.subagents + agy.subagents)

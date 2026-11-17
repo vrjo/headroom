@@ -420,9 +420,8 @@ enum AgentClassifier {
             }
             let agents = runs.map { root in
                 let start = root.identity.startedAtMicroseconds
-                let time = runTimeFormatter.string(from: Date(timeIntervalSince1970: Double(start) / 1_000_000))
-                return SubagentInfo(id: "\(root.pid):\(start)", type: key.tool == .codex ? "codex exec" : "agy",
-                                    description: "since \(time)")
+                return SubagentInfo(id: "\(root.pid):\(start)", type: key.tool.rawValue,
+                                    description: "run", tool: key.tool)
             }
             chats.append(AgentChat(
                 id: "\(key.tool.rawValue)-run:\(key.parentID.map { "@" + $0 } ?? key.path ?? "")", kind: .chat(key.tool), project: group.project,

@@ -233,14 +233,14 @@ struct AgentsDashboard: View {
         }
     }
 
-    /// Töne der Legende ([D4]): nur Modelle, die in den sichtbaren Zeilen und Streifen vorkommen.
-    private var legendTones: [ModelAlias] {
+    /// Töne der Legende ([D4]): nur Modelle und Werkzeuge, die in den sichtbaren Zeilen und Streifen vorkommen.
+    private var legendTones: [DotTone] {
         let chats = activeSections.flatMap { $0.report?.chats ?? [] }
-        if let combined { return AgentsLayout.legendTones(rows: combined.rows, chats: chats, now: historyNow) }
+        if let combined { return AgentsLayout.legendEntries(rows: combined.rows, chats: chats, now: historyNow) }
         let rows = activeSections.filter { $0.remoteRows == nil }.flatMap {
             AgentsLayout.rows($0.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil)
         }
-        return AgentsLayout.legendTones(rows: rows, chats: chats, now: historyNow)
+        return AgentsLayout.legendEntries(rows: rows, chats: chats, now: historyNow)
     }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
@@ -397,7 +397,15 @@ struct AgentsDashboard: View {
 /// wenn Platz ist auch Hauptchat und Agenten. Steht über der Fußzeile; passt nicht alles, entfällt zuerst der
 /// rechte Teil, dann die Treppe (`ViewThatFits`).
 struct AgentsLegend: View {
-    let tones: [ModelAlias]
+    let tones: [DotTone]
+
+    private func name(_ tone: DotTone) -> String {
+        switch tone {
+        case .model(let model): return model.display
+        case .tool(.codex): return "Codex"
+        case .tool(let tool): return tool.rawValue
+        }
+    }
 
     private func text(_ value: String) -> some View {
         Text(value).font(.system(size: 9)).foregroundStyle(Nebula.mute).lineLimit(1).fixedSize()
@@ -405,10 +413,10 @@ struct AgentsLegend: View {
 
     private var toneItems: some View {
         HStack(spacing: 7) {
-            ForEach(tones, id: \.self) { model in
+            ForEach(Array(tones.enumerated()), id: \.offset) { _, tone in
                 HStack(spacing: 3) {
-                    Circle().fill(HistoryPalette.color(model)).frame(width: 6, height: 6)
-                    text(model.display)
+                    Circle().fill(HistoryPalette.color(tone)).frame(width: 6, height: 6)
+                    text(name(tone))
                 }
             }
         }
@@ -659,6 +667,7 @@ struct AgentHostSectionView: View {
                             AgentsTimelineRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
                                               agentsRunning: (chat?.workingAgents ?? 0) > 0,
                                               now: historyNow, indent: AgentColumns.indent,
+                                              tool: chat.flatMap { AgentsLayout.isStandaloneRun($0) ? AgentTool.codex : nil } ?? .claude,
                                               hover: historyHover?.chatID == chatID ? historyHover : nil,
                                               onHover: { updateHistoryHover($0, chatID: chatID) })
                                 .equatable()
@@ -1027,11 +1036,12 @@ private struct AgentSubRow: View {
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
-            AgentStatusDot(state: .working(AgentToolColor.claude))
+            AgentStatusDot(state: .working(HistoryPalette.color(AgentsLayout.agentDot(agent, lane: lane))))
                 .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             VStack(alignment: .leading, spacing: 2) {
-                (Text(agent.type).foregroundStyle(Nebula.ink)
-                    + Text(" " + agent.description).foregroundStyle(Nebula.body))
+                let title = AgentsLayout.agentTitle(agent)
+                (Text(title.name).foregroundStyle(Nebula.ink)
+                    + Text(" " + title.rest).foregroundStyle(Nebula.body))
                     .font(.system(size: 12))
                 Text(AgentsLayout.agentDetail(agent, lane: lane, now: now))
                     .font(.system(size: 10).monospacedDigit())

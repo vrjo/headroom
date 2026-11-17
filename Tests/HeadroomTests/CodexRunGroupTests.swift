@@ -17,14 +17,10 @@ final class CodexRunGroupTests: XCTestCase {
         AgentClassifier.classify(processes, sessions: [:], projectSlugs: [], resolver: AgentFixtures.resolver())
     }
 
-    private func expectedAgent(_ process: ProcessSnapshot, type: String = "codex exec") -> SubagentInfo {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "HH:mm"
-        let time = formatter.string(from: Date(timeIntervalSince1970: Double(process.identity.startedAtMicroseconds) / 1_000_000))
+    private func expectedAgent(_ process: ProcessSnapshot, type: String = "codex") -> SubagentInfo {
+        // K1: Lauf-Kennzeichen
         return SubagentInfo(id: "\(process.pid):\(process.identity.startedAtMicroseconds)", type: type,
-                            description: "since \(time)")
+                            description: "run", tool: type == "agy" ? .agy : .codex)
     }
 
     func testCodexRootsShareProjectAndSumAllMembers() throws {
@@ -107,7 +103,8 @@ final class CodexRunGroupTests: XCTestCase {
         let expected = try XCTUnwrap(classify(processes).chats.first)
         let sampler = AgentSampler(sessions: SessionDirectory(url: directory), projectsDirectory: directory,
                                    resolver: AgentFixtures.resolver(), scan: { _ in processes },
-                                   currentDirectory: { _ in self.project })
+                                   currentDirectory: { _ in self.project },
+                                   openFiles: { _ in [] }, runHome: directory.path)
         for open in [true, false, true] {
             let result = sampler.run(keepReport: open, remote: true, expanded: [expected.id])
             let chat = try XCTUnwrap(result.remote?.chats.first)

@@ -13,8 +13,8 @@ import SwiftUI
 ///   auf der Blau-Gelb-/Violett-Achse, die bei Protan/Deutan erhalten bleibt.
 /// - Auf `Nebula.void` hat jeder Ton einen Abstand ΔE ≥ 43 (Grau am wenigsten, dafür ist es „other“).
 /// - **Nicht** die Ampelfarben der Punkte (Grün/Gelb/Rot): kein Ton liegt in der Nähe (kleinster ΔE zu Rot: Magenta ≈ 52).
-/// - **Nicht** `AgentToolColor.claude/codex/agy` (Orange, Grün, Blau): Magenta, Himmelblau und Indigo sind
-///   deutlich davon getrennt (kleinster ΔE ≈ 35 bei Indigo zu agy-Blau, aber um den Faktor ~2,7 dunkler).
+/// - Codex- und agy-Läufe stehen in ihrer Werkzeugfarbe im Streifen (Konzept M-Ü2b [B11]); Claude-Orange bleibt draußen.
+///   ΔE-Werte: `messung-mu2b.md`, Abschnitt K6 Farbprüfung.
 /// - **Nicht** der Warn-Bernstein `Nebula.alert`: kein Gelb/Orange im Satz (kleinster ΔE ≈ 74).
 /// - Die Stufe bleibt ohne Farbe lesbar: Balkenhöhe (Legende „effort“), genau in der Unterzeile, den Agentenzeilen und unter der Maus.
 enum HistoryPalette {
@@ -32,6 +32,14 @@ enum HistoryPalette {
         case .sonnet: return sonnet
         case .haiku: return haiku
         case .other, nil: return other
+        }
+    }
+
+    /// Ton eines Punkts, einer Bahn oder eines Legendeneintrags: Modellton oder Werkzeugfarbe.
+    static func color(_ tone: DotTone) -> Color {
+        switch tone {
+        case .model(let model): return color(model)
+        case .tool(let tool): return AgentToolColor.color(for: .chat(tool)) ?? Nebula.body
         }
     }
 }
@@ -89,6 +97,8 @@ struct AgentsTimelineRow: View, Equatable {
     let agentsRunning: Bool
     let now: TimeInterval?
     let indent: CGFloat
+    /// Werkzeug der eigenständigen Zeile: ab `.codex` stehen die `.working`-Phasen in der Werkzeugfarbe.
+    var tool: AgentTool = .claude
 
     var hover: HistoryHover? = nil
     var onHover: (HistoryHover?) -> Void = { _ in }
@@ -97,13 +107,14 @@ struct AgentsTimelineRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.history == rhs.history && lhs.live == rhs.live
             && lhs.agentsRunning == rhs.agentsRunning && lhs.now == rhs.now
-            && lhs.indent == rhs.indent && lhs.hover == rhs.hover
+            && lhs.indent == rhs.indent && lhs.hover == rhs.hover && lhs.tool == rhs.tool
     }
 
     var body: some View {
         GeometryReader { geometry in
             Canvas { context, size in
-                Self.draw(&context, size: size, history: history, live: live, agentsRunning: agentsRunning, now: now, hover: hover)
+                Self.draw(&context, size: size, history: history, live: live, agentsRunning: agentsRunning, now: now,
+                          hover: hover, tool: tool)
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -127,7 +138,8 @@ struct AgentsTimelineRow: View, Equatable {
     }
 
     private static func draw(_ context: inout GraphicsContext, size: CGSize, history: ChatHistory?,
-                             live: LiveState, agentsRunning: Bool, now: TimeInterval?, hover: HistoryHover?) {
+                             live: LiveState, agentsRunning: Bool, now: TimeInterval?, hover: HistoryHover?,
+                             tool: AgentTool) {
         var lines = Path()
         for fraction in [0.25, 0.5, 0.75] {
             let x = (size.width * fraction).rounded() + 0.5
@@ -139,7 +151,8 @@ struct AgentsTimelineRow: View, Equatable {
 
         let phases = HistoryRules.phases(history, live: live, agentsRunning: agentsRunning, now: now)
         for phase in phases {
-            drawPhase(&context, phase, now: now, width: size.width, selected: hover?.agentID == nil && hover?.phase == phase)
+            drawPhase(&context, phase, now: now, width: size.width, tool: tool,
+                      selected: hover?.agentID == nil && hover?.phase == phase)
         }
         for lane in history.lanes where (1...3).contains(lane.lane) {
             drawLane(&context, lane, now: now, width: size.width, selected: hover?.agentID == lane.agentID)
@@ -152,7 +165,8 @@ struct AgentsTimelineRow: View, Equatable {
         }
     }
 
-    private static func drawPhase(_ context: inout GraphicsContext, _ phase: Phase, now: TimeInterval, width: CGFloat, selected: Bool) {
+    private static func drawPhase(_ context: inout GraphicsContext, _ phase: Phase, now: TimeInterval, width: CGFloat,
+                                  tool: AgentTool, selected: Bool) {
         let left = HistoryGeometry.x(phase.start, now: now, width: width)
         let right = HistoryGeometry.x(phase.end, now: now, width: width)
         let span = max(right - left, 0.5)
@@ -175,28 +189,49 @@ struct AgentsTimelineRow: View, Equatable {
         case .working, .delegated, .waiting:
             let height = HistoryGeometry.barHeight(phase.effort)
             let bar = CGRect(x: left, y: HistoryGeometry.bandBottom - height, width: span, height: height)
-            let tone = HistoryPalette.color(phase.model)
+            let tone = tool != .claude && phase.state == .working
+                ? HistoryPalette.color(.tool(tool)) : HistoryPalette.color(phase.model)
             context.fill(Path(bar), with: .color(tone.opacity(HistoryGeometry.opacity(phase.state))))
         }
     }
 
     private static func drawLane(_ context: inout GraphicsContext, _ lane: AgentLane, now: TimeInterval, width: CGFloat, selected: Bool) {
-        let left = HistoryGeometry.x(lane.start, now: now, width: width)
-        let right = HistoryGeometry.x(lane.end ?? now, now: now, width: width)
-        guard right > left else { return }
-        let thickness = HistoryGeometry.laneThickness(lane.effort)
+        let tone = HistoryPalette.color(lane.tone)
         let top = HistoryGeometry.lanesTop + CGFloat(lane.lane - 1) * (HistoryGeometry.laneHeight + HistoryGeometry.laneGap)
-        let bar = CGRect(x: left, y: top + (HistoryGeometry.laneHeight - thickness) / 2,
-                         width: max(right - left, 1), height: thickness)
-        context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(HistoryPalette.color(lane.model)))
-        if selected {
+        func outline(_ bar: CGRect) {
+            guard selected else { return }
             context.stroke(Path(roundedRect: bar.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 0.5),
                            with: .color(Nebula.ink), lineWidth: 1)
+        }
+        // Nur Claude-Bahnen bekommen ohne eigene Stücke einen durchgehenden Block.
+        for segment in AgentsLayout.laneBlocks(lane, now: now) {
+            let left = HistoryGeometry.x(segment.start, now: now, width: width)
+            let right = HistoryGeometry.x(segment.end ?? lane.end ?? now, now: now, width: width)
+            guard right > left else { continue }
+            let span = max(right - left, 1)
+            switch segment.state {
+            case .working:
+                let thickness = HistoryGeometry.laneThickness(segment.effort)
+                let bar = CGRect(x: left, y: top + (HistoryGeometry.laneHeight - thickness) / 2, width: span, height: thickness)
+                context.fill(Path(roundedRect: bar, cornerRadius: 1), with: .color(tone))
+                outline(bar)
+            case .waiting:
+                let thickness = HistoryGeometry.laneThickness(nil)
+                let bar = CGRect(x: left, y: top + (HistoryGeometry.laneHeight - thickness) / 2, width: span, height: thickness)
+                context.fill(Path(roundedRect: bar, cornerRadius: 1),
+                             with: .color(tone.opacity(HistoryGeometry.opacity(.waiting))))
+                outline(bar)
+            case .stale:
+                // Wie `drawPhase` `.stale`: volle Höhe des Platzes (dort das Band, hier die Bahn), Schraffur im Ton der Bahn.
+                let bar = CGRect(x: left, y: top, width: span, height: HistoryGeometry.laneHeight)
+                hatch(&context, bar, color: tone)
+                outline(bar)
+            }
         }
     }
 
     /// Dünne Diagonalen in `Nebula.mute`, 4 pt Abstand, auf dem Raster der ganzen Zeile (Nachbarn laufen durch).
-    private static func hatch(_ context: inout GraphicsContext, _ rect: CGRect) {
+    private static func hatch(_ context: inout GraphicsContext, _ rect: CGRect, color: Color = Nebula.mute) {
         var clipped = context
         clipped.clip(to: Path(rect))
         let step = HistoryGeometry.hatchStep
@@ -207,7 +242,7 @@ struct AgentsTimelineRow: View, Equatable {
             path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
             x += step
         }
-        clipped.stroke(path, with: .color(Nebula.mute), lineWidth: 0.75)
+        clipped.stroke(path, with: .color(color), lineWidth: 0.75)
     }
 }
 
@@ -232,7 +267,21 @@ struct AgentsSummaryRow: View, Equatable {
             && lhs.zone == rhs.zone
     }
 
+    /// Bahn eines Codex-/agy-Laufs unter der Maus ([B14]); Claude-Bahnen behalten ihren Text.
+    private var hoveredRun: AgentLane? {
+        guard let id = hover?.agentID,
+              let lane = history?.lanes.first(where: { $0.agentID == id }), lane.tool != .claude else { return nil }
+        return lane
+    }
+
+    /// Zeile 1 und Zeile 2 des Lauf-Hovers aus `HistoryText.runHover`.
+    private var runHoverLines: [String]? {
+        guard let lane = hoveredRun, let now else { return nil }
+        return HistoryText.runHover(lane, agent: agent, now: now, zone: zone)
+    }
+
     private var hoverHeader: String? {
+        if let lines = runHoverLines { return lines[0] }
         guard let hover, let phase = hover.phase else { return nil }
         return (hover.agentID == nil ? "Main chat" : (agent?.type ?? "Agent"))
             + " · " + HistoryText.phaseHeader(phase, zone: zone)
@@ -250,6 +299,7 @@ struct AgentsSummaryRow: View, Equatable {
 
     /// Hover-Text, wenn die Maus einen Abschnitt oder eine Bahn trifft; sonst nil ([D3]: dann gilt die Summe).
     private var hoverText: String? {
+        if let lines = runHoverLines { return lines[1].isEmpty ? nil : lines[1] }
         if hover?.agentID != nil { return agent?.description }
         return hover != nil ? hoverPrompt : nil
     }
@@ -259,6 +309,12 @@ struct AgentsSummaryRow: View, Equatable {
     private var secondLine: some View {
         if let hoverText {
             Text(hoverText)
+        } else if let history, !history.runTotals.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(HistoryText.runSummaryLines(history.runTotals).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                }
+            }
         } else if let historySummary {
             ViewThatFits(in: .horizontal) {
                 ForEach(Array(HistoryText.summaryLines(historySummary).enumerated()), id: \.offset) { _, line in
@@ -328,12 +384,13 @@ struct AgentPastRow: View {
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
             Circle()
-                .strokeBorder(Nebula.mute, lineWidth: 1)
+                .strokeBorder(HistoryPalette.color(AgentsLayout.agentDot(agent, lane: lane)).opacity(0.6), lineWidth: 1)
                 .frame(width: 7, height: 7)
                 .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             VStack(alignment: .leading, spacing: 2) {
-                (Text(agent.type).foregroundStyle(Nebula.body)
-                    + Text(" " + agent.description).foregroundStyle(Nebula.mute))
+                let title = AgentsLayout.agentTitle(agent)
+                (Text(title.name).foregroundStyle(Nebula.body)
+                    + Text(" " + title.rest).foregroundStyle(Nebula.mute))
                     .font(.system(size: 12))
                 Text(AgentsLayout.pastAgentDetail(agent, lane: lane, now: now))
                     .font(.system(size: 10).monospacedDigit())

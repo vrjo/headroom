@@ -127,6 +127,7 @@ struct HistoryRefreshKey: Equatable {
         let agentID: String
         let running: Bool
         let end: TimeInterval?
+        let segments: [LaneSegment]
     }
     let step: TimeInterval
     let phaseCount: Int
@@ -156,6 +157,9 @@ final class AgentSampler {
     private(set) var historyBytesThisRun = 0
     private(set) var metaReadsThisRun = 0
     private var historyRoundRobin = 0
+    private(set) var runLedger = RunLedger()
+    private(set) var runProbes = 0
+    private(set) var runFileOpens = 0
 
     private let sessions: SessionDirectory
     private let projectsDirectory: URL
@@ -164,6 +168,10 @@ final class AgentSampler {
     private let currentDirectory: (pid_t) -> String?
     private let gpu: GPUClientReading
     private let launchEnvironment: (pid_t) -> ClaudeLaunch?
+    private let openFiles: (pid_t) -> [String]?
+    private let runHome: String
+    private let runUID: uid_t
+    private let rolloutBuild: (Int32, FileIdentity, Int64, TimeInterval, TimeInterval, inout Int) -> RolloutCursor?
 
     private var table: ProcessTable?
     /// K3: Gesamt-CPU des Rechners aus eigenen Δ-Ticks (nicht `CPUSampler`: anderer Takt). Läuft in jedem Lauf,
@@ -223,6 +231,10 @@ final class AgentSampler {
          currentDirectory: @escaping (pid_t) -> String? = { ProcessTable.currentDirectory($0) },
          gpu: GPUClientReading = IOKitGPUClients(),
          launchEnvironment: @escaping (pid_t) -> ClaudeLaunch? = { LaunchEnvironment.read(pid: $0) },
+         openFiles: @escaping (pid_t) -> [String]? = { OpenFiles.vnodePaths(pid: $0) },
+         runHome: String = NSHomeDirectory(),
+         runUID: uid_t = getuid(),
+         rolloutBuild: @escaping (Int32, FileIdentity, Int64, TimeInterval, TimeInterval, inout Int) -> RolloutCursor? = RolloutReader.build,
          now: @escaping () -> Date = Date.init) {
         self.now = now
         self.sessions = sessions
@@ -232,6 +244,10 @@ final class AgentSampler {
         self.currentDirectory = currentDirectory
         self.gpu = gpu
         self.launchEnvironment = launchEnvironment
+        self.openFiles = openFiles
+        self.runHome = runHome
+        self.runUID = runUID
+        self.rolloutBuild = rolloutBuild
         self.transcripts = TranscriptDirectory(url: projectsDirectory)
     }
 
@@ -360,6 +376,22 @@ final class AgentSampler {
 
         // Ablauf auch bei geschlossenem Dashboard, bevor ein Wiederöffnen den Stempel löscht.
         let measuredAt = now()
+        var observed: [ObservedRun] = []
+        for chat in report.chats {
+            guard case .chat(let tool) = chat.kind, tool == .codex || tool == .agy else { continue }
+            for info in chat.subagents where info.tool != .claude {
+                let parts = info.id.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 2, let pid = pid_t(parts[0]), let micros = Int64(parts[1]) else { continue }
+                observed.append(ObservedRun(key: info.id, tool: info.tool, ownerID: chat.parentID ?? chat.id,
+                                            start: Double(micros) / 1_000_000, pid: pid))
+            }
+            let key = "\(chat.rootPID):\(chat.rootStartMicroseconds)"
+            if chat.parentID == nil, chat.subagents.isEmpty, chat.id == "\(tool.rawValue):\(key)" {
+                observed.append(ObservedRun(key: key, tool: tool, ownerID: chat.id,
+                                            start: Double(chat.rootStartMicroseconds) / 1_000_000, pid: chat.rootPID))
+            }
+        }
+        runLedger.observe(observed, at: measuredAt.timeIntervalSince1970)
         historyCache = historyCache.filter {
             chatIDs.contains($0.key) && ($0.value.closedAt.map { measuredAt.timeIntervalSince($0) <= Self.historyKeep } ?? true)
         }
@@ -416,6 +448,11 @@ final class AgentSampler {
     /// Freitext: `description` wird aus `running` geleert, die Gedächtnis-Einträge fallen weg (ids und Zähler
     /// bleiben); der nächste Zähllauf liest meta.json neu, sodass ein später geöffnetes Dashboard sie wieder hat.
     func dropTranscripts() {
+        for var entry in runLedger.entries.values {
+            entry.cursor = nil
+            entry.lastRead = nil
+            runLedger.update(entry)
+        }
         historyNames = [:]
         let closed = now()
         for id in historyCache.keys where historyCache[id]?.closedAt == nil {
@@ -647,7 +684,63 @@ final class AgentSampler {
             }
             historyCache[chat.id]?.closedAt = nil
         }
+        let root = RunFile.root(for: .codexRollout, home: runHome)
+        if var entry = runLedger.entries.values.filter({
+            expanded.contains($0.ownerID) && $0.tool == .codex && $0.end == nil && $0.probe.state == .searching
+        }).min(by: { $0.key < $1.key }) {
+            entry.probe.record(RunFile.match(openFiles(entry.pid) ?? [], kind: .codexRollout, root: root, uid: runUID))
+            runProbes += 1
+            runLedger.update(entry)
+        }
+        // Fertige Einträge und Neuaufbauten nach .rebuild warten bis zum nächsten Abtastlauf.
+        var finished = Set<String>()
+        // Noch ladende Einträge setzen in Schritt (3) am selben Deskriptor fort.
+        var openedFiles: [String: RunFileOpened] = [:]
+        defer { for file in openedFiles.values { close(file.descriptor) } }
+        func readRuns(budget: inout Int) {
+            let candidates = runLedger.entries.values.filter {
+                guard expanded.contains($0.ownerID), !finished.contains($0.key) else { return false }
+                if case .found = $0.probe.state { return true }
+                return false
+            }.sorted {
+                if ($0.end == nil) != ($1.end == nil) { return $0.end == nil }
+                if $0.lastRead != $1.lastRead { return ($0.lastRead ?? -.infinity) < ($1.lastRead ?? -.infinity) }
+                return $0.key < $1.key
+            }
+            for var entry in candidates {
+                guard budget > 0, case .found(let path) = entry.probe.state else { continue }
+                entry.lastRead = time
+                if openedFiles[entry.key] == nil {
+                    runFileOpens += 1
+                    openedFiles[entry.key] = RunFile.open(path, kind: .codexRollout, root: root, uid: runUID)
+                }
+                if let file = openedFiles[entry.key] {
+                    if var cursor = entry.cursor {
+                        switch RolloutReader.advance(&cursor, descriptor: file.descriptor, identity: file.identity,
+                                                     size: file.size, now: time, budget: &budget) {
+                        case .rebuild:
+                            entry.cursor = nil
+                            finished.insert(entry.key)
+                        case .advanced, .unchanged:
+                            entry.cursor = cursor
+                        }
+                    } else {
+                        entry.cursor = rolloutBuild(file.descriptor, file.identity, file.size, entry.start, time, &budget)
+                        if entry.cursor == nil { entry.probe.giveUp() }
+                    }
+                } else {
+                    entry.probe.giveUp()
+                    entry.cursor = nil
+                }
+                if entry.cursor?.loaded == true { finished.insert(entry.key) }
+                runLedger.update(entry)
+            }
+        }
         var budget = Self.historyBytesPerRun
+        let allowance = min(524_288, budget)
+        var quarter = allowance
+        readRuns(budget: &quarter)
+        budget -= allowance - quarter
         let ids = eligible.keys.sorted()
         let loaded = ids.filter { historyCache[$0]?.cursor.loaded == true }
         let loading = ids.filter { historyCache[$0]?.cursor.loaded == false }
@@ -682,6 +775,11 @@ final class AgentSampler {
             if budget > 0 {
                 updateHistoryAgents(&entry, chat: report.chats[target.index], budget: &budget, now: time)
             }
+            historyCache[id] = entry
+        }
+        readRuns(budget: &budget)
+        for id in ids {
+            guard let target = eligible[id], var entry = historyCache[id] else { continue }
             var runs = entry.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID }
             if entry.cursor.loaded {
                 // Derselbe 15-s-Schritt wie in `history(runs:now:)`, sonst fehlt einer Bahn bis zu 15 s ihre Listenzeile.
@@ -695,21 +793,42 @@ final class AgentSampler {
                         runs[index].effort = model.effort.flatMap(Effort.init(rawValue:))
                     }
                 }
+                runs += runLedger.runs(owner: id, now: step)
                 let last = entry.cursor.builder.phases.last.map {
                     HistoryRefreshKey.Section(start: $0.start, state: $0.state, model: $0.model,
                         effort: $0.effort, planning: $0.planning, promptOffset: $0.promptOffset)
                 }
                 let key = HistoryRefreshKey(step: step, phaseCount: entry.cursor.builder.phases.count,
                     last: last, loadedFrom: entry.cursor.builder.loadedFrom,
-                    lanes: runs.map { HistoryRefreshKey.Lane(agentID: $0.agentID, running: $0.running, end: $0.end) })
+                    lanes: runs.map { HistoryRefreshKey.Lane(agentID: $0.agentID, running: $0.running, end: $0.end, segments: $0.segments) })
                 if key != entry.shownKey {
                     entry.shown = entry.cursor.builder.history(runs: runs, now: step)
                     entry.shownKey = key
                 }
                 report.chats[target.index].history = entry.shown
-                report.chats[target.index].pastAgents = past
+                let combined = past + runLedger.agents(owner: id).past
+                let lanes = entry.shown?.lanes ?? []
+                report.chats[target.index].pastAgents = combined.enumerated().sorted {
+                    let a = $0, b = $1
+                    let left = lanes.first { $0.agentID == a.element.id }?.end ?? -.infinity
+                    let right = lanes.first { $0.agentID == b.element.id }?.end ?? -.infinity
+                    return left == right ? a.offset < b.offset : left > right
+                }.map(\.element)
             }
             historyCache[id] = entry
+        }
+        let step = floor(time / Self.historyStep) * Self.historyStep
+        for index in report.chats.indices {
+            let chat = report.chats[index]
+            if chat.kind == .chat(.codex), chat.parentID == nil, expanded.contains(chat.id) {
+                report.chats[index].history = runLedger.standaloneHistory(owner: chat.id, now: step)
+            }
+            let running = runLedger.agents(owner: chat.parentID ?? chat.id).running
+            for agentIndex in chat.subagents.indices where chat.subagents[agentIndex].tool != .claude {
+                if let info = running.first(where: { $0.id == chat.subagents[agentIndex].id }) {
+                    report.chats[index].subagents[agentIndex].model = info.model
+                }
+            }
         }
         historyBytesThisRun = Self.historyBytesPerRun - budget
     }
