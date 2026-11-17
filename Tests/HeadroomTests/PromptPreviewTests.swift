@@ -64,6 +64,12 @@ final class PromptPreviewTests: XCTestCase {
 
     func testOffsetBeyondReadOffsetRefused() throws {
         let s = try setup()
+        // Doppelschutz: Die Bereichsgrenze und die Prüfung auf gemerkte Eingabestellen
+        // lehnen diese Offsets beide ab. historyCache ist private(set), HistoryEntry
+        // ein Werttyp; eine Änderung seiner Kopie erreicht den Sampler nicht.
+        // Eine gemerkte Stelle >= readOffset lässt sich deshalb ohne verbotenen
+        // Testzugang nicht herstellen. Die Bereichsbedingung ist hier dokumentiert,
+        // aber durch diesen Test nicht unabhängig von der Stellenprüfung abgesichert.
         let end = try XCTUnwrap(s.sampler.historyCache[s.chat.id]?.cursor.readOffset)
         XCTAssertGreaterThan(end, 0)
         XCTAssertTrue(s.sampler.promptPreview(chatID: s.chat.id, offset: end) == nil)
@@ -84,6 +90,15 @@ final class PromptPreviewTests: XCTestCase {
 
     @MainActor
     func testAllowedNeedsAllFour() {
+        // Verdrahtung in agentPromptPreview: setting = agentsPromptOnHover,
+        // dashboardOpen = agentsDashboardOpen, readsTranscripts =
+        // agentCadence.readsTranscripts, showAIItem = showAIItem; danach ausschließlich
+        // agentSampler?.promptPreview(chatID: chatID, offset: offset).
+        // MonitorModel.init und agentSampler sind privat; vorhandene Testhilfen
+        // erlauben weder einen synthetischen Sampler noch dessen Aufrufzähler.
+        // Ein nil für einen unbekannten Chat wäre auch ohne Wächter grün und somit
+        // keine Positivkontrolle der Modellverdrahtung. Ohne neue Produktions-API:
+        // dokumentiert, K10-Test prüft die Verdrahtung mit.
         for bits in 0..<16 {
             let setting = bits & 1 != 0
             let dashboard = bits & 2 != 0
@@ -136,17 +151,35 @@ final class PromptPreviewTests: XCTestCase {
     }
 
     func testNotStoredAnywhere() throws {
+        struct Holder { let text: String }
         let s = try setup()
         let preview = s.sampler.promptPreview(chatID: s.chat.id, offset: 0)
         XCTAssertEqual(s.sampler.promptReads, 1)
         let returned = try XCTUnwrap(preview)
+        let input = "Plane die Karten für K3 sk-FAKE0000000000000000"
+        let fragment = "Plane die Karten für K3"
+        // Dieselbe Hilfe muss verschachtelten Text und den Vorschauwert finden.
+        XCTAssertTrue(strings(in: Holder(text: input)).contains(input))
+        XCTAssertTrue(strings(in: Holder(text: returned)).contains(returned))
         XCTAssertTrue(strings(in: returned).contains(returned))
+        XCTAssertTrue(strings(in: returned).contains { $0.contains(fragment) })
+        // Auch einen nur bis zum nächsten Lauf gehaltenen Ergebnis-Cache erkennen.
+        let afterPreview = strings(in: s.sampler)
+        XCTAssertFalse(afterPreview.contains {
+            $0.contains(input) || $0.contains(returned) || $0.contains(fragment)
+                || $0.contains("sk-FAKE0000000000000000")
+        })
+        let report = try XCTUnwrap(s.sampler.run(keepReport: true, expanded: [s.chat.id]).report)
         var feed = AgentsFeedState()
-        feed.report = s.report
+        feed.report = report
         let entry = try XCTUnwrap(s.sampler.historyCache[s.chat.id])
-        for value: Any in [feed, s.report, entry] {
+        // Mirror prüft gespeicherte Felder; Inhalte eingefangener Closures bleiben unsichtbar.
+        for value: Any in [feed, report, entry, s.sampler] {
             let values = strings(in: value)
-            XCTAssertFalse(values.contains { $0.contains(returned) || $0.contains("Plane die Karten für K3") || $0.contains("sk-FAKE0000000000000000") })
+            XCTAssertFalse(values.contains {
+                $0.contains(input) || $0.contains(returned) || $0.contains(fragment)
+                    || $0.contains("sk-FAKE0000000000000000")
+            })
         }
     }
 
