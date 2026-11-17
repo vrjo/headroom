@@ -1,4 +1,4 @@
-# Überblick – Headroom (Stand 2026-11-15)
+# Überblick – Headroom (Stand 2026-11-17)
 
 Kurzkarte für jeden neuen Chat. Details: `docs/PROJECT-STATE.md` (Übergabe, Regeln §3),
 `docs/ARCHITECTURE.md` (Messung, Oberfläche, englisch).
@@ -58,7 +58,14 @@ noch nicht von zweitblick geprüft – vor den Karten von M-Ü4 nachholen. Noch 
 **M-X1 gebaut (2026-11-16):** Codex-/agy-Läufe je Projekt als eine aufklappbare Zeile (`codex-agenten.md`).
 **M-L2 / M-Ü0 Messrunde (2026-11-16):** Ruhe-CPU bei geschlossenem Fenster ≈ 0,7 % (≤ 1 % erfüllt, < 0,3 % unrealistisch bei 1-s-Takt, `messung-ml2.md`).
 Dashboard offen 3,1 % → 2,5 % durch „3-s-Scan nur in RAM-/CPU-Ansicht“ (`messung-mu0.md`); Heap-Rückgabe (`MemoryRelief`, 032be02) wirkte nicht und ist wieder
-entfernt (Footprint offen 37–38 MB, geschlossen 35 MB, Ursache Zerstückelung). **Entscheidungstor M-Ü0 wartet auf den Nutzer** (Grenzen für das angeheftete Board). 421 Tests, 0 Fehler.
+entfernt (Footprint offen 37–38 MB, geschlossen 35 MB, Ursache Zerstückelung). Entscheidungstor M-Ü0 (2026-11-16, Nutzer: „Grenzen anheben“): angeheftetes Board ≤ 1,5 % CPU und ≤ 40 MB (Mittel über 1 h, Spitze ≤ 60 MB); geschlossen und Blase unverändert.
+
+**M-Ü1 gebaut (2026-11-16/17, Commits 30a40d6 … 2064ebf), K11 (1-h-Messung angeheftet) offen:** Board als zweites Fenster, Einrasten, Takt-Stufe „angeheftet“, Zählung (Kopfzeile Chats/Agenten/waiting),
+Reserve schrumpft nach 60 s, „Immer aufgeklappt“, „for n min“, Neuzeichnen nur bei geänderten Daten (`AgentsFeed`). Karten `uebersicht-mu1-karten.md`. Nacharbeit K10b (Blasen-Reserve zurücksetzen, „<1 %“ im Kopf, Logger static, Wackeltest) läuft.
+
+**M-X2 gebaut (2026-11-17, Commits 5d2ff83 … 23a1b58, Messung 303b318):** Codex-/agy-Läufe stehen aufklappbar unter dem startenden Claude-Hauptchat (Konzept `codex-unter-claude.md`, Karten `codex-unter-claude-karten.md`,
+Messung `messung-mx2.md`): Startumgebung (`CLAUDE_PID`, Sitzungs-ID) per `KERN_PROCARGS2` einmal je Lauf gelesen, strenger Parser (`LaunchEnvironment`), Zuordnung im Klassifizierer (Vorfahre/Startzeit, Läufe direkt unter launchd nur mit passender Sitzung), Falten im Sampler (`RunNesting`), Zählung/Signal (`workingAgents`, Warten vor Läufen).
+Selbst gestartete Läufe ohne Chat bleiben eigene Zeile. Befund: SIP-Systemprogramme geben keine Umgebung heraus (nur Kopien in Tests). Gerätetest: Fälle 3–7 erfüllt, [G1] stabil, Kosten 0,54 % CPU. K5b entfällt vorerst (`/clear` ungetestet). 578 Tests, 0 Fehler. mbp-Update und Hinweis an den Solo-Chat [V1]/[V2] stehen beim Nutzer.
 
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
