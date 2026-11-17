@@ -1,0 +1,247 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1250 720" width="1250" height="720" font-family="-apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+<rect x="0.0" y="0.0" width="1250.0" height="720.0" rx="0" fill="#15161C" fill-opacity="1.0"/>
+<text x="20.0" y="36.0" font-size="15" fill="#F2F3F7" font-weight="600" text-anchor="start">Heute (Stand e39783d)</text>
+<text x="424.0" y="36.0" font-size="15" fill="#F2F3F7" font-weight="600" text-anchor="start">Vorschlag M-Ü2b</text>
+<rect x="20.0" y="56.0" width="384.0" height="596.0" rx="12" fill="#0B0B10" fill-opacity="1.0" stroke="#23242E" stroke-width="1"/>
+<text x="38.0" y="90.0" font-size="14" fill="#F2F3F7" font-weight="600" text-anchor="start">AI agents</text>
+<text x="386.0" y="90.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="end">⇕   ⌖</text>
+<text x="38.0" y="109.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">1 chat · 4 agents working</text>
+<text x="380.0" y="109.0" font-size="10.5" fill="#767B89" font-weight="400" text-anchor="end">Memory</text>
+<rect x="38.0" y="118.0" width="348.0" height="1.0" rx="0" fill="#262731" fill-opacity="1.0"/>
+<text x="38.0" y="139.0" font-size="12" fill="#F2F3F7" font-weight="600" text-anchor="start">This Mac</text>
+<circle cx="116" cy="135" r="3.5" fill="#E6D36A"/>
+<circle cx="126" cy="135" r="3.5" fill="#F2A65A"/>
+<text x="220.0" y="139.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">41 %   8.0 / 16 GB</text>
+<text x="386.0" y="139.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">33 W</text>
+<text x="44.0" y="168.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">Claude</text>
+<text x="98.0" y="168.0" font-size="10.5" fill="#F2F3F7" font-weight="600" text-anchor="start">31 % CPU · 18 % GPU</text>
+<text x="44.0" y="184.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">Chats</text>
+<text x="98.0" y="184.0" font-size="10.5" fill="#F2F3F7" font-weight="600" text-anchor="start">4 %  swift-build</text>
+<text x="44.0" y="200.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">Other</text>
+<text x="98.0" y="200.0" font-size="10.5" fill="#767B89" font-weight="400" text-anchor="start">System 14 % · WindowServer 7 %</text>
+<rect x="38.0" y="214.0" width="348.0" height="40.0" rx="6" fill="#FFFFFF" fill-opacity="0.04"/>
+<rect x="38.5" y="214.5" width="347.0" height="39.0" rx="6" fill="none" fill-opacity="1.0" stroke="#767B89" stroke-width="1" stroke-dasharray="3 2"/>
+<text x="47.0" y="238.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">⌄</text>
+<circle cx="67" cy="234" r="3.5" fill="#D97757"/>
+<rect x="78.0" y="226.0" width="44.0" height="16.0" rx="4" fill="#D97757" fill-opacity="0.22"/>
+<text x="100.0" y="237.5" font-size="10" fill="#D97757" font-weight="600" text-anchor="middle">Claude</text>
+<text x="130.0" y="231.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">Headroom · Konzept Übersicht</text>
+<text x="130.0" y="245.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sonnet 5.5 · medium · — · 4 agents w…</text>
+<text x="380.0" y="233.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">1.1 GB</text>
+<rect x="324.0" y="240.0" width="56.0" height="3.0" rx="1.5" fill="#FFFFFF" fill-opacity="0.08"/>
+<rect x="324.0" y="240.0" width="9.0" height="3.0" rx="1.5" fill="#D97757" fill-opacity="1.0"/>
+<rect x="141.5" y="258.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="221.0" y="258.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="300.5" y="258.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="62.0" y="264.0" width="47.7" height="8.0" rx="1" fill="#F2EAFF" fill-opacity="1.0"/>
+<rect x="109.7" y="264.0" width="15.9" height="8.0" rx="1" fill="#F2EAFF" fill-opacity="0.3"/>
+<rect x="125.6" y="262.0" width="137.8" height="10.0" rx="1" fill="#EE66C8" fill-opacity="1.0"/>
+<text x="129.6" y="270.5" font-size="8" fill="#1A0A16" font-weight="700" text-anchor="start">Opus xhigh</text>
+<rect x="263.4" y="262.0" width="26.5" height="10.0" rx="1" fill="#EE66C8" fill-opacity="0.3"/>
+<rect x="316.4" y="266.0" width="63.6" height="6.0" rx="1" fill="#56D2EC" fill-opacity="1.0"/>
+<rect x="77.9" y="275.5" width="53.0" height="3.0" rx="1.5" fill="#4B3FC4" fill-opacity="1.0"/>
+<rect x="157.4" y="275.5" width="53.0" height="3.0" rx="1.5" fill="#EE66C8" fill-opacity="1.0"/>
+<rect x="279.3" y="275.5" width="100.7" height="3.0" rx="1.5" fill="#56D2EC" fill-opacity="1.0"/>
+<text x="62.0" y="306.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">-60</text>
+<text x="141.5" y="306.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-45</text>
+<text x="221.0" y="306.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-30</text>
+<text x="300.5" y="306.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-15</text>
+<text x="380.0" y="306.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="end">now (12:16)</text>
+<text x="62.0" y="321.0" font-size="10" fill="#B4B8C4" font-weight="400" text-anchor="start">Fable 9 min · Opus 26 min · Sonnet 12 min · waited for you 8 mi…</text>
+<rect x="38.0" y="334.0" width="348.0" height="39.0" rx="6" fill="#FFFFFF" fill-opacity="0.03"/>
+<circle cx="67" cy="354" r="3.5" fill="#D97757"/>
+<text x="78.0" y="351.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">umsetzer</text>
+<text x="134.0" y="351.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">K3 SSHRunner bauen</text>
+<text x="78.0" y="365.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sonnet 5.5 · high · since 11:57 (19 min) · Working</text>
+<rect x="38.0" y="374.0" width="348.0" height="39.0" rx="6" fill="#FFFFFF" fill-opacity="0.03"/>
+<circle cx="67" cy="394" r="3.5" fill="#D97757"/>
+<text x="78.0" y="391.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">codex exec</text>
+<text x="145.0" y="391.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">since 12:02</text>
+<text x="78.0" y="405.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Working</text>
+<rect x="38.0" y="414.0" width="348.0" height="39.0" rx="6" fill="#FFFFFF" fill-opacity="0.03"/>
+<circle cx="67" cy="434" r="3.5" fill="#D97757"/>
+<text x="78.0" y="431.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">agy</text>
+<text x="104.0" y="431.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">since 12:07</text>
+<text x="78.0" y="445.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Working</text>
+<rect x="38.0" y="454.0" width="348.0" height="39.0" rx="6" fill="#FFFFFF" fill-opacity="0.03"/>
+<circle cx="67" cy="474" r="3.0" fill="none" stroke="#767B89" stroke-width="1.2"/>
+<text x="78.0" y="471.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">kartenplaner</text>
+<text x="154.0" y="471.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="start">Karten M-N1</text>
+<text x="78.0" y="485.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Opus 5.5 · high · 11:34–11:44 (10 min)</text>
+<rect x="38.0" y="494.0" width="348.0" height="39.0" rx="6" fill="#FFFFFF" fill-opacity="0.03"/>
+<circle cx="67" cy="514" r="3.0" fill="none" stroke="#767B89" stroke-width="1.2"/>
+<text x="78.0" y="511.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">leser</text>
+<text x="112.0" y="511.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="start">Fundstellen Query</text>
+<text x="78.0" y="525.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Haiku 4.5 · high · 11:19–11:29 (10 min)</text>
+<circle cx="47" cy="597" r="3" fill="#F2EAFF"/>
+<text x="53.0" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Fable</text>
+<circle cx="88.5" cy="597" r="3" fill="#56D2EC"/>
+<text x="94.5" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Sonnet</text>
+<circle cx="134.9" cy="597" r="3" fill="#EE66C8"/>
+<text x="140.9" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Opus</text>
+<circle cx="171.5" cy="597" r="3" fill="#4B3FC4"/>
+<text x="177.5" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Haiku</text>
+<circle cx="213.0" cy="597" r="3" fill="#686E7A"/>
+<text x="219.0" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Other</text>
+<text x="380.0" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="end">agents</text>
+<rect x="339.0" y="594.5" width="10.0" height="1.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<rect x="339.0" y="597.5" width="10.0" height="1.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<text x="332.0" y="600.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="end">main chat</text>
+<rect x="278.0" y="595.0" width="10.0" height="4.0" rx="1" fill="#767B89" fill-opacity="1.0"/>
+<rect x="38.0" y="610.0" width="348.0" height="1.0" rx="0" fill="#262731" fill-opacity="1.0"/>
+<text x="38.0" y="632.0" font-size="10.5" fill="#767B89" font-weight="400" text-anchor="start">Routing: not set up</text>
+<text x="386.0" y="632.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="end">⚙   ?</text>
+<rect x="424.0" y="56.0" width="384.0" height="646.0" rx="12" fill="#0B0B10" fill-opacity="1.0" stroke="#23242E" stroke-width="1"/>
+<text x="442.0" y="90.0" font-size="14" fill="#F2F3F7" font-weight="600" text-anchor="start">AI agents</text>
+<text x="790.0" y="90.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="end">⇕   ⌖</text>
+<text x="442.0" y="109.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">3 chats · 5 agents working</text>
+<text x="784.0" y="109.0" font-size="10.5" fill="#767B89" font-weight="400" text-anchor="end">Memory</text>
+<rect x="442.0" y="118.0" width="348.0" height="1.0" rx="0" fill="#262731" fill-opacity="1.0"/>
+<rect x="442.0" y="125.0" width="30.0" height="20.0" rx="6" fill="#FFFFFF" fill-opacity="0.08"/>
+<text x="457.0" y="139.0" font-size="10.5" fill="#F2F3F7" font-weight="600" text-anchor="middle">All</text>
+<text x="486.0" y="139.0" font-size="10.5" fill="#767B89" font-weight="600" text-anchor="start">This Mac</text>
+<text x="550.0" y="139.0" font-size="10.5" fill="#767B89" font-weight="600" text-anchor="start">mbp</text>
+<rect x="442.0" y="152.0" width="348.0" height="1.0" rx="0" fill="#262731" fill-opacity="1.0"/>
+<text x="442.0" y="174.0" font-size="12" fill="#F2F3F7" font-weight="600" text-anchor="start">This Mac</text>
+<circle cx="520" cy="170" r="3.5" fill="#E6D36A"/>
+<circle cx="530" cy="170" r="3.5" fill="#F2A65A"/>
+<text x="546.0" y="174.0" font-size="10.5" fill="#F2F3F7" font-weight="400" text-anchor="start">4 working</text>
+<text x="624.0" y="174.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">41 %   8.0 / 16 GB</text>
+<text x="790.0" y="174.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">33 W</text>
+<rect x="442.0" y="186.0" width="348.0" height="322.0" rx="6" fill="#FFFFFF" fill-opacity="0.04"/>
+<rect x="442.5" y="186.5" width="347.0" height="321.0" rx="6" fill="none" fill-opacity="1.0" stroke="#767B89" stroke-width="1" stroke-dasharray="3 2"/>
+<text x="451.0" y="210.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">⌄</text>
+<circle cx="471" cy="206" r="3.5" fill="#56D2EC"/>
+<rect x="482.0" y="198.0" width="44.0" height="16.0" rx="4" fill="#D97757" fill-opacity="0.22"/>
+<text x="504.0" y="209.5" font-size="10" fill="#D97757" font-weight="600" text-anchor="middle">Claude</text>
+<text x="534.0" y="203.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">Headroom · Konzept Übersicht</text>
+<text x="534.0" y="217.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sonnet · medium · Editing · for 12 min</text>
+<text x="784.0" y="205.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">1.1 GB</text>
+<rect x="728.0" y="212.0" width="56.0" height="3.0" rx="1.5" fill="#FFFFFF" fill-opacity="0.08"/>
+<rect x="728.0" y="212.0" width="9.0" height="3.0" rx="1.5" fill="#D97757" fill-opacity="1.0"/>
+<rect x="545.5" y="230.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="625.0" y="230.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="704.5" y="230.0" width="0.6" height="40.0" rx="0" fill="#FFFFFF" fill-opacity="0.1"/>
+<rect x="466.0" y="236.0" width="47.7" height="8.0" rx="1" fill="#F2EAFF" fill-opacity="1.0"/>
+<rect x="513.7" y="236.0" width="15.9" height="8.0" rx="1" fill="#F2EAFF" fill-opacity="0.3"/>
+<rect x="529.6" y="234.0" width="137.8" height="10.0" rx="1" fill="#EE66C8" fill-opacity="1.0"/>
+<rect x="667.4" y="234.0" width="26.5" height="10.0" rx="1" fill="#EE66C8" fill-opacity="0.3"/>
+<rect x="720.4" y="238.0" width="63.6" height="6.0" rx="1" fill="#56D2EC" fill-opacity="1.0"/>
+<rect x="481.9" y="247.5" width="53.0" height="3.0" rx="1.5" fill="#4B3FC4" fill-opacity="1.0"/>
+<rect x="561.4" y="247.5" width="53.0" height="3.0" rx="1.5" fill="#EE66C8" fill-opacity="1.0"/>
+<rect x="683.3" y="247.5" width="100.7" height="3.0" rx="1.5" fill="#56D2EC" fill-opacity="1.0"/>
+<rect x="603.8" y="254.0" width="42.4" height="2.0" rx="1.0" fill="#10A37F" fill-opacity="1.0"/>
+<rect x="709.8" y="254.0" width="74.2" height="2.0" rx="1.0" fill="#10A37F" fill-opacity="1.0"/>
+<rect x="736.3" y="259.5" width="47.7" height="3.0" rx="1.5" fill="#4285F4" fill-opacity="1.0"/>
+<text x="466.0" y="278.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">-60</text>
+<text x="545.5" y="278.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-45</text>
+<text x="625.0" y="278.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-30</text>
+<text x="704.5" y="278.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="middle">-15</text>
+<text x="784.0" y="278.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="end">now (12:16)</text>
+<text x="466.0" y="293.0" font-size="10" fill="#B4B8C4" font-weight="400" text-anchor="start">Fable 9 · Opus 26 · Sonnet 12 min · waited 8 min</text>
+<circle cx="471" cy="326" r="3.5" fill="#56D2EC"/>
+<text x="482.0" y="323.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">umsetzer</text>
+<text x="538.0" y="323.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">K3 SSHRunner bauen</text>
+<text x="482.0" y="337.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sonnet · high · since 11:57 (19 min) · Editing</text>
+<circle cx="471" cy="366" r="3.5" fill="#10A37F"/>
+<text x="482.0" y="363.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">codex</text>
+<text x="520.0" y="363.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">K4 Tests ergänzen</text>
+<text x="482.0" y="377.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sol · medium · since 12:02 (14 min) · Working</text>
+<circle cx="471" cy="406" r="3.5" fill="#4285F4"/>
+<text x="482.0" y="403.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">agy</text>
+<text x="508.0" y="403.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">Doku verdichten</text>
+<text x="482.0" y="417.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Hydrogen · high · since 12:07 (9 min) · Working</text>
+<circle cx="471" cy="446" r="3.0" fill="none" stroke="#EE66C8" stroke-width="1.2"/>
+<text x="482.0" y="443.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">kartenplaner</text>
+<text x="558.0" y="443.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="start">Karten M-N1</text>
+<text x="482.0" y="457.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Opus · high · 11:34–11:44 (10 min)</text>
+<circle cx="471" cy="486" r="3.0" fill="none" stroke="#10A37F" stroke-width="1.2"/>
+<text x="482.0" y="483.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start">codex</text>
+<text x="520.0" y="483.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="start">K2 Scanner</text>
+<text x="482.0" y="497.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Sol · medium · 11:42–11:50 (8 min)</text>
+<text x="442.0" y="534.0" font-size="12" fill="#F2F3F7" font-weight="600" text-anchor="start">mbp</text>
+<circle cx="520" cy="530" r="3.5" fill="#CFE07A"/>
+<circle cx="530" cy="530" r="3.5" fill="#F2C45A"/>
+<text x="546.0" y="534.0" font-size="10.5" fill="#F2F3F7" font-weight="400" text-anchor="start">4 working</text>
+<text x="624.0" y="534.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="start">65 %   11 / 16 GB</text>
+<text x="790.0" y="534.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">18 W</text>
+<rect x="442.0" y="546.0" width="348.0" height="40.0" rx="6" fill="#FFFFFF" fill-opacity="0.04"/>
+<rect x="442.5" y="546.5" width="347.0" height="39.0" rx="6" fill="none" fill-opacity="1.0" stroke="#767B89" stroke-width="1" stroke-dasharray="3 2"/>
+<text x="451.0" y="570.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start"></text>
+<circle cx="471" cy="566" r="3.5" fill="#EE66C8"/>
+<rect x="482.0" y="558.0" width="44.0" height="16.0" rx="4" fill="#D97757" fill-opacity="0.22"/>
+<text x="504.0" y="569.5" font-size="10" fill="#D97757" font-weight="600" text-anchor="middle">Claude</text>
+<text x="534.0" y="563.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">Website · Task 1</text>
+<text x="534.0" y="577.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start">Opus · high · 2 agents working</text>
+<text x="784.0" y="565.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">500 MB</text>
+<rect x="728.0" y="572.0" width="56.0" height="3.0" rx="1.5" fill="#FFFFFF" fill-opacity="0.08"/>
+<rect x="728.0" y="572.0" width="5.0" height="3.0" rx="1.5" fill="#D97757" fill-opacity="1.0"/>
+<rect x="442.0" y="587.0" width="348.0" height="40.0" rx="6" fill="#FFFFFF" fill-opacity="0.04"/>
+<text x="451.0" y="611.0" font-size="12" fill="#B4B8C4" font-weight="400" text-anchor="start"></text>
+<circle cx="471" cy="607" r="3.5" fill="#10A37F"/>
+<rect x="482.0" y="599.0" width="44.0" height="16.0" rx="4" fill="#10A37F" fill-opacity="0.22"/>
+<text x="504.0" y="610.5" font-size="10" fill="#10A37F" font-weight="600" text-anchor="middle">Codex</text>
+<text x="534.0" y="604.0" font-size="12" fill="#F2F3F7" font-weight="400" text-anchor="start">Website · Task 2</text>
+<text x="534.0" y="618.0" font-size="10" fill="#767B89" font-weight="400" text-anchor="start"></text>
+<text x="784.0" y="606.0" font-size="10.5" fill="#B4B8C4" font-weight="400" text-anchor="end">400 MB</text>
+<rect x="728.0" y="613.0" width="56.0" height="3.0" rx="1.5" fill="#FFFFFF" fill-opacity="0.08"/>
+<rect x="728.0" y="613.0" width="4.0" height="3.0" rx="1.5" fill="#10A37F" fill-opacity="1.0"/>
+<circle cx="451" cy="647" r="3" fill="#F2EAFF"/>
+<text x="457.0" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Fable</text>
+<circle cx="492.5" cy="647" r="3" fill="#EE66C8"/>
+<text x="498.5" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Opus</text>
+<circle cx="529.1" cy="647" r="3" fill="#56D2EC"/>
+<text x="535.1" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Sonnet</text>
+<circle cx="575.5" cy="647" r="3" fill="#4B3FC4"/>
+<text x="581.5" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Haiku</text>
+<circle cx="617.0" cy="647" r="3" fill="#10A37F"/>
+<text x="623.0" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">Codex</text>
+<circle cx="658.5" cy="647" r="3" fill="#4285F4"/>
+<text x="664.5" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="start">agy</text>
+<text x="784.0" y="650.0" font-size="9" fill="#767B89" font-weight="400" text-anchor="end">effort</text>
+<rect x="738.0" y="648.0" width="3.0" height="2.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<rect x="742.0" y="646.0" width="3.0" height="4.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<rect x="746.0" y="644.0" width="3.0" height="6.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<rect x="750.0" y="642.0" width="3.0" height="8.0" rx="0" fill="#767B89" fill-opacity="1.0"/>
+<rect x="442.0" y="660.0" width="348.0" height="1.0" rx="0" fill="#262731" fill-opacity="1.0"/>
+<text x="442.0" y="682.0" font-size="10.5" fill="#767B89" font-weight="400" text-anchor="start">Routing: not set up</text>
+<text x="790.0" y="682.0" font-size="12" fill="#767B89" font-weight="400" text-anchor="end">⚙   ?</text>
+<circle cx="838" cy="170.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="174.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">1</text>
+<line x1="812" y1="170.5" x2="829" y2="170.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="174.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Rechner als Überschrift: darunter steht, was dort läuft</text>
+<circle cx="838" cy="198.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="202.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">2</text>
+<line x1="812" y1="198.5" x2="829" y2="198.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="202.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Punkt = Modell (gleiche Farbe wie Streifen und Legende),</text>
+<text x="854.0" y="216.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Marke = Werkzeug</text>
+<circle cx="838" cy="240.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="244.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">3</text>
+<line x1="812" y1="240.5" x2="829" y2="240.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="244.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Keine Schrift im Balken: Farbe = Modell, Höhe = Stufe (Legende)</text>
+<circle cx="838" cy="258.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="262.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">4</text>
+<line x1="812" y1="258.5" x2="829" y2="258.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="262.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Codex- und agy-Läufe als Bahnen (Grün, Blau), auch beendete</text>
+<circle cx="838" cy="289.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="293.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">5</text>
+<line x1="812" y1="289.5" x2="829" y2="289.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="293.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Nichts wird abgeschnitten (Unterzeile, Summenzeile)</text>
+<circle cx="838" cy="362.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="366.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">6</text>
+<line x1="812" y1="362.5" x2="829" y2="362.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="366.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Lauf-Zeile wie jede Agentenzeile: Aufgabe, Modell · Stufe ·</text>
+<text x="854.0" y="380.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Zeitraum · Tätigkeit; Punkt = Farbe der Bahn</text>
+<circle cx="838" cy="482.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="486.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">7</text>
+<line x1="812" y1="482.5" x2="829" y2="482.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="486.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Ein Rahmen je Chat: Streifen und Agenten gehören sichtbar dazu</text>
+<circle cx="838" cy="530.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="534.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">8</text>
+<line x1="812" y1="530.5" x2="829" y2="530.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="534.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Gleiche Zeilenform auf jedem Rechner</text>
+<circle cx="838" cy="646.5" r="8" fill="none" stroke="#B4B8C4" stroke-width="1"/>
+<text x="838.0" y="650.0" font-size="10" fill="#F2F3F7" font-weight="600" text-anchor="middle">9</text>
+<line x1="812" y1="646.5" x2="829" y2="646.5" stroke="#767B89" stroke-width="1"/>
+<text x="854.0" y="650.0" font-size="11" fill="#B4B8C4" font-weight="400" text-anchor="start">Legende: nur vorhandene Töne, dazu Höhe = Stufe (niedrig bis hoch)</text>
+</svg>

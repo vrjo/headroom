@@ -168,6 +168,19 @@ struct AgentStatusDot: NSViewRepresentable {
     }
 }
 
+extension AgentStatusDot.State {
+    /// [D1]: Modellton (`HistoryPalette`) oder Werkzeugfarbe (`AgentToolColor`) aus der reinen Regel `AgentsLayout.chatDot`.
+    init(_ dot: ChatDot) {
+        switch dot {
+        case .working(.model(let model)): self = .working(HistoryPalette.color(model))
+        case .working(.tool(let tool)): self = .working(AgentToolColor.color(for: .chat(tool)) ?? Nebula.body)
+        case .waiting: self = .waiting
+        case .idle: self = .idle
+        case .leftRunning: self = .leftRunning
+        }
+    }
+}
+
 /// Rein, ohne Modell – für Snapshots und den Höhentest.
 struct AgentsDashboard: View {
     let sections: [AgentHostSection]
@@ -208,7 +221,7 @@ struct AgentsDashboard: View {
     private var combined: (rows: [AgentRow], more: Int)? {
         guard !hosts.isEmpty, selectedTab == .all else { return nil }
         return AgentsLayout.allRows(local: sections.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
-                                    remote: sections.flatMap { $0.remoteRows ?? [] }, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
+                                    remote: sections.flatMap { $0.remoteRows ?? [] }, hosts: hosts, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
     }
 
     /// Sichtbare Zeilen wie in den Abschnitten (Reihenfolge egal): gibt es einen Verlauf-Streifen?
@@ -218,6 +231,16 @@ struct AgentsDashboard: View {
             section.remoteRows == nil && AgentsLayout.showsLegend(
                 rows: AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
         }
+    }
+
+    /// Töne der Legende ([D4]): nur Modelle, die in den sichtbaren Zeilen und Streifen vorkommen.
+    private var legendTones: [ModelAlias] {
+        let chats = activeSections.flatMap { $0.report?.chats ?? [] }
+        if let combined { return AgentsLayout.legendTones(rows: combined.rows, chats: chats, now: historyNow) }
+        let rows = activeSections.filter { $0.remoteRows == nil }.flatMap {
+            AgentsLayout.rows($0.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil)
+        }
+        return AgentsLayout.legendTones(rows: rows, chats: chats, now: historyNow)
     }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
@@ -239,7 +262,7 @@ struct AgentsDashboard: View {
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
                 )
             }
-            if showsLegend { AgentsLegend() }
+            if showsLegend { AgentsLegend(tones: legendTones) }
             footer
         }
         .padding(.horizontal, 18)
@@ -370,24 +393,36 @@ struct AgentsDashboard: View {
     }
 }
 
-/// Eine kleine Legende für alle Verlauf-Streifen: Modellfarben, wenn Platz ist auch Hauptchat und Agenten.
-/// Steht über der Fußzeile; die Breite reicht für beide Teile, sonst entfällt der rechte (`ViewThatFits`).
+/// Eine kleine Legende für alle Verlauf-Streifen: Modellfarben (nur die zu sehenden), die Treppe „effort“,
+/// wenn Platz ist auch Hauptchat und Agenten. Steht über der Fußzeile; passt nicht alles, entfällt zuerst der
+/// rechte Teil, dann die Treppe (`ViewThatFits`).
 struct AgentsLegend: View {
-    private static let models: [(String, ModelAlias)] = [
-        ("Fable", .fable), ("Sonnet", .sonnet), ("Opus", .opus), ("Haiku", .haiku), ("Other", .other)]
+    let tones: [ModelAlias]
 
     private func text(_ value: String) -> some View {
         Text(value).font(.system(size: 9)).foregroundStyle(Nebula.mute).lineLimit(1).fixedSize()
     }
 
-    private var modelItems: some View {
+    private var toneItems: some View {
         HStack(spacing: 7) {
-            ForEach(Self.models, id: \.0) { name, model in
+            ForEach(tones, id: \.self) { model in
                 HStack(spacing: 3) {
                     Circle().fill(HistoryPalette.color(model)).frame(width: 6, height: 6)
-                    text(name)
+                    text(model.display)
                 }
             }
+        }
+    }
+
+    /// Vier Stufen 2/4/6/8 pt hoch: die Balkenhöhe im Streifen ist die Stufe.
+    private var effortItems: some View {
+        HStack(spacing: 3) {
+            HStack(alignment: .bottom, spacing: 1) {
+                ForEach([2, 4, 6, 8], id: \.self) { height in
+                    RoundedRectangle(cornerRadius: 0.5).fill(Nebula.mute).frame(width: 3, height: CGFloat(height))
+                }
+            }
+            text("effort")
         }
     }
 
@@ -409,13 +444,14 @@ struct AgentsLegend: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) { modelItems; Spacer(minLength: 8); shapeItems }
-            HStack(spacing: 0) { modelItems; Spacer(minLength: 0) }
+            HStack(spacing: 0) { toneItems; Spacer(minLength: 8); effortItems; Spacer().frame(width: 8); shapeItems }
+            HStack(spacing: 0) { toneItems; Spacer(minLength: 8); effortItems }
+            HStack(spacing: 0) { toneItems; Spacer(minLength: 0) }
         }
         .padding(.horizontal, 6)
         .frame(height: CGFloat(AgentsLayout.legendHeight))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Colour is the model. Wide bar main chat, thin lines agents.")
+        .accessibilityLabel("Colour is the model. Bar height is the effort. Wide bar main chat, thin lines agents.")
     }
 }
 
@@ -576,41 +612,42 @@ struct AgentHostSectionView: View {
 
     var body: some View {
         let rows = rows
-        let more = allRows?.more ?? 0
+        let blocks = AgentsLayout.blockParts(rows)
         let notice = allRows == nil ? section.notice : nil
         let empty = rows.isEmpty && (allRows != nil || section.remoteRows != nil || section.report?.chats.isEmpty == true)
-        let used = max(1, rows.count + (more > 0 ? 1 : 0) + (notice != nil ? 1 : 0))
+        let used = max(1, rows.count + (notice != nil ? 1 : 0))
         let slots = AgentsLayout.slots(reserve: reserve, used: used)
         VStack(spacing: 0) {
             if fixedChrome {
                 // Gleicher Rand in allen Reitern; Fernrechner bekommen keinen lokalen Last-Block.
-                VStack(spacing: 0) {
-                    if allRows != nil {
-                        Color.clear.frame(height: 34 + AgentsLayout.loadBlockHeight)
-                    } else {
-                        hostHeader
+                // Im Reiter „All“ beginnt die Liste direkt unter der Reiterleiste, der Platz steht unten.
+                if allRows == nil {
+                    VStack(spacing: 0) {
+                        hostHeader(for: section, working: 0)
                         if section.isLocal { loadBlock }
                         else { Color.clear.frame(height: AgentsLayout.loadBlockHeight) }
                     }
+                    .frame(height: 34 + AgentsLayout.loadBlockHeight)
                 }
-                .frame(height: 34 + AgentsLayout.loadBlockHeight)
             } else {
-                hostHeader
+                hostHeader(for: section, working: 0)
                 if section.isLocal { loadBlock }
             }
             // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    ForEach(rows) { row in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        Group {
                         switch row {
+                        case .host(let id):
+                            overviewHeader(id: id, first: index == 0)
                         case .remote(let remote):
                             RemoteAgentChatRow(row: remote,
-                                section: allSections.first { $0.id == remote.host } ?? section,
-                                showsHost: allRows != nil)
+                                section: allSections.first { $0.id == remote.host } ?? section)
                         case .chat(let chat):
                             AgentChatRow(chat: chat, section: section, armedID: armedID,
                                          expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
-                                         hostName: allRows == nil ? nil : "Mac", allowsExpansion: true,
+                                         allowsExpansion: true,
                                          sinceMinutes: sinceMinutes[chat.id])
                         case .agent(let chatID, let agent):
                             AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow,
@@ -639,8 +676,10 @@ struct AgentHostSectionView: View {
                         case .earlier(_, let count):
                             AgentMoreRow(count: count, word: "earlier")
                         }
+                        }
+                        // [D9] Jede Zeile zeichnet ihr Stück von Fläche und Rahmen des Chat-Blocks selbst.
+                        .background(ChatBlockBackground(block: blocks[index]))
                     }
-                    if more > 0 { AgentMoreRow(count: more) }
                     if notice != nil || empty {
                         Text(notice ?? "No agents running")
                             .font(.system(size: 12))
@@ -659,6 +698,10 @@ struct AgentHostSectionView: View {
             .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
             if reserve.appsLine {
                 if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }
+            }
+            // Reiter „All“: der Platz von Rechnerzeile und Last-Block (gleiche Gesamthöhe wie die Einzelreiter) steht unten.
+            if fixedChrome && allRows != nil {
+                Color.clear.frame(height: 34 + AgentsLayout.loadBlockHeight)
             }
         }
         .onChange(of: historyNow) { _, _ in clearHistoryHover() }
@@ -685,7 +728,29 @@ struct AgentHostSectionView: View {
         return Circle().fill(color).frame(width: 7, height: 7)
     }
 
-    private var hostHeader: some View {
+    /// Überschriftzeile eines Rechners im Reiter „All“ ([D10]): 6 pt frei, darunter die Rechnerzeile; ab der zweiten eine Haarlinie.
+    @ViewBuilder
+    private func overviewHeader(id: String, first: Bool) -> some View {
+        if let target = allSections.first(where: { $0.id == id }) {
+            let working = target.notice != nil ? 0
+                : AgentsLayout.hostWorking(local: target.isLocal ? (target.report?.chats ?? []) : [],
+                                           remote: target.isLocal ? [] : (target.remoteRows ?? []))
+            VStack(spacing: 0) {
+                Color.clear.frame(height: 6)
+                hostHeader(for: target, working: working, showsNotice: true)
+            }
+            .frame(height: Self.rowHeight)
+            .overlay(alignment: .top) {
+                if !first { Rectangle().fill(Nebula.hair).frame(height: 1) }
+            }
+        } else {
+            Color.clear.frame(height: Self.rowHeight)
+        }
+    }
+
+    /// Rechnerzeile (34 pt). `working` > 0 zeigt „n working“ vor dem Watt-Wert (nur die Überschrift im Reiter „All“);
+    /// `showsNotice`: Rechner ohne Daten mit gedimmtem Namen und Hinweistext statt Punkten und Werten.
+    private func hostHeader(for section: AgentHostSection, working: Int, showsNotice: Bool = false) -> some View {
         let answered = section.report != nil || (section.remoteRows != nil && section.notice == nil)
         let compute = section.computePercent.map { Share.label(min(max($0, 0), 100)) }
         var memory: String?
@@ -693,27 +758,42 @@ struct AgentHostSectionView: View {
             memory = AgentsLayout.memoryHeader(used: used, total: total)
         }
         let watts = section.watts.map { "\($0) W" }
+        let notice = showsNotice ? section.notice : nil
         return HStack(spacing: 8) {
             Text(AgentText.clean(section.name))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Nebula.ink)
+                .foregroundStyle(notice != nil ? Nebula.mute : Nebula.ink)
                 .lineLimit(1)
                 .frame(width: 92, alignment: .leading)
-            HStack(spacing: 3) {
-                dot(answered ? section.ramStep : nil)
-                dot(answered ? section.computeStep : nil)
+            if let notice {
+                Text(notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            } else {
+                HStack(spacing: 3) {
+                    dot(answered ? section.ramStep : nil)
+                    dot(answered ? section.computeStep : nil)
+                }
+                Text(answered ? (compute ?? "—") : "—")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Nebula.body)
+                    .frame(width: 40, alignment: .trailing)
+                Text(memory ?? "—")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Nebula.body)
+                Spacer(minLength: 0)
+                if working > 0 {
+                    Text("\(working) working")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Nebula.body)
+                }
+                Text(answered ? (watts ?? "—") : "—")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Nebula.body)
             }
-            Text(answered ? (compute ?? "—") : "—")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Nebula.body)
-                .frame(width: 40, alignment: .trailing)
-            Text(memory ?? "—")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Nebula.body)
-            Spacer(minLength: 0)
-            Text(answered ? (watts ?? "—") : "—")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(Nebula.body)
         }
         .frame(height: 34)
     }
@@ -791,7 +871,6 @@ private struct AgentChatRow: View {
     let expanded: Bool
     let onQuit: ((AgentChat) -> Void)?
     let onToggle: (String) -> Void
-    var hostName: String? = nil
     var allowsExpansion = true
     var sinceMinutes: Int? = nil
 
@@ -802,15 +881,30 @@ private struct AgentChatRow: View {
 
     /// Zustand des Punkts (Ziel 1): arbeitet = Claude `busy`, bei Codex/agy (kein Status) jede Tätigkeit.
     private var dotState: AgentStatusDot.State {
-        if chat.kind == .leftRunning { return .leftRunning }
-        if chat.status == .busy || (chat.status == nil && chat.activity != nil) {
-            return .working(AgentToolColor.color(for: chat.kind) ?? Nebula.body)
-        }
-        if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
-        return .idle
+        AgentStatusDot.State(AgentsLayout.chatDot(chat))
     }
 
     private var toolColor: Color? { AgentToolColor.color(for: chat.kind) }
+
+    /// Unterzeile ([D2], [D6]): die erste der drei Fassungen, die passt; `emphasized` in `Nebula.ink`, Rest `Nebula.mute`.
+    private var detailLine: some View {
+        let versions = AgentsLayout.details(chat, cores: section.cores, sinceMinutes: sinceMinutes, expanded: expanded)
+        return ViewThatFits(in: .horizontal) {
+            // `.tail` gilt für alle; nur die letzte Fassung wird je abgeschnitten (Rückfall).
+            ForEach(Array(versions.enumerated()), id: \.offset) { _, parts in
+                detailText(parts).truncationMode(.tail)
+            }
+        }
+    }
+
+    private func detailText(_ parts: [DetailPart]) -> some View {
+        var result = Text("")
+        for (index, part) in parts.enumerated() {
+            if index > 0 { result = result + Text(" · ").foregroundColor(Nebula.mute) }
+            result = result + Text(part.text).foregroundColor(part.emphasized ? Nebula.ink : Nebula.mute)
+        }
+        return result.font(.system(size: 10).monospacedDigit()).lineLimit(1)
+    }
 
     /// Werkzeug als Pille in der Werkzeugfarbe; bei „left running“ nur der leere Platz.
     @ViewBuilder
@@ -894,7 +988,6 @@ private struct AgentChatRow: View {
                 .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
             // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
             if toolColor != nil { toolPill }
-            if let hostName { AgentHostName(name: hostName) }
             VStack(alignment: .leading, spacing: 2) {
                 Group {
                     if showsQuit && armed {
@@ -905,9 +998,7 @@ private struct AgentChatRow: View {
                     }
                 }
                 .font(.system(size: 12))
-                Text(AgentsLayout.detail(chat, cores: section.cores, sinceMinutes: sinceMinutes))
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(Nebula.mute)
+                detailLine
             }
             .lineLimit(1)
             .truncationMode(.tail)
@@ -918,14 +1009,7 @@ private struct AgentChatRow: View {
         }
         .padding(.horizontal, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.04)))
-        // Hauptchats tragen immer den gestrichelten Rahmen, auch ohne Agenten.
-        .overlay {
-            if chat.role == .main {
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Nebula.mute, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-            }
-        }
+        // Fläche und gestrichelter Rahmen des Chats liefert `ChatBlockBackground` ([D9]).
         if let path = chat.project?.path {
             row.help(AgentText.clean(path))
         } else {
@@ -960,7 +1044,77 @@ private struct AgentSubRow: View {
         .padding(.leading, AgentColumns.indent)
         .padding(.trailing, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(highlighted ? 0.06 : 0.02)))
+        .background(Rectangle().fill(Color.white.opacity(highlighted ? 0.04 : 0)))
+    }
+}
+
+/// Fläche (Weiß 4 %, Radius 6) und gestrichelter Rahmen eines Chat-Blocks; jede Zeile zeichnet nur ihr Stück ([D9]).
+private struct ChatBlockBackground: View {
+    let block: ChatBlock
+
+    var body: some View {
+        ZStack {
+            switch block.part {
+            case .none:
+                Color.clear
+            case .single:
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.04))
+            case .top:
+                UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 0, bottomTrailingRadius: 0,
+                                       topTrailingRadius: 6, style: .continuous).fill(Color.white.opacity(0.04))
+            case .middle:
+                Rectangle().fill(Color.white.opacity(0.04))
+            case .bottom:
+                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 6, bottomTrailingRadius: 6,
+                                       topTrailingRadius: 0, style: .continuous).fill(Color.white.opacity(0.04))
+            }
+            if block.dashed && block.part != .none {
+                ChatBlockEdge(part: block.part)
+                    .stroke(Nebula.mute, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            }
+        }
+    }
+}
+
+/// Offener Rahmenpfad eines Zeilenstücks: oben ohne untere Kante, Mitte nur Seiten, unten ohne obere Kante.
+private struct ChatBlockEdge: Shape {
+    let part: ChatBlock.Part
+
+    func path(in rect: CGRect) -> Path {
+        let radius: CGFloat = 5.5   // Radius 6 abzüglich der halben Linienbreite, wie `strokeBorder`
+        let left = rect.minX + 0.5, right = rect.maxX - 0.5
+        let hasTop = part == .single || part == .top
+        let hasBottom = part == .single || part == .bottom
+        let top = hasTop ? rect.minY + 0.5 : rect.minY
+        let bottom = hasBottom ? rect.maxY - 0.5 : rect.maxY
+        var path = Path()
+        switch part {
+        case .none:
+            break
+        case .single:
+            path.addRoundedRect(in: CGRect(x: left, y: top, width: right - left, height: bottom - top),
+                                cornerSize: CGSize(width: radius, height: radius), style: .continuous)
+        case .top:
+            path.move(to: CGPoint(x: left, y: bottom))
+            path.addLine(to: CGPoint(x: left, y: top + radius))
+            path.addArc(tangent1End: CGPoint(x: left, y: top), tangent2End: CGPoint(x: left + radius, y: top), radius: radius)
+            path.addLine(to: CGPoint(x: right - radius, y: top))
+            path.addArc(tangent1End: CGPoint(x: right, y: top), tangent2End: CGPoint(x: right, y: top + radius), radius: radius)
+            path.addLine(to: CGPoint(x: right, y: bottom))
+        case .middle:
+            path.move(to: CGPoint(x: left, y: top))
+            path.addLine(to: CGPoint(x: left, y: bottom))
+            path.move(to: CGPoint(x: right, y: top))
+            path.addLine(to: CGPoint(x: right, y: bottom))
+        case .bottom:
+            path.move(to: CGPoint(x: left, y: top))
+            path.addLine(to: CGPoint(x: left, y: bottom - radius))
+            path.addArc(tangent1End: CGPoint(x: left, y: bottom), tangent2End: CGPoint(x: left + radius, y: bottom), radius: radius)
+            path.addLine(to: CGPoint(x: right - radius, y: bottom))
+            path.addArc(tangent1End: CGPoint(x: right, y: bottom), tangent2End: CGPoint(x: right, y: bottom - radius), radius: radius)
+            path.addLine(to: CGPoint(x: right, y: top))
+        }
+        return path
     }
 }
 
@@ -1108,33 +1262,14 @@ private extension AgentsTab {
     }
 }
 
-private struct AgentHostName: View {
-    let name: String
-    var body: some View {
-        Text(name).font(.system(size: 10)).foregroundStyle(Nebula.mute)
-            .lineLimit(1).truncationMode(.tail).frame(width: 44, alignment: .leading)
-    }
-}
-
 /// Fern-Zeilen besitzen weder Aufklappzustand noch einen Quit-Callback.
 private struct RemoteAgentChatRow: View {
     let row: RemoteAgentRow
     let section: AgentHostSection
-    let showsHost: Bool
 
     private var tint: Color { AgentToolColor.color(for: .chat(AgentTool(rawValue: row.agent.tool) ?? .codex)) ?? Nebula.body }
-    private var detail: String {
-        var parts = [row.agent.model, row.agent.effort].compactMap { $0 }
-        if let count = row.agent.subagents, count > 0 { parts.append("\(count) agents") }
-        return parts.joined(separator: " · ")
-    }
-    private var dot: AgentStatusDot.State {
-        switch row.agent.status {
-        case "busy": return .working(tint)
-        case "waiting": return .waiting
-        default: return .idle
-        }
-    }
+    private var detail: String { AgentsLayout.remoteDetail(row.agent) }
+    private var dot: AgentStatusDot.State { AgentStatusDot.State(AgentsLayout.remoteDot(row.agent)) }
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
@@ -1145,7 +1280,6 @@ private struct RemoteAgentChatRow: View {
                 .padding(.horizontal, 5).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 4).fill(tint.opacity(0.18)))
                 .frame(width: AgentColumns.tool, alignment: .leading)
-            if showsHost { AgentHostName(name: row.host) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(AgentsLayout.remoteLabel(row.agent)).font(.system(size: 12)).foregroundStyle(Nebula.ink)
                 Text(detail).font(.system(size: 10).monospacedDigit()).foregroundStyle(Nebula.mute)
@@ -1160,6 +1294,5 @@ private struct RemoteAgentChatRow: View {
                          } ?? 0, width: AgentColumns.memory, tint: tint)
         }
         .padding(.horizontal, 6).frame(height: AgentsLayout.rowHeight)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.04)))
     }
 }

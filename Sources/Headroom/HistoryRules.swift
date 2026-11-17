@@ -317,6 +317,36 @@ enum HistoryText {
         return parts.isEmpty ? "No activity in the last hour" : parts.joined(separator: " · ")
     }
 
+    /// Kürzere Summen behalten die Modellreihenfolge und zählen Stufen zusammen.
+    static func summaryLines(_ summary: HistorySummary) -> [String] {
+        let full = summaryLine(summary)
+        var order: [ModelAlias] = []
+        var seconds: [ModelAlias: TimeInterval] = [:]
+        for entry in summary.models where entry.seconds > 0 {
+            if seconds[entry.model] == nil { order.append(entry.model) }
+            seconds[entry.model, default: 0] += entry.seconds
+        }
+        let ranked = order.enumerated().sorted {
+            let lhs = seconds[$0.element, default: 0], rhs = seconds[$1.element, default: 0]
+            return lhs == rhs ? $0.offset < $1.offset : lhs > rhs
+        }.prefix(2).map(\.element)
+        func compact(_ models: [ModelAlias], delegated: Bool) -> String {
+            var parts: [String] = []
+            if !models.isEmpty {
+                parts.append(models.map { model in
+                    let value = seconds[model, default: 0]
+                    let minutes = value < 60 ? "<1" : String(Int((value / 60).rounded()))
+                    return "\(model.display) \(minutes)"
+                }.joined(separator: " · ") + " min")
+            }
+            if delegated && summary.delegated > 0 { parts.append("delegated \(duration(summary.delegated))") }
+            if summary.waited > 0 { parts.append("waited \(duration(summary.waited))") }
+            return parts.isEmpty ? full : parts.joined(separator: " · ")
+        }
+        return [full, compact(order, delegated: true),
+                compact(order.filter { ranked.contains($0) }, delegated: false)]
+    }
+
     static func phaseHeader(_ phase: Phase, zone: TimeZone = .current) -> String {
         let state: String
         switch phase.state {

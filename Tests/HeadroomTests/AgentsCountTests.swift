@@ -119,9 +119,9 @@ final class AgentsCountTests: XCTestCase {
     }
 
     func testTextOmitsWaitingAtZero() {
-        XCTAssertEqual(AgentsCount(chats: 0, agents: 0, waiting: 0).text, "0 chats · 0 agents working")
+        XCTAssertEqual(AgentsCount(chats: 0, agents: 0, waiting: 0).text, "No agents working")
         XCTAssertEqual(AgentsCount(chats: 0, agents: 0, waiting: 1).text,
-                       "0 chats · 0 agents working · 1 waiting for you")
+                       "1 waiting for you")
     }
 
     func testSummaryDefaultsKeepOldCount() {

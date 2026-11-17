@@ -47,10 +47,10 @@ final class RunCountTests: XCTestCase {
     }
 
     func testDetailCountsRunsAsAgents() {
-        XCTAssertEqual(AgentsLayout.detail(chat(agents: 1, runs: 1), cores: 1), "— · 2 agents working")
-        XCTAssertEqual(AgentsLayout.detail(chat(runs: 1), cores: 1), "— · 1 agent working")
-        XCTAssertEqual(AgentsLayout.detail(chat(agents: 1), cores: 1), "— · 1 agent working")
-        XCTAssertEqual(AgentsLayout.detail(chat(), cores: 1), "—")
+        XCTAssertEqual(AgentsLayout.detail(chat(agents: 1, runs: 1), cores: 1), "2 agents working")
+        XCTAssertEqual(AgentsLayout.detail(chat(runs: 1), cores: 1), "1 agent working")
+        XCTAssertEqual(AgentsLayout.detail(chat(agents: 1), cores: 1), "1 agent working")
+        XCTAssertEqual(AgentsLayout.detail(chat(), cores: 1), "")
     }
 
     func testHeaderAgentsIncludeRunCount() {
@@ -106,7 +106,7 @@ final class RunCountTests: XCTestCase {
         XCTAssertEqual(run.runCount, 0)
         XCTAssertEqual(AgentsLayout.signal(run), .working)
         XCTAssertEqual(header([run]), AgentsCount(chats: 0, agents: 2, waiting: 0))
-        XCTAssertEqual(AgentsLayout.detail(run, cores: 1), "— · 2 agents working")
+        XCTAssertEqual(AgentsLayout.detail(run, cores: 1), "2 agents working")
         let control = chat("codex:/synthetic", kind: .chat(.codex), status: .busy, agents: 2)
         XCTAssertEqual(header([control]), AgentsCount(chats: 1, agents: 2, waiting: 0))
     }

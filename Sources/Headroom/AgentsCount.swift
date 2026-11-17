@@ -6,9 +6,13 @@ struct AgentsCount: Equatable {
     var waiting: Int
 
     var text: String {
-        let chatsText = chats == 1 ? "1 chat" : "\(chats) chats"
-        let agentsText = agents == 1 ? "1 agent working" : "\(agents) agents working"
-        return "\(chatsText) · \(agentsText)" + (waiting > 0 ? " · \(waiting) waiting for you" : "")
+        var parts: [String] = []
+        if chats > 0 {
+            parts.append("\(chats) chat" + (chats == 1 ? "" : "s") + (agents > 0 ? "" : " working"))
+        }
+        if agents > 0 { parts.append("\(agents) agent" + (agents == 1 ? "" : "s") + " working") }
+        if waiting > 0 { parts.append("\(waiting) waiting for you") }
+        return parts.isEmpty ? "No agents working" : parts.joined(separator: " · ")
     }
 }
 

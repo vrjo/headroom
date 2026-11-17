@@ -3,6 +3,14 @@ import HeadroomQueryCore
 
 // M-A1e: Gruppen, Zeilen und Aufklappen (R6, R12).
 
+struct DetailPart: Equatable {
+    let text: String
+    var emphasized = false
+}
+
+enum DotTone: Equatable { case model(ModelAlias), tool(AgentTool) }
+enum ChatDot: Equatable { case working(DotTone), waiting, idle, leftRunning }
+
 enum AgentGroup: Int, Comparable {
     case working, waiting, idle, leftRunning
     static func < (l: Self, r: Self) -> Bool { l.rawValue < r.rawValue }
@@ -47,6 +55,7 @@ struct AgentGroupMemory {
 }
 
 enum AgentRow: Equatable, Identifiable {
+    case host(String)
     case remote(RemoteAgentRow)
     case chat(AgentChat)
     case agent(chatID: String, SubagentInfo)
@@ -57,6 +66,7 @@ enum AgentRow: Equatable, Identifiable {
     case earlier(chatID: String, count: Int)
     var id: String {
         switch self {
+        case .host(let id): return "host:\(id)"
         case .remote(let row): return row.id
         case .chat(let chat): return chat.id
         case .agent(let chatID, let agent): return "\(chatID)/agent/\(agent.id)"
@@ -67,6 +77,12 @@ enum AgentRow: Equatable, Identifiable {
         case .earlier(let chatID, _): return "\(chatID)/earlier"
         }
     }
+}
+
+struct ChatBlock: Equatable {
+    enum Part: Equatable { case none, single, top, middle, bottom }
+    let part: Part
+    let dashed: Bool
 }
 
 /// Reservierte Höhe: Blase wächst nur, das Board darf verzögert schrumpfen.
@@ -242,24 +258,83 @@ enum AgentsLayout {
         }
     }
 
-    /// Zweite Zeile: Modell, Tätigkeit, Agentenzahl und beobachtete Dauer.
-    static func detail(_ chat: AgentChat, cores: Int, sinceMinutes: Int? = nil) -> String {
-        if chat.kind == .leftRunning { return "Left running · no chat attached" }
-        var parts: [String] = []
-        if let model = ModelName.text(chat.model) { parts.append(model) }
-        if let activity = chat.activity {
-            var text = activity.text
-            let child = Share.percent(cpuPercent: chat.childCPUPercent, cores: cores)
-            if child >= 5 { text += " · " + Share.label(child) }
-            parts.append(text)
-        } else {
-            parts.append("—")
+    /// Drei Fassungen der Unterzeile, von vollständig bis kompakt.
+    static func details(_ chat: AgentChat, cores: Int, sinceMinutes: Int? = nil,
+                        expanded: Bool = false) -> [[DetailPart]] {
+        if chat.kind == .leftRunning {
+            return Array(repeating: [DetailPart(text: "Left running · no chat attached")], count: 3)
         }
-        if chat.workingAgents > 0 {
-            parts.append("\(chat.workingAgents) agent" + (chat.workingAgents == 1 ? "" : "s") + " working")
+        let fullModel = ModelName.text(chat.model).map { DetailPart(text: $0) }
+        let shortModel = chat.model?.model?.split(whereSeparator: { $0.isWhitespace }).first.map {
+            DetailPart(text: String($0) + (chat.model?.effort.map { " · " + $0 } ?? ""))
         }
-        if let text = sinceText(minutes: sinceMinutes) { parts.append(text) }
-        return parts.joined(separator: " · ")
+        let activity = chat.activity.map {
+            DetailPart(text: $0.text, emphasized: $0 == .waitingForUser || $0 == .asking)
+        }
+        let child = Share.percent(cpuPercent: chat.childCPUPercent, cores: cores)
+        let load = activity != nil && child >= 5 ? DetailPart(text: Share.label(child)) : nil
+        let agents = !expanded && chat.workingAgents > 0
+            ? DetailPart(text: "\(chat.workingAgents) agent" + (chat.workingAgents == 1 ? "" : "s") + " working") : nil
+        let since = sinceText(minutes: sinceMinutes).map { DetailPart(text: $0) }
+        return [[fullModel, activity, load, agents, since].compactMap { $0 },
+                [shortModel, activity, load, agents, since].compactMap { $0 },
+                [shortModel, activity].compactMap { $0 }]
+    }
+
+    static func detail(_ chat: AgentChat, cores: Int, sinceMinutes: Int? = nil,
+                       expanded: Bool = false) -> String {
+        details(chat, cores: cores, sinceMinutes: sinceMinutes, expanded: expanded)[0]
+            .map(\.text).joined(separator: " · ")
+    }
+
+    private static func dotTone(tool: AgentTool, model: String?) -> DotTone {
+        if tool == .claude, let alias = ModelAlias.of(display: model), alias != .other {
+            return .model(alias)
+        }
+        return .tool(tool)
+    }
+
+    static func chatDot(_ chat: AgentChat) -> ChatDot {
+        guard case .chat(let tool) = chat.kind else { return .leftRunning }
+        if chat.status == .busy || (chat.status == nil && chat.activity != nil) {
+            return .working(dotTone(tool: tool, model: chat.model?.model))
+        }
+        if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
+        return .idle
+    }
+
+    static func remoteDot(_ agent: RemoteAgent) -> ChatDot {
+        if agent.status == "busy" {
+            return .working(dotTone(tool: AgentTool(rawValue: agent.tool) ?? .codex,
+                                    model: ModelName.display(agent.model)))
+        }
+        return agent.status == "waiting" ? .waiting : .idle
+    }
+
+    static func legendTones(rows: [AgentRow], chats: [AgentChat], now: TimeInterval?) -> [ModelAlias] {
+        var tones: Set<ModelAlias> = []
+        for row in rows {
+            switch row {
+            case .chat(let chat):
+                if case .working(.model(let model)) = chatDot(chat) { tones.insert(model) }
+            case .remote(let row):
+                if case .working(.model(let model)) = remoteDot(row.agent) { tones.insert(model) }
+            case .timeline(let id):
+                guard let now, let chat = chats.first(where: { $0.id == id }),
+                      let history = chat.history else { continue }
+                for phase in HistoryRules.phases(history, live: HistoryRules.live(for: chat),
+                                                agentsRunning: chat.workingAgents > 0, now: now)
+                    where phase.state == .working || phase.state == .delegated || phase.state == .waiting {
+                    tones.insert(phase.model ?? .other)
+                }
+                for lane in history.lanes
+                    where min(lane.end ?? now, now) > max(lane.start, now - HistoryBuilder.window) {
+                    tones.insert(lane.model ?? .other)
+                }
+            default: break
+            }
+        }
+        return [.fable, .opus, .sonnet, .haiku, .other].filter { tones.contains($0) }
     }
 
     /// Zweite Zeile eines Subagenten: Modell und Stufe, mit Bahn auch Zeitraum, dann „Working“.
@@ -396,7 +471,7 @@ extension AgentsLayout {
         case .host(let alias): return "host:\(alias)"
         }
     }
-    static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow],
+    static func allRows(local: [AgentChat], groups: [String: AgentGroup], remote: [RemoteAgentRow], hosts: [String],
                         frozen: [String]?, expanded: Set<String> = [], limit: Int = maxAllRows) -> (rows: [AgentRow], more: Int) {
         func key(_ row: AgentRow) -> (AgentGroup, UInt64, String) {
             switch row {
@@ -425,11 +500,75 @@ extension AgentsLayout {
         }
         let known = pinned.compactMap { id in fresh.first { $0.id == id } }
         let ordered = known + fresh.filter { !seen.contains($0.id) }
-        let visible = ordered.prefix(limit).flatMap { row -> [AgentRow] in
-            guard case .chat(let chat) = row else { return [row] }
-            return rows([chat], groups: groups, expanded: expanded, frozen: nil)
+        func host(_ row: AgentRow) -> String {
+            if case .remote(let remote) = row { return remote.host }
+            return "local"
         }
-        return (visible, max(0, ordered.count - limit))
+        // Auswahl bleibt global und folgt der frischen Reihenfolge (wie `visibleRows` beim Öffnen), damit Festhalten
+        // die Zahl der „more“-Zeilen je Rechner nicht ändert; Festhalten ordnet nur die gewählten Zeilen.
+        // Bewusste Wahl: fällt ein Chat beim Messen aus den ersten `limit`, verschwindet er auch beim Festhalten.
+        let chosen = Set(fresh.prefix(limit).map(\.id))
+        let selected = ordered.filter { chosen.contains($0.id) }
+        let hidden = fresh.dropFirst(limit)
+        var hostIDs = ["local"] + hosts
+        for remote in remote where !hostIDs.contains(remote.host) {
+            hostIDs.append(remote.host)
+        }
+        var result: [AgentRow] = []
+        for id in hostIDs {
+            result.append(.host(id))
+            for row in selected where host(row) == id {
+                if case .chat(let chat) = row {
+                    result += rows([chat], groups: groups, expanded: expanded, frozen: nil)
+                } else {
+                    result.append(row)
+                }
+            }
+            let count = hidden.filter { host($0) == id }.count
+            if count > 0 { result.append(.more(chatID: "host:\(id)", count: count)) }
+        }
+        return (result, hidden.count)
+    }
+
+    static func hostWorking(local: [AgentChat], remote: [RemoteAgentRow]) -> Int {
+        let count = AgentsCounting.header(local: local, groups: [:], remote: remote)
+        return count.chats + count.agents
+    }
+
+    static func remoteDetail(_ agent: RemoteAgent) -> String {
+        var parts = [ModelName.display(agent.model), ModelName.effort(agent.effort)].compactMap { $0 }
+        if let count = agent.subagents, count > 0 {
+            parts.append("\(count) agent" + (count == 1 ? "" : "s") + " working")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    static func blockParts(_ rows: [AgentRow]) -> [ChatBlock] {
+        func childID(_ row: AgentRow) -> String? {
+            switch row {
+            case .agent(let id, _), .more(let id, _), .timeline(let id), .summary(let id),
+                 .pastAgent(let id, _), .earlier(let id, _): return id
+            default: return nil
+            }
+        }
+        var parent: AgentChat?
+        return rows.enumerated().map { index, row in
+            let nextID = index + 1 < rows.count ? childID(rows[index + 1]) : nil
+            switch row {
+            case .chat(let chat):
+                parent = chat
+                return ChatBlock(part: nextID == chat.id ? .top : .single, dashed: chat.role == .main)
+            case .remote:
+                parent = nil
+                return ChatBlock(part: .single, dashed: false)
+            default:
+                guard let chat = parent, childID(row) == chat.id else {
+                    parent = nil
+                    return ChatBlock(part: .none, dashed: false)
+                }
+                return ChatBlock(part: nextID == chat.id ? .middle : .bottom, dashed: chat.role == .main)
+            }
+        }
     }
 
     static func remoteLabel(_ agent: RemoteAgent) -> String {
@@ -469,8 +608,8 @@ extension AgentsLayout {
                 guard state.status == .ok || state.status == .stale else { return [] }
                 return remoteRows(alias: state.alias, snapshot: state.snapshot)
             }
-            let result = allRows(local: report?.chats ?? [], groups: groups, remote: remote, frozen: nil, expanded: expanded, limit: limit)
-            return max(1, result.rows.count + (result.more > 0 ? 1 : 0))
+            let result = allRows(local: report?.chats ?? [], groups: groups, remote: remote, hosts: remoteStates.map(\.alias), frozen: nil, expanded: expanded, limit: limit)
+            return max(1, result.rows.count)
         }
     }
 }

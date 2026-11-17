@@ -218,9 +218,9 @@ final class AgentsLayoutTests: XCTestCase {
         XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testing")
 
         var codex = chat("b", kind: .chat(.codex))
-        XCTAssertEqual(AgentsLayout.detail(codex, cores: 10), "—")
+        XCTAssertEqual(AgentsLayout.detail(codex, cores: 10), "")
         codex.activity = nil
-        XCTAssertEqual(AgentsLayout.detail(codex, cores: 10), "—")
+        XCTAssertEqual(AgentsLayout.detail(codex, cores: 10), "")
 
         var left = chat("d", kind: .leftRunning)
         left.activity = .testing
@@ -236,7 +236,7 @@ final class AgentsLayoutTests: XCTestCase {
         c.childCPUPercent = 50
         XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testing · 5 %")
         c.activity = nil
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "—")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "")
     }
 
     func testExpandedRowsStayUnderChat() {

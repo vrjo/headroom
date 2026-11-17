@@ -16,7 +16,7 @@ import SwiftUI
 /// - **Nicht** `AgentToolColor.claude/codex/agy` (Orange, Grün, Blau): Magenta, Himmelblau und Indigo sind
 ///   deutlich davon getrennt (kleinster ΔE ≈ 35 bei Indigo zu agy-Blau, aber um den Faktor ~2,7 dunkler).
 /// - **Nicht** der Warn-Bernstein `Nebula.alert`: kein Gelb/Orange im Satz (kleinster ΔE ≈ 74).
-/// - Die Stufe bleibt ohne Farbe lesbar: Balkenhöhe und Beschriftung „Opus high“ tragen sie allein.
+/// - Die Stufe bleibt ohne Farbe lesbar: Balkenhöhe (Legende „effort“), genau in der Unterzeile, den Agentenzeilen und unter der Maus.
 enum HistoryPalette {
     static let fable = Color(red: 0xF2 / 255, green: 0xEA / 255, blue: 0xFF / 255)
     static let sonnet = Color(red: 0x56 / 255, green: 0xD2 / 255, blue: 0xEC / 255)
@@ -34,14 +34,6 @@ enum HistoryPalette {
         case .other, nil: return other
         }
     }
-
-    /// Schriftfarbe mit gutem Kontrast auf dem Ton: dunkel auf den hellen, hell auf Indigo und Grau.
-    static func label(on model: ModelAlias?) -> Color {
-        switch model {
-        case .fable, .opus, .sonnet: return Nebula.void
-        case .haiku, .other, nil: return Nebula.ink
-        }
-    }
 }
 
 /// Feste Maße der Zeile „Streifen“ (K8, Fest). Zusammen höchstens 40 pt: 2 + 12 + 3 + 3·4 + 2·2 = 33.
@@ -51,7 +43,6 @@ private enum HistoryGeometry {
     static let gap: CGFloat = 3
     static let laneHeight: CGFloat = 4
     static let laneGap: CGFloat = 2
-    static let labelWidth: CGFloat = 64
     static let hatchStep: CGFloat = 4
 
     static var bandBottom: CGFloat { top + band }
@@ -186,31 +177,7 @@ struct AgentsTimelineRow: View, Equatable {
             let bar = CGRect(x: left, y: HistoryGeometry.bandBottom - height, width: span, height: height)
             let tone = HistoryPalette.color(phase.model)
             context.fill(Path(bar), with: .color(tone.opacity(HistoryGeometry.opacity(phase.state))))
-            if span >= HistoryGeometry.labelWidth {
-                label(&context, phase, bar: bar)
-            }
         }
-    }
-
-    /// „Opus high“ im Abschnitt. Ab 8 pt Balkenhöhe steht die Schrift im Balken (Kontrastfarbe);
-    /// darunter ist im 12-pt-Band darüber Platz, dort steht sie auf dem dunklen Grund in `Nebula.body`
-    /// (ein dunkler Ton wie Indigo wäre dort kaum lesbar; der Platz über dem Balken ordnet sie zu).
-    private static func label(_ context: inout GraphicsContext, _ phase: Phase, bar: CGRect) {
-        let words = [(phase.model ?? .other).display, phase.effort?.rawValue].compactMap { $0 }.joined(separator: " ")
-        let inside = bar.height >= 8
-        let color: Color
-        let centre: CGFloat
-        if inside {
-            color = phase.state == .waiting ? Nebula.ink : HistoryPalette.label(on: phase.model)
-            centre = bar.midY
-        } else {
-            color = Nebula.body
-            centre = max(bar.minY - 4.5, 3.5)
-        }
-        var clipped = context
-        clipped.clip(to: Path(CGRect(x: bar.minX, y: 0, width: bar.width, height: HistoryGeometry.bandBottom + 3)))
-        let text = Text(words).font(.system(size: 8, weight: .semibold)).foregroundColor(color)
-        clipped.draw(clipped.resolve(text), at: CGPoint(x: bar.minX + 3, y: centre), anchor: .leading)
     }
 
     private static func drawLane(_ context: inout GraphicsContext, _ lane: AgentLane, now: TimeInterval, width: CGFloat, selected: Bool) {
@@ -281,6 +248,28 @@ struct AgentsSummaryRow: View, Equatable {
         historySummary.map(HistoryText.summaryLine)
     }
 
+    /// Hover-Text, wenn die Maus einen Abschnitt oder eine Bahn trifft; sonst nil ([D3]: dann gilt die Summe).
+    private var hoverText: String? {
+        if hover?.agentID != nil { return agent?.description }
+        return hover != nil ? hoverPrompt : nil
+    }
+
+    /// Zeile 2: Hover-Text, sonst die Summe in drei Fassungen ([D3], erste, die passt), sonst „Reading…“.
+    @ViewBuilder
+    private var secondLine: some View {
+        if let hoverText {
+            Text(hoverText)
+        } else if let historySummary {
+            ViewThatFits(in: .horizontal) {
+                ForEach(Array(HistoryText.summaryLines(historySummary).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                }
+            }
+        } else {
+            Text("Reading the last hour…")
+        }
+    }
+
     /// Rechter Rand der Achse: mit Verlauf und „jetzt“ die Uhrzeit, sonst nur „now“.
     private var nowLabel: String {
         guard history != nil, let now else { return "now" }
@@ -304,8 +293,7 @@ struct AgentsSummaryRow: View, Equatable {
                 .frame(height: 14)
                 .accessibilityHidden(true)
             }
-            Text(hover?.agentID != nil ? (agent?.description ?? summary ?? "")
-                 : (hover != nil ? hoverPrompt ?? summary ?? "Reading the last hour…" : summary ?? "Reading the last hour…"))
+            secondLine
                 .font(.system(size: 10))
                 .foregroundStyle(summary == nil ? Nebula.mute : Nebula.body)
                 .lineLimit(1)
@@ -358,6 +346,6 @@ struct AgentPastRow: View {
         .padding(.leading, AgentColumns.indent)
         .padding(.trailing, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(highlighted ? 0.06 : 0.02)))
+        .background(Rectangle().fill(Color.white.opacity(highlighted ? 0.04 : 0)))
     }
 }

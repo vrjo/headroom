@@ -25,10 +25,10 @@ final class RemoteAgentsLayoutTests: XCTestCase {
         XCTAssertEqual(decodedRows.map(\.host), Array(repeating: "mbp", count: 6))
         XCTAssertEqual(decodedRows.map(\.agent), remote.map(\.agent))
         XCTAssertTrue(AgentsLayout.remoteRows(alias: "mbp", snapshot: nil).isEmpty)
-        let result = AgentsLayout.allRows(local: local, groups: ["l0": .working], remote: decodedRows, frozen: nil)
-        XCTAssertEqual(result.rows.count, 8)
+        let result = AgentsLayout.allRows(local: local, groups: ["l0": .working], remote: decodedRows, hosts: ["mbp"], frozen: nil)
+        XCTAssertEqual(result.rows.count, 11) // +2 Überschriften, +1 Rechner-more
         XCTAssertEqual(result.more, 3)
-        XCTAssertEqual(result.rows.map(\.id), ["l0", "remote:mbp:0", "remote:mbp:1", "remote:mbp:2", "l1", "l2", "l3", "l4"])
+        XCTAssertEqual(result.rows.map(\.id), ["host:local", "l0", "l1", "l2", "l3", "l4", "host:mbp", "remote:mbp:0", "remote:mbp:1", "remote:mbp:2", "host:mbp/more"])
     }
 
     func testQuitOnlyLocalLeftRunning() throws {
@@ -76,12 +76,12 @@ final class RemoteAgentsLayoutTests: XCTestCase {
     func testFrozenOnlyLocal() throws {
         let local = [chat("a", ram: 200), chat("b", ram: 100)]
         let remote = [remote(0, ram: 400), remote(1, ram: 300)]
-        let fresh = AgentsLayout.allRows(local: local, groups: [:], remote: remote, frozen: nil)
+        let fresh = AgentsLayout.allRows(local: local, groups: [:], remote: remote, hosts: ["mbp"], frozen: nil)
         _ = try XCTUnwrap(fresh.rows.first)
-        XCTAssertEqual(fresh.rows.map(\.id), ["remote:mbp:0", "remote:mbp:1", "a", "b"])
-        let frozen = AgentsLayout.allRows(local: local, groups: [:], remote: remote,
+        XCTAssertEqual(fresh.rows.map(\.id), ["host:local", "a", "b", "host:mbp", "remote:mbp:0", "remote:mbp:1"])
+        let frozen = AgentsLayout.allRows(local: local, groups: [:], remote: remote, hosts: ["mbp"],
                                           frozen: ["remote:mbp:1", "b", "a"])
-        XCTAssertEqual(frozen.rows.map(\.id), ["b", "a", "remote:mbp:0", "remote:mbp:1"])
+        XCTAssertEqual(frozen.rows.map(\.id), ["host:local", "b", "a", "host:mbp", "remote:mbp:0", "remote:mbp:1"])
         XCTAssertEqual(frozen.more, 0)
     }
 }

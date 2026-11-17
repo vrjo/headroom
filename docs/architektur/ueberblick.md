@@ -73,6 +73,11 @@ Ansicht (Streifen mit Farbe = Modell, Höhe = Stufe, Achse + Summe, „wer war d
 Reviews: K1–K4, K7, K9, K10 je zweitblick (keine hohen Befunde, alle behoben: K1b, K3c, K4b, K7b, K9b, K10b), Meilenstein-Review Astra high (4 Befunde) und zweitblick K5/K6 (5), Fix „S3-Fix“ + 2 Folgepunkte. 741 Tests, 0 Fehler.
 Messung K3b: beide Bench-Grenzen verfehlt → Entscheidung Budget 2 MiB je Lauf (Nutzer bestätigen). Bewusst offen (niedrig): `historyNow` im Halte-Pfad, Feed veröffentlicht alle 3 s wegen `load`, 580 tiefere Agent-Dateien, `role == nil` räumt manuelles Aufklappen.
 
+**M-Ü2b geplant (2026-11-17), noch nichts gebaut:** Codex- und agy-Läufe als Bahnen und vollständige Zeilen im Verlauf, dazu Feinschliff der Ansicht
+(Punkt = Modell, keine Schrift im Balken, ein Rahmen je Chat, Rechner als Überschrift im Reiter `All`, nichts abgeschnitten). Konzept
+`verlauf-codex-agy-konzept.md`, Skizze `verlauf-codex-agy-skizze.svg`. Quelle Codex: `~/.codex/sessions/…/rollout-*.jsonl` (nur Struktur);
+agy in zwei Stufen nach Messkarte K0. Nächster Schritt: Karten für K7a/K7b (Feinschliff zuerst) und K0 durch `kartenplaner`.
+
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
 `KERN_PROC_ALL`, `top -l 2`, kein Hover-Wachsen, kein Springen der Blase).

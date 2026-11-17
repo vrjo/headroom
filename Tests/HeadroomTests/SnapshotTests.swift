@@ -325,19 +325,28 @@ final class SnapshotTests: XCTestCase {
         let offline = RemoteHostState(alias: "mbp", status: .offline, snapshot: state.snapshot,
                                       failure: .unreachable, everSucceeded: true)
         var expectedSize: NSSize?
+        // Reiter `All`: zwei Überschriften (This Mac, mbp) à 40 pt mehr als die Einzelreiter bei Reserve 6 ([D10]).
+        var allSize: NSSize?
         for (name, tab, remote) in [("agents-tabs-all", AgentsTab.all, state),
                                   ("agents-tabs-local", .local, state),
                                   ("agents-tabs-mbp", .host("mbp"), state),
-                                  ("agents-tabs-offline", .host("mbp"), offline)] {
+                                  ("agents-tabs-offline", .host("mbp"), offline),
+                                  ("agents-tabs-all-offline", .all, offline)] {
             let view = AgentsDashboard(sections: [localSection, AgentsView.remoteSection(remote)],
                 reserve: reserve, groups: ["local:0": .working], selectedTab: tab)
                 .background(Nebula.void).environment(\.colorScheme, .dark)
             let host = NSHostingView(rootView: view)
             host.layoutSubtreeIfNeeded()
             let size = host.intrinsicContentSize
-            if let expectedSize { XCTAssertEqual(size, expectedSize) }
+            if tab == .all && name == "agents-tabs-all" { allSize = size }
+            else if tab == .all { _ = size }   // `All` mit Offline-Rechner: Höhe hängt von den Zeilen ab, kein Vergleich
+            else if let expectedSize { XCTAssertEqual(size, expectedSize) }
             else { expectedSize = size }
             try render(view, name: name, into: output)
+        }
+        if let allSize, let expectedSize {
+            XCTAssertEqual(allSize.width, expectedSize.width)
+            XCTAssertEqual(allSize.height, expectedSize.height + 2 * CGFloat(AgentsLayout.rowHeight))
         }
     }
 
@@ -401,6 +410,10 @@ final class SnapshotTests: XCTestCase {
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
             ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: AgentReport(chats: local, apps: []))
+        // Reiter `All` mit mbp: drei Chats + zwei Überschriften = 5 Zeilen, also 2 × 40 pt höher als die Basis (3 Zeilen, Reserve 3).
+        let boardRows = AgentsLayout.allRows(local: local, groups: ["local:0": .working], remote: [], hosts: ["mbp"],
+                                             frozen: nil, limit: AgentsLayout.maxAllRowsBoard).rows
+        XCTAssertEqual(boardRows.count, 5)
         try render(AgentsDashboard(sections: [section, AgentsView.remoteSection(state)],
                                    reserve: AgentsReserve(rows: 3, appsLine: false),
                                    groups: ["local:0": .working], selectedTab: .all,
@@ -441,8 +454,12 @@ final class SnapshotTests: XCTestCase {
         let next = AgentsLayout.expansionState(current: [], chats: report.chats, groups: groups,
             collapsed: [:], keepExpanded: true, tab: .all, report: report, remoteStates: [state],
             reserve: AgentsReserve(), limit: AgentsLayout.maxAllRowsBoard)
-        XCTAssertEqual(next.visibleRows, 3)
-        XCTAssertEqual(next.reserve.rows, 3)
+        // Chat + zwei Agentenzeilen + eine Überschrift je Rechner (This Mac, mbp) laut `allRows` ([D10]).
+        let headings = AgentsLayout.allRows(local: report.chats, groups: groups, remote: [], hosts: ["mbp"], frozen: nil,
+            expanded: next.expanded, limit: AgentsLayout.maxAllRowsBoard).rows.filter { if case .host = $0 { return true }; return false }.count
+        XCTAssertEqual(headings, 2)
+        XCTAssertEqual(next.visibleRows, 3 + headings)
+        XCTAssertEqual(next.reserve.rows, 3 + headings)
         let view = AgentsDashboard(sections: [section, AgentsView.remoteSection(state)],
             reserve: next.reserve, groups: groups, expanded: next.expanded, selectedTab: .all,
             surface: .board, keepExpanded: true, allRowsLimit: AgentsLayout.maxAllRowsBoard)
@@ -484,6 +501,46 @@ final class SnapshotTests: XCTestCase {
             sinceMinutes: [working.id: 6, waiting.id: 6])
             .background(Nebula.void).environment(\.colorScheme, .dark),
             name: "agents-since", into: output)
+    }
+
+    /// K7a-2: Punkt = Modell, Unterzeile ohne Abschneiden, „Waiting for you“ heller; Legende nur mit vorhandenen Tönen.
+    @MainActor
+    func testRenderWaiting() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        func chat(_ id: String, _ tool: AgentTool, title: String, status: AgentStatus?, activity: AgentActivity,
+                  model: ModelInfo? = nil, mib size: UInt64) -> AgentChat {
+            var chat = AgentChat(id: id, kind: .chat(tool), project: nil, title: title, status: status,
+                                 rootPID: 1, rootStartMicroseconds: 1, memberPIDs: [1],
+                                 footprint: size * 1_048_576, cpuPercent: 12)
+            chat.activity = activity
+            chat.model = model
+            return chat
+        }
+        var planning = chat("plan", .claude, title: "Plan the cards for the polish milestone", status: .busy,
+                            activity: .editing, model: ModelInfo(model: "Sonnet 5.5", effort: "medium"), mib: 900)
+        planning.role = .main
+        planning.runningAgents = 2
+        let waiting = chat("wait", .claude, title: "Review the legend wording", status: .idle,
+                           activity: .waitingForUser, model: ModelInfo(model: "Opus 5.5", effort: "xhigh"), mib: 640)
+        let reading = chat("read", .claude, title: "Read the layout rules", status: .busy,
+                           activity: .reading, model: ModelInfo(model: "Haiku 4.5", effort: "low"), mib: 380)
+        let codex = chat("codex", .codex, title: "Run the snapshot tests", status: nil, activity: .testing, mib: 520)
+        let chats = [planning, waiting, reading, codex]
+        let report = AgentReport(chats: chats, apps: [])
+        let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+        try render(AgentsDashboard(sections: [section], reserve: AgentsReserve(rows: 4),
+            groups: [planning.id: .working, reading.id: .working, codex.id: .working, waiting.id: .waiting],
+            sinceMinutes: [planning.id: 12, waiting.id: 8])
+            .background(Nebula.void).environment(\.colorScheme, .dark),
+            name: "agents-waiting", into: output)
     }
 
 }

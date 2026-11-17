@@ -74,31 +74,31 @@ final class KeepExpandedTests: XCTestCase {
 
     func testAllRowsIncludeExpandedAgents() {
         let remoteRows = AgentsLayout.remoteRows(alias: "mbp", snapshot: remote.snapshot)
-        let result = AgentsLayout.allRows(local: [chat()], groups: ["a": .working], remote: remoteRows,
+        let result = AgentsLayout.allRows(local: [chat()], groups: ["a": .working], remote: remoteRows, hosts: ["mbp"],
             frozen: nil, expanded: ["a"])
-        XCTAssertEqual(result.rows.map(\.id), ["a", "a/agent/0", "a/agent/1", "remote:mbp:0"])
-        XCTAssertEqual(AgentsLayout.allRows(local: [chat()], groups: [:], remote: [],
-            frozen: nil).rows.count, 1)
-        let many = AgentsLayout.allRows(local: [chat(count: 12)], groups: [:], remote: [],
+        XCTAssertEqual(result.rows.map(\.id), ["host:local", "a", "a/agent/0", "a/agent/1", "host:mbp", "remote:mbp:0"])
+        XCTAssertEqual(AgentsLayout.allRows(local: [chat()], groups: [:], remote: [], hosts: [],
+            frozen: nil).rows.count, 2) // +1 lokale Überschrift
+        let many = AgentsLayout.allRows(local: [chat(count: 12)], groups: [:], remote: [], hosts: [],
             frozen: nil, expanded: ["a"])
         XCTAssertEqual(many.rows.last, .more(chatID: "a", count: 4))
     }
 
     func testAllRowsLimitCountsOnlyChats() {
         let chats = [chat()] + (1..<8).map { chat("\($0)", count: 0) }
-        let result = AgentsLayout.allRows(local: chats, groups: [:], remote: [], frozen: nil, expanded: ["a"])
-        XCTAssertEqual(result.rows.count, 10)
+        let result = AgentsLayout.allRows(local: chats, groups: [:], remote: [], hosts: [], frozen: nil, expanded: ["a"])
+        XCTAssertEqual(result.rows.count, 11) // +1 lokale Überschrift
         XCTAssertEqual(result.more, 0)
-        let limited = AgentsLayout.allRows(local: chats, groups: ["a": .working], remote: [],
+        let limited = AgentsLayout.allRows(local: chats, groups: ["a": .working], remote: [], hosts: [],
             frozen: nil, expanded: ["a"], limit: 1)
-        XCTAssertEqual(limited.rows.count, 3)
+        XCTAssertEqual(limited.rows.count, 5) // +1 Überschrift, +1 Rechner-more
         XCTAssertEqual(limited.more, 7)
     }
 
     func testVisibleRowsAllCountsExpanded() {
         let report = AgentReport(chats: [chat()], apps: [])
         for states in [[RemoteHostState](), [remote]] {
-            let base = states.isEmpty ? 1 : 2
+            let base = states.isEmpty ? 1 : 4 // +2 Überschriften mit Fernrechner
             XCTAssertEqual(AgentsLayout.visibleRows(tab: .all, report: report, remoteStates: states), base)
             XCTAssertEqual(AgentsLayout.visibleRows(tab: .all, report: report, remoteStates: states,
                 expanded: ["a"]), base + 2)
@@ -109,9 +109,9 @@ final class KeepExpandedTests: XCTestCase {
 
     func testRemoteRowsNeverExpand() {
         let rows = AgentsLayout.remoteRows(alias: "mbp", snapshot: remote.snapshot)
-        let result = AgentsLayout.allRows(local: [chat()], groups: ["a": .working], remote: rows,
+        let result = AgentsLayout.allRows(local: [chat()], groups: ["a": .working], remote: rows, hosts: ["mbp"],
             frozen: nil, expanded: ["a", rows[0].id])
-        XCTAssertEqual(result.rows.count, 4)
+        XCTAssertEqual(result.rows.count, 6) // +2 Überschriften
         XCTAssertEqual(result.rows.last, .remote(rows[0]))
         XCTAssertEqual(AgentsLayout.visibleRows(tab: .host("mbp"), report: nil, remoteStates: [remote],
             expanded: [rows[0].id]), 1)
@@ -124,13 +124,13 @@ final class KeepExpandedTests: XCTestCase {
             collapsed: [:], keepExpanded: true, tab: .all, report: report, remoteStates: [remote],
             reserve: AgentsReserve(rows: 2), limit: 8)
         XCTAssertEqual(result.expanded, ["a"])
-        XCTAssertEqual(result.visibleRows, 4)
-        XCTAssertEqual(result.reserve.rows, 4)
+        XCTAssertEqual(result.visibleRows, 6) // +2 Überschriften
+        XCTAssertEqual(result.reserve.rows, 6) // +2 Überschriften
         let closed = AgentsLayout.expansionState(current: [], chats: report.chats, groups: ["a": .working],
             collapsed: [:], keepExpanded: false, tab: .all, report: report, remoteStates: [remote],
             reserve: AgentsReserve(rows: 2), limit: 8)
         XCTAssertTrue(closed.expanded.isEmpty)
-        XCTAssertEqual(closed.reserve.rows, 2)
+        XCTAssertEqual(closed.reserve.rows, 4) // +2 Überschriften
         let switchedOff = AgentsLayout.expansionState(current: ["a"], chats: report.chats,
             groups: ["a": .working], collapsed: ["a": .working], keepExpanded: false,
             tab: .all, report: report, remoteStates: [remote], reserve: result.reserve, limit: 8)
@@ -143,7 +143,7 @@ final class KeepExpandedTests: XCTestCase {
         let limited = AgentsLayout.expansionState(current: [], chats: crowded.chats, groups: ["a": .working],
             collapsed: [:], keepExpanded: true, tab: .all, report: crowded, remoteStates: [remote],
             reserve: AgentsReserve(), limit: 1)
-        XCTAssertEqual(limited.visibleRows, 4)
-        XCTAssertEqual(limited.reserve.rows, 4)
+        XCTAssertEqual(limited.visibleRows, 7) // +2 Überschriften, +1 separate Fernrechner-more
+        XCTAssertEqual(limited.reserve.rows, 7) // +2 Überschriften, +1 separate Fernrechner-more
     }
 }
