@@ -358,8 +358,8 @@ struct AgentsDashboard: View {
     }
 }
 
-/// Spaltenbreiten der Zeilen und der Spaltenköpfe.
-private enum AgentColumns {
+/// Spaltenbreiten der Zeilen und der Spaltenköpfe (auch von `AgentPastRow` genutzt).
+enum AgentColumns {
     static let tool: CGFloat = 46
     static let memory: CGFloat = 56
     static let gap: CGFloat = 6
@@ -446,6 +446,19 @@ private struct AgentHostSectionView: View {
         return AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
     }
 
+    /// Chat zu einer Zeile des Verlaufs: im Reiter „All“ stehen die Chats in allen Rechnerabschnitten.
+    private func chat(_ id: String) -> AgentChat? {
+        if let found = section.report?.chats.first(where: { $0.id == id }) { return found }
+        for other in allSections {
+            if let found = other.report?.chats.first(where: { $0.id == id }) { return found }
+        }
+        return nil
+    }
+
+    private func lane(of agent: SubagentInfo, in chatID: String) -> AgentLane? {
+        chat(chatID)?.history?.lanes.first { $0.agentID == agent.id }
+    }
+
     var body: some View {
         let rows = rows
         let more = allRows?.more ?? 0
@@ -484,14 +497,22 @@ private struct AgentHostSectionView: View {
                                          expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
                                          hostName: allRows == nil ? nil : "Mac", allowsExpansion: true,
                                          sinceMinutes: sinceMinutes[chat.id])
-                        case .agent(_, let agent):
-                            AgentSubRow(agent: agent)
+                        case .agent(let chatID, let agent):
+                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID))
                         case .more(_, let count):
                             AgentMoreRow(count: count)
-                        case .timeline, .summary:
-                            Color.clear.frame(height: CGFloat(AgentsLayout.rowHeight))
-                        case .pastAgent(_, let agent):
-                            AgentSubRow(agent: agent)
+                        case .timeline(let chatID):
+                            let chat = chat(chatID)
+                            AgentsTimelineRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
+                                              agentsRunning: (chat?.workingAgents ?? 0) > 0,
+                                              now: historyNow, indent: AgentColumns.indent).equatable()
+                        case .summary(let chatID):
+                            let chat = chat(chatID)
+                            AgentsSummaryRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
+                                             agentsRunning: (chat?.workingAgents ?? 0) > 0,
+                                             now: historyNow, indent: AgentColumns.indent).equatable()
+                        case .pastAgent(let chatID, let agent):
+                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID))
                         case .earlier(_, let count):
                             AgentMoreRow(count: count, word: "earlier")
                         }
@@ -784,6 +805,7 @@ private struct AgentChatRow: View {
 /// Laufender Subagent unter einem aufgeklappten Hauptchat: Typ und Beschreibung, darunter Modell und Stufe.
 private struct AgentSubRow: View {
     let agent: SubagentInfo
+    var lane: AgentLane? = nil
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
@@ -793,7 +815,7 @@ private struct AgentSubRow: View {
                 (Text(agent.type).foregroundStyle(Nebula.ink)
                     + Text(" " + agent.description).foregroundStyle(Nebula.body))
                     .font(.system(size: 12))
-                Text(AgentsLayout.agentDetail(agent))
+                Text(AgentsLayout.agentDetail(agent, lane: lane))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
             }

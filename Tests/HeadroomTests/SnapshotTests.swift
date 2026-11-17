@@ -519,4 +519,115 @@ extension SnapshotTests {
             .background(Nebula.void).environment(\.colorScheme, .dark),
             name: "agents-codex-under-claude", into: output)
     }
+
+    /// M-Ü2 K8: Streifen, Achse + Summe und beendete Agentenzeilen (erfundene Daten, feste Uhr).
+    @MainActor
+    func testRenderHistory() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        // Wie `historyNow`: auf 15 s abgerundet. Nah an der echten Uhr, weil `agentDetail` für laufende Bahnen
+        // die Dauer bis zur Systemzeit rechnet.
+        let now = (Date().timeIntervalSince1970 / 15).rounded(.down) * 15
+        func phase(_ from: Double, _ to: Double, _ state: PhaseState, _ model: ModelAlias?, _ effort: Effort?,
+                   planning: Bool = false) -> Phase {
+            Phase(start: now + from * 60, end: now + to * 60, state: state, model: model, effort: effort,
+                  planning: planning, promptOffset: nil)
+        }
+        func lane(_ id: String, _ number: Int, _ from: Double, _ to: Double?, _ model: ModelAlias,
+                  _ effort: Effort) -> AgentLane {
+            AgentLane(agentID: id, lane: number, start: now + from * 60, end: to.map { now + $0 * 60 },
+                      running: to == nil, model: model, effort: effort)
+        }
+        // Beispiel aus Konzept E13: Fable 9 · Opus 26 (Planning) · Sonnet 10 + 2 min Rest (stale) · wartet 8 · Pause 5.
+        var example = ChatHistory()
+        example.phases = [
+            phase(-60, -51, .working, .fable, .high),
+            phase(-51, -48, .waiting, .fable, .high),
+            phase(-48, -22, .working, .opus, .xhigh, planning: true),
+            phase(-22, -17, .waiting, .opus, .xhigh),
+            phase(-17, -12, .paused, .opus, .xhigh),
+        ]
+        example.lastEvent = now - 12 * 60
+        example.lastModel = .sonnet
+        example.lastEffort = .medium
+        example.lanes = [
+            lane("leser", 1, -57, -47, .haiku, .high),
+            lane("kartenplaner", 1, -42, -32, .opus, .high),
+            lane("umsetzer", 1, -19, nil, .sonnet, .high),
+            lane("zweitblick", 2, -14, nil, .opus, .medium),
+            lane("x1", 2, -34, -26, .fable, .low),
+            lane("x2", 3, -38, -24, .other, .max),
+            lane("x3", 3, -22, -12, .sonnet, .xhigh),
+        ]
+        example.hiddenAgents = 1
+        // Alle fünf Stufen und Töne hintereinander, links 8 min nicht gelesen (Schraffur).
+        var ladder = ChatHistory()
+        ladder.loadedFrom = now - 52 * 60
+        ladder.phases = [
+            phase(-52, -39, .working, .haiku, .low),
+            phase(-39, -26, .working, .other, .medium),
+            phase(-26, -13, .working, .sonnet, .high),
+            phase(-13, -6, .working, .opus, .xhigh),
+            phase(-6, -1, .working, .fable, .max),
+        ]
+        ladder.lastEvent = now - 60
+        ladder.lastModel = .fable
+        ladder.lastEffort = .max
+        ladder.lanes = [lane("leser", 1, -50, -40, .haiku, .low), lane("umsetzer", 2, -30, nil, .opus, .high)]
+
+        func makeChat(_ history: ChatHistory?) -> AgentChat {
+            var chat = AgentChat(id: "main", kind: .chat(.claude), project: nil, title: "Konzept Übersicht",
+                status: .busy, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
+                footprint: 1_100 * 1_048_576, cpuPercent: 12)
+            chat.role = .main
+            chat.model = ModelInfo(model: "Sonnet 5.5", effort: "medium")
+            chat.runningAgents = 2
+            chat.subagents = [
+                SubagentInfo(id: "umsetzer", type: "umsetzer", description: "K3 SSHRunner bauen",
+                             model: ModelInfo(model: "Sonnet 5.5", effort: "high")),
+                SubagentInfo(id: "zweitblick", type: "zweitblick", description: "Review K3",
+                             model: ModelInfo(model: "Opus 5.5", effort: "medium")),
+            ]
+            chat.pastAgents = [
+                SubagentInfo(id: "kartenplaner", type: "kartenplaner", description: "Karten M-N1",
+                             model: ModelInfo(model: "Opus 5.5", effort: "high")),
+                SubagentInfo(id: "leser", type: "leser", description: "Fundstellen Query",
+                             model: ModelInfo(model: "Haiku 4.5", effort: "high")),
+            ]
+            chat.history = history
+            return chat
+        }
+        func dashboard(_ chat: AgentChat, surface: AgentsSurface) -> some View {
+            let report = AgentReport(chats: [chat], apps: [])
+            let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
+                ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+                totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
+            return AgentsDashboard(sections: [section],
+                reserve: AgentsLayout.needed(for: report, expanded: [chat.id]),
+                groups: [chat.id: .working], historyNow: now, expanded: [chat.id],
+                surface: surface, allRowsLimit: AgentsLayout.maxAllRowsBoard)
+                .background(Nebula.void).environment(\.colorScheme, .dark)
+        }
+        func height<V: View>(_ view: V) -> CGFloat {
+            let host = NSHostingView(rootView: view)
+            host.layoutSubtreeIfNeeded()
+            return host.intrinsicContentSize.height
+        }
+
+        let withHistory = makeChat(example)
+        XCTAssertEqual(AgentsLayout.rows([withHistory], groups: [withHistory.id: .working],
+                                         expanded: [withHistory.id], frozen: nil).count, 7)
+        try render(dashboard(withHistory, surface: .bubble), name: "history-bubble", into: output)
+        try render(dashboard(withHistory, surface: .board), name: "history-board", into: output)
+        try render(dashboard(makeChat(ladder), surface: .board), name: "history-notloaded", into: output)
+        try render(dashboard(makeChat(nil), surface: .board), name: "history-loading", into: output)
+        // Gleiche Zeilenzahl, gleiche Höhe: die Liste springt nicht, wenn der Verlauf nachkommt.
+        XCTAssertEqual(height(dashboard(makeChat(nil), surface: .board)),
+                       height(dashboard(withHistory, surface: .board)))
+    }
 }
