@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import os
 
 /// Alles, was in der Menüleiste steht: das Punkte-Item, seine Klickzonen, das
 /// Rückfall-Menü und die Ankerpunkte, auf die der Pfeil der Sprechblase zeigt.
@@ -10,6 +11,10 @@ import SwiftUI
 /// Modell — sonst zöge jede Messung ein Neuzeichnen des Symbols nach sich.
 @MainActor
 final class MenuBarController: NSObject, ObservableObject {
+    // M-LW1-Messung (K0b/K5): zählt Inhaltswechsel je Item; wird in K6a wieder entfernt.
+    private static let drawLog = Logger(subsystem: "com.headroom.app", category: "menubar-draw")
+    private var drawKeys: [String: String] = [:]
+
     private let model: MonitorModel
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
@@ -413,12 +418,21 @@ final class MenuBarController: NSObject, ObservableObject {
         applyDotsTooltip(model.menuBar.dotsTooltip)
     }
 
+    private func countDraw(_ name: String, _ key: String) {
+        guard drawKeys[name] != key else { return }
+        drawKeys[name] = key
+        Self.drawLog.debug("draw \(name, privacy: .public)")
+    }
+
     private func redraw(steps: DotSteps) {
         guard let button = dotsItem?.button else { return }
         // Im Stil „two“ wechseln cpu/gpu die Stufe, ohne dass sich die Rechenzelle ändert;
         // der Cache liefert dann dasselbe Objekt, und es wird nichts neu gezeichnet.
         let image = StatusDot.image(for: dotCells.map { step(of: $0, in: steps) })
-        if button.image !== image { button.image = image }
+        if button.image !== image {
+            button.image = image
+            countDraw("dots", "\(ObjectIdentifier(image))")
+        }
     }
 
     /// Die Farbstufe einer Zelle: die Rechenzelle zeigt den Engpass aus CPU und GPU.
@@ -466,6 +480,7 @@ final class MenuBarController: NSObject, ObservableObject {
         }
         guard let item = wattsItem, let button = item.button else { return }
         button.image = image
+        countDraw("watts", "\(watts)")
         // Breite aus dem Bild: die Zahlen wechseln die Stellenzahl selten, und eine
         // feste Breite für den seltenen dreistelligen Fall stünde im Alltag als leerer
         // Klickraum links neben der Zahl.
@@ -528,6 +543,7 @@ final class MenuBarController: NSObject, ObservableObject {
         guard let item = temperatureItem, let button = item.button else { return }
 
         button.image = image
+        countDraw("temperature", "\(temperature)")
         if item.length != image.size.width { item.length = image.size.width }
         setItem(item, visible: true)
         scheduleTemperatureAccessibility()
@@ -592,6 +608,7 @@ final class MenuBarController: NSObject, ObservableObject {
         guard let item = batteryItem, let button = item.button else { return }
 
         button.image = image
+        countDraw("battery", "\(battery)")
         // Das Item ist so breit wie sein Bild — sonst zentriert AppKit das Symbol in
         // einer weiteren Fläche und die Klickfläche passt nicht mehr zum Gesehenen.
         if item.length != image.size.width { item.length = image.size.width }
@@ -640,6 +657,7 @@ final class MenuBarController: NSObject, ObservableObject {
         guard let item = aiItem, let button = item.button else { return }
         setItem(item, visible: model.showAIItem)
         button.image = AIItemImage.image(working)
+        countDraw("ai", AIItemImage.text(working))
         let text = AIItemImage.tooltip(working)
         button.setAccessibilityLabel("Headroom — \(text)")
         button.toolTip = text
