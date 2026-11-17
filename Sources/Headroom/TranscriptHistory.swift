@@ -98,15 +98,21 @@ enum TranscriptHistoryReader {
                         budget: inout Int) -> Advance {
         guard let file = opened(path) else { return .rebuild }
         defer { close(file.descriptor) }
+        // Aufholen bis loaded ist bewusst unbegrenzt; Verteilung des Budgets regelt der Sampler reihum, K4.
         guard file.identity == cursor.identity, file.size >= cursor.readOffset,
               file.size >= (cursor.position ?? 0), file.size >= (cursor.searchSize ?? 0),
               !cursor.loaded || file.size - cursor.readOffset <= Int64(maxBack) else { return .rebuild }
-        var buffer = [UInt8](repeating: 0, count: jump)
+        // Ohne Scanner beginnt der Vorwärtslauf wie in beginForward beim Vorgängerbyte.
+        let position = cursor.position ?? max(0, cursor.readOffset - 1)
+        // Ohne offene Bytes bleibt der Puffer leer und benötigt keine 256-KB-Allokation.
+        var buffer: [UInt8] = cursor.searchFrom != nil || file.size > position
+            ? [UInt8](repeating: 0, count: jump) : []
         let before = budget
         var next = cursor
         do {
             try resume(&next, descriptor: file.descriptor, size: file.size, now: now, buffer: &buffer, budget: &budget)
             cursor = next
+            // Auch bei offenen Bytes und Budget 0: K4 wertet `!loaded` als lädt.
             return budget < before ? .advanced : .unchanged
         } catch { return .rebuild }
     }

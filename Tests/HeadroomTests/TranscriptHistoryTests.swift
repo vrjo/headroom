@@ -124,6 +124,19 @@ final class TranscriptHistoryTests: XCTestCase {
         XCTAssertEqual(budget, 0)
     }
 
+    func testAdvanceWithoutNewBytesIsUnchanged() throws {
+        // Kein Allokationszähler vorhanden; hier nur den Leerlaufvertrag prüfen, keine Zeitgrenze erzwingen.
+        for text in ["", line(), line() + "{\"type\":"] {
+            let url = try file(text)
+            var cursor = try XCTUnwrap(TranscriptHistoryReader.build(path: url.path, now: now))
+            let before = cursor
+            var budget = mib
+            XCTAssertEqual(TranscriptHistoryReader.advance(&cursor, path: url.path, now: now, budget: &budget), .unchanged)
+            XCTAssertEqual(cursor, before)
+            XCTAssertEqual(budget, mib)
+        }
+    }
+
     func testAdvanceIncompleteLineWaits() throws {
         let first = line(200, type: "user")
         let extra = line()
@@ -164,6 +177,27 @@ final class TranscriptHistoryTests: XCTestCase {
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
             try handle.truncate(atOffset: UInt64(TranscriptHistoryReader.maxBack + 4096))
+        }
+    }
+
+    func testAdvanceGrowthExactlyMaxBackIsAdvanced() throws {
+        let url = try file(line())
+        var cursor = try XCTUnwrap(TranscriptHistoryReader.build(path: url.path, now: now))
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(cursor.readOffset) + UInt64(TranscriptHistoryReader.maxBack))
+        var budget = 1
+        XCTAssertEqual(TranscriptHistoryReader.advance(&cursor, path: url.path, now: now, budget: &budget), .advanced)
+        XCTAssertEqual(budget, 0)
+    }
+
+    func testAdvanceGrowthMaxBackPlusOneRebuilds() throws {
+        try rebuild { url in
+            let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber
+            let offset = try XCTUnwrap(size).uint64Value
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: offset + UInt64(TranscriptHistoryReader.maxBack) + 1)
         }
     }
 
@@ -283,7 +317,9 @@ final class TranscriptHistoryTests: XCTestCase {
         let exact = line(7200, padding: TranscriptHistoryReader.jump - base.utf8.count, model: "opus")
         XCTAssertEqual(exact.utf8.count, TranscriptHistoryReader.jump)
         let boundary = try file(first + exact)
-        let searched = try XCTUnwrap(TranscriptHistoryReader.build(path: boundary.path, now: now))
+        var searchBudget = Int.max
+        let searched = try XCTUnwrap(TranscriptHistoryReader.build(path: boundary.path, now: now, budget: &searchBudget))
+        XCTAssertEqual(Int.max - searchBudget, 2 * (TranscriptHistoryReader.jump + 1))
         XCTAssertEqual(history(searched).lastEvent, now - 7200)
         XCTAssertEqual(history(searched).lastModel, .opus)
         XCTAssertEqual(searched.readOffset, Int64(first.utf8.count + exact.utf8.count))
@@ -380,9 +416,10 @@ private extension TranscriptHistoryTests {
             offset += Int64(count)
         }
         let phases = built.builder.history(runs: [], now: now).phases.count
-        let jumps = (Int(info.size - built.forwardStart) + TranscriptHistoryReader.jump - 1) / TranscriptHistoryReader.jump
-        // Die optierte Messhilfe gibt ausschließlich Zahlen aus.
-        print(bytes, ms, bytes > 0 ? ms * 10_000_000 / Double(bytes) : 0, records, phases, jumps)
+        let estimatedForwardBlocks = (Int(info.size - built.forwardStart) + TranscriptHistoryReader.jump - 1) / TranscriptHistoryReader.jump
+        // Die optierte Messhilfe gibt nur Messwerte mit Bezeichnung aus, niemals Pfade oder Inhalte.
+        print(bytes, ms, bytes > 0 ? ms * 10_000_000 / Double(bytes) : 0, records, phases,
+              "geschätzte Vorwärtsblöcke", estimatedForwardBlocks)
         print(times.count, times.reduce(0, +) / Double(times.count), times.max() ?? 0)
         print(classes[0], classes[1], classes[2], classes[3], classes[4])
     }

@@ -415,7 +415,7 @@ struct TranscriptDirectory {
             }
             guard scan.metaReads < Self.maxMetaFiles else { continue }
             scan.metaReads += 1
-            guard let result = meta(slug: slug, sessionId: sessionId, id: entry.id) else { continue }
+            guard let result = Self.meta(path: path, stamp: stamp) else { continue }
             if result.finished {
                 memory.finished.insert(entry.id)
                 memory.metas[entry.id] = nil
@@ -441,8 +441,13 @@ struct TranscriptDirectory {
               subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return nil }
         let path = subagentsFolder(slug: slug, sessionId: sessionId)
             .appendingPathComponent("agent-\(id).meta.json", isDirectory: false).path
-        guard let stamp = Self.fileStamp(path),
-              let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
+        guard let stamp = Self.fileStamp(path) else { return nil }
+        return Self.meta(path: path, stamp: stamp)
+    }
+
+    /// Pfadteile und Dateistempel sind bereits geprüft; keine erneuten lstat-Aufrufe.
+    private static func meta(path: String, stamp: FileStamp) -> (meta: SubagentMeta, finished: Bool)? {
+        guard let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         // Nur Strukturfelder; Modell und Stufe sofort auf feste Formen (E20, E21).
         let model = ModelInfo(model: ModelName.display(object["model"] as? String),
