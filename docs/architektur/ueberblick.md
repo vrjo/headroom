@@ -67,6 +67,12 @@ Reserve schrumpft nach 60 s, „Immer aufgeklappt“, „for n min“, Neuzeichn
 Messung `messung-mx2.md`): Startumgebung (`CLAUDE_PID`, Sitzungs-ID) per `KERN_PROCARGS2` einmal je Lauf gelesen, strenger Parser (`LaunchEnvironment`), Zuordnung im Klassifizierer (Vorfahre/Startzeit, Läufe direkt unter launchd nur mit passender Sitzung), Falten im Sampler (`RunNesting`), Zählung/Signal (`workingAgents`, Warten vor Läufen).
 Selbst gestartete Läufe ohne Chat bleiben eigene Zeile. Befund: SIP-Systemprogramme geben keine Umgebung heraus (nur Kopien in Tests). Gerätetest: Fälle 3–7 erfüllt, [G1] stabil, Kosten 0,54 % CPU. K5b entfällt vorerst (`/clear` ungetestet). 578 Tests, 0 Fehler. mbp-Update und Hinweis an den Solo-Chat [V1]/[V2] stehen beim Nutzer.
 
+**M-Ü2 gebaut (2026-11-17, Commits 96bf138 … f9dcf1b), K11 (Gerätemessung) und Hover am Gerät offen:** Verlauf „letzte 60 min“ je aufgeklapptem Claude-Hauptchat aus dem Transkript (Konzept `uebersicht-konzept.md` E10–E13b, Karten `uebersicht-mu2-karten.md`, Messungen `messung-mu2.md`):
+`TranscriptScan` (Byte-Struktur, kein Text), `HistoryBuilder`/`HistoryRules` (Phasen: Modell, Stufe, Zustand, Planmodus, Agent-Bahnen), `TranscriptHistoryReader` (Budget 2 MiB je Lauf, Zuwachs, Rückwärtssuche), Sampler (`historyCache`, 10 min Halten, reihum, nur bei offenem Dashboard),
+Ansicht (Streifen mit Farbe = Modell, Höhe = Stufe, Achse + Summe, „wer war dran“, `AgentsHistoryView`), Hover mit Aufgabe (`PromptPeek` + `SecretRedaction`, Schalter „Show your prompt on hover“, Eingabetext nur im `@State`, nie gespeichert).
+Reviews: K1–K4, K7, K9, K10 je zweitblick (keine hohen Befunde, alle behoben: K1b, K3c, K4b, K7b, K9b, K10b), Meilenstein-Review Astra high (4 Befunde) und zweitblick K5/K6 (5), Fix „S3-Fix“ + 2 Folgepunkte. 741 Tests, 0 Fehler.
+Messung K3b: beide Bench-Grenzen verfehlt → Entscheidung Budget 2 MiB je Lauf (Nutzer bestätigen). Bewusst offen (niedrig): `historyNow` im Halte-Pfad, Feed veröffentlicht alle 3 s wegen `load`, 580 tiefere Agent-Dateien, `role == nil` räumt manuelles Aufklappen.
+
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
 `KERN_PROC_ALL`, `top -l 2`, kein Hover-Wachsen, kein Springen der Blase).
