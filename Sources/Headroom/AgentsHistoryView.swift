@@ -271,10 +271,43 @@ struct AgentsSummaryRow: View, Equatable {
             + " · " + HistoryText.phaseHeader(phase, zone: zone)
     }
 
-    private var summary: String? {
+    private var historySummary: HistorySummary? {
         guard let history, let now else { return nil }
         let phases = HistoryRules.phases(history, live: live, agentsRunning: agentsRunning, now: now)
-        return HistoryText.summaryLine(HistoryRules.summary(phases))
+        return HistoryRules.summary(phases)
+    }
+
+    private var summary: String? {
+        historySummary.map(HistoryText.summaryLine)
+    }
+
+    /// Summenzeile als Legende: vor jedem Modell-Segment ein Punkt in der Modellfarbe, sonst reiner Text.
+    private var summaryLegend: Text? {
+        guard let historySummary else { return nil }
+        let segments = HistoryText.summarySegments(historySummary)
+        guard !segments.isEmpty else { return Text("No activity in the last hour").foregroundStyle(Nebula.body) }
+        var line = Text("")
+        for (index, segment) in segments.enumerated() {
+            if index > 0 { line = line + Text(" · ").foregroundStyle(Nebula.body) }
+            if let model = segment.model {
+                line = line + Text("● ").foregroundStyle(HistoryPalette.color(model))
+            }
+            line = line + Text(segment.text).foregroundStyle(Nebula.body)
+        }
+        return line
+    }
+
+    private var lowerLine: Text {
+        if hover?.agentID != nil { return Text(agent?.description ?? summary ?? "") }
+        if hover != nil { return Text(hoverPrompt ?? summary ?? "Reading the last hour…") }
+        return summaryLegend ?? Text("Reading the last hour…")
+    }
+
+    /// Reiner Text der unteren Zeile für VoiceOver, ohne Farbpunkte.
+    private var lowerLinePlain: String {
+        if hover?.agentID != nil { return agent?.description ?? summary ?? "" }
+        if hover != nil { return hoverPrompt ?? summary ?? "Reading the last hour…" }
+        return summary ?? "Reading the last hour…"
     }
 
     /// Rechter Rand der Achse: mit Verlauf und „jetzt“ die Uhrzeit, sonst nur „now“.
@@ -300,12 +333,12 @@ struct AgentsSummaryRow: View, Equatable {
                 .frame(height: 14)
                 .accessibilityHidden(true)
             }
-            Text(hover?.agentID != nil ? (agent?.description ?? summary ?? "")
-                 : (hover != nil ? hoverPrompt ?? summary ?? "Reading the last hour…" : summary ?? "Reading the last hour…"))
+            lowerLine
                 .font(.system(size: 10))
                 .foregroundStyle(summary == nil ? Nebula.mute : Nebula.body)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .accessibilityLabel(lowerLinePlain)
                 .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
         }
         .padding(.leading, indent)

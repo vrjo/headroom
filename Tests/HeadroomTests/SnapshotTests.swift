@@ -648,6 +648,9 @@ extension SnapshotTests {
         XCTAssertEqual(height(mainPreview), height(hoverSection(nil)))
         XCTAssertEqual(height(agentPreview), height(hoverSection(nil)))
         try render(HStack(spacing: 0) { mainPreview; agentPreview }, name: "history-hover", into: output)
+        // Hilfeabschnitt zum Streifen: auf der scrollbaren Hilfeseite weit unten, daher einzeln gerendert.
+        try render(StripTopic().padding(18).frame(width: 384).background(Nebula.void)
+                    .environment(\.colorScheme, .dark), name: "explanation-strip", into: output)
         // Gleiche Zeilenzahl, gleiche Höhe: die Liste springt nicht, wenn der Verlauf nachkommt.
         XCTAssertEqual(height(dashboard(makeChat(nil), surface: .board)),
                        height(dashboard(withHistory, surface: .board)))

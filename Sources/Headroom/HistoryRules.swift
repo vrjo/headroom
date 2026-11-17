@@ -311,6 +311,25 @@ enum HistoryText {
         return parts.isEmpty ? "No activity in the last hour" : parts.joined(separator: " · ")
     }
 
+    /// Ein Teil der Summenzeile; `model` nur bei Modell-Segmenten (bekommen einen Farbpunkt), sonst nil.
+    struct SummarySegment: Equatable {
+        let text: String
+        let model: ModelAlias?
+    }
+
+    /// Wie `summaryLine`, aber in Segmenten mit Modell; `joined(" · ")` ergibt dieselbe Zeile.
+    /// Ohne Aktivität: leere Liste (die Zeile „No activity in the last hour“ liefert `summaryLine`).
+    static func summarySegments(_ summary: HistorySummary) -> [SummarySegment] {
+        var parts = summary.models.filter { $0.seconds > 0 }.map {
+            SummarySegment(text: [$0.model.display, $0.effort?.rawValue, duration($0.seconds)]
+                .compactMap { $0 }.joined(separator: " "), model: $0.model)
+        }
+        for (name, seconds) in [("delegated", summary.delegated), ("waited for you", summary.waited), ("paused", summary.paused)] {
+            if seconds > 0 { parts.append(SummarySegment(text: "\(name) \(duration(seconds))", model: nil)) }
+        }
+        return parts
+    }
+
     static func phaseHeader(_ phase: Phase, zone: TimeZone = .current) -> String {
         let state: String
         switch phase.state {

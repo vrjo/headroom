@@ -232,6 +232,8 @@ struct ExplanationView: View {
                         your projects after its chat ended. Only those can be quit here, with two clicks.
                         """
                     )
+
+                    StripTopic()
                 }
                 .padding(.bottom, 8)
             }
@@ -239,6 +241,33 @@ struct ExplanationView: View {
         }
         .padding(18)
         .frame(width: 384, height: 580)
+    }
+}
+
+/// Eigener Typ, damit die Snapshot-Tests den Abschnitt ohne Scrollen rendern können.
+struct StripTopic: View {
+    var body: some View {
+        Topic(
+            title: "What is the strip under an open chat?",
+            text: """
+            The last 60 minutes of a Claude Code chat. The wide bar on top is the \
+            main chat; the axis below it runs from −60 minutes to now.
+
+            **Colour** is the model: Fable almost white, Sonnet light blue, Opus pink, \
+            Haiku dark blue, anything else grey. **Height** is the effort level, from \
+            low (thin) to max (full height). A pale bar means the chat was waiting for \
+            you; hatching means that stretch is not loaded, or the chat went quiet \
+            for over ten minutes while it was working; a gap means paused.
+
+            The thin lines underneath are the agents this chat started — up to three, \
+            and “+n” at the right edge for any further ones. The line under the strip \
+            lists the minutes per model and effort level; its dots use the same colours.
+
+            Point at a stretch for its details. With “Show your prompt on hover” \
+            switched on in the settings, the start of the prompt that began it shows \
+            too.
+            """
+        )
     }
 }
 
