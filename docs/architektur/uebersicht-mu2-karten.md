@@ -4,6 +4,8 @@ Quelle: `docs/architektur/uebersicht-konzept.md` §2a (Spalten „Letzte 60 min�
 §10 (Zeile M-Ü2), §12. **Nicht Teil:** Geräteleiste (M-Ü3), Export/`sid` (M-Ü4), Fern-Verlauf (M-Ü6), Codex/agy-Streifen (O4), Umschalter 15 min/3 h (O3).
 Stand des Codes: HEAD `1ec925c` (M-Ü1 und M-X2 gebaut, 582 Tests grün). Anker unten an diesem Stand geprüft; nach dem Review bei `099a1dd` überarbeitet
 (Abschnitt „Änderungen nach Review“ am Ende; Anker `agentSampler` privat, `boardEventMonitor`, `AgentsBoardRoot.onContinuousHover`, `QueryText.clean` erneut geprüft).
+Nach der Messung M0 (`docs/architektur/messung-mu2.md`, `391b1c8`) an A1–A7 angepasst (Abschnitt „Änderungen nach M0“ am Ende; Anker `AgentStatus`,
+`AgentSampler.agentModel`, `TranscriptDirectory.subagentsFolder` erneut geprüft).
 Codex-/agy-Läufe stehen seit M-X2 gefaltet unter dem Hauptchat (`RunNesting`, `AgentChat.runCount`/`workingAgents`): In der Liste „wer war dran“ sind
 **laufende** Läufe Agentenzeilen (`chat.subagents`, wie heute); beendete Läufe kennt Headroom nicht (kein Transkript, O4) und sie erscheinen nicht.
 Risiko des Meilensteins: mittel (Parser über fremde, bis 82 MB große Dateien; Speicherspitzen) und **Datenschutz** (Eingabe-Anfang E13b).
@@ -18,8 +20,9 @@ Risiko-Pfadliste wird berührt (`SettingsView.swift` ist nicht `settings.json`).
    mehrere Läufe; bis er fertig ist, zeigt der Chat „Reading the last hour…“. 4 MiB ≈ 20 ms bei 50 ms je 10 MB. Ob das stimmt, prüft das **Bench-Tor K3b**
    direkt nach K3 (Release-Build, Grenze: Stillstand je Lauf ≤ 20 ms, ≤ 50 ms je 10 MB), nicht erst K11. Eine eigene Queue wäre ein neuer Meilenstein-Schritt
    und wird nicht still eingebaut. (Ersetzt „2 Erstaufbauten je Lauf“ nach Review, Befund 1.)
-2. **`meta.json` trägt manchmal doch `model`/`effort`** (`scanSubagents` liest sie, `SubagentMeta.model`). Für Agenten-Bahnen gilt: `meta.json` zuerst,
-   fehlende Teile aus dem Tail der Agent-Datei (wie `AgentSampler.agentModel` heute).
+2. **`meta.json` trägt heute kein `model`/`effort`** (M0 B4: 0 von 37; nur `pickedEffortModel` als String, Bedeutung nicht gemessen und nicht benutzt).
+   Der Code liest beide trotzdem (`scanSubagents`, `SubagentMeta.model`; ältere Versionen). Für Agenten-Bahnen gilt weiter: `meta.json` zuerst, fehlende
+   Teile aus dem Tail der Agent-Datei (wie `AgentSampler.agentModel` heute) – praktisch also immer aus dem Tail (`effort` dort 1 771 / 1 771).
 3. **Zeilenmodell der Liste:** Die Agentenliste rechnet Höhe in festen 40-pt-Plätzen (`AgentsLayout.rowHeight`, `visibleRows`, `AgentsReserve`).
    Der Streifen wird darum **zwei Plätze** à 40 pt: Zeile „Streifen“ (Bahnen) und Zeile „Achse + Summe“. Kein neuer Höhenmechanismus.
 4. **„Neuzeichnen alle 15 s“:** Der rechte Rand („jetzt“) läuft über einen auf 15 s abgerundeten Wert `historyNow` im `AgentsFeedState`, gesetzt nur,
@@ -31,8 +34,24 @@ Risiko-Pfadliste wird berührt (`SettingsView.swift` ist nicht `settings.json`).
    eines inaktiven Programms überhaupt ankommt, ist nicht belegt (der Ereignis-Monitor aus M-Ü1, `FloatingWindow.swift` `boardEventMonitor`, fängt nur
    Klick und Scrollrad) – das misst die Vorkarte **H0** am heutigen Build.
 6. **E7-Rest aus M-Ü1** (Abweichung 6 dort): Aufklappen für jeden Claude-Chat mit passender Sitzung (`role == .main`), auch ohne laufende Agenten – kommt in K5.
-7. **Timestamp-Lage:** In Claude-Zeilen steht `timestamp` meist **hinter** `message`. Der Scanner arbeitet darum strombasiert über Puffergrenzen und gibt
-   einen Datensatz erst am Zeilenende aus; der „Kopf“ einer Agent-Datei ist die erste vollständige Zeile (höchstens 1 MiB), nicht feste 4 KB.
+7. **Timestamp-Lage:** In Claude-Zeilen steht `timestamp` meist **hinter** `message` (M0 B3: 4 123 von 4 128, 5 davor). Der Scanner arbeitet darum
+   strombasiert über Puffergrenzen, unabhängig von der Schlüsselreihenfolge, und gibt einen Datensatz erst am Zeilenende aus; der „Kopf“ einer Agent-Datei
+   ist die erste vollständige Zeile (höchstens 1 MiB; gemessen 1,3–4 KB), nicht feste 4 KB.
+8. **Nutzereingabe (A1 widerlegt, M0 B2):** Konzept E11 verlangt `origin.kind == human`. Gemessen tragen 44 von 219 eingabeartigen `user`-Zeilen (24 h)
+   **gar kein** `origin` (über alle drei Versionsränge; 20–27 davon mit den übrigen Schlüsseln einer `human`-Zeile), 15 weitere ohne `origin` sind
+   Verdichtungen (`isCompactSummary`). Agent-Meldungen tragen immer ein `origin` (`task-notification`, `peer` mit `isMeta`). **Regel in diesen Karten:**
+   Eingabe = `user`-Zeile ohne `isMeta`, ohne `toolUseResult`, ohne `isCompactSummary`, und **entweder** `origin.kind == "human"` **oder** kein `origin`
+   auf Tiefe 1. Jedes vorhandene `origin` mit anderem (oder fehlendem/ungültigem) `kind` → Systemzeile. Nicht benutzt: `promptSource`/`turnOrigin`
+   (nur Schlüsselnamen gemessen, Werte nicht; an 20–27 von 44 vorhanden, also kein trennendes Merkmal) und Inhaltsprüfung (E12: nur Strukturfelder).
+   Eine Fehlzuordnung hat nur Anzeigefolgen („waited“ statt „paused“/„delegated“, Eingabe-Anfang einer Nicht-Eingabe unter der Maus, geschwärzt wie jede
+   Eingabe), keine Sicherheitsfolgen. Umsetzung: K1 (`ScanRecord.origin`, `.compact`, `isInput`), K2 (Tests), K3/K3b (Zählung am echten Transkript).
+9. **Fenster = „vor jetzt“, nie „vor der mtime“** (M0 A, Fußnote 2: bei T2 liegt die letzte Nachricht 3,2 h vor der mtime, weil Hilfszeilen ohne
+   `timestamp` angehängt werden). Die Karten rechnen schon mit `now − 3600` (K2, K3); K3 bekommt dafür einen Test, K3b/K11 wählen ihre Dateien nach
+   Nachrichtenzeit statt mtime. Der mtime-Filter für Agent-Dateien (K4, „mtime < now − 3600 → überspringen“) bleibt: eine ältere mtime schließt jüngere
+   Zeilen aus, die Umkehrung wird nicht benutzt.
+10. **Agent-Dateien nur direkt unter `subagents/`** (A7 mit Zusatz: 580 von 3 808 liegen zwei Ebenen tiefer). Zählung und Rollen lesen heute nur die
+   direkte Ebene (`TranscriptDirectory.subagentsFolder`, `subagentIDs`); M-Ü2 bleibt dabei, damit Bahnen und Agentenzeilen dieselben ids sehen.
+   Tiefere Dateien erscheinen weder als Bahn noch in „wer war dran“ (Offen 7).
 
 ## Vertrag (gilt für alle Karten; Namen genau so)
 
@@ -51,14 +70,16 @@ struct ScanRecord: Equatable {
     var sidechain = false                // isSidechain == true
     var meta = false                     // isMeta == true
     var toolResult = false               // Schlüssel toolUseResult auf Tiefe 1 vorhanden, Wert nicht null
+    var origin = false                   // Schlüssel origin auf Tiefe 1 vorhanden, Wert ein Objekt (M0: A1)
     var human = false                    // origin.kind == "human"
+    var compact = false                  // isCompactSummary == true (Tiefe 1; Verdichtung, keine Eingabe)
     var model: ModelAlias? = nil         // message.model, nil bei "<synthetic>" oder fehlend
     var synthetic = false                // message.model == "<synthetic>"
     var effort: Effort? = nil            // effort (Tiefe 1)
     var plan: Bool? = nil                // permissionMode (Tiefe 1): "plan" → true, anderer Wert → false, fehlt → nil
     var endTurn = false                  // message.stop_reason == "end_turn"
     var offset: Int64 = 0                // Dateistelle des Zeilenanfangs
-    var isInput: Bool { kind == .user && human && !meta && !toolResult }        // Nutzereingabe (E11)
+    var isInput: Bool { kind == .user && !meta && !toolResult && !compact && (human || !origin) }   // Nutzereingabe (E11, Abweichung 8)
 }
 struct TranscriptScan {
     static let maxValueBytes = 64, chunkBytes = 262_144
@@ -176,6 +197,8 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 - **M0 zuerst** (Konzept §10), dann **H0** (Hover-Vorabtest am heutigen Build, vor jedem M-Ü2-Code; nicht parallel zu M0, weil H0 baut und M0 Lesezeiten misst).
   **Tor nach M0/H0:** Der Chat prüft `messung-mu2.md` gegen die Annahmen A1–A7 (unten in M0). Widerspricht eine, startet keine Baukarte – melden.
   O2 (Rechteabfrage) blockiert nicht: ohne Befund gilt der Default. Das H0-Ergebnis blockiert nicht (siehe „Offen“ 3), steuert aber K10.
+  **Stand des Tors (nach M0, `391b1c8`):** A2–A7 bestätigt; A1 widerlegt und in diesen Karten neu geregelt (Abweichung 8, Änderungen nach M0).
+  Der M0-Teil des Tors ist damit frei. H0 steht noch aus und läuft vor K1 (heutiger Build ohne M-Ü2-Code).
 - K2 braucht die Typen aus K1. Danach parallel möglich: **K3 ∥ K5 ∥ K7** (getrennte Dateien). **K3b nach K3, allein** (Release-Build). K4 nach K3b
   (verfehlt K3b seine Grenze: K4 startet nicht – melden). K6 nach K4 **und** K5 (Feed-Test mit Sampler-Daten). K8 nach K6. K9 nach K4, K6 und K7
   (`AgentSampler.swift`, `MonitorModel.swift`, `AgentsFeed.swift`). K8 und K9 nicht parallel (beide ändern nichts Gemeinsames, aber beide bauen; nacheinander).
@@ -191,7 +214,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 
 - Oberflächentexte Englisch, Kommentare Deutsch wie im Bestand. Swift 5.9, macOS 14. Keine neue Abhängigkeit, kein Netzwerk-Code, kein `TimelineView`,
   kein neuer Timer, keine Animation, keine neue Prozessabfrage.
-- **Leichtgewicht ist hartes Kriterium:** Kein `JSONSerialization` über Transkriptzeilen im neuen Code (Zeilen bis 1,35 MB). Lesen in Stücken à 256 KB,
+- **Leichtgewicht ist hartes Kriterium:** Kein `JSONSerialization` über Transkriptzeilen im neuen Code (Zeilen bis 1,94 MB gemessen, M0 A). Lesen in Stücken à 256 KB,
   Puffer nur lokal in der Funktion, nie in einem Feld. Transkripte nur, wenn eine sichtbare Oberfläche Agenten zeigt (`keepReport`, DASH-E15), Verlauf nur für
   **aufgeklappte** Claude-Chats.
 - **Datenschutz (E12, E13b, DASH-E12/E21):** Aus Transkripten werden nur die Strukturfelder des Vertrags gelesen (je Wert ≤ 64 Byte), sonst nichts kopiert.
@@ -209,7 +232,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 
 ---
 
-## M0 – Messkarte an echten Transkripten (vor dem Bau)
+## M0 – Messkarte an echten Transkripten (vor dem Bau) – **erledigt** (`391b1c8`, Ergebnis in `messung-mu2.md`)
 
 - **Ziel:** Größen, Felder und Lese-Grundkosten echter Transkripte belegen und den `status` der Sitzungsdatei während einer Rechteabfrage suchen (O2),
   bevor ein Parser entsteht. Warum: Alle Kostenwerte des Verlaufs sind Schätzungen (Konzept §12), und die Phasenregeln hängen an Feldannahmen.
@@ -288,8 +311,12 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   - Zustandsmaschine je Byte: Tiefe (`{`/`[` +1, `}`/`]` −1), in Zeichenkette, Escape. Byte 10 außerhalb einer Zeichenkette beendet die Zeile; in einer
     Zeichenkette (unzulässig in JSON) ebenfalls – die Zeile gilt dann als kaputt.
   - Schlüssel = Zeichenkette auf Tiefe d, der (nach Leerraum) `:` folgt. Ein Schlüssel länger als 16 Byte oder mit Escape ist uninteressant.
-    Erfasst wird nur: Tiefe 1 `type`, `timestamp`, `isSidechain`, `isMeta`, `effort`, `permissionMode`, `toolUseResult` (vorhanden und nicht `null`);
+    Erfasst wird nur: Tiefe 1 `type`, `timestamp`, `isSidechain`, `isMeta`, `isCompactSummary` (`true` → `compact`), `effort`, `permissionMode`,
+    `toolUseResult` (vorhanden und nicht `null`), `origin` (Wert beginnt mit `{` → `origin = true`; anderer Wert, auch `null` → `false`);
     Tiefe 2 nur, wenn der Elternschlüssel auf Tiefe 1 `message` ist: `model`, `stop_reason`; oder `origin`: `kind`. Alles andere wird übersprungen.
+    (`isCompactSummary` hat genau 16 Byte und fällt damit noch unter die Schlüsselgrenze.)
+  - **Nutzereingabe** (Abweichung 8, M0 B2): `isInput` genau wie im Vertrag – ohne `isMeta`, ohne `toolUseResult`, ohne `isCompactSummary`, und
+    `origin.kind == "human"` oder kein `origin`. Ein `origin`-Objekt ohne gültiges `kind` (fehlt, > 64 Byte, Escape) ist **keine** Eingabe.
   - Zeichenkettenwerte: höchstens `maxValueBytes`; länger oder mit Escape → Wert ungültig (wie fehlend). Literale `true`/`false`/`null` byteweise erkennen.
   - Zeilenende: Zeile gilt, wenn sie mit `{` begann, Tiefe wieder 0 ist und kein Fehler auftrat → `emit`; sonst verwerfen (kaputt) und weiter.
     Leerzeilen ignorieren. `offset` = Dateistelle des ersten Bytes der Zeile. Eine Zeile über Stückgrenzen hinweg bleibt eine Zeile (Zustand im Struct).
@@ -302,14 +329,18 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 - **Testbefehl:** `swift test --filter TranscriptScanTests`, danach `swift test`.
 - **Testfälle (zuerst, rot):** `testReadsStructureFields` (je ein `user`/`assistant`-Satz mit allen Feldern); `testTimestampAfterMessage`;
   `testModelInToolInputIgnored` (`"model":"claude-haiku-…"` in `message.content[].input` und in `toolUseResult` → `model` aus `message.model`);
-  `testOriginKindOnlyUnderOrigin` (`"kind":"human"` auf Tiefe 2 unter `message` → `human == false`); `testIsInput` (human / meta / toolResult / ohne origin);
+  `testOriginKindOnlyUnderOrigin` (`"kind":"human"` auf Tiefe 2 unter `message` → `human == false`, `origin == false`);
+  `testIsInput` (Tabelle, je Zeile ein `user`-Satz: `origin.kind` human → ja; **ohne `origin`, sonst wie human (`permissionMode`, `promptSource`,
+  `turnOrigin` vorhanden) → ja; ohne `origin` und ohne diese Schlüssel → ja**; `task-notification` → nein; `peer` + `isMeta` → nein; `origin:{}` → nein;
+  `origin:null` → ja; `isMeta` ohne `origin` → nein; `toolUseResult` ohne `origin` → nein; ohne `origin` mit `isCompactSummary:true` → nein;
+  `assistant` → nein); `testOriginAndCompactFields` (`origin` als Objekt/`null`/Zeichenkette, `isCompactSummary` `true`/`false`/fehlt → Felder `origin`, `compact`);
   `testSyntheticModel`; `testUnknownFamilyIsOther`; `testEffortAndPlan` (`plan`, `default`, fehlt → nil); `testLongValueInvalid` (65 Byte `effort`);
   `testEscapedValueInvalid`; `testHugeLineAcrossChunks` (2 MB Textfeld, Stücke à 7 und à 262 144 Byte → genau ein Satz, gleiche Felder);
   `testBrokenLineSkipped` (abgebrochene Zeile, dann gültige → nur die gültige, mit richtigem `offset`); `testQuoteAndBracketInsideStrings`
   (`"{\"x\"}"`, `"]"`, `"\\"` in Texten); `testSkipFirstPartial`; `testIncompleteLastLineNotEmitted` (+ `consumedOffset`); `testOffsetsAcrossChunks`;
   `testTimestampFormats` (mit/ohne Millisekunden, 9 Stellen, ohne `Z` → nil, 2026-02-30 → nil, Schaltjahr 2028-02-29); `testRandomBytesNeverCrash`
   (2000 Zufallspuffer 0–4096 Byte, fester Startwert, eigener LCG).
-- **Fertig wenn:** `swift test` → `Executed … tests, with 0 failures`; die 18 Tests oben stehen in `TranscriptScanTests`.
+- **Fertig wenn:** `swift test` → `Executed … tests, with 0 failures`; die 19 Tests oben stehen in `TranscriptScanTests`.
 - **Grenzen/Verboten:** keine Dateizugriffe in `TranscriptScan` (nur `FileIdentity.of` nutzt `fstat`); keine andere Datei ändern.
   **Stoppsignal:** Widerspricht `messung-mu2.md` Abschnitt B einer Regel oben (z. B. `effort` nicht auf Tiefe 1) – nicht anpassen, melden.
 - **Risiko:** mittel (Parser über Fremddaten). **Größe:** 2 Dateien, ≈ 30 Aufrufe.
@@ -328,7 +359,8 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   `Sources/Headroom/QueryState.swift` Z. 96–102 (`modelAlias`).
 - **Regeln (fest):**
   - **Ereignisse** = Sätze mit `kind` user/assistant, `time != nil`, `sidechain == false`. Zeit `t = min(max(time, letzte t), now)`.
-  - Art eines `user`-Satzes: `isInput` → Eingabe; sonst `toolResult` → Werkzeugergebnis; sonst Systemzeile.
+  - Art eines `user`-Satzes: `isInput` → Eingabe; sonst `toolResult` → Werkzeugergebnis; sonst Systemzeile. `isInput` kommt fertig aus K1
+    (Abweichung 8: auch ohne `origin`); K2 prüft `human`/`origin` nicht selbst.
   - **Abstand** p → e (je zwei aufeinanderfolgende Ereignisse): e = `assistant` → `working`; e = Werkzeugergebnis → `working`; e = Eingabe → `waiting`, wenn
     p `assistant` mit `endTurn`, sonst `paused`; e = Systemzeile → „delegiert-Kandidat“, wenn p `assistant` mit `endTurn`, sonst `paused`.
     Der Kandidat wird im Builder als **`.delegated`** gespeichert (es gibt keinen eigenen Fall); erst `history(runs:now:)` entscheidet.
@@ -363,8 +395,12 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   `testLanesPackThreeAndHide` (5 gleichzeitige → 3 Bahnen, `hiddenAgents == 2`); `testSummaryOrderAndExclusions`; `testSummaryLineText`;
   `testDurationTexts`; `testPhaseHeaderText`; `testSpanTexts`; `testSyntheticKeepsLastModel`; `testCandidateStoredAsDelegated` (Builder-Abschnitt
   `.delegated`, `history(runs: [])` → `paused`); `testRunningLaneHasNoEnd` (laufende `AgentRun` → `AgentLane.end == nil`; `history(runs:now:)` mit
-  `now` und `now + 14` aus demselben Schritt-Wert gleich); `testModelAliasOfDisplay` („Opus 5.5“ → `.opus`, „Foo 1“ → `.other`, nil → nil).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 25 Tests oben stehen in `HistoryRulesTests`.
+  `now` und `now + 14` aus demselben Schritt-Wert gleich); `testModelAliasOfDisplay` („Opus 5.5“ → `.opus`, „Foo 1“ → `.other`, nil → nil);
+  `testInputWithoutOriginCounts` (M0 A1: `assistant` `end_turn`, dann `user`-Satz ohne `origin` → Abstand `waiting`, `lastPrompt` = dessen `offset`,
+  mit `plan == true` → nächster `working`-Abschnitt `planning`); `testCompactSummaryIsSystemLine` (`end_turn`, dann `user` ohne `origin` mit
+  `compact == true` → Kandidat; ohne `AgentRun` `paused`, `lastPrompt` unverändert).
+  Sätze in den Tests baut `ScanRecord(...)` direkt (keine Bytes); `isInput` ergibt sich aus den Feldern.
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 27 Tests oben stehen in `HistoryRulesTests`.
 - **Grenzen/Verboten:** kein Dateizugriff, keine Ansicht. In `AgentClassifier.swift` nur die zwei Felder. **Stoppsignal:** Wenn eine Regel oben mit einer
   anderen widerspricht (Testfall nicht gleichzeitig erfüllbar) – nicht wählen, melden.
 - **Risiko:** mittel (Regeln). **Größe:** 3 Dateien, ≈ 35 Aufrufe.
@@ -408,19 +444,23 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
     `ModelName`), Rückgabe `finished` statt Gedächtnis-Änderung; `scanSubagents` nutzt ihn und behält Zähler und Gedächtnis wie heute.
   - **Messhilfe (opt-in):** Test `testBenchRealTranscript` läuft nur, wenn `HEADROOM_HISTORY_BENCH` auf eine Datei zeigt; gibt nur Zahlen aus:
     (a) `build(path:now:)` ohne Budget: Bytes gelesen, ms, ms je 10 MB, Sätze, Abschnitte, Sprünge; (b) fortsetzbar mit Budget 4_194_304 je Aufruf
-    (`build(…budget:)`, dann `advance` bis `loaded`): Zahl der Aufrufe, ms je Aufruf Mittel und **Max**. Zeit mit `DispatchTime.now().uptimeNanoseconds`.
+    (`build(…budget:)`, dann `advance` bis `loaded`): Zahl der Aufrufe, ms je Aufruf Mittel und **Max**. Zeit mit `DispatchTime.now().uptimeNanoseconds`;
+    (c) Eingabe-Zählung (Abweichung 8): ein zweiter `TranscriptScan` über denselben Bereich wie (a) zählt `user`-Sätze ohne `sidechain` in fünf Klassen –
+    Eingabe mit `human`, Eingabe ohne `origin`, `compact`, anderes `origin` (nicht human), Rest (`meta`/`toolResult`) – nur die fünf Zahlen.
     Ohne Variable `XCTSkip`. Keine Pfade, keine Inhalte ausgeben.
 - **Testbefehl:** `swift test --filter TranscriptHistoryTests`, danach `swift test` (enthält `AgentTranscriptTests`, `AgentSubagentTests` unverändert grün).
 - **Testfälle (zuerst, rot; „gelesen“ = Budget vorher − nachher):** `testBuildStopsAfterOldLine` (3 MB Vorlauf älter als 2 h, dann 30 min Zeilen →
   gelesen < 1 MB + Größe des Vorwärtslaufs, `loadedFrom == nil`); `testBuildCapsAtMaxBack` (26 MB nur junge Zeilen → `loadedFrom` gesetzt, Rückwärts gelesen ≤ maxBack + jump);
-  `testBuildHugeLineBetweenJumps` (Zeile 600 KB); `testBuildResumesWithinBudget` (6 MB junge Zeilen, Budget 1 MiB je Aufruf → jeder Aufruf liest
+  `testBuildHugeLineBetweenJumps` (Zeile 2 MB, über mehrere Sprünge; M0 A: größte Zeile 1,94 MB);
+  `testBuildLastStampOlderThanWindow` (M0 A, T2: letzte Zeile mit `timestamp` 3 h vor `now`, danach 3 Zeilen ohne `timestamp`, mtime = `now` →
+  `loaded`, keine Abschnitte, `loadedFrom == nil`, gelesen ≤ 2 × jump + Dateirest); `testBuildResumesWithinBudget` (6 MB junge Zeilen, Budget 1 MiB je Aufruf → jeder Aufruf liest
   ≤ 1 MiB + jump, `loaded` erst im letzten, Endergebnis gleich `build(path:now:)` ohne Budget); `testAdvanceReadsOnlyNewBytes`;
   `testAdvanceIncompleteLineWaits` (halbe Zeile, dann Rest → ein Satz); `testAdvanceRebuildOnTruncate`; `testAdvanceRebuildOnReplace` (gleicher Pfad,
   neue Datei); `testAdvanceRebuildOnGrowthBeyondMaxBack` (geladener Cursor, dann > maxBack angehängt → `.rebuild`, nichts gelesen); `testSymlinkRefused`;
   `testEmptyFile`; `testAgentStartReadsHeadOnce` (Agent-Datei 3 MB, erste Zeile 200 KB mit `timestamp` hinter `message` → Start; `agentRun` danach liest
   ≤ 64 KB); `testAgentRunNewIdentityIsNil`; `testAgentRunNoTimestamp`; `testMetaHelperMatchesScan` (gleiche `SubagentMeta` wie vorher über `scanSubagents`);
   `testBenchRealTranscript` (opt-in).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 16 Tests oben stehen in `TranscriptHistoryTests`.
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 17 Tests oben stehen in `TranscriptHistoryTests`.
 - **Grenzen/Verboten:** kein Sampler, keine Ansicht; in `AgentTranscript.swift` nur die zwei genannten Änderungen. **Stoppsignal:** Wenn das Herausziehen von
   `meta(...)` einen bestehenden Test in `AgentSubagentTests` rot macht – nicht den Test ändern, melden.
 - **Risiko:** mittel (Dateizugriff, Kosten). **Größe:** 3 Dateien, ≈ 40 Aufrufe.
@@ -430,15 +470,20 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 - **Ziel:** Vor dem Einbau in den Sampler belegen, dass ein Lauf mit 4-MiB-Budget den Hauptfaden ≤ 20 ms aufhält und der Erstaufbau ≤ 50 ms je 10 MB kostet.
   Warum: Der Verlauf läuft auf dem Hauptfaden (Abweichung 1); verfehlt das Budget die Grenze, darf K4 nicht starten.
 - **Ausführer:** `umsetzer` sonnet high (läuft allein, keine Builds parallel).
-- **Abnahme:** `messung-mu2.md` Abschnitt „B3 Bench“ lesen: Tabelle T1–T3, Urteil je Grenze, kein Pfad.
-- **Dateien:** geändert `docs/architektur/messung-mu2.md` (Abschnitt B3 anhängen). Hilfsskripte nur im Scratch-Ordner. Kein Quellcode.
-- **Vorbild:** Abschnitt A in `messung-mu2.md` (T1–T3 = die drei größten Transkripte mit mtime < 24 h, gleiche Auswahl wie M0).
+- **Abnahme:** `messung-mu2.md` Abschnitt „B5 Bench“ lesen: Tabelle B1–B3, Eingabe-Zählung, Urteil je Grenze, kein Pfad.
+- **Dateien:** geändert `docs/architektur/messung-mu2.md` (Abschnitt „B5 Bench“ anhängen; der Name B3 ist seit M0 belegt). Hilfsskripte nur im Scratch-Ordner. Kein Quellcode.
+- **Vorbild:** Abschnitt A in `messung-mu2.md` (Aufbau der Tabelle, „nur Zählwerte“).
+- **Auswahl (nach M0 geändert, Abweichung 9):** nicht T1–T3 aus M0 (T2 hatte 0 Zeilen in der Stunde vor der mtime). **B1–B3** = die drei größten
+  Transkripte, deren letzte Zeile mit `timestamp` jünger als 60 min vor Bench-Start ist (Prüfung per `python3 -I`-Skript im Scratch-Ordner, liest nur
+  rückwärts bis zur ersten Zeile mit `timestamp`); Pfade nur im Scratch. Gibt es weniger als drei, die vorhandenen nehmen und die Zahl nennen.
 - **Lesepaket:** `docs/architektur/messung-mu2.md` Abschnitte A und C; `Tests/HeadroomTests/TranscriptHistoryTests.swift` (`testBenchRealTranscript`).
-- **Ablauf (fest):** T1–T3 wie in M0 bestimmen (Pfade nur im Scratch); je Datei 3× (der erste Lauf baut, er zählt nicht als Messung; dann 3 Messläufe)
+- **Ablauf (fest):** B1–B3 wie oben bestimmen; je Datei 3× (der erste Lauf baut, er zählt nicht als Messung; dann 3 Messläufe)
   `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter TranscriptHistoryTests/testBenchRealTranscript`.
   Tabelle: Größe der 60-min-Spanne (MB), ms je 10 MB (Mittel, Max), Aufrufe mit Budget, ms je Aufruf (Mittel, **Max**).
+  Zweite Tabelle (Abweichung 8, nur Zahlen aus (c)): je B Eingaben mit `human`, Eingaben ohne `origin`, `compact`, anderes `origin`, Rest. Kein Urteil
+  daraus; liegt der Anteil „ohne `origin`“ über 50 % der Eingaben, im Abschnitt vermerken (Hinweis für Offen 6, keine Grenze).
   Grenzen: ms je 10 MB ≤ 50 (Max über alle Läufe); ms je Aufruf mit Budget ≤ 20 (Max).
-- **Fertig wenn:** Abschnitt B3 enthält die Tabelle und das Urteil „erfüllt/verfehlt“ je Grenze.
+- **Fertig wenn:** Abschnitt B5 enthält beide Tabellen und das Urteil „erfüllt/verfehlt“ je Grenze.
 - **Grenzen/Verboten:** keinen Code ändern, Budget nicht selbst anpassen, keine Grenze umdeuten. **Stoppsignal:** Wird eine Grenze verfehlt oder baut
   `-c release -Xswiftc -enable-testing` nicht – Zahlen/Fehlermeldung aufschreiben, nicht nachbessern, melden (Entscheidung beim Nutzer, siehe „Offen“ 2).
 - **Risiko:** niedrig. **Größe:** 1 Datei, ≈ 15 Aufrufe, Laufzeit ≈ 15 min (Release-Build).
@@ -473,9 +518,12 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
     gemerkt in `HistoryEntry.agents[id].start`). **Laufende** Agenten (id in `chat.subagents`): kein Tail-Lesen; `AgentRun(start: start.start, end: nil,
     running: true, model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)))` aus dem vorhandenen
     `SubagentInfo`. **Beendete:** `agentRun(…start:budget:)` nur bei geändertem Stempel (`historyAgentReads += 1`); nil wegen neuer Identität → Start neu holen.
+    Nur Dateien direkt unter `subagents/` (dieselben ids wie die Zählung; Abweichung 10) – keine Unterordner durchsuchen.
+    Agent-Dateien sind ganz `isSidechain:true` (M0 A5): `agentStart`/`agentRun` filtern **nicht** nach `sidechain` (nur `HistoryBuilder` für Bahn 0 tut das).
   - `pastAgents`: Bahnen, die nicht laufen; Name/Beschreibung aus `historyNames`, sonst `transcripts.meta(...)`, solange `metaReadsThisRun < 32`
     (`metaReadsThisRun` am Anfang von `measure` auf 0, `countAgents` addiert `scan.metaReads`). Modell: meta.json zuerst, sonst `ModelInfo(model: alias.display,
-    effort: effort?.rawValue)`. Sortiert nach Ende absteigend, dann id.
+    effort: effort?.rawValue)` (heute praktisch immer der zweite Weg: meta.json ohne `model`/`effort`, Abweichung 2; `pickedEffortModel` nicht lesen).
+    Sortiert nach Ende absteigend, dann id.
   - **Veröffentlichen (Auffrischschlüssel):** Nur bei `cursor.loaded` bekommt der Chat einen Verlauf, sonst `history = nil` (Ansicht: „Reading the last
     hour…“). `step = floor(now()/historyStep) × historyStep`. `HistoryRefreshKey` = (step, `builder.phases.count`, Startzeit und (state, model, effort,
     planning, promptOffset) des letzten Builder-Abschnitts, `builder.loadedFrom`, sortierte Liste (agentID, running, end) der Bahnen-Eingaben).
@@ -499,8 +547,10 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   meta → `pastAgents` mit Rolle/Beschreibung, laufende nicht darin); `testMetaReadsShareThirtyTwo`; `testFortyNewestAgents`; `testQueryAgentsUnchangedByHistory`
   (`QueryState.agents(report:)` gleich mit und ohne `history`/`pastAgents`, JSON-kodiert verglichen); `testHistoryHoldsNoText` (Hilfsfunktion
   `strings(in:)` sammelt per Mirror rekursiv alle `String`-Werte; **Positivkontrolle:** auf einen Hilfs-Struct mit `"Plane die Karten für K3"` angewandt
-  findet sie ihn; `strings(in:)` ist eine interne Funktion auf Dateiebene, K9 und K10 nutzen sie mit; auf `ChatHistory` und `HistoryEntry` nach einem Lauf mit Eingabe „Plane die Karten für K3“ in der Vorlage nur `agentID`-Werte, kein Eingabetext).
-- **Fertig wenn:** `swift test` → `with 0 failures`; die 17 Tests oben stehen in `HistorySamplerTests`; bestehende Zähler-Tests (`transcriptAccesses`,
+  findet sie ihn; `strings(in:)` ist eine interne Funktion auf Dateiebene, K9 und K10 nutzen sie mit; auf `ChatHistory` und `HistoryEntry` nach einem Lauf mit Eingabe „Plane die Karten für K3“ in der Vorlage nur `agentID`-Werte, kein Eingabetext);
+  `testPastAgentModelFromTail` (M0 B4: finished meta.json **ohne** `model`/`effort`, mit `pickedEffortModel:"x"`; Agent-Datei endet mit `assistant`
+  `claude-opus-…`, `effort` `high` → `pastAgents[0].model` = Opus/high aus dem Tail; Bahn `model == .opus`).
+- **Fertig wenn:** `swift test` → `with 0 failures`; die 18 Tests oben stehen in `HistorySamplerTests`; bestehende Zähler-Tests (`transcriptAccesses`,
   `subagentAccesses`) unverändert grün.
 - **Grenzen/Verboten:** keine Lesung bei `keepReport == false`; `transcriptCache`/`agentCountCache` unverändert in Bedeutung; kein `Date()`-Austausch per
   globaler Variable. **Stoppsignal:** Bricht der neue `init`-Parameter einen bestehenden Aufrufer oder Test – nicht umbauen, melden.
@@ -744,9 +794,10 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 - **Vorbild:** `docs/architektur/messung-mu0.md` (Methode `ps -o time`, `footprint`, `sample`), M-Ü1-K11 in `uebersicht-mu1-karten.md` (Ablauf angeheftet).
 - **Lesepaket:** `docs/architektur/messung-mu0.md`; `docs/architektur/uebersicht-mu1-karten.md` Abschnitt K11; `docs/architektur/messung-mu2.md`; `build.sh`.
 - **Ablauf (fest):**
-  1. Bench am **Release-Build**: für T1–T3 aus M0 `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter
+  1. Bench am **Release-Build**: für B1–B3, neu bestimmt nach der Auswahlregel aus K3b (letzte Zeile mit `timestamp` jünger als 60 min vor Bench-Start,
+     nicht nach mtime; Abweichung 9) `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter
      TranscriptHistoryTests/testBenchRealTranscript` je 3× (erster Lauf baut, zählt nicht) → ms je 10 MB und ms je Aufruf mit Budget, je Mittel und Max;
-     Vergleich mit K3b. Im Dokument nur T1–T3, nie Pfade. Zusätzlich am laufenden Programm: Stillstand je Lauf aus `sample <pid> 10` (Zeit in
+     Vergleich mit K3b (B5). Im Dokument nur B1–B3, nie Pfade. Zusätzlich am laufenden Programm: Stillstand je Lauf aus `sample <pid> 10` (Zeit in
      `TranscriptScan`/`TranscriptHistoryReader` ÷ Zahl der Läufe in den 10 s, Takt 3 s bzw. 10 s) – Grenze ≤ 20 ms je Lauf.
   2. `./build.sh`; `defaults write com.headroom.app agentsBoardPinned -bool true`; `defaults write com.headroom.app agentsKeepExpanded -bool true`; `open Headroom.app`.
      Footprint vor dem ersten Takt mit Board und 30 s danach (Erstaufbauten) → Differenz.
@@ -775,10 +826,13 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 
 ## Offen
 
-1. **O2 Rechteabfrage (nicht blockierend):** M0 beobachtet nur passiv und löst selbst keine Rechteabfrage aus. Findet M0 keinen dritten `status`-Wert,
-   gilt der Konzept-Default (hängende Rechteabfrage = „arbeitet“, begrenzt durch die 10-min-Schraffur). Eine echte Messung braucht den Nutzer
-   (in einem Chat eine Rechteabfrage offen lassen, während M0 aufzeichnet). Findet M0 einen Wert, ist „wartet auf dich“ dafür eine **neue** Karte
-   (`AgentStatus`, `combine`, `HistoryRules.live`) – nicht Teil dieses Satzes.
+1. **O2 Rechteabfrage (nicht blockierend):** M0 fand `waiting` (und `shell`) nur im Programmtext (`["busy","shell","idle","waiting"]`), im 15-min-Lauf
+   kamen nur `busy`/`idle` vor; dass `waiting` bei einer Rechteabfrage in die Sitzungsdatei kommt, ist nicht belegt. Es gilt der Konzept-Default
+   (hängende Rechteabfrage = „arbeitet“, begrenzt durch die 10-min-Schraffur). Heute wird ein unbekannter `status` zu `nil` (`AgentStatus` kennt nur
+   `busy`/`idle`); schriebe Claude Code `waiting`, zeigte `HistoryRules.live` dafür `.idle` (offener Abstand „paused“/„delegated“, nicht „arbeitet“) – das
+   ist hinnehmbar und wird in M-Ü2 nicht geändert. Eine echte Messung braucht den Nutzer (in einem Chat eine Rechteabfrage 1 min offen lassen, während
+   ein Skript wie M0 D2 `status` liest). Zeigt sie `waiting`, ist „wartet auf dich“ dafür eine **neue** Karte (`AgentStatus`, `combine`,
+   `HistoryRules.live`) – nicht Teil dieses Satzes.
 2. **Hauptfaden statt Queue (Abweichung 1):** Verfehlt K3b oder K11 „≤ 50 ms je 10 MB“, „≤ 20 ms je Lauf“ oder die Board-Grenze, entscheidet der Nutzer
    (Grenze, eigene Queue als neuer Schritt, oder kleineres Budget `historyBytesPerRun` – Vorschlag dann 2 MiB). Bis dahin startet K4 nicht.
 3. **Hover im Board:** H0 misst, ob `.onContinuousHover` im nicht aktivierenden Panel eines inaktiven Programms ankommt. Kann H0 den Zeiger nicht
@@ -786,9 +840,15 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
    (Ablauf steht in H0). Kommt Hover nicht an, baut K10 trotzdem (in der Blase geht es); für das Board ist ein Ereignis-Monitor `.mouseMoved` wie in M-Ü1 K6
    eine Folgekarte – ob sie in M-Ü2 gehört, entscheidet der Nutzer. Die Pflichtangaben stehen auch ohne Hover lesbar (Liste, Summenzeile).
 4. **Beendete Codex-/agy-Läufe** erscheinen in „wer war dran“ nicht (keine Daten; O4). Laufende stehen als Agentenzeilen da.
-5. **`messung-mu2.md` lag bei der Überarbeitung nach Review noch nicht vor** (M0 läuft). Die Karten hängen weiter an A1–A7: K1 (A2–A6: Felder und
-   Tiefen, Zeitformat), K2 (A1 Eingabe = `origin.kind == "human"`, A3 Planmodus), K3 (A6 Zeitstempel, A7 Pfad der Agent-Dateien), K4 (A5 `isSidechain`
-   in Agent-Dateien, A7). Das Tor nach M0/H0 bleibt die Prüfstelle; weicht eine Annahme ab, sind diese Karten vor dem Start nachzuziehen.
+5. **Erledigt nach M0:** Die Karten sind an `messung-mu2.md` nachgezogen (Abschnitt „Änderungen nach M0“). Planmodus (A3) ist nur als Wert belegt
+   (`plan` 2 + 2 Zeilen in 7 Tagen), nicht als „steht genau im Planmodus“; K2 bleibt bei `permissionMode == plan` an der Eingabe. Fehlt das Feld (z. B.
+   an Eingaben ohne `origin`: nur 20 von 44 tragen es), gilt „Working“ – Anzeigefolge, nicht blockierend.
+6. **Konzept E11 nachziehen (nicht blockierend, Chat):** `uebersicht-konzept.md` E11 sagt noch „nur `origin.kind == human`“; die Karten folgen
+   Abweichung 8. Den Satz im Konzept ändert der Chat (Vorschlag: „… mit `origin.kind == human` **oder ohne `origin`**, ohne `isMeta`, ohne
+   `toolUseResult`, ohne `isCompactSummary`“). Ob `promptSource`/`turnOrigin` je trennen, zeigt erst eine Messung ihrer Werte (nicht geplant).
+7. **Tiefere Agent-Dateien (nicht blockierend):** 580 von 3 808 Agent-Dateien liegen zwei Ebenen unter `subagents/` (A7). Sie fehlen heute schon in der
+   Agentenzählung und fehlen in M-Ü2 auch in Bahnen und „wer war dran“ (Abweichung 10). Ob sie mitgezählt werden (vermutlich Agenten von Agenten oder
+   Arbeitsabläufe – nicht gemessen), ist eine Frage an den Nutzer und gegebenenfalls eine eigene Karte über Zählung und Verlauf zusammen.
 
 ## Änderungen nach Review (zweitblick zu HEAD `099a1dd`, 13 Befunde)
 
@@ -807,3 +867,20 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 | 11 | niedrig: Kopfzeile ohne „Main chat“, Weg ohne `model` offen, Kandidat in `PhaseState` | **übernommen:** `"Main chat · …"`; Closure `promptPreview` über `AgentsDashboard` (K10); Kandidat als `.delegated` gespeichert, Test (K2). |
 | 12 | Hover im Board nicht belegt | **übernommen:** Vorkarte **H0** (umsetzer, nur messen) – abweichend vom Vorschlag „vor K8“ direkt nach M0, weil sie den heutigen Build ohne M-Ü2-Code braucht und keine Baukarte stören soll. |
 | 13 | geschlossen (15-s-Takt) unkritisch | **keine Änderung** (bestätigt: ohne `keepReport` keine Lesung; `testClosedReadsNothing` prüft auch `historyBytesThisRun == 0`). |
+
+## Änderungen nach M0 (`messung-mu2.md`, `391b1c8`)
+
+| # | Messbefund | Entscheidung |
+|---|---|---|
+| 1 | **A1 widerlegt:** 24 h 59 `user`-Zeilen ohne `origin`/`toolUseResult`/`isMeta` gegen 175 `human`; 15 davon Verdichtung, 44 eingabeartig, über alle Versionsränge; Agent-Meldungen tragen immer `origin` (`task-notification`, `peer` + `isMeta`) | **anders gelöst als im Konzept:** Eingabe = `human` **oder kein `origin`**, jeweils ohne `isMeta`/`toolUseResult`/`isCompactSummary` (Abweichung 8). Vertrag: `ScanRecord.origin`, `.compact`, neues `isInput`. Belegt durch K1 `testIsInput` (Tabelle, 11 Fälle) und `testOriginAndCompactFields`, K2 `testInputWithoutOriginCounts` und `testCompactSummaryIsSystemLine`, K3/K3b Eingabe-Zählung am echten Transkript (nur Zahlen). `promptSource`/`turnOrigin` als Merkmal **abgelehnt**: Werte nicht gemessen, Schlüssel nur an 20–27 von 44 – trennt nicht; Inhaltsprüfung abgelehnt (E12). Folge einer Fehlzuordnung nur Anzeige. |
+| 2 | A2 bestätigt (`effort` 2 435 / 2 440, Rest `<synthetic>`; nie in `message`) | **übernommen ohne Änderung:** K1 liest `effort` nur auf Tiefe 1; `testSyntheticModel`, K2 `testSyntheticKeepsLastModel` decken die 5 Fehlzeilen. |
+| 3 | A3 bestätigt, Planmodus-Bedeutung nicht geprüft; `permissionMode` nur an Eingaben; eigener `type: permission-mode` | **übernommen:** Regel bleibt (Eingabe setzt `lastPlanning`); `permission-mode`-Zeilen sind `kind == .other` und zählen nicht (E11). Restunsicherheit in Offen 5. |
+| 4 | A4 bestätigt (4 358 / 4 358, keine gemischten Fälle) | **übernommen ohne Änderung:** `toolResult` allein unterscheidet Werkzeugergebnisse; kein Blick in `message.content`. |
+| 5 | A5 bestätigt (Hauptchat `isSidechain:true` 0; Agent-Dateien `user`/`assistant` alle `true`) | **übernommen:** K4 sagt ausdrücklich, dass `agentStart`/`agentRun` nicht nach `sidechain` filtern; nur `HistoryBuilder` (Bahn 0). |
+| 6 | A6 bestätigt (8 163 / 8 163 `…ss.dddZ`), Rückwärts-Sprünge 2–71 je Datei, `timestamp` 5× vor `message` | **übernommen ohne Änderung:** `testTimestampFormats` bleibt breiter als nötig (auch ohne ms, 9 Stellen); `testBackwardTimeUsesMax` und `testTimestampAfterMessage` decken den Rest; Abweichung 7 mit Zahlen ergänzt. |
+| 7 | A7 bestätigt mit Zusatz: 580 von 3 808 Agent-Dateien zwei Ebenen unter `subagents` | **abgelehnt für M-Ü2** (Abweichung 10, Offen 7): Bahnen lesen dieselben ids wie die heutige Zählung (`subagentIDs`, nur direkte Ebene); tiefere Dateien mitzunehmen änderte auch die Zählung aus M-X2 und ist eine Nutzerfrage. |
+| 8 | O2: `waiting`/`shell` nur im Programmtext, beobachtet nur `busy`/`idle` | **Default bleibt** (Offen 1, ergänzt): keine Karte in diesem Satz; `waiting` würde heute `nil` → `live == .idle`. Folgekarte erst nach einem Lauf mit echter Rechteabfrage. |
+| 9 | „Letzte 60 min vor der mtime“ unzuverlässig (T2: letzte Nachricht 3,2 h vor mtime) | **übernommen:** Karten rechnen schon mit `now`; neu K3 `testBuildLastStampOlderThanWindow`; K3b/K11 wählen B1–B3 nach Nachrichtenzeit statt T1–T3 nach mtime (Abweichung 9). Bench-Abschnitt heißt „B5 Bench“ (B3 ist in M0 belegt). |
+| 10 | Agent-`.meta.json` ohne `model`/`effort` (0 / 37), nur `pickedEffortModel` (String); Agenten `opus`, Hauptchats nur `sonnet` | **übernommen:** Abweichung 2 berichtigt („heute kein `model`/`effort`“); Weg „meta.json zuerst, sonst Tail“ bleibt (ältere Versionen), neu K4 `testPastAgentModelFromTail`. `pickedEffortModel` **abgelehnt** (Bedeutung ungemessen, Tail liefert `effort` 1 771 / 1 771). Modellfarben außer Opus/Sonnet sind am Gerät nicht zu sehen – K8-Snapshots mit erfundenen Daten decken alle fünf. |
+| 11 | Größte Zeile 1,94 MB (Konzept nannte 1,35 MB); Rückwärtslauf höchstens 22 Sprünge (5,5 MB), 60 min bis 3,8 MB | **übernommen:** Regeltext auf 1,94 MB; K3 `testBuildHugeLineBetweenJumps` mit 2 MB statt 600 KB (K1 `testHugeLineAcrossChunks` hat schon 2 MB). `maxBack` 24 MB und Budget 4 MiB bleiben (Messung liegt darunter; K3b prüft Zeit). |
+| 12 | C: warmes Lesen 24 MB in ≈ 1,5 ms, RSS 1,6 MB (nur I/O) | **keine Änderung:** Parsen misst K3b/K11 wie geplant. |

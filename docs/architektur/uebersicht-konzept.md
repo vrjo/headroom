@@ -149,7 +149,8 @@ Ergänzt nur für die rechte Kante: der Live-Zustand des Samplers („jetzt“).
 - Bahn 0 = Hauptchat (Zeilen ohne `isSidechain`). Bahnen 1–3 = Subagenten, je Datei `agent-<id>.jsonl`.
 - Ereignisse sind nur `user`- und `assistant`-Zeilen; `attachment`, `system`, `queue-operation`, Titel- und Moduszeilen zählen nicht.
   Läuft ein Zeitstempel rückwärts, gilt der größte bisherige.
-- **Nutzereingabe** ist nur eine `user`-Zeile mit `origin.kind == human`, ohne `isMeta`, ohne `toolUseResult`. Alles andere, was als
+- **Nutzereingabe** ist nur eine `user`-Zeile ohne `isMeta`, ohne `toolUseResult`, ohne `isCompactSummary` und mit `origin.kind == human` **oder ganz ohne `origin`**
+  (Messung M0 2026-11-17: in 24 h hatten 44 echte Eingaben kein `origin`; jedes andere `origin`, z. B. `task-notification`, `peer`, gilt als Systemzeile; `messung-mu2.md`). Alles andere, was als
   `user`-Zeile kommt (Meldung eines Hintergrund-Agenten, Meta-Zeilen, Fortsetzung nach Kompression, Befehlszeilen), ist eine
   **Systemzeile**: Sie beendet einen Abstand, ist aber nie „deine Eingabe“ (weder für „wartet auf dich“ noch für E13b).
 - Zustand eines Abstands zwischen zwei Ereignissen – entscheidend ist die Zeile, die ihn **beendet**:
