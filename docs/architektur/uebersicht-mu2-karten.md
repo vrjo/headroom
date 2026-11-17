@@ -205,7 +205,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   K10 nach K8 und K9. K11 zuletzt, allein.
 - **Rechenlast:** alle bauen im selben `.build`. Nie zwei `swift build`/`swift test` gleichzeitig; scheitert ein Build an einer Datei außerhalb der eigenen
   Karte (paralleler Kollege): nicht anfassen, 2 min warten, neu bauen, nach dem dritten Mal melden. M0, H0, K3b und K11 laufen ohne parallele Builds.
-  Release-Tests (`swift test -c release -Xswiftc -enable-testing`) bauen in `.build/release` – trotzdem allein, sie belegen alle Kerne.
+  Release-Tests (`swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG`) bauen in `.build/release` – trotzdem allein, sie belegen alle Kerne.
 - **Zwischenstände:** nach jeder Karte `swift test` ganz grün. Nach K4 trägt `AgentChat.history`, aber nichts zeigt es. Nach K5 haben aufgeklappte
   Hauptchats (`role == .main`) zwei leere 40-pt-Plätze (Platzhalter, auch solange `history == nil`) und beendete Agenten als normale Agentenzeilen.
   Erst K8 zeichnet; erst K10 zeigt „unter der Maus“.
@@ -484,7 +484,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   rückwärts bis zur ersten Zeile mit `timestamp`); Pfade nur im Scratch. Gibt es weniger als drei, die vorhandenen nehmen und die Zahl nennen.
 - **Lesepaket:** `docs/architektur/messung-mu2.md` Abschnitte A und C; `Tests/HeadroomTests/TranscriptHistoryTests.swift` (`testBenchRealTranscript`).
 - **Ablauf (fest):** B1–B3 wie oben bestimmen; je Datei 3× (der erste Lauf baut, er zählt nicht als Messung; dann 3 Messläufe)
-  `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter TranscriptHistoryTests/testBenchRealTranscript`.
+  `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG --filter TranscriptHistoryTests/testBenchRealTranscript`.
   Tabelle: Größe der 60-min-Spanne (MB), ms je 10 MB (Mittel, Max), Aufrufe mit Budget, ms je Aufruf (Mittel, **Max**).
   Zweite Tabelle (Abweichung 8, nur Zahlen aus (c)): je B Eingaben mit `human`, Eingaben ohne `origin`, `compact`, anderes `origin`, Rest. Kein Urteil
   daraus; liegt der Anteil „ohne `origin`“ über 50 % der Eingaben, im Abschnitt vermerken (Hinweis für Offen 6, keine Grenze).
@@ -513,7 +513,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
   - Uhr: überall `now()` aus dem `init` statt `Date()` im neuen Code. `historyBytesThisRun = 0` am Anfang von `measure`; jede Lesung zieht vom gemeinsamen
     Budget `historyBytesPerRun − historyBytesThisRun` ab (inout-Variable je Lauf, am Ende in `historyBytesThisRun` übernommen).
   - **Reihenfolge je Lauf** (nur für Chats in `expanded` mit `kind == .chat(.claude)`, passender Sitzung und sicherem slug – gleiche Bedingungen wie heute):
-    (1) Einträge mit `cursor.loaded` → `advance` (`historyAdvances += 1` bei `.advanced`); (2) Einträge, die noch laden, nach Chat-id sortiert → `advance`;
+    (1) Einträge mit `cursor.loaded` → `advance` (`historyAdvances += 1` bei `.advanced`); (2) Einträge, die noch laden, **reihum** (nach Chat-id sortiert, Anfang je Lauf um eins weitergedreht: `private var historyRoundRobin`, Review K3 2026-11-17 – sonst verhungert ein späterer Chat, wenn der erste das ganze Budget braucht) → `advance`; ein Eintrag, der nach dem Budget noch nicht `loaded` ist, zählt für die Ansicht als „lädt“ („Reading the last hour…“), nie als „unverändert“; Test `testLoadingChatsShareBudgetRoundRobin`;
     (3) Chats ohne Eintrag (oder anderer slug/sessionId, oder `.rebuild`) nach Chat-id sortiert → `build(…budget:)`, `historyBuilds += 1`; (4) Agent-Bahnen.
     Ist das Budget aus, bleiben spätere Schritte für diesen Lauf aus (Eintrag/Stand bleibt, nächster Lauf setzt fort). `closedAt = nil` für jeden
     aufgeklappten Chat.
@@ -801,7 +801,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 - **Lesepaket:** `docs/architektur/messung-mu0.md`; `docs/architektur/uebersicht-mu1-karten.md` Abschnitt K11; `docs/architektur/messung-mu2.md`; `build.sh`.
 - **Ablauf (fest):**
   1. Bench am **Release-Build**: für B1–B3, neu bestimmt nach der Auswahlregel aus K3b (letzte Zeile mit `timestamp` jünger als 60 min vor Bench-Start,
-     nicht nach mtime; Abweichung 9) `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing --filter
+     nicht nach mtime; Abweichung 9) `HEADROOM_HISTORY_BENCH=<pfad> swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG --filter
      TranscriptHistoryTests/testBenchRealTranscript` je 3× (erster Lauf baut, zählt nicht) → ms je 10 MB und ms je Aufruf mit Budget, je Mittel und Max;
      Vergleich mit K3b (B5). Im Dokument nur B1–B3, nie Pfade. Zusätzlich am laufenden Programm: Stillstand je Lauf aus `sample <pid> 10` (Zeit in
      `TranscriptScan`/`TranscriptHistoryReader` ÷ Zahl der Läufe in den 10 s, Takt 3 s bzw. 10 s) – Grenze ≤ 20 ms je Lauf.
@@ -866,7 +866,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 | 4 | mittel: `agentRun` liest Kopf + Tail je Stempeländerung | **übernommen:** `agentStart` einmal je Datei-Identität; laufende Agenten lesen für den Verlauf gar keinen Tail (Modell/Stufe aus dem vorhandenen `SubagentInfo.model`), beendete einen Tail je Stempeländerung (K3, K4). |
 | 5 | mittel: K9-Tests über privaten Sampler/echtes Home nicht ausführbar, `testSettingOffReadsNothing` immer grün | **übernommen:** Wächter `promptPreviewAllowed` rein und statisch, alle 16 Kombinationen; Sampler-Tests direkt an `AgentSampler` mit Testordner; Positivkontrolle `promptReads == 1`. |
 | 6 | mittel: `hoverPrompt` nur bei `.ended` geleert | **übernommen:** Leeren auch bei `historyNow`, Schalter, Aufklappzustand (`hoverStillValid`), `onDisappear`; Schalter erreicht die Ansicht über `AgentsFeedState.promptOnHover` (K9, K10). |
-| 7 | mittel: Bench im Debug-Build | **übernommen:** `swift test -c release -Xswiftc -enable-testing` in K3b und K11 (`-enable-testing`, weil die Tests `@testable import` nutzen). |
+| 7 | mittel: Bench im Debug-Build | **übernommen:** `swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG` in K3b und K11 (`-enable-testing`, weil die Tests `@testable import` nutzen). |
 | 8 | niedrig: Tests auf private Zustände, Mirror ohne Positivkontrolle, K7 ohne Normaltext-Test | **übernommen:** „gelesen“ über das Budget (K3); `historyCache`/`historyNames` `private(set)` (K4); gemeinsame Hilfe `strings(in:)` mit Positivkontrolle (K4, K9, K10); `testNormalTextUntouched` (K7). |
 | 9 | niedrig: Liste springt ±2 Zeilen | **übernommen:** Plätze reserviert, solange aufgeklappt und `role == .main` (K5); Ladezustand „Reading the last hour…“ gestaltet (K8). |
 | 10 | niedrig: Schwärzen vor `clean` | **übernommen:** säubern → schwärzen → kürzen, Test mit Nullbreitenzeichen (K7). |
