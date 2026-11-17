@@ -3,10 +3,14 @@ import Darwin
 public struct ClaudeLaunch: Equatable, Sendable {
     public let pid: pid_t?
     public let sessionID: String?
+    public let codexModel: String?
+    public let codexEffort: String?
 
-    public init(pid: pid_t?, sessionID: String?) {
+    public init(pid: pid_t?, sessionID: String?, codexModel: String? = nil, codexEffort: String? = nil) {
         self.pid = pid
         self.sessionID = sessionID
+        self.codexModel = codexModel
+        self.codexEffort = codexEffort
     }
 }
 
@@ -15,6 +19,11 @@ public enum LaunchEnvironment {
     public static let maxBlock = 4_194_304
     public static let maxArgc: Int32 = 4096
     public static let maxEnvironment = 8192
+    private static let efforts: [StaticString] = ["low", "medium", "high", "xhigh", "max"]
+
+    private enum CodexOption {
+        case model, config
+    }
 
     /// nil bezeichnet einen Strukturfehler; fehlende Werte ergeben ein leeres Ergebnis.
     public static func parse(_ bytes: UnsafeRawBufferPointer) -> ClaudeLaunch? {
@@ -38,10 +47,6 @@ public enum LaunchEnvironment {
         // Bekanntes Limit: Leeres argv[0] wird als Füllung übersprungen;
         // dadurch geht der erste Umgebungseintrag als vermeintliches Argument verloren.
         while cursor < bytes.count, bytes[cursor] == 0 { cursor += 1 }
-        for _ in 0..<argc {
-            guard let end = terminator(from: cursor) else { return nil }
-            cursor = end + 1
-        }
 
         func matches(_ name: StaticString, start: Int, end: Int) -> Bool {
             name.withUTF8Buffer { prefix in
@@ -50,6 +55,60 @@ public enum LaunchEnvironment {
                     if bytes[start + index] != prefix[index] { return false }
                 }
                 return true
+            }
+        }
+
+        func modelValue(start: Int, end: Int) -> String? {
+            guard (1...64).contains(end - start) else { return nil }
+            for index in start..<end {
+                let byte = bytes[index]
+                guard (48...57).contains(byte) || (65...90).contains(byte) ||
+                      (97...122).contains(byte) || byte == 46 || byte == 95 || byte == 45 else { return nil }
+            }
+            return String(decoding: bytes[start..<end], as: UTF8.self)
+        }
+
+        func effortValue(start: Int, end: Int) -> String? {
+            let key: StaticString = "model_reasoning_effort="
+            guard matches(key, start: start, end: end) else { return nil }
+            let valueStart = start + key.utf8CodeUnitCount
+            guard Self.efforts.contains(where: {
+                end - valueStart == $0.utf8CodeUnitCount && matches($0, start: valueStart, end: end)
+            }) else { return nil }
+            return String(decoding: bytes[valueStart..<end], as: UTF8.self)
+        }
+
+        var codexModel: String?
+        var codexEffort: String?
+        var pending: CodexOption?
+        var optionsEnded = false
+        let modelPrefix: StaticString = "--model="
+        let configPrefix: StaticString = "--config="
+        for index in 0..<argc {
+            guard let end = terminator(from: cursor) else { return nil }
+            defer { cursor = end + 1 }
+            guard index > 0, !optionsEnded else { continue }
+
+            func isOption(_ option: StaticString) -> Bool {
+                end - cursor == option.utf8CodeUnitCount && matches(option, start: cursor, end: end)
+            }
+
+            let preceding = pending
+            pending = nil
+            if isOption("--") {
+                optionsEnded = true
+            } else if isOption("-m") || isOption("--model") {
+                pending = .model
+            } else if isOption("-c") || isOption("--config") {
+                pending = .config
+            } else if matches(modelPrefix, start: cursor, end: end) {
+                codexModel = modelValue(start: cursor + modelPrefix.utf8CodeUnitCount, end: end) ?? codexModel
+            } else if matches(configPrefix, start: cursor, end: end) {
+                codexEffort = effortValue(start: cursor + configPrefix.utf8CodeUnitCount, end: end) ?? codexEffort
+            } else if preceding == .model {
+                codexModel = modelValue(start: cursor, end: end) ?? codexModel
+            } else if preceding == .config {
+                codexEffort = effortValue(start: cursor, end: end) ?? codexEffort
             }
         }
 
@@ -91,7 +150,7 @@ public enum LaunchEnvironment {
             }
             cursor = end + 1
         }
-        return ClaudeLaunch(pid: pid, sessionID: sessionID)
+        return ClaudeLaunch(pid: pid, sessionID: sessionID, codexModel: codexModel, codexEffort: codexEffort)
     }
 
     // Einmal dimensionieren; eine unbrauchbare Kernelgröße nutzt den festen Rückfall.

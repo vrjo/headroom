@@ -74,20 +74,18 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertEqual(AgentsLayout.legendHeight, 14)
     }
 
-    func testRunningBeforePast() {
+    func testRunningWithoutPastRows() {
         let chat = chat(running: 2, past: 2)
         XCTAssertEqual(rows(chat), [.chat(chat), .timeline(chatID: chat.id), .summary(chatID: chat.id)]
-            + chat.subagents.map { .agent(chatID: chat.id, $0) }
-            + chat.pastAgents.map { .pastAgent(chatID: chat.id, $0) })
+            + chat.subagents.map { .agent(chatID: chat.id, $0) })
     }
 
-    func testEightRowsThenEarlier() {
+    func testPastAgentsDoNotConsumeSlots() {
         let chat = chat(running: 2, past: 9)
         let rows = rows(chat)
-        XCTAssertEqual(rows.count, 12)
-        XCTAssertEqual(Array(rows.dropFirst(3).dropLast()), chat.subagents.map { .agent(chatID: chat.id, $0) }
-            + chat.pastAgents.prefix(6).map { .pastAgent(chatID: chat.id, $0) })
-        XCTAssertEqual(rows.last, .earlier(chatID: chat.id, count: 3))
+        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(Array(rows.dropFirst(3)), chat.subagents.map { .agent(chatID: chat.id, $0) })
+        XCTAssertEqual(rows.last, .agent(chatID: chat.id, chat.subagents[1]))
     }
 
     func testRunningOverflowShowsMore() {
@@ -95,7 +93,7 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertEqual(rows(chat).count, 12)
         XCTAssertEqual(Array(rows(chat).dropFirst(3).dropLast()),
                        chat.subagents.prefix(8).map { .agent(chatID: chat.id, $0) })
-        XCTAssertEqual(rows(chat).last, .more(chatID: chat.id, count: 4))
+        XCTAssertEqual(rows(chat).last, .more(chatID: chat.id, count: 2))
     }
 
     func testVisibleRowsCountHistoryRows() {
@@ -111,18 +109,29 @@ final class HistoryRowsTests: XCTestCase {
         }
     }
 
+    func testListHeightIncludesOnlyVisibleTimelineRows() {
+        let renderedRows = rows(chat()) + rows(chat("second"))
+        let count = AgentsLayout.timelineCount(in: renderedRows)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000, timelineCount: count), 254)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000, timelineCount: count), 334)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 300, timelineCount: count), 300)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000), 320)
+    }
+
     func testRowIDsUnique() {
         var first = chat("first", running: 2, past: 9)
-        // Derselbe Agentenschlüssel bleibt zwischen laufender und beendeter Zeilenart eindeutig.
+        // Ein Agent mit demselben Schlüssel im Verlauf belegt nur seine laufende Zeile.
         first.pastAgents[0] = first.subagents[0]
         let second = chat("second", running: 10, past: 2)
         let rows = AgentsLayout.rows([first, second], groups: [:], expanded: [first.id, second.id], frozen: nil)
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
         XCTAssertTrue(rows.contains { $0.id == "first/timeline" })
         XCTAssertTrue(rows.contains { $0.id == "first/summary" })
-        XCTAssertTrue(rows.contains { $0.id == "first/past/live0" })
+        XCTAssertTrue(rows.contains { $0.id == "first/agent/live0" })
+        XCTAssertFalse(rows.contains { $0.id == "first/past/live0" })
         XCTAssertEqual(rows.last?.id, "second/more")
-        XCTAssertTrue(rows.contains { $0.id == "first/earlier" })
+        XCTAssertFalse(rows.contains { $0.id == "first/earlier" })
     }
 
     func testOpenLaneDetailsUseSuppliedNow() throws {

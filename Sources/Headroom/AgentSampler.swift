@@ -382,13 +382,19 @@ final class AgentSampler {
             for info in chat.subagents where info.tool != .claude {
                 let parts = info.id.split(separator: ":", omittingEmptySubsequences: false)
                 guard parts.count == 2, let pid = pid_t(parts[0]), let micros = Int64(parts[1]) else { continue }
+                let launch = info.tool == .codex ? launches[pid] : nil
                 observed.append(ObservedRun(key: info.id, tool: info.tool, ownerID: chat.parentID ?? chat.id,
-                                            start: Double(micros) / 1_000_000, pid: pid))
+                                            start: Double(micros) / 1_000_000, pid: pid,
+                                            argvModel: ModelName.display(launch?.codexModel),
+                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:))))
             }
             let key = "\(chat.rootPID):\(chat.rootStartMicroseconds)"
             if chat.parentID == nil, chat.subagents.isEmpty, chat.id == "\(tool.rawValue):\(key)" {
+                let launch = tool == .codex ? launches[chat.rootPID] : nil
                 observed.append(ObservedRun(key: key, tool: tool, ownerID: chat.id,
-                                            start: Double(chat.rootStartMicroseconds) / 1_000_000, pid: chat.rootPID))
+                                            start: Double(chat.rootStartMicroseconds) / 1_000_000, pid: chat.rootPID,
+                                            argvModel: ModelName.display(launch?.codexModel),
+                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:))))
             }
         }
         runLedger.observe(observed, at: measuredAt.timeIntervalSince1970)

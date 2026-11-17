@@ -195,7 +195,8 @@ final class AgentsReserveTests: XCTestCase {
         }
         let chat = AgentChat(id: "collapsed-test", kind: .chat(.claude), project: nil, title: "Test",
             status: .busy, rootPID: 1, rootStartMicroseconds: 1, memberPIDs: [1],
-            footprint: 100, cpuPercent: 0, runningAgents: 1)
+            footprint: 100, cpuPercent: 0, runningAgents: 1,
+            subagents: [SubagentInfo(id: "worker", type: "umsetzer", description: "Implement")])
         model.agentsKeepExpanded = true
         model.testApplyAgents(summary: nil, report: AgentReport(chats: [chat], apps: []))
         model.toggleAgentChat(chat.id)

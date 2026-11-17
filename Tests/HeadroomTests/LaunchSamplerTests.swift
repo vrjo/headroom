@@ -35,7 +35,7 @@ final class LaunchSamplerTests: XCTestCase {
                          self.reads.append(pid)
                          self.readTicks.append(self.tick)
                          return self.response
-                     })
+                     }, openFiles: { _ in [] }, runHome: directory.path)
     }
 
     func testTwoRunsReadOnceAcrossTicks() {
@@ -44,6 +44,17 @@ final class LaunchSamplerTests: XCTestCase {
         for open in [false, true, false] { _ = sampler.run(keepReport: open) }
         XCTAssertEqual(sampler.launchReads, 2)
         XCTAssertEqual(Set(reads), [200, 300])
+    }
+
+    func testSamplerPassesArgvModel() throws {
+        response = ClaudeLaunch(pid: 100, sessionID: "test-session-1",
+                                codexModel: "gpt-6.1-sol", codexEffort: "medium")
+        let sampler = sampler()
+        let report = try XCTUnwrap(sampler.run(keepReport: true).report)
+        let agent = try XCTUnwrap(report.chats.flatMap(\.subagents).first { $0.tool == .codex })
+        XCTAssertEqual(agent.model, ModelInfo(model: "Sol", effort: "medium"))
+        XCTAssertEqual(sampler.runFileOpens, 0)
+        XCTAssertEqual(reads, [200])
     }
 
     func testNeverReadsChatGPTCodexOrClaude() {

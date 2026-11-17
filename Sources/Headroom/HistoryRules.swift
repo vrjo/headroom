@@ -385,16 +385,17 @@ enum HistoryText {
                 compact(order.filter { ranked.contains($0) }, delegated: false)]
     }
 
+    static func agentLaneHeader(name: String, model: String?, effort: String?, seconds: TimeInterval) -> String {
+        [name, model, effort, duration(seconds)].compactMap { $0 }.joined(separator: " · ")
+    }
+
     static func runHover(_ lane: AgentLane, agent: SubagentInfo?, now: TimeInterval,
-                         zone: TimeZone = .current) -> [String] {
-        let state: String? = lane.running
-            ? (lane.segments.last?.state == .stale ? "No activity" : "Working") : nil
-        let end = lane.end ?? now
-        let endText = lane.running ? "now" : clock(end, zone: zone)
-        let parts = [lane.tool.rawValue, agent?.model?.model, agent?.model?.effort, state,
-                     "\(clock(lane.start, zone: zone))–\(endText)", duration(end - lane.start)]
+                         zone _: TimeZone = .current) -> [String] {
+        let header = agentLaneHeader(name: lane.tool == .codex ? "Codex" : lane.tool.rawValue,
+                                     model: agent?.model?.model, effort: agent?.model?.effort,
+                                     seconds: (lane.end ?? now) - lane.start)
         let description = agent?.description
-        return [parts.compactMap { $0 }.joined(separator: " · "), description == "run" ? "" : (description ?? "")]
+        return [header, description == "run" ? "" : (description ?? "")]
     }
 
     static func runSummaryLines(_ totals: [RunTotal]) -> [String] {

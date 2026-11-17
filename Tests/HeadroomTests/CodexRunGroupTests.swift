@@ -117,12 +117,20 @@ final class CodexRunGroupTests: XCTestCase {
     }
 
     func testExpandedCodexRowsAndFrozenOrder() throws {
-        let report = classify([process(10, cwd: project), process(20, cwd: project),
-                               process(30, cwd: "/Users/test/Projects/Sprachapp")])
-        let chat = try XCTUnwrap(report.chats.first { $0.id == "codex-run:\(project)" })
+        let processes = [process(10, cwd: project), process(20, cwd: project)]
+        var report = classify(processes + [process(30, cwd: "/Users/test/Projects/Sprachapp")])
+        let index = try XCTUnwrap(report.chats.firstIndex { $0.id == "codex-run:\(project)" })
+        let model = ModelInfo(model: "Sol", effort: "medium")
+        for agentIndex in report.chats[index].subagents.indices {
+            report.chats[index].subagents[agentIndex].model = model
+        }
+        let chat = report.chats[index]
         let other = try XCTUnwrap(report.chats.first { $0.id != chat.id })
-        let agents = [AgentRow.agent(chatID: chat.id, expectedAgent(process(10))),
-                      .agent(chatID: chat.id, expectedAgent(process(20)))]
+        let agents = processes.map { process in
+            var agent = expectedAgent(process)
+            agent.model = model
+            return AgentRow.agent(chatID: chat.id, agent)
+        }
         XCTAssertEqual(AgentsLayout.rows(report.chats, groups: [:], expanded: [chat.id], frozen: nil),
                        [.chat(chat)] + agents + [.chat(other)])
         XCTAssertEqual(AgentsLayout.rows(report.chats, groups: [:], expanded: [chat.id], frozen: [other.id, chat.id]),

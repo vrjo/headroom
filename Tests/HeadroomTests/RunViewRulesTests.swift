@@ -171,10 +171,48 @@ final class RunViewRulesTests: XCTestCase {
         }
     }
 
+    func testRowsOnlyRunningAgents() {
+        var c = chat()
+        c.role = .main
+        c.subagents = [
+            SubagentInfo(id: "live-1", type: "zweitblick", description: "Review"),
+            SubagentInfo(id: "live-2", type: "umsetzer", description: "Implement"),
+        ]
+        c.pastAgents = (1...3).map {
+            SubagentInfo(id: "past-\($0)", type: "leser", description: "Read")
+        }
+        XCTAssertEqual(rows(c), [.chat(c), .timeline(chatID: c.id), .summary(chatID: c.id),
+                                 .agent(chatID: c.id, c.subagents[0]), .agent(chatID: c.id, c.subagents[1])])
+    }
+
+    func testRowsSkipCodexWithoutModel() {
+        var c = chat()
+        c.runCount = 1
+        c.subagents = [agent(model: nil)]
+        XCTAssertEqual(rows(c), [.chat(c)])
+        XCTAssertFalse(AgentsLayout.canExpand(c))
+        c.subagents[0].model = ModelInfo(model: nil, effort: "medium")
+        XCTAssertEqual(rows(c), [.chat(c)])
+        XCTAssertFalse(AgentsLayout.canExpand(c))
+        c.subagents = [agent()]
+        XCTAssertEqual(rows(c), [.chat(c), .agent(chatID: c.id, c.subagents[0])])
+        XCTAssertTrue(AgentsLayout.canExpand(c))
+        c.subagents = [agent(.agy, model: nil)]
+        XCTAssertEqual(rows(c), [.chat(c), .agent(chatID: c.id, c.subagents[0])])
+        XCTAssertTrue(AgentsLayout.canExpand(c))
+    }
+
+    func testCanExpandOnlyPast() {
+        var c = chat()
+        c.pastAgents = [agent()]
+        XCTAssertFalse(AgentsLayout.canExpand(c))
+        XCTAssertEqual(rows(c), [.chat(c)])
+    }
+
     func testRunHitOnlyOnSegments() {
         let l = lane(start: 43_200, end: 45_000, segments: [LaneSegment(start: 43_200, end: 43_800), LaneSegment(start: 44_400, end: 45_000)])
         func hit(_ time: TimeInterval, _ lane: AgentLane) -> HistoryHover? {
-            AgentsLayout.historyHit(x: time - 41_400, y: 18, width: 3600, phases: [], lanes: [lane], now: 45_000)
+            AgentsLayout.historyHit(x: time - 41_400, y: 24, width: 3600, phases: [], lanes: [lane], now: 45_000)
         }
         XCTAssertEqual(hit(43_500, l)?.agentID, "run")
         XCTAssertEqual(hit(43_500, l)?.phase?.start, l.start)
@@ -204,7 +242,7 @@ final class RunViewRulesTests: XCTestCase {
 
     func testHistoryHitCodexLaneWithoutSegments() {
         func hit(_ tool: AgentTool) -> HistoryHover? {
-            AgentsLayout.historyHit(x: 2700, y: 18, width: 3600, phases: [],
+            AgentsLayout.historyHit(x: 2700, y: 24, width: 3600, phases: [],
                                     lanes: [lane(tool, start: 43_200, end: 45_000)], now: 45_000)
         }
         XCTAssertNil(hit(.codex))
@@ -213,14 +251,21 @@ final class RunViewRulesTests: XCTestCase {
         XCTAssertEqual(hit(.claude)?.phase?.end, 45_000)
     }
 
+    func testAgentLaneHeader() {
+        XCTAssertEqual(HistoryText.agentLaneHeader(name: "zweitblick", model: "Opus", effort: "medium", seconds: 120),
+                       "zweitblick · Opus · medium · 2 min")
+        XCTAssertEqual(HistoryText.agentLaneHeader(name: "zweitblick", model: nil, effort: nil, seconds: 120),
+                       "zweitblick · 2 min")
+    }
+
     func testRunHover() {
         XCTAssertEqual(HistoryText.runHover(lane(), agent: agent(), now: now, zone: zone),
-                       ["codex · Sol · medium · Working · 12:02–now · 14 min", ""])
+                       ["Codex · Sol · medium · 14 min", ""])
         XCTAssertEqual(HistoryText.runHover(lane(.agy, start: 43_620, end: now), agent: nil, now: now, zone: zone),
-                       ["agy · 12:07–12:16 · 9 min", ""])
+                       ["agy · 9 min", ""])
         let stale = lane(segments: [LaneSegment(start: 43_320, end: nil, state: .stale)])
         XCTAssertEqual(HistoryText.runHover(stale, agent: nil, now: now, zone: zone)[0],
-                       "codex · No activity · 12:02–now · 14 min")
+                       "Codex · 14 min")
         let custom = SubagentInfo(id: "run", type: "codex", description: "Synthetic task", tool: .codex)
         XCTAssertEqual(HistoryText.runHover(lane(), agent: custom, now: now, zone: zone)[1], "Synthetic task")
     }

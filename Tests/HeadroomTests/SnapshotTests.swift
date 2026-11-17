@@ -244,7 +244,8 @@ final class SnapshotTests: XCTestCase {
     }
 
     @MainActor
-    private func render<V: View>(_ view: V, name: String, into directory: String) throws {
+    private func render<V: View>(_ view: V, name: String, into directory: String,
+                                 onePixelPerPoint: Bool = false) throws {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(
@@ -259,7 +260,18 @@ final class SnapshotTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        let bitmap: NSBitmapImageRep?
+        if onePixelPerPoint {
+            // Die Bildbreite soll auch auf einem Retina-Bildschirm der Punktbreite entsprechen.
+            bitmap = NSBitmapImageRep(bitmapDataPlanes: nil,
+                pixelsWide: Int(host.bounds.width.rounded(.up)), pixelsHigh: Int(host.bounds.height.rounded(.up)),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0)
+            bitmap?.size = host.bounds.size
+        } else {
+            bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)
+        }
+        let rep = try XCTUnwrap(bitmap)
         host.cacheDisplay(in: host.bounds, to: rep)
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
@@ -678,7 +690,7 @@ extension SnapshotTests {
 
         let withHistory = makeChat(example)
         XCTAssertEqual(AgentsLayout.rows([withHistory], groups: [withHistory.id: .working],
-                                         expanded: [withHistory.id], frozen: nil).count, 7)
+                                         expanded: [withHistory.id], frozen: nil).count, 5)
         try render(dashboard(withHistory, surface: .bubble), name: "history-bubble", into: output)
         try render(dashboard(withHistory, surface: .board), name: "history-board", into: output)
         try render(dashboard(makeChat(ladder), surface: .board), name: "history-notloaded", into: output)
@@ -736,7 +748,7 @@ extension SnapshotTests {
     }
 
     @MainActor
-    private func runsSection(_ chat: AgentChat) -> some View {
+    private func runsSection(_ chat: AgentChat, boardWidth: CGFloat = 384) -> some View {
         let report = AgentReport(chats: [chat], apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
             ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
@@ -744,7 +756,7 @@ extension SnapshotTests {
         return AgentsDashboard(sections: [section],
             reserve: AgentsLayout.needed(for: report, expanded: [chat.id]),
             groups: [chat.id: .working], historyNow: Self.runsNow, expanded: [chat.id],
-            surface: .board, allRowsLimit: AgentsLayout.maxAllRowsBoard)
+            surface: .board, allRowsLimit: AgentsLayout.maxAllRowsBoard, boardWidth: boardWidth)
             .background(Nebula.void).environment(\.colorScheme, .dark)
     }
 
@@ -774,10 +786,7 @@ extension SnapshotTests {
     }
 
     /// Hauptchat mit Codex-Lauf aus drei Stücken (mit Lücke), beendetem Codex-Lauf und Claude-Subagent.
-    @MainActor
-    func testRenderHistoryRuns() throws {
-        let output = try runsOutput()
-        defer { PulseLayerView.reduceMotionOverride = nil }
+    private func historyRunsChat() -> AgentChat {
         var history = ChatHistory()
         history.phases = [
             runPhase(-60, -44, .working, .opus, .high),
@@ -813,18 +822,47 @@ extension SnapshotTests {
                          model: ModelInfo(model: "Astra", effort: "low"), tool: .codex),
         ]
         chat.history = history
+        return chat
+    }
+
+    @MainActor
+    func testRenderHistoryRuns() throws {
+        let output = try runsOutput()
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        let chat = historyRunsChat()
+        let history = try XCTUnwrap(chat.history)
         let rows = AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil)
-        XCTAssertEqual(rows.count, 6)
+        XCTAssertEqual(rows.count, 5)
         let tones = AgentsLayout.legendEntries(rows: rows, chats: [chat], now: Self.runsNow)
         XCTAssertTrue(tones.contains(.tool(.codex)))
         XCTAssertFalse(tones.contains(.tool(.agy)))
         try render(runsSection(chat), name: "history-runs", into: output)
         // Maus auf einem Stück des Codex-Laufs: Zeile 1 aus `runHover`.
-        let hit = AgentsLayout.historyHit(x: 120, y: 18, width: 342 - 24, phases: [], lanes: history.lanes,
+        let hit = AgentsLayout.historyHit(x: 120, y: 24, width: 342 - 24, phases: [], lanes: history.lanes,
                                           now: Self.runsNow)
         let hover = HistoryHover(chatID: chat.id, phase: hit?.phase, agentID: hit?.agentID)
         XCTAssertEqual(hit?.agentID, "codex-1")
         try render(runsHoverSection(chat, hover: hover), name: "history-runs-hover", into: output)
+    }
+
+    @MainActor
+    func testRenderHistoryWideBoard() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // Das feste Beispiel kommt ohne Modell aus und läuft auch im normalen Testlauf.
+        let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] ?? temp.path
+        defer {
+            try? FileManager.default.removeItem(at: temp)
+            PulseLayerView.reduceMotionOverride = nil
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        PulseLayerView.reduceMotionOverride = true
+        let name = "history-runs-wide"
+        try render(runsSection(historyRunsChat(), boardWidth: 640), name: name, into: output,
+                   onePixelPerPoint: true)
+        let file = URL(fileURLWithPath: output).appendingPathComponent("\(name).png")
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: file)))
+        XCTAssertEqual(image.pixelsWide, 640)
     }
 
     /// Eigenständige Codex-Gruppe mit Band in Grün, zwei Bahnen und der Summe je Name.
@@ -862,7 +900,7 @@ extension SnapshotTests {
         chat.history = history
         XCTAssertTrue(AgentsLayout.isStandaloneRun(chat))
         let rows = AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil)
-        XCTAssertEqual(rows.count, 5)
+        XCTAssertEqual(rows.count, 4)
         try render(runsSection(chat), name: "history-standalone-codex", into: output)
     }
 

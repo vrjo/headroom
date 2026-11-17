@@ -208,6 +208,8 @@ struct AgentsDashboard: View {
     var keepExpanded = false
     var onKeepExpanded: () -> Void = {}
     var allRowsLimit: Int = AgentsLayout.maxAllRows
+    var boardWidth: CGFloat = BoardWidth.defaultWidth
+    var onTimelineHeightChanged: () -> Void = {}
 
     private var hosts: [String] { sections.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
     private var activeSections: [AgentHostSection] {
@@ -224,12 +226,12 @@ struct AgentsDashboard: View {
                                     remote: sections.flatMap { $0.remoteRows ?? [] }, hosts: hosts, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
     }
 
-    /// Sichtbare Zeilen wie in den Abschnitten (Reihenfolge egal): gibt es einen Verlauf-Streifen?
-    private var showsLegend: Bool {
-        if let combined { return AgentsLayout.showsLegend(rows: combined.rows) }
-        return activeSections.contains { section in
-            section.remoteRows == nil && AgentsLayout.showsLegend(
-                rows: AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
+    /// Sichtbare Streifen bestimmen die Zusatzhöhe der Liste und ob die Legende erscheint.
+    private var timelineCount: Int {
+        if let combined { return AgentsLayout.timelineCount(in: combined.rows) }
+        return activeSections.filter { $0.remoteRows == nil }.reduce(0) { count, section in
+            count + AgentsLayout.timelineCount(in: AgentsLayout.rows(
+                section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
         }
     }
 
@@ -249,6 +251,7 @@ struct AgentsDashboard: View {
     @State private var frozenOrder: [String]?
 
     var body: some View {
+        let timelineCount = timelineCount
         VStack(spacing: 0) {
             header
             Rectangle().fill(Nebula.hair).frame(height: 1)
@@ -262,13 +265,14 @@ struct AgentsDashboard: View {
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
                 )
             }
-            if showsLegend { AgentsLegend(tones: legendTones) }
+            if timelineCount > 0 { AgentsLegend(tones: legendTones) }
             footer
         }
         .padding(.horizontal, 18)
         .padding(.top, 18)
         .padding(.bottom, 10)
-        .frame(width: 384)
+        .frame(width: surface == .board ? boardWidth : BoardWidth.defaultWidth)
+        .onChange(of: timelineCount) { _, _ in onTimelineHeightChanged() }
     }
 
     private var tabBar: some View {
@@ -703,7 +707,8 @@ struct AgentHostSectionView: View {
                 }
             }
             .scrollIndicators(.never)
-            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling)))
+            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling,
+                timelineCount: AgentsLayout.timelineCount(in: rows))))
             .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
             if reserve.appsLine {
                 if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }
@@ -1149,10 +1154,12 @@ struct AgentsView: View {
     let model: MonitorModel
     @ObservedObject var feed: AgentsFeed
     let explain: () -> Void
+    let boardWidth: CGFloat
 
-    init(model: MonitorModel, explain: @escaping () -> Void) {
+    init(model: MonitorModel, boardWidth: CGFloat = BoardWidth.defaultWidth, explain: @escaping () -> Void) {
         self.model = model
         self.feed = model.agentsFeed
+        self.boardWidth = boardWidth
         self.explain = explain
     }
 
@@ -1187,8 +1194,13 @@ struct AgentsView: View {
             },
             keepExpanded: feed.state.keepExpanded,
             onKeepExpanded: { model.setAgentsKeepExpanded(!feed.state.keepExpanded, surface: surface) },
-            allRowsLimit: allRowsLimit
+            allRowsLimit: allRowsLimit,
+            boardWidth: boardWidth,
+            onTimelineHeightChanged: { model.agentTimelineHeightChanged() }
         )
+        .overlay(alignment: .trailing) {
+            if surface == .board { BoardWidthGrabber(width: boardWidth) }
+        }
         .onAppear { growReserve() }
         .onChange(of: visibleRows) { _, _ in growReserve() }
         .onChange(of: appsLine) { _, _ in growReserve() }
@@ -1258,6 +1270,61 @@ struct AgentsView: View {
             cores: head.cores,
             report: feed.state.report
         )
+    }
+}
+
+/// Der unsichtbare Griff liegt in der Außenkante und braucht keinen Platz im Inhalt.
+private struct BoardWidthGrabber: View {
+    let width: CGFloat
+    @State private var dragStart: (width: CGFloat, pointerX: CGFloat)?
+    @State private var hovering = false
+
+    var body: some View {
+        Color.clear
+            .frame(width: 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard hovering != inside else { return }
+                hovering = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let board = FloatingWindow.agentsBoard
+                    // Die Mausposition im Fenster ändert sich mit dem Layout; die
+                    // Bildschirmkoordinate bleibt beim Vermessen des Fensters stabil.
+                    let pointerX = NSEvent.mouseLocation.x
+                    if dragStart == nil {
+                        dragStart = (width, pointerX - drag.translation.width)
+                        board.beginContentResize()
+                    }
+                    if let start = dragStart {
+                        board.resizeBoardWidth(to: start.width + (pointerX - start.pointerX))
+                    }
+                }
+                .onEnded { _ in
+                    guard dragStart != nil else { return }
+                    dragStart = nil
+                    FloatingWindow.agentsBoard.endContentResize()
+                    FloatingWindow.agentsBoard.persistBoardWidth()
+                })
+            .onTapGesture(count: 2) {
+                let board = FloatingWindow.agentsBoard
+                board.resizeBoardWidth(to: BoardWidth.defaultWidth)
+                board.persistBoardWidth()
+            }
+            .onDisappear {
+                if hovering {
+                    hovering = false
+                    NSCursor.pop()
+                }
+                if dragStart != nil {
+                    dragStart = nil
+                    FloatingWindow.agentsBoard.endContentResize()
+                }
+            }
+            .accessibilityHidden(true)
     }
 }
 

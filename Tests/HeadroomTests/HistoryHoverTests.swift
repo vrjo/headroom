@@ -82,25 +82,26 @@ final class HistoryHoverTests: XCTestCase {
     }
 
     func testHitAgentLane() {
-        let result = hit(4500, y: 24, lanes: [lane()])
+        let result = hit(4500, y: 29, lanes: [lane()])
         XCTAssertEqual(result?.agentID, "agent-fake")
         XCTAssertEqual(result?.phase?.start, 4300)
         XCTAssertEqual(result?.phase?.end, 5000)
         XCTAssertEqual(result?.phase?.model, .sonnet)
         XCTAssertNil(result?.phase?.promptOffset)
+        XCTAssertEqual(hit(4500, y: 28, lanes: [lane()])?.agentID, "agent-fake")
         XCTAssertNil(hit(4500, y: 18, lanes: [lane()]))
     }
 
     func testHitRunningLaneUntilNow() {
-        XCTAssertEqual(hit(now - 1, y: 26, lanes: [lane(end: nil)])?.agentID, "agent-fake")
-        XCTAssertEqual(hit(now, y: 26, lanes: [lane(end: nil)])?.phase?.end, now)
-        XCTAssertNil(hit(now + 1, y: 26, lanes: [lane(end: nil)]))
+        XCTAssertEqual(hit(now - 1, y: 35.99, lanes: [lane(end: nil)])?.agentID, "agent-fake")
+        XCTAssertEqual(hit(now, y: 35.99, lanes: [lane(end: nil)])?.phase?.end, now)
+        XCTAssertNil(hit(now + 1, y: 35.99, lanes: [lane(end: nil)]))
     }
 
     func testHitGapIsNil() {
         XCTAssertNil(hit(4700, y: 5))
-        XCTAssertNil(hit(5100, y: 24, lanes: [lane()]))
-        XCTAssertNil(hit(4500, y: 22, lanes: [lane()]))
+        XCTAssertNil(hit(5100, y: 29, lanes: [lane()]))
+        XCTAssertNil(hit(4500, y: 27.99, lanes: [lane()]))
     }
 
     func testHitOpenGapAtNow() {
@@ -115,8 +116,16 @@ final class HistoryHoverTests: XCTestCase {
     }
 
     func testHitOutsideBandsIsNil() {
-        for y in [-1.0, 0, 1.99, 14, 16, 21, 22.99, 27, 28.99, 33, 39, 40] {
-            XCTAssertNil(hit(4500, y: y, lanes: [lane()]), "y=\(y)")
+        let lanes = (1...3).map { number in
+            AgentLane(agentID: "agent-\(number)", lane: number, start: 4300, end: 5000,
+                      running: false, model: .sonnet, effort: .low)
+        }
+        for y in [-1.0, 0, 1.99, 14, 16.99, 25, 27.99, 36, 38.99, 47, 48] {
+            XCTAssertNil(hit(4500, y: y, lanes: lanes), "y=\(y)")
+        }
+        for (number, top) in [(1, 17.0), (2, 28.0), (3, 39.0)] {
+            XCTAssertEqual(hit(4500, y: top, lanes: lanes)?.agentID, "agent-\(number)")
+            XCTAssertEqual(hit(4500, y: top + 7.99, lanes: lanes)?.agentID, "agent-\(number)")
         }
         for x in [-1.0, 361, Double.nan, Double.infinity] {
             XCTAssertNil(AgentsLayout.historyHit(x: x, y: 5, width: 360,

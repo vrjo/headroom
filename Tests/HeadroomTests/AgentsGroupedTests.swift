@@ -133,12 +133,12 @@ final class AgentsGroupedTests: XCTestCase {
         let second = SubagentInfo(id: "2", type: "worker", description: "synthetic")
         XCTAssertEqual(AgentsLayout.blockParts([.chat(main)]), [ChatBlock(part: .single, dashed: true)])
         let expanded: [AgentRow] = [.chat(main), .timeline(chatID: "a"), .summary(chatID: "a"),
-            .agent(chatID: "a", agent), .agent(chatID: "a", second), .earlier(chatID: "a", count: 1)]
-        XCTAssertEqual(AgentsLayout.blockParts(expanded), [.top, .middle, .middle, .middle, .middle, .bottom].map { ChatBlock(part: $0, dashed: true) })
+            .agent(chatID: "a", agent), .agent(chatID: "a", second)]
+        XCTAssertEqual(AgentsLayout.blockParts(expanded), [.top, .middle, .middle, .middle, .bottom].map { ChatBlock(part: $0, dashed: true) })
         XCTAssertEqual(AgentsLayout.blockParts([.chat(other), .agent(chatID: "b", agent), .remote(remote("mbp")),
             .host("local"), .more(chatID: "host:local", count: 2)]),
             [.top, .bottom, .single, .none, .none].map { ChatBlock(part: $0, dashed: false) })
-        XCTAssertEqual(AgentsLayout.blockParts([.chat(main), .pastAgent(chatID: "a", agent), .more(chatID: "a", count: 1)]),
+        XCTAssertEqual(AgentsLayout.blockParts([.chat(main), .agent(chatID: "a", agent), .more(chatID: "a", count: 1)]),
             [.top, .middle, .bottom].map { ChatBlock(part: $0, dashed: true) })
         XCTAssertEqual(AgentsLayout.blockParts([.chat(main), .agent(chatID: "b", agent), .summary(chatID: "a")]),
             [ChatBlock(part: .single, dashed: true), ChatBlock(part: .none, dashed: false), ChatBlock(part: .none, dashed: false)])

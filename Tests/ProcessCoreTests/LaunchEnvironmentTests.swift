@@ -24,6 +24,52 @@ final class LaunchEnvironmentTests: XCTestCase {
         bytes.withUnsafeBytes { LaunchEnvironment.parse($0) }
     }
 
+    func testCodexArgsModelAndEffort() throws {
+        let args = ["codex", "exec", "-m", "gpt-6.1-sol", "-c", "model_reasoning_effort=low",
+                    "--sandbox", "read-only", "-C", "/x", "-"]
+        let launch = try XCTUnwrap(parse(block(argc: Int32(args.count), args: args,
+                                               env: ["CLAUDE_PID=4242", "CLAUDE_CODE_SESSION_ID=test-session-1"])))
+        XCTAssertEqual(launch.codexModel, "gpt-6.1-sol")
+        XCTAssertEqual(launch.codexEffort, "low")
+        XCTAssertEqual(launch.pid, expected.pid)
+        XCTAssertEqual(launch.sessionID, expected.sessionID)
+    }
+
+    func testCodexArgsLongForms() throws {
+        let separate = ["codex", "exec", "resume", "--model", "gpt-6.1-sol", "--config",
+                        "model_reasoning_effort=medium"]
+        let first = try XCTUnwrap(parse(block(argc: Int32(separate.count), args: separate)))
+        XCTAssertEqual(first.codexModel, "gpt-6.1-sol")
+        XCTAssertEqual(first.codexEffort, "medium")
+
+        let args = separate + ["--model=gpt-6-astra", "--config=model_reasoning_effort=high",
+                               "--model=a b", "--config=model_reasoning_effort=turbo"]
+        let launch = try XCTUnwrap(parse(block(argc: Int32(args.count), args: args)))
+        XCTAssertEqual(launch.codexModel, "gpt-6-astra")
+        XCTAssertEqual(launch.codexEffort, "high")
+    }
+
+    func testCodexArgsRejectsBadValues() throws {
+        for options in [["-m", String(repeating: "a", count: 65)], ["-m", "a b"],
+                        ["-c", "model_reasoning_effort=turbo"], ["-m"], ["--config"]] {
+            let args = ["codex", "exec"] + options
+            let launch = try XCTUnwrap(parse(block(argc: Int32(args.count), args: args,
+                                                   env: ["model_reasoning_effort=high"])))
+            XCTAssertNil(launch.codexModel)
+            XCTAssertNil(launch.codexEffort)
+        }
+    }
+
+    func testCodexArgsIgnoresPrompt() throws {
+        let prompt = String(repeating: "Erfundener Auftrag mit --model=synthetisch. ", count: 100)
+        for tail in [[prompt], ["--", "--model=synthetisch"]] {
+            let args = ["codex", "exec", "-m", "gpt-6.1-sol"] + tail
+            let launch = try XCTUnwrap(parse(block(argc: Int32(args.count), args: args)))
+            XCTAssertEqual(launch, ClaudeLaunch(pid: nil, sessionID: nil, codexModel: "gpt-6.1-sol"))
+            XCTAssertFalse(String(reflecting: launch).contains("Erfundener Auftrag"))
+        }
+    }
+
     private func positiveControl(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(parse(block(env: ["CLAUDE_PID=4242",
                                       "CLAUDE_CODE_SESSION_ID=test-session-1"])) == expected,

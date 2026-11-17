@@ -43,6 +43,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// Zustands vom Zeitpunkt ihres Aufbaus — schloss man das Fenster über seinen
     /// eigenen Knopf oder über die Menüleiste, blieb die Nadel gefüllt.
     @Published private(set) var isOpen = false
+    @Published private(set) var boardWidth = BoardWidth.defaultWidth
 
     private var panel: NSPanel?
     private weak var controller: NSHostingController<AnyView>?
@@ -69,6 +70,25 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
 
     func beginContentResize() { resizingContent = true }
     func endContentResize() { resizingContent = false }
+
+    func resizeBoardWidth(to width: CGFloat) {
+        guard content == .agentsBoard, let panel else { return }
+        // Die linke Kante steht fest: begrenzt wird auch auf den Platz rechts vom Fenster.
+        let screenWidth = panel.screen.map { screen -> CGFloat in
+            let visible = screen.visibleFrame
+            let room = max(BoardWidth.defaultWidth + 16, visible.maxX - panel.frame.minX + 8)
+            return min(visible.width, room)
+        } ?? .infinity
+        let target = BoardWidth.clamped(width, screenWidth: screenWidth)
+        guard target != boardWidth else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { boardWidth = target }
+    }
+
+    func persistBoardWidth() {
+        BoardWidth.save(boardWidth, to: .standard)
+    }
 
     func toggle(model: MonitorModel) {
         if isOpen { close() } else { open(model: model) }
@@ -102,7 +122,22 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         let root: AnyView
         switch content {
         case .surface: root = AnyView(FloatingRoot(model: model))
-        case .agentsBoard: root = AnyView(AgentsBoardRoot(model: model))
+        case .agentsBoard:
+            let saved = BoardPlacement.load(.standard)
+            let desired = BoardWidth.load(.standard)
+            let fallback = popoverFrame.map { NSPoint(x: $0.minX, y: $0.maxY) }
+                ?? buttonFrame.map { NSPoint(x: $0.midX - desired / 2, y: $0.minY - 6) }
+                ?? .zero
+            // Dieselbe Bildschirmwahl wie bei BoardPlacement.restored.
+            let screen = NSScreen.screens.first {
+                if let saved {
+                    return ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+                        == saved.screen
+                }
+                return $0.visibleFrame.contains(fallback)
+            } ?? NSScreen.screens.first
+            boardWidth = BoardWidth.clamped(desired, screenWidth: screen?.visibleFrame.width ?? .infinity)
+            root = AnyView(AgentsBoardRoot(model: model, window: self))
         }
         let controller = NSHostingController(rootView: root)
         // `.intrinsicContentSize`, nicht `.preferredContentSize`: mit letzterem
@@ -235,7 +270,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
+    /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Maße
     /// betrifft. Beobachtet werden nur diese wenigen Zustände — das Modell als Ganzes
     /// meldet jede Sekunde einen Messwert, und daraus würde ein Abgleich im Sekundentakt.
     private func watchContentSize(of model: MonitorModel) {
@@ -243,6 +278,9 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         switch content {
         case .agentsBoard:
             changes = Publishers.MergeMany(
+                $boardWidth.map { _ in () }.eraseToAnyPublisher(),
+                NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+                    .map { _ in () }.eraseToAnyPublisher(),
                 model.$agentsKeepExpanded.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
                 model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher(),
@@ -281,14 +319,21 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     private func fitToContent(remaining: Int = 4) {
         fitScheduled = false
         guard let panel, let controller else { return }
+        if content == .agentsBoard { resizeBoardWidth(to: boardWidth) }
         controller.view.layoutSubtreeIfNeeded()
         let size = controller.view.intrinsicContentSize
 
-        if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
-            let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+        let frame = panel.frame
+        let widthChanged = content == .agentsBoard && abs(size.width - frame.width) > 0.5
+        if size.width > 0, size.height > 0, widthChanged || abs(size.height - frame.height) > 0.5 {
             repositioning = true
-            panel.setContentSize(size)
-            panel.setFrameTopLeftPoint(topLeft)
+            if content == .agentsBoard {
+                panel.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height,
+                                      width: size.width, height: size.height), display: true, animate: false)
+            } else {
+                panel.setContentSize(size)
+                panel.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
+            }
             repositioning = false
         }
         // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
@@ -360,6 +405,10 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
+    func windowDidChangeScreen(_ notification: Notification) {
+        if content == .agentsBoard { resizeBoardWidth(to: boardWidth) }
+    }
+
     func windowDidChangeOcclusionState(_ notification: Notification) {
         guard content == .agentsBoard, let panel else { return }
         MonitorModel.shared.agentsBoardOcclusionChanged(visible: panel.occlusionState.contains(.visible))
@@ -395,9 +444,10 @@ private struct FloatingRoot: View {
 /// Das Board bleibt unabhängig von der gewählten Metrik auf den Agenten.
 private struct AgentsBoardRoot: View {
     let model: MonitorModel
+    @ObservedObject var window: FloatingWindow
 
     var body: some View {
-        AgentsView(model: model, explain: {})
+        AgentsView(model: model, boardWidth: window.boardWidth, explain: {})
             .environment(\.agentsSurface, .board)
             .onContinuousHover { phase in
                 if case .active = phase { model.agentsBoardTouched() }

@@ -153,13 +153,13 @@ enum AgentsLayout {
         func contains(_ start: TimeInterval, _ end: TimeInterval) -> Bool {
             end > start && time >= start && (time < end || (time == now && end == now))
         }
-        if y >= 2 && y < 14 {
+        if y >= HistoryGeometry.top && y < HistoryGeometry.bandBottom {
             guard let phase = phases.first(where: { contains($0.start, $0.end) }) else { return nil }
             return HistoryHover(chatID: "", phase: phase, agentID: nil)
         }
-        for number in 1...3 {
-            let top = Double(17 + (number - 1) * 6)
-            guard y >= top && y < top + 4 else { continue }
+        for number in 1...HistoryGeometry.laneCount {
+            let top = HistoryGeometry.laneTop(number)
+            guard y >= top && y < top + HistoryGeometry.laneHeight else { continue }
             guard let lane = lanes.first(where: {
                 $0.lane == number && contains($0.start, $0.end ?? now)
             }) else { return nil }
@@ -200,9 +200,13 @@ enum AgentsLayout {
         return .idle
     }
 
+    private static func isListableAgent(_ agent: SubagentInfo) -> Bool {
+        agent.tool != .codex || agent.model?.model != nil
+    }
+
     /// Gruppen, darin Speicher absteigend, dann Name, dann id. Eingefroren (Zeiger in der Liste): Bekanntes an
-    /// alter Stelle, Neues hinten. Aufgeklappte Hauptchats reservieren zwei Verlaufsplätze; danach höchstens
-    /// `maxAgentRows` laufende und beendete Agenten, der Rest als „more“- oder „earlier“-Zeile.
+    /// alter Stelle, Neues hinten. Aufgeklappte Hauptchats reservieren zwei Verlaufsplätze; danach bis zu
+    /// `maxAgentRows` laufende Agenten, weitere als „more“-Zeile.
     static func rows(_ chats: [AgentChat], groups: [String: AgentGroup], expanded: Set<String>,
                      frozen: [String]?) -> [AgentRow] {
         func group(_ chat: AgentChat) -> AgentGroup {
@@ -232,14 +236,11 @@ enum AgentsLayout {
                 result.append(.timeline(chatID: chat.id))
                 result.append(.summary(chatID: chat.id))
             }
-            result += chat.subagents.prefix(maxAgentRows).map { .agent(chatID: chat.id, $0) }
-            let pastSlots = max(0, maxAgentRows - chat.subagents.count)
-            result += chat.pastAgents.prefix(pastSlots).map { .pastAgent(chatID: chat.id, $0) }
-            let hidden = chat.subagents.count + chat.pastAgents.count - maxAgentRows
-            if chat.subagents.count > maxAgentRows {
+            let agents = chat.subagents.filter(isListableAgent)
+            result += agents.prefix(maxAgentRows).map { .agent(chatID: chat.id, $0) }
+            let hidden = agents.count - maxAgentRows
+            if hidden > 0 {
                 result.append(.more(chatID: chat.id, count: hidden))
-            } else if hidden > 0 {
-                result.append(.earlier(chatID: chat.id, count: hidden))
             }
         }
         return result
@@ -282,8 +283,10 @@ enum AgentsLayout {
         }
         let child = Share.percent(cpuPercent: chat.childCPUPercent, cores: cores)
         let load = activity != nil && child >= 5 ? DetailPart(text: Share.label(child)) : nil
-        let agents = !expanded && chat.workingAgents > 0
-            ? DetailPart(text: "\(chat.workingAgents) agent" + (chat.workingAgents == 1 ? "" : "s") + " working") : nil
+        // Codex-Läufe ohne Modell werden nicht gelistet, also auch nicht gezählt.
+        let working = max(0, chat.workingAgents - chat.subagents.filter { !isListableAgent($0) }.count)
+        let agents = !expanded && working > 0
+            ? DetailPart(text: "\(working) agent" + (working == 1 ? "" : "s") + " working") : nil
         let since = sinceText(minutes: sinceMinutes).map { DetailPart(text: $0) }
         return [[fullModel, activity, load, agents, since].compactMap { $0 },
                 [shortModel, activity, load, agents, since].compactMap { $0 },
@@ -431,8 +434,9 @@ enum AgentsLayout {
     }
 
     static func canExpand(_ chat: AgentChat) -> Bool {
-        chat.workingAgents > 0 || chat.role == .main
-            || (isStandaloneRun(chat) && !chat.id.hasPrefix("codex-run:"))
+        // Eigenständige Läufe laden ihren Verlauf erst beim Aufklappen.
+        chat.role == .main || (isStandaloneRun(chat) && !chat.id.hasPrefix("codex-run:"))
+            || chat.subagents.contains(where: isListableAgent)
     }
 
     static func isStandaloneRun(_ chat: AgentChat) -> Bool {
@@ -485,9 +489,18 @@ enum AgentsLayout {
         max(reserve.rows, used, 1)
     }
 
-    /// Mindestens drei Zeilen bleiben sichtbar, auch wenn der Deckel kleiner ist.
-    static func listHeight(slots: Int, ceiling: Double) -> Double {
-        min(Double(max(slots, 1)) * rowHeight, max(ceiling, 3 * rowHeight))
+    static func timelineCount(in rows: [AgentRow]) -> Int {
+        rows.reduce(into: 0) { count, row in
+            if case .timeline = row { count += 1 }
+        }
+    }
+
+    /// Der Bildschirmdeckel lässt mindestens drei normale Zeilenhöhen Platz.
+    /// Nur belegte Streifen-Zeilen brauchen die zusätzliche Höhe.
+    static func listHeight(slots: Int, ceiling: Double, timelineCount: Int = 0) -> Double {
+        let height = Double(max(slots, 1)) * rowHeight
+            + Double(timelineCount) * (Double(HistoryGeometry.height) - rowHeight)
+        return min(height, max(ceiling, 3 * rowHeight))
     }
 
     static func label(_ chat: AgentChat) -> (main: String, tool: String?) {
@@ -626,8 +639,7 @@ extension AgentsLayout {
     static func blockParts(_ rows: [AgentRow]) -> [ChatBlock] {
         func childID(_ row: AgentRow) -> String? {
             switch row {
-            case .agent(let id, _), .more(let id, _), .timeline(let id), .summary(let id),
-                 .pastAgent(let id, _), .earlier(let id, _): return id
+            case .agent(let id, _), .more(let id, _), .timeline(let id), .summary(let id): return id
             default: return nil
             }
         }
@@ -674,22 +686,28 @@ extension AgentsLayout {
     static func visibleRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState],
                             groups: [String: AgentGroup] = [:], expanded: Set<String> = [],
                             limit: Int = maxAllRows) -> Int {
-        if remoteStates.isEmpty && tab == .all {
-            return max(1, rows(report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil).count)
+        max(1, dashboardRows(tab: tab, report: report, remoteStates: remoteStates,
+                             groups: groups, expanded: expanded, limit: limit).count)
+    }
+
+    static func dashboardRows(tab: AgentsTab, report: AgentReport?, remoteStates: [RemoteHostState],
+                              groups: [String: AgentGroup], expanded: Set<String>, limit: Int) -> [AgentRow] {
+        let local = report?.chats ?? []
+        if tab == .local || (tab == .all && remoteStates.isEmpty) {
+            return rows(local, groups: groups, expanded: expanded, frozen: nil)
         }
         switch tab {
-        case .local: return max(1, rows(report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil).count)
         case .host(let alias):
-            guard let state = remoteStates.first(where: { $0.alias == alias }) else { return 1 }
-            if state.status == .unknown || state.status == .offline { return 1 }
-            return max(1, remoteRows(alias: alias, snapshot: state.snapshot).count)
-        case .all:
+            guard let state = remoteStates.first(where: { $0.alias == alias }),
+                  state.status == .ok || state.status == .stale else { return [] }
+            return remoteRows(alias: alias, snapshot: state.snapshot).map { .remote($0) }
+        default:
             let remote = remoteStates.flatMap { state -> [RemoteAgentRow] in
                 guard state.status == .ok || state.status == .stale else { return [] }
                 return remoteRows(alias: state.alias, snapshot: state.snapshot)
             }
-            let result = allRows(local: report?.chats ?? [], groups: groups, remote: remote, hosts: remoteStates.map(\.alias), frozen: nil, expanded: expanded, limit: limit)
-            return max(1, result.rows.count)
+            return allRows(local: local, groups: groups, remote: remote, hosts: remoteStates.map(\.alias),
+                           frozen: nil, expanded: expanded, limit: limit).rows
         }
     }
 }

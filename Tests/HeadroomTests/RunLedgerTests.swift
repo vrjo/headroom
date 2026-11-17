@@ -190,6 +190,46 @@ final class RunLedgerTests: XCTestCase {
         XCTAssertNil(ledger.agents(owner: owner).past.first?.model)
     }
 
+    func testAgentModelFallsBackToArgv() throws {
+        var ledger = RunLedger()
+        ledger.observe([observed()], at: t - 1)
+        var run = observed()
+        run.argvEffort = .medium
+        ledger.observe([run], at: t)
+        XCTAssertEqual(ledger.agents(owner: owner).running.first?.model,
+                       ModelInfo(model: nil, effort: "medium"))
+
+        run.argvModel = "Sol"
+        ledger.observe([run], at: t)
+        XCTAssertEqual(ledger.agents(owner: owner).running.first?.model,
+                       ModelInfo(model: "Sol", effort: "medium"))
+        XCTAssertEqual(ledger.runs(owner: owner, now: t).first?.effort, .medium)
+
+        run.argvModel = "Anderes"
+        run.argvEffort = .low
+        ledger.observe([run], at: t)
+        XCTAssertEqual(ledger.agents(owner: owner).running.first?.model,
+                       ModelInfo(model: "Sol", effort: "medium"))
+
+        let c = try cursor([(t - 90, "task_started", nil, nil),
+                            (t - 89, "turn_context", "gpt-6-astra", "high")],
+                           start: t - 100, now: t)
+        attach(c, to: &ledger)
+        XCTAssertEqual(ledger.agents(owner: owner).running.first?.model,
+                       ModelInfo(model: "Astra", effort: "high"))
+        XCTAssertEqual(ledger.runs(owner: owner, now: t).first?.effort, .high)
+    }
+
+    func testStandaloneTotalsUseArgvModel() throws {
+        let standalone = "codex:1:2"
+        var run = observed(start: t - 180, owner: standalone)
+        run.argvModel = "Sol"
+        var ledger = RunLedger()
+        ledger.observe([run], at: t)
+        let history = try XCTUnwrap(ledger.standaloneHistory(owner: standalone, now: t))
+        XCTAssertEqual(history.runTotals, [RunTotal(name: "Sol", seconds: 180)])
+    }
+
     func testRunWithCursorSegments() throws {
         var ledger = RunLedger()
         ledger.observe([observed()], at: t)

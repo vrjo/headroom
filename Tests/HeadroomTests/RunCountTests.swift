@@ -2,13 +2,16 @@ import XCTest
 @testable import Headroom
 
 final class RunCountTests: XCTestCase {
+    private let codexRun = SubagentInfo(id: "run", type: "codex", description: "run",
+                                       model: ModelInfo(model: "Sol", effort: "medium"), tool: .codex)
+
     private func chat(_ id: String = "chat", kind: AgentChat.Kind = .chat(.claude),
                       status: AgentStatus? = .idle, activity: AgentActivity? = nil,
-                      agents: Int = 0, runs: Int = 0) -> AgentChat {
+                      agents: Int = 0, runs: Int = 0, subagents: [SubagentInfo] = []) -> AgentChat {
         AgentChat(id: id, kind: kind, project: nil, title: "Synthetic",
                   status: status, rootPID: 4242, rootStartMicroseconds: 1,
                   memberPIDs: [4242], footprint: 0, cpuPercent: 0,
-                  activity: activity, runningAgents: agents, runCount: runs)
+                  activity: activity, runningAgents: agents, subagents: subagents, runCount: runs)
     }
 
     private func header(_ chats: [AgentChat], remote: [RemoteAgentRow] = []) -> AgentsCount {
@@ -66,27 +69,30 @@ final class RunCountTests: XCTestCase {
     }
 
     func testKeepExpandedOpensChatWithOnlyRuns() {
+        let withRun = chat(runs: 1, subagents: [codexRun])
         for group in [AgentGroup.waiting, .working] {
-            let open = AgentsLayout.keepExpanded(current: [], chats: [chat(runs: 1)],
+            let open = AgentsLayout.keepExpanded(current: [], chats: [withRun],
                 groups: ["chat": group], collapsed: [:])
             XCTAssertEqual(open.expanded, ["chat"])
             let empty = AgentsLayout.keepExpanded(current: ["chat"], chats: [chat()],
                 groups: ["chat": group], collapsed: [:])
             XCTAssertTrue(empty.expanded.isEmpty)
-            let collapsed = AgentsLayout.keepExpanded(current: ["chat"], chats: [chat(runs: 1)],
+            let collapsed = AgentsLayout.keepExpanded(current: ["chat"], chats: [withRun],
                 groups: ["chat": group], collapsed: ["chat": group])
             XCTAssertTrue(collapsed.expanded.isEmpty)
             XCTAssertEqual(collapsed.collapsed, ["chat": group])
         }
-        let idle = AgentsLayout.keepExpanded(current: [], chats: [chat(runs: 1)],
+        let idle = AgentsLayout.keepExpanded(current: [], chats: [withRun],
             groups: ["chat": .idle], collapsed: [:])
         XCTAssertTrue(idle.expanded.isEmpty)
-        XCTAssertEqual(AgentsLayout.keepExpanded(current: [], chats: [chat(runs: 1)],
+        XCTAssertEqual(AgentsLayout.keepExpanded(current: [], chats: [withRun],
             groups: ["chat": .working], collapsed: [:]).expanded, ["chat"])
     }
 
     func testPruneKeepsChatWithOnlyRuns() {
-        let chats = [chat("runs", runs: 1), chat("agents", agents: 1), chat("empty")]
+        let subagent = SubagentInfo(id: "worker", type: "umsetzer", description: "Implement")
+        let chats = [chat("runs", runs: 1, subagents: [codexRun]),
+                     chat("agents", agents: 1, subagents: [subagent]), chat("empty")]
         XCTAssertEqual(AgentsLayout.pruneExpanded(["runs", "agents", "empty", "gone"], chats: chats),
                        ["runs", "agents"])
         XCTAssertTrue(AgentsLayout.pruneExpanded([], chats: chats).isEmpty)

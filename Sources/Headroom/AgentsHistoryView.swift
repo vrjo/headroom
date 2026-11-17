@@ -44,17 +44,22 @@ enum HistoryPalette {
     }
 }
 
-/// Feste Maße der Zeile „Streifen“ (K8, Fest). Zusammen höchstens 40 pt: 2 + 12 + 3 + 3·4 + 2·2 = 33.
-private enum HistoryGeometry {
+/// Die Streifen-Zeile ist 47 pt hoch: 2 + 12 + 3 + 3·8 + 2·3.
+enum HistoryGeometry {
     static let top: CGFloat = 2
     static let band: CGFloat = 12
     static let gap: CGFloat = 3
-    static let laneHeight: CGFloat = 4
-    static let laneGap: CGFloat = 2
+    static let laneHeight: CGFloat = 8
+    static let laneGap: CGFloat = 3
+    static let laneCount = 3
     static let hatchStep: CGFloat = 4
 
     static var bandBottom: CGFloat { top + band }
-    static var lanesTop: CGFloat { bandBottom + gap }
+    static let height = laneTop(laneCount) + laneHeight
+
+    static func laneTop(_ number: Int) -> CGFloat {
+        bandBottom + gap + CGFloat(number - 1) * (laneHeight + laneGap)
+    }
 
     /// Balkenhöhe der Bahn 0 je Stufe; ohne Stufe wie medium.
     static func barHeight(_ effort: Effort?) -> CGFloat {
@@ -70,9 +75,10 @@ private enum HistoryGeometry {
     /// Dicke der Agent-Bahnen je Stufe; ohne Stufe wie medium.
     static func laneThickness(_ effort: Effort?) -> CGFloat {
         switch effort {
-        case .low, .medium, nil: return 2
-        case .high: return 3
-        case .xhigh, .max: return 4
+        case .low: return 4
+        case .medium, nil: return 5
+        case .high: return 6
+        case .xhigh, .max: return 8
         }
     }
 
@@ -131,7 +137,7 @@ struct AgentsTimelineRow: View, Equatable {
         }
         .padding(.leading, indent)
         .padding(.trailing, 6)
-        .frame(height: CGFloat(AgentsLayout.rowHeight))
+        .frame(height: HistoryGeometry.height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Activity in the last 60 minutes")
         .onDisappear { onHover(nil) }
@@ -154,14 +160,14 @@ struct AgentsTimelineRow: View, Equatable {
             drawPhase(&context, phase, now: now, width: size.width, tool: tool,
                       selected: hover?.agentID == nil && hover?.phase == phase)
         }
-        for lane in history.lanes where (1...3).contains(lane.lane) {
+        for lane in history.lanes where (1...HistoryGeometry.laneCount).contains(lane.lane) {
             drawLane(&context, lane, now: now, width: size.width, selected: hover?.agentID == lane.agentID)
         }
         if history.hiddenAgents > 0 {
-            let laneY = HistoryGeometry.lanesTop + 2 * (HistoryGeometry.laneHeight + HistoryGeometry.laneGap)
-                + HistoryGeometry.laneHeight / 2
-            let text = Text("+\(history.hiddenAgents)").font(.system(size: 9)).foregroundColor(Nebula.mute)
-            context.draw(context.resolve(text), at: CGPoint(x: size.width, y: laneY), anchor: .trailing)
+            let laneY = HistoryGeometry.laneTop(HistoryGeometry.laneCount) + HistoryGeometry.laneHeight / 2
+            let text = context.resolve(Text("+\(history.hiddenAgents)").font(.system(size: 9)).foregroundColor(Nebula.mute))
+            let y = min(laneY, size.height - text.measure(in: size).height / 2)
+            context.draw(text, at: CGPoint(x: size.width, y: y), anchor: .trailing)
         }
     }
 
@@ -197,7 +203,7 @@ struct AgentsTimelineRow: View, Equatable {
 
     private static func drawLane(_ context: inout GraphicsContext, _ lane: AgentLane, now: TimeInterval, width: CGFloat, selected: Bool) {
         let tone = HistoryPalette.color(lane.tone)
-        let top = HistoryGeometry.lanesTop + CGFloat(lane.lane - 1) * (HistoryGeometry.laneHeight + HistoryGeometry.laneGap)
+        let top = HistoryGeometry.laneTop(lane.lane)
         func outline(_ bar: CGRect) {
             guard selected else { return }
             context.stroke(Path(roundedRect: bar.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 0.5),
@@ -267,24 +273,25 @@ struct AgentsSummaryRow: View, Equatable {
             && lhs.zone == rhs.zone
     }
 
-    /// Bahn eines Codex-/agy-Laufs unter der Maus ([B14]); Claude-Bahnen behalten ihren Text.
-    private var hoveredRun: AgentLane? {
-        guard let id = hover?.agentID,
-              let lane = history?.lanes.first(where: { $0.agentID == id }), lane.tool != .claude else { return nil }
-        return lane
+    private var hoveredLane: AgentLane? {
+        guard let id = hover?.agentID else { return nil }
+        return history?.lanes.first { $0.agentID == id }
     }
 
     /// Zeile 1 und Zeile 2 des Lauf-Hovers aus `HistoryText.runHover`.
     private var runHoverLines: [String]? {
-        guard let lane = hoveredRun, let now else { return nil }
-        return HistoryText.runHover(lane, agent: agent, now: now, zone: zone)
+        guard let lane = hoveredLane, lane.tool != .claude, let now else { return nil }
+        return HistoryText.runHover(lane, agent: agent, now: now)
     }
 
     private var hoverHeader: String? {
         if let lines = runHoverLines { return lines[0] }
-        guard let hover, let phase = hover.phase else { return nil }
-        return (hover.agentID == nil ? "Main chat" : (agent?.type ?? "Agent"))
-            + " · " + HistoryText.phaseHeader(phase, zone: zone)
+        if let lane = hoveredLane, let now {
+            return HistoryText.agentLaneHeader(name: agent?.type ?? "Agent", model: lane.model?.display,
+                                               effort: lane.effort?.rawValue, seconds: (lane.end ?? now) - lane.start)
+        }
+        guard hover?.agentID == nil, let phase = hover?.phase else { return nil }
+        return "Main chat · " + HistoryText.phaseHeader(phase, zone: zone)
     }
 
     private var historySummary: HistorySummary? {

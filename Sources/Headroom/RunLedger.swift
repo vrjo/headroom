@@ -6,6 +6,8 @@ struct ObservedRun: Equatable {
     let ownerID: String
     let start: TimeInterval
     let pid: pid_t
+    var argvModel: String? = nil
+    var argvEffort: Effort? = nil
 }
 
 struct RunEntry: Equatable {
@@ -19,6 +21,8 @@ struct RunEntry: Equatable {
     var probe = RunFileProbe()
     var cursor: RolloutCursor? = nil
     var lastRead: TimeInterval? = nil
+    var argvModel: String? = nil
+    var argvEffort: Effort? = nil
 }
 
 /// Reines Verzeichnis; Datei- und Prozesszugriffe bleiben beim Aufrufer.
@@ -32,6 +36,8 @@ struct RunLedger: Equatable {
             entries[run.key]?.end = nil
             entries[run.key]?.lastSeen = time
             entries[run.key]?.ownerID = run.ownerID
+            if entries[run.key]?.argvModel == nil { entries[run.key]?.argvModel = run.argvModel }
+            if entries[run.key]?.argvEffort == nil { entries[run.key]?.argvEffort = run.argvEffort }
         }
         for key in entries.keys where !seen.contains(key) {
             guard var entry = entries[key], entry.end == nil else { continue }
@@ -57,7 +63,8 @@ struct RunLedger: Equatable {
                 entries.removeValue(forKey: oldest.key)
             }
             entries[run.key] = RunEntry(key: run.key, tool: run.tool, ownerID: run.ownerID,
-                                       start: run.start, pid: run.pid, lastSeen: time)
+                                       start: run.start, pid: run.pid, lastSeen: time,
+                                       argvModel: run.argvModel, argvEffort: run.argvEffort)
         }
     }
 
@@ -85,9 +92,9 @@ struct RunLedger: Equatable {
             }
             let segments = entry.cursor.map {
                 $0.builder.segments(now: now, alive: entry.end == nil, end: entry.end, interactive: false)
-            } ?? [LaneSegment(start: entry.start, end: entry.end)]
+            } ?? [LaneSegment(start: entry.start, end: entry.end, effort: entry.argvEffort, model: entry.argvModel)]
             return AgentRun(agentID: entry.key, start: entry.start, end: entry.end, running: entry.end == nil,
-                            model: nil, effort: entry.cursor?.builder.timeline.turns.last?.effort,
+                            model: nil, effort: entry.cursor?.builder.timeline.turns.last?.effort ?? entry.argvEffort,
                             tool: .codex, segments: segments)
         }
     }
@@ -97,8 +104,15 @@ struct RunLedger: Equatable {
             $0.ownerID == owner && $0.ownerID.hasPrefix("claude:") && $0.tool == .agy
         }).sorted { ($0.start, $0.key) < ($1.start, $1.key) }
         func agent(_ entry: RunEntry) -> SubagentInfo {
-            let turn = entry.tool == .agy ? nil : entry.cursor?.builder.timeline.turns.last
-            let model = turn?.model.map { ModelInfo(model: $0, effort: turn?.effort?.rawValue) }
+            var model: ModelInfo?
+            if entry.tool == .codex {
+                let turn = entry.cursor?.builder.timeline.turns.last
+                let display = turn?.model ?? entry.argvModel
+                let effort = turn?.effort ?? entry.argvEffort
+                if display != nil || effort != nil {
+                    model = ModelInfo(model: display, effort: effort?.rawValue)
+                }
+            }
             return SubagentInfo(id: entry.key, type: entry.tool.rawValue, description: "run",
                                 model: model, tool: entry.tool)
         }

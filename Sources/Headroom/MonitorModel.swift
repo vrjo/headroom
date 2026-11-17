@@ -1219,9 +1219,15 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    /// Von beiden Fenstern nach jedem Anpassen gerufen (Vorbild `fitListToScreen`). Die Plätze
-    /// kommen aus `AgentsLayout.slots`, derselben Funktion wie in der Ansicht – rechneten beide
-    /// verschieden, pendelte das Fenster.
+    /// Die Fenster beobachten den Deckel auch dann, wenn nur die Zahl der Streifen
+    /// wechselt und die reservierten Zeilenplätze gleich bleiben.
+    func agentTimelineHeightChanged() {
+        let ceiling = agentListCeiling
+        agentListCeiling = ceiling
+    }
+
+    /// Von beiden Fenstern nach jedem Anpassen gerufen. Ansicht und Deckel rechnen
+    /// mit denselben Zeilenplätzen und derselben Zusatzhöhe je Verlauf-Streifen.
     func fitAgentListToScreen() {
         fitAgentListToScreen(window: ContentWindow.current, board: false)
     }
@@ -1229,20 +1235,27 @@ final class MonitorModel: ObservableObject {
     func fitAgentListToScreen(window: NSWindow?, board: Bool) {
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
         guard agentsDashboardOpen, board ? agentsBoardOpen : bubble else { return }
-        let height = AgentsLayout.listHeight(
-            slots: AgentsLayout.slots(reserve: agentReserve[board ? .board : .bubble],
-                used: board ? agentVisibleRows.board : agentVisibleRows.bubble),
-            ceiling: agentListCeiling)
-        guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: height, window: window)
+        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
+        let states = remoteHosts.map { alias in
+            remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias)
+        }
+        func listHeight(board: Bool) -> Double {
+            let rows = AgentsLayout.dashboardRows(tab: tab, report: agentReport, remoteStates: states,
+                groups: agentGroups, expanded: expandedAgentChats,
+                limit: board ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows)
+            let slots = AgentsLayout.slots(reserve: agentReserve[board ? .board : .bubble],
+                used: board ? agentVisibleRows.board : agentVisibleRows.bubble)
+            return AgentsLayout.listHeight(slots: slots, ceiling: agentListCeiling,
+                                           timelineCount: AgentsLayout.timelineCount(in: rows))
+        }
+        guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: listHeight(board: board), window: window)
         else { return }
         let otherWindow = board ? (bubble ? ContentWindow.current : nil)
             : (agentsBoardOpen ? FloatingWindow.agentsBoard.window : nil)
-        let otherHeight = AgentsLayout.listHeight(
-            slots: AgentsLayout.slots(reserve: agentReserve[board ? .bubble : .board],
-                used: board ? agentVisibleRows.bubble : agentVisibleRows.board),
-            ceiling: agentListCeiling)
-        let ceiling = ContentWindow.combinedCeiling(ownCeiling,
-            ContentWindow.listCeiling(currentListHeight: otherHeight, window: otherWindow))
+        let otherCeiling = otherWindow.flatMap {
+            ContentWindow.listCeiling(currentListHeight: listHeight(board: !board), window: $0)
+        }
+        let ceiling = ContentWindow.combinedCeiling(ownCeiling, otherCeiling)
         if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
     }
 
