@@ -70,7 +70,7 @@ final class RunCountTests: XCTestCase {
 
     func testKeepExpandedOpensChatWithOnlyRuns() {
         let withRun = chat(runs: 1, subagents: [codexRun])
-        for group in [AgentGroup.waiting, .working] {
+        for group in [AgentGroup.working] {
             let open = AgentsLayout.keepExpanded(current: [], chats: [withRun],
                 groups: ["chat": group], collapsed: [:])
             XCTAssertEqual(open.expanded, ["chat"])

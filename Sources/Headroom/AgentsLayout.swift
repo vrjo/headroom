@@ -454,9 +454,8 @@ enum AgentsLayout {
                              collapsed: [String: AgentGroup])
         -> (expanded: Set<String>, collapsed: [String: AgentGroup]) {
         let collapsedNext = collapsed.filter { groups[$0.key] == $0.value }
-        let auto = Set(chats.filter {
-            (groups[$0.id] == .working || groups[$0.id] == .waiting) && canExpand($0)
-        }.map(\.id))
+        // Nur live arbeitende Chats klappen von selbst auf; wartende bleiben zu, bis der Nutzer sie öffnet.
+        let auto = Set(chats.filter { groups[$0.id] == .working && canExpand($0) }.map(\.id))
         return (pruneExpanded(current.union(auto).subtracting(collapsedNext.keys), chats: chats), collapsedNext)
     }
 

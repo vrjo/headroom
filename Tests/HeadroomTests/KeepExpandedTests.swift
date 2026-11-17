@@ -28,7 +28,11 @@ final class KeepExpandedTests: XCTestCase {
 
     func testWorkingWithAgentsExpands() {
         XCTAssertEqual(expanded(.working).expanded, ["a"])
-        XCTAssertEqual(expanded(.waiting).expanded, ["a"])
+        XCTAssertEqual(expanded(.waiting).expanded, [])
+    }
+
+    func testManuallyOpenedWaitingChatStaysOpen() {
+        XCTAssertEqual(expanded(.waiting, current: ["a"]).expanded, ["a"])
     }
 
     func testIdleStaysCollapsed() {
@@ -50,7 +54,7 @@ final class KeepExpandedTests: XCTestCase {
 
     func testCollapseEndsOnGroupChange() {
         let result = expanded(.waiting, collapsed: ["a": .working, "gone": .idle])
-        XCTAssertEqual(result.expanded, ["a"])
+        XCTAssertEqual(result.expanded, [])
         XCTAssertTrue(result.collapsed.isEmpty)
         XCTAssertEqual(expanded(.working, collapsed: ["a": .working]).expanded, [])
     }

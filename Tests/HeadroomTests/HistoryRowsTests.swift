@@ -34,15 +34,19 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertTrue(AgentsLayout.pruneExpanded([chat.id], chats: [chat]).isEmpty)
     }
 
-    func testKeepExpandedOpensWaitingMainChat() {
+    /// Ein Hauptchat ohne Agenten klappt wegen seines Verlaufs auf – von selbst aber nur, solange er arbeitet.
+    func testKeepExpandedOpensOnlyWorkingMainChat() {
         let chat = chat()
-        for group in [AgentGroup.working, .waiting] {
-            let result = AgentsLayout.keepExpanded(current: [], chats: [chat],
-                groups: [chat.id: group], collapsed: [:])
-            XCTAssertEqual(result.expanded, [chat.id])
-            XCTAssertTrue(AgentsLayout.keepExpanded(current: result.expanded, chats: [chat],
-                groups: [chat.id: group], collapsed: [chat.id: group]).expanded.isEmpty)
-        }
+        let result = AgentsLayout.keepExpanded(current: [], chats: [chat],
+            groups: [chat.id: .working], collapsed: [:])
+        XCTAssertEqual(result.expanded, [chat.id])
+        XCTAssertTrue(AgentsLayout.keepExpanded(current: result.expanded, chats: [chat],
+            groups: [chat.id: .working], collapsed: [chat.id: .working]).expanded.isEmpty)
+        // Wartend: kein automatisches Öffnen, ein schon offener Chat bleibt offen.
+        XCTAssertTrue(AgentsLayout.keepExpanded(current: [], chats: [chat],
+            groups: [chat.id: .waiting], collapsed: [:]).expanded.isEmpty)
+        XCTAssertEqual(AgentsLayout.keepExpanded(current: [chat.id], chats: [chat],
+            groups: [chat.id: .waiting], collapsed: [:]).expanded, [chat.id])
         for group in [AgentGroup.idle, .leftRunning] {
             XCTAssertTrue(AgentsLayout.keepExpanded(current: [], chats: [chat],
                 groups: [chat.id: group], collapsed: [:]).expanded.isEmpty)
