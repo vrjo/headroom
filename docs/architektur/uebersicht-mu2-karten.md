@@ -896,3 +896,14 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 | 10 | Agent-`.meta.json` ohne `model`/`effort` (0 / 37), nur `pickedEffortModel` (String); Agenten `opus`, Hauptchats nur `sonnet` | **übernommen:** Abweichung 2 berichtigt („heute kein `model`/`effort`“); Weg „meta.json zuerst, sonst Tail“ bleibt (ältere Versionen), neu K4 `testPastAgentModelFromTail`. `pickedEffortModel` **abgelehnt** (Bedeutung ungemessen, Tail liefert `effort` 1 771 / 1 771). Modellfarben außer Opus/Sonnet sind am Gerät nicht zu sehen – K8-Snapshots mit erfundenen Daten decken alle fünf. |
 | 11 | Größte Zeile 1,94 MB (Konzept nannte 1,35 MB); Rückwärtslauf höchstens 22 Sprünge (5,5 MB), 60 min bis 3,8 MB | **übernommen:** Regeltext auf 1,94 MB; K3 `testBuildHugeLineBetweenJumps` mit 2 MB statt 600 KB (K1 `testHugeLineAcrossChunks` hat schon 2 MB). `maxBack` 24 MB und Budget 4 MiB bleiben (Messung liegt darunter; K3b prüft Zeit). |
 | 12 | C: warmes Lesen 24 MB in ≈ 1,5 ms, RSS 1,6 MB (nur I/O) | **keine Änderung:** Parsen misst K3b/K11 wie geplant. |
+
+## Änderungen nach Review K4 und K7 (zweitblick, je 3 Befunde, keiner hoch)
+
+| Karte | Befund | Entscheidung |
+|---|---|---|
+| K4 (`e600582`, Fix `c18c3fa`) | Vorzählung in `countAgents` ließ Agenten später Chats aus (Bedeutung von `agentCountCache` verändert) | **behoben (K4b):** `countAgents` addiert nur `scan.metaReads`; die 32er-Grenze gilt nur für die Lesungen in `pastHistoryAgents`. `testMetaReadsShareThirtyTwo` (Zwei-Chat-Teil) erwartet deshalb 48 Zählungs-Lesungen, Verlaufslesungen kommen erst unter 32; neuer Test `testRunningAgentSurvivesMetaBudgetOfEarlierChat`. |
+| K4 | Fehlgeschlagener Agent-Kopf/-Tail wurde jeden Lauf neu gelesen (bis 1 MiB je Agent) | **behoben:** `headFailed`/`tailFailed` mit Stempel und Identität; nur vollständige Fehlversuche (Budget reichte) werden gemerkt; Budgetmangel holt nach. `testFailedAgentHeadNotReadAgain`. |
+| K4 | `testHistoryStableWithinStep` ohne Positivkontrolle | **ergänzt** (`historyAdvances == 1`). |
+| K7 (`999034e`) | Abgeschnittener Inhalt (4096-Byte-Grenze, ungültiges Byte) lässt halbes Geheimnis durch (`sk-AB`) | **K7b:** bei `closed == false` letztes Token vor dem Schwärzen verwerfen; Tests mit Positivkontrolle. |
+| K7 | Muster 8 ließ `DB_PASSWORD=`, `GITHUB_TOKEN=`, JSON `"password": "…"` und `://user:pass@host` durch | **K7b, nur verschärft:** Muster 8 `(?i)[A-Za-z0-9_]*(token\|key\|secret\|password\|passwort\|pwd\|api[_-]?key)["']?\s*[:=]\s*["']?\S+`, neues Muster `://[^\s:/@]+:[^\s@]+@` → `://[redacted]@`. Normaltext-Tests bleiben. |
+| K7 | Vorlage `$1=` hing an `index == 7`, stiller Wegfall eines Musters möglich | **K7b:** Paare (Muster, Vorlage); `testAllRedactionPatternsCompile`. |

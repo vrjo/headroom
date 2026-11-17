@@ -71,10 +71,72 @@ final class PromptPeekTests: XCTestCase {
 
     func testTruncatedEscapeStops() throws {
         for suffix in ["\\", "\\u", "\\u12", "\\uZZZZ", "\\uD83D", "\\uDE00", "\\q"] {
-            same(PromptPeek.text(line: Data(("{\"message\":{\"content\":\"Anfang" + suffix).utf8)), "Anfang")
+            same(PromptPeek.text(line: Data(("{\"message\":{\"content\":\"Anfang Rest" + suffix).utf8)), "Anfang")
+            XCTAssertTrue(PromptPeek.text(line: Data(("{\"message\":{\"content\":\"Anfang" + suffix).utf8)) == nil)
         }
-        same(PromptPeek.text(line: Data([UInt8](#"{"message":{"content":"Anfang"#.utf8) + [0xF0, 0x9F])), "Anfang")
+        same(PromptPeek.text(line: Data([UInt8](#"{"message":{"content":"Anfang Rest"#.utf8) + [0xF0, 0x9F])), "Anfang")
+        XCTAssertTrue(PromptPeek.text(line: Data([UInt8](#"{"message":{"content":"Anfang"#.utf8) + [0xF0, 0x9F])) == nil)
         try control()
+    }
+
+    func testDropsPartialTokenAtBufferBoundary() {
+        let header = #"{"padding":""#
+        let content = #"","message":{"content":"Anfang dann sk-AB"#
+        let padding = String(repeating: " ", count: PromptPeek.maxBytes - header.utf8.count - content.utf8.count)
+        let data = Data((header + padding + content + "FAKEweiter\"}}").utf8)
+        XCTAssertTrue(data.count > PromptPeek.maxBytes)
+        same(PromptPeek.text(line: data), "Anfang dann")
+    }
+
+    func testDropsPartialTokenAfterLongBlob() {
+        let data = Data((#"{"message":{"content":"Hier Blob "# + String(repeating: "A", count: 3000) + " dann sk-AB").utf8)
+        same(PromptPeek.text(line: data), "Hier Blob [redacted] dann")
+    }
+
+    func testDropsPartialTokensAtInvalidByte() {
+        for token in ["sk-AB", "AKIAFAKE", String(repeating: "a0", count: 10), "FAKE" + String(repeating: "Z", count: 30)] {
+            let data = Data((#"{"message":{"content":"Anfang "# + token).utf8) + Data([0xFF])
+            same(PromptPeek.text(line: data), "Anfang")
+        }
+    }
+
+    func testClosedShortTokenAndTruncatedBeginningStayReadable() throws {
+        same(PromptPeek.text(line: try line("Anfang sk-AB")), "Anfang sk-AB")
+        for separator in [" ", #"\n"#, #"\t"#] {
+            same(PromptPeek.text(line: Data((#"{"message":{"content":"Anfang"# + separator).utf8)), "Anfang")
+        }
+    }
+
+    func testRedactsPrefixedAndQuotedAssignments() throws {
+        for (input, expected) in [
+            ("DB_PASSWORD=fakepass", "PASSWORD=[redacted]"),
+            ("GITHUB_TOKEN=ghp_FAKEFAKEFAKEFAKEFAKEFAKE", "TOKEN=[redacted]"),
+            ("export API_KEY=abc", "export API_KEY=[redacted]"),
+            (#""password": "fakepass""#, #""password=[redacted]"#),
+            ("password: geheim zwei drei", "password=[redacted] zwei drei")
+        ] {
+            same(SecretRedaction.redact(input), expected)
+            same(PromptPeek.text(line: try line(input)), expected)
+        }
+    }
+
+    func testRedactsURLCredentials() throws {
+        let input = "mysql://root:fakepass@db.invalid/x"
+        let expected = "mysql://[redacted]@db.invalid/x"
+        same(SecretRedaction.redact(input), expected)
+        same(PromptPeek.text(line: try line(input)), expected)
+    }
+
+    func testNonSecretWordsAndURLsUntouched() throws {
+        for text in ["Das Passwort ist wichtig", "key findings", "Schlüssel", "https://example.invalid/pfad", "Hinweis: weiter"] {
+            same(SecretRedaction.redact(text), text)
+            same(PromptPeek.text(line: try line(text)), text)
+        }
+    }
+
+    func testAllRedactionPatternsCompile() {
+        XCTAssertTrue(SecretRedaction.patternCount == 11)
+        XCTAssertTrue(SecretRedaction.compiledCount == SecretRedaction.patternCount)
     }
 
     func testControlCharactersRemoved() throws {

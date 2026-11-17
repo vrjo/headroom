@@ -4,24 +4,32 @@ import HeadroomQueryCore
 
 enum SecretRedaction {
     static let mark = "[redacted]"
-    private static let patterns: [NSRegularExpression] = [
-        #"-----BEGIN [A-Z ]+-----[\s\S]*"#,
-        #"(?i)bearer\s+\S+"#,
-        #"sk-[A-Za-z0-9_-]{8,}"#,
-        #"gh[pousr]_[A-Za-z0-9]{20,}"#,
-        #"github_pat_[A-Za-z0-9_]{20,}"#,
-        #"xox[abprs]-[A-Za-z0-9-]{10,}"#,
-        #"AKIA[0-9A-Z]{16}"#,
-        #"(?i)\b(token|key|secret|password|passwort|pwd|api[_-]?key)\b\s*[:=]\s*\S+"#,
-        #"\b[A-Fa-f0-9]{32,}\b"#,
-        #"[A-Za-z0-9+/_-]{40,}={0,2}"#
-    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    static let patterns: [(pattern: String, template: String)] = [
+        (#"-----BEGIN [A-Z ]+-----[\s\S]*"#, mark),
+        (#"(?i)bearer\s+\S+"#, mark),
+        (#"sk-[A-Za-z0-9_-]{8,}"#, mark),
+        (#"gh[pousr]_[A-Za-z0-9]{20,}"#, mark),
+        (#"github_pat_[A-Za-z0-9_]{20,}"#, mark),
+        (#"xox[abprs]-[A-Za-z0-9-]{10,}"#, mark),
+        (#"AKIA[0-9A-Z]{16}"#, mark),
+        // Der kürzeste Präfix erhält vollständige Schlüsselwörter wie api_key in Gruppe 1.
+        (#"(?i)[A-Za-z0-9_]*?(token|key|secret|password|passwort|pwd|api[_-]?key)["']?\s*[:=]\s*["']?\S+"#, "$1=" + mark),
+        (#"://[^\s:/@]+:[^\s@]+@"#, "://" + mark + "@"),
+        (#"\b[A-Fa-f0-9]{32,}\b"#, mark),
+        (#"[A-Za-z0-9+/_-]{40,}={0,2}"#, mark)
+    ]
+    private static let compiledPatterns: [(pattern: NSRegularExpression, template: String)] = patterns.compactMap { entry in
+        guard let pattern = try? NSRegularExpression(pattern: entry.pattern) else { return nil }
+        return (pattern, entry.template)
+    }
+    static let patternCount = patterns.count
+    static let compiledCount = compiledPatterns.count
 
     static func redact(_ text: String) -> String {
         var result = text
-        for (index, pattern) in patterns.enumerated() {
+        for (pattern, template) in compiledPatterns {
             result = pattern.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result),
-                                                      withTemplate: index == 7 ? "$1=" + mark : mark)
+                                                      withTemplate: template)
         }
         return result
     }
@@ -129,7 +137,15 @@ enum PromptPeek {
             let context = context == 5 && byte == 91 ? 3 : context
             if byte == 34 {
                 let decoded = string()
-                if context == 5 || context == 6 { selected = decoded.text }
+                if context == 5 || context == 6 {
+                    if decoded.closed {
+                        selected = decoded.text
+                    } else {
+                        // Das letzte Token könnte ein abgeschnittenes Geheimnis sein.
+                        let boundary = decoded.text.lastIndex(where: { $0.isWhitespace }) ?? decoded.text.startIndex
+                        selected = String(decoded.text[..<boundary])
+                    }
+                }
                 if !decoded.closed { valid = false }
             } else if byte == 123 || byte == 91 {
                 let object = byte == 123
