@@ -69,9 +69,45 @@ final class CodexUnderClaudeTests: XCTestCase {
     }
 
     func testDirectChildOfChatAttached() throws {
-        let processes = [process(100, tool: "claude"), process(150, tool: "zsh", offset: -20_000_000, parent: 100),
-                         process(200, offset: -10_000_000, parent: 150)]
+        let processes = [process(90, tool: "zsh", offset: -100_000_000),
+                         process(100, tool: "claude", parent: 90), process(101, tool: "claude"),
+                         process(150, tool: "zsh", offset: -20_000_000, parent: 100),
+                         process(160, tool: "node", offset: -15_000_000, parent: 150),
+                         process(200, offset: -10_000_000, parent: 160)]
+        // Beide Zeitvergleiche scheitern; nur der Vorfahren-Zweig erlaubt Chat 100.
         XCTAssertEqual(try run(classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil)])).parentID, parentID)
+        XCTAssertNil(try run(classify(processes, launches: [200: ClaudeLaunch(pid: 101, sessionID: nil)])).parentID)
+    }
+
+    func testOrphanedRunNeedsMatchingSession() throws {
+        for tool in ["codex", "agy"] {
+            let processes = [process(100, tool: "claude"), process(200, tool: tool, offset: 10_000_000)]
+            // PID-Zuordnung und Sitzungs-Rückweg verlangen bei fehlenden Vorfahren dieselbe Absicherung.
+            for pid: pid_t? in [100, nil] {
+                let matching = [pid_t(200): ClaudeLaunch(pid: pid, sessionID: "test-session-1")]
+                XCTAssertNil(try run(classify(processes, launches: [200: ClaudeLaunch(pid: pid, sessionID: nil)],
+                                             sessions: [100: session()])).parentID)
+                XCTAssertEqual(try run(classify(processes, launches: matching,
+                                               sessions: [100: session()])).parentID, parentID)
+                XCTAssertNil(try run(classify(processes, launches: [200: ClaudeLaunch(pid: pid, sessionID: "test-session-2")],
+                                             sessions: [100: session()])).parentID)
+                XCTAssertEqual(try run(classify(processes, launches: matching,
+                                               sessions: [100: session()])).parentID, parentID)
+                XCTAssertNil(try run(classify(processes, launches: matching,
+                                             sessions: [100: session(offset: -60_000_000)])).parentID)
+                XCTAssertEqual(try run(classify(processes, launches: matching,
+                                               sessions: [100: session()])).parentID, parentID)
+            }
+        }
+    }
+
+    func testOrphanedRunWithAncestorChatStillAttached() throws {
+        for tool in ["codex", "agy"] {
+            // Der Chat hängt direkt an launchd; als Vorfahre genügt er auch ohne Sitzungs-ID.
+            let processes = [process(100, tool: "claude"),
+                             process(200, tool: tool, offset: -10_000_000, parent: 100)]
+            XCTAssertEqual(try run(classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil)])).parentID, parentID)
+        }
     }
 
     func testClaudePidNotAClaudeRoot() throws {
@@ -82,7 +118,7 @@ final class CodexUnderClaudeTests: XCTestCase {
 
     func testTwoChatsSameFolderEachOwnRun() throws {
         let processes = detached(cwd: project) + [process(101, tool: "claude", cwd: project),
-                                                  process(201, cwd: project, offset: 10_000_000)]
+                                                  process(201, cwd: project, offset: 10_000_000, parent: 160)]
         let report = classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil),
                                                    201: ClaudeLaunch(pid: 101, sessionID: nil)])
         XCTAssertEqual(try run(report).parentID, parentID)
@@ -91,7 +127,7 @@ final class CodexUnderClaudeTests: XCTestCase {
     }
 
     func testWorktreeRunAttachedToStartingChat() throws {
-        let processes = detached(cwd: otherProject) + [process(201, cwd: project, offset: 20_000_000)]
+        let processes = detached(cwd: otherProject) + [process(201, cwd: project, offset: 20_000_000, parent: 160)]
         let report = classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil),
                                                    201: ClaudeLaunch(pid: 100, sessionID: nil)])
         let chat = try run(report)
@@ -113,7 +149,7 @@ final class CodexUnderClaudeTests: XCTestCase {
         XCTAssertEqual(standalone.id, "codex:200:\(start + 10_000_000)")
         XCTAssertNil(standalone.parentID)
         // Auch bei projektloser kleinster PID stammt das Projekt vom ersten Lauf mit Projekt.
-        let mixed = processes + [process(201, cwd: project, offset: 20_000_000)]
+        let mixed = processes + [process(201, cwd: project, offset: 20_000_000, parent: 160)]
         let group = try run(classify(mixed, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil),
                                                       201: ClaudeLaunch(pid: 100, sessionID: nil)]))
         XCTAssertEqual(group.project?.path, project)
@@ -157,7 +193,7 @@ final class CodexUnderClaudeTests: XCTestCase {
     }
 
     func testCodexAndAgyUnderSameChatSeparateGroups() throws {
-        let processes = detached() + [process(201, tool: "agy", offset: 10_000_000)]
+        let processes = detached() + [process(201, tool: "agy", offset: 10_000_000, parent: 160)]
         let report = classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil),
                                                    201: ClaudeLaunch(pid: 100, sessionID: nil)])
         XCTAssertEqual(try run(report).id, "codex-run:@\(parentID)")
@@ -182,8 +218,7 @@ final class CodexUnderClaudeTests: XCTestCase {
         let report = classify(processes)
         XCTAssertTrue(report.chats.allSatisfy { $0.parentID == nil })
         XCTAssertEqual(try run(report).id, "codex-run:\(project)")
-        let legacy = AgentClassifier.classify(processes, sessions: [:], projectSlugs: [], resolver: AgentFixtures.resolver())
-        XCTAssertEqual(report, legacy)
+        // Rauchtest ohne Startumgebung; die unveränderten CodexRunGroupTests sichern die Bitgleichheit ab.
         XCTAssertEqual(try run(classify(processes, launches: [200: ClaudeLaunch(pid: 100, sessionID: nil)])).parentID, parentID)
     }
 }

@@ -346,7 +346,13 @@ enum AgentClassifier {
                 top = parent
             }
             func eligible(_ chat: ProcessSnapshot) -> Bool {
-                ancestors.contains(chat.pid) || chat.identity.startedAtMicroseconds <= top.identity.startedAtMicroseconds
+                if ancestors.contains(chat.pid) { return true }
+                // Ohne Vorfahren schützt nur eine gültige, passende Sitzung vor PID-Wiederverwendung.
+                if top.pid == root.pid {
+                    guard let sessionID = launch.sessionID else { return false }
+                    return validSession(chat)?.sessionId == sessionID
+                }
+                return chat.identity.startedAtMicroseconds <= top.identity.startedAtMicroseconds
             }
             func id(_ chat: ProcessSnapshot) -> String {
                 "claude:\(chat.pid):\(chat.identity.startedAtMicroseconds)"
