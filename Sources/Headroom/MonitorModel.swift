@@ -527,6 +527,7 @@ final class MonitorModel: ObservableObject {
     private var systemLoads: [SystemLoad] = []
     private var systemLoadsAt: TimeInterval?
     private var agentCadence = AgentCadence.off
+    private var agentsBubbleVisible = false
     private var agentsDashboardOpen = false
     private var isPopoverOpen = false
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
@@ -1385,9 +1386,14 @@ final class MonitorModel: ObservableObject {
     }
 
     private func syncAgentsDashboard() {
-        let visible = Self.agentsShown(
-            bubble: Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page),
-            boardOpen: agentsBoardOpen)
+        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        if bubble && !agentsBubbleVisible {
+            // Auch bei offenem Board beginnt jede neu sichtbare Blase ohne alte Höhenreserve.
+            agentReserve.bubble = AgentsReserve()
+            agentVisibleRows.bubble = 0
+        }
+        agentsBubbleVisible = bubble
+        let visible = Self.agentsShown(bubble: bubble, boardOpen: agentsBoardOpen)
         guard visible != agentsDashboardOpen else {
             agentsBoardVisibilityChanged()
             return
@@ -1948,6 +1954,11 @@ extension MonitorModel {
     func testSetDashboardOpen(_ open: Bool, board: Bool) {
         agentsDashboardOpen = open
         agentsBoardOpen = board
+    }
+
+    // nur für Tests
+    func testAgentVisibleRows(surface: AgentsSurface) -> Int {
+        surface == .board ? agentVisibleRows.board : agentVisibleRows.bubble
     }
 
     // nur für Tests

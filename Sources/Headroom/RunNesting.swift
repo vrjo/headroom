@@ -4,7 +4,8 @@ import Foundation
 enum RunNesting {
     static func nest(_ report: AgentReport) -> AgentReport {
         var result = report
-        let parents = Dictionary(uniqueKeysWithValues: result.chats.enumerated().map { ($0.element.id, $0.offset) })
+        let parents = Dictionary(result.chats.enumerated().map { ($0.element.id, $0.offset) },
+                                 uniquingKeysWith: { first, _ in first })
         var removed = Set<String>()
         // Die Reihenfolge innerhalb einer Laufgruppe bleibt erhalten; Codex steht vor agy.
         let runs = report.chats.filter { $0.parentID != nil }.sorted {

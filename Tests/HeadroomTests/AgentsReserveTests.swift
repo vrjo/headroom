@@ -95,6 +95,40 @@ final class AgentsReserveTests: XCTestCase {
     }
 
     @MainActor
+    func testReopeningBubbleResetsOnlyBubbleReserve() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        let metric = model.metric
+        let page = model.page
+        model.showAIItem = false
+        model.metric = .agents
+        model.page = .main
+        model.testSetDashboardOpen(true, board: true)
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.agentsDashboardClosed()
+            model.testSetDashboardOpen(false, board: false)
+            model.metric = metric
+            model.page = page
+            model.showAIItem = shown
+        }
+        model.growAgentReserve(visibleRows: 40, appsLine: true, surface: .board)
+        model.growAgentReserve(visibleRows: 8, appsLine: true, surface: .bubble)
+        model.popoverClosed()
+        // Ohne erneutes Öffnen bleibt die gewachsene Reserve erhalten.
+        XCTAssertEqual(model.testAgentVisibleRows(surface: .bubble), 8)
+        XCTAssertEqual(model.testAgentVisibleRows(surface: .board), 40)
+        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve(rows: 8, appsLine: true))
+        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
+        model.popoverOpened()
+        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve())
+        XCTAssertEqual(model.testAgentVisibleRows(surface: .bubble), 0)
+        XCTAssertEqual(model.testAgentVisibleRows(surface: .board), 40)
+        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
+    }
+
+    @MainActor
     func testBubbleTabChangeDoesNotConsumeBoardUserAction() {
         let model = MonitorModel.shared
         let shown = model.showAIItem

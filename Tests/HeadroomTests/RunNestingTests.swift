@@ -2,11 +2,11 @@ import XCTest
 @testable import Headroom
 
 final class RunNestingTests: XCTestCase {
-    private func parent(waiting: Bool = false) -> AgentChat {
+    private func parent(waiting: Bool = false, idle: Bool = false) -> AgentChat {
         AgentChat(id: "parent", kind: .chat(.claude), project: nil, title: "Test chat",
-                  status: waiting ? .idle : .busy, rootPID: 100, rootStartMicroseconds: 1,
+                  status: waiting || idle ? .idle : .busy, rootPID: 100, rootStartMicroseconds: 1,
                   memberPIDs: [100, 110], footprint: 1000, cpuPercent: 10,
-                  activity: waiting ? .waitingForUser : .testing, role: .main,
+                  activity: idle ? nil : (waiting ? .waitingForUser : .testing), role: .main,
                   model: ModelInfo(model: "Opus", effort: "high"), childCPUPercent: 2)
     }
 
@@ -28,6 +28,23 @@ final class RunNestingTests: XCTestCase {
         XCTAssertEqual(chat.memberPIDs, [100, 110, 200])
         XCTAssertEqual(chat.runCount, 1)
         XCTAssertEqual(chat.subagents, runRow().subagents)
+    }
+
+    func testDuplicateChatIDKeepsFirstParent() throws {
+        let first = parent()
+        var second = first
+        second.footprint = 500
+        // Der eindeutige Fall dient als Positivkontrolle für dieselbe Zuordnung.
+        for parents in [[first], [first, second]] {
+            let result = RunNesting.nest(AgentReport(chats: parents + [runRow()], apps: []))
+            let folded = try XCTUnwrap(result.chats.first)
+            XCTAssertEqual(folded.footprint, first.footprint + runRow().footprint)
+            XCTAssertEqual(folded.runCount, 1)
+            XCTAssertEqual(result.chats.count, parents.count)
+            if parents.count == 2 {
+                XCTAssertEqual(result.chats.last, second)
+            }
+        }
     }
 
     func testParentFieldsKept() throws {
@@ -90,8 +107,8 @@ final class RunNestingTests: XCTestCase {
         XCTAssertEqual(nested.chats.map(\.id), [large.id, "parent", small.id])
     }
 
-    private func checkHead(waiting: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        let report = AgentReport(chats: [parent(waiting: waiting), runRow()], apps: [])
+    private func checkHead(waiting: Bool, idle: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let report = AgentReport(chats: [parent(waiting: waiting, idle: idle), runRow()], apps: [])
         let nested = RunNesting.nest(report)
         func header(_ report: AgentReport) -> AgentsCount {
             let groups = Dictionary(uniqueKeysWithValues: report.chats.map { ($0.id, AgentsLayout.signal($0)) })
@@ -104,6 +121,8 @@ final class RunNestingTests: XCTestCase {
         XCTAssertEqual(nested.cpuPercent, report.cpuPercent, file: file, line: line)
         XCTAssertEqual(nested.subagentCount, report.subagentCount, file: file, line: line)
     }
+
+    func testHeadUnchangedForIdleParent() { checkHead(waiting: false, idle: true) }
 
     func testHeadUnchangedForWorkingParent() { checkHead(waiting: false) }
     func testHeadUnchangedForWaitingParent() { checkHead(waiting: true) }

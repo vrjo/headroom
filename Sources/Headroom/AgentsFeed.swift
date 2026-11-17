@@ -16,7 +16,7 @@ struct AgentsHeadValues: Equatable {
          usedBytes: UInt64 = 0, totalBytes: UInt64 = 0, watts: Int? = nil, cores: Int = 1) {
         self.ramStep = ramStep
         self.computeStep = computeStep
-        self.computePercent = computePercent.map { $0.rounded() }
+        self.computePercent = computePercent.map { $0 > 0 && $0 < 0.5 ? 0.25 : $0.rounded() }
         let gib = 1_073_741_824.0
         self.usedBytes = UInt64((Double(usedBytes) / gib * 10).rounded() * gib / 10)
         self.totalBytes = totalBytes
@@ -43,13 +43,16 @@ struct AgentsFeedState: Equatable {
 
 @MainActor
 final class AgentsFeed: ObservableObject {
+    private static let logger = Logger(subsystem: "com.headroom.app", category: "feed")
+
+    // K10 begrenzt Neuzeichnen nur im Board; PopoverView beobachtet weiterhin das ganze Modell.
     @Published private(set) var state = AgentsFeedState()
     private(set) var publishCount = 0
 
     func publish(_ next: AgentsFeedState) {
         guard next != state else { return }
         publishCount += 1
-        Logger(subsystem: "com.headroom.app", category: "feed").notice("publish")
+        Self.logger.notice("publish")
         state = next
     }
 }

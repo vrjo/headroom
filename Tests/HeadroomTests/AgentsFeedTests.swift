@@ -29,6 +29,20 @@ final class AgentsFeedTests: XCTestCase {
     }
 
     @MainActor
+    func testSmallCPUValuesKeepDisplayedPrecision() throws {
+        let feed = AgentsFeed()
+        var state = AgentsFeedState()
+        for (cpu, label, publications) in [(0.3, "<1 %", 1), (0.1, "<1 %", 1),
+                                           (0.49, "<1 %", 1), (0, "0 %", 2),
+                                           (0.6, "1 %", 3), (1.4, "1 %", 3)] {
+            state.head = head(cpu: cpu)
+            feed.publish(state)
+            XCTAssertEqual(Share.label(try XCTUnwrap(feed.state.head.computePercent)), label)
+            XCTAssertEqual(feed.publishCount, publications)
+        }
+    }
+
+    @MainActor
     func testVisibleChangePublishes() {
         let feed = AgentsFeed()
         var state = AgentsFeedState()
@@ -154,6 +168,10 @@ final class AgentsFeedTests: XCTestCase {
                 steps: DotSteps(ram: 14, cpu: 22, gpu: nil, compute: 22))
             settle()
             XCTAssertEqual(feed.publishCount, count)
+            // Die RunLoop kann den echten Sekundentakt ausführen und die Quellen überschreiben.
+            // Quelle und simulierter Agententakt bleiben deshalb im selben MainActor-Aufruf.
+            model.testSetHeadSources(cpu: 74, gpu: 0, sample: sample,
+                steps: DotSteps(ram: 14, cpu: 22, gpu: nil, compute: 22))
             model.testApplyAgents(summary: nil, report: report)
             settle()
             XCTAssertEqual(feed.state.head.computePercent, 74)
