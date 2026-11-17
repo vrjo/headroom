@@ -21,6 +21,7 @@ public enum LaunchEnvironment {
         guard bytes.count >= 4, bytes.count <= maxBlock else { return nil }
         let argc = bytes.loadUnaligned(as: Int32.self)
         guard argc >= 0, argc <= maxArgc else { return nil }
+        if argc == 0 { return ClaudeLaunch(pid: nil, sessionID: nil) }
         var cursor = 4
 
         // Grenzen werden vor jedem Zugriff geprüft. Fremde Inhalte bleiben im Puffer.
@@ -34,6 +35,8 @@ public enum LaunchEnvironment {
         }
         guard let pathEnd = terminator(from: cursor) else { return nil }
         cursor = pathEnd + 1
+        // Bekanntes Limit: Leeres argv[0] wird als Füllung übersprungen;
+        // dadurch geht der erste Umgebungseintrag als vermeintliches Argument verloren.
         while cursor < bytes.count, bytes[cursor] == 0 { cursor += 1 }
         for _ in 0..<argc {
             guard let end = terminator(from: cursor) else { return nil }

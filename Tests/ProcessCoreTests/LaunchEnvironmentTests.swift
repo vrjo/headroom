@@ -50,9 +50,45 @@ final class LaunchEnvironmentTests: XCTestCase {
 
     func testIgnoresClaudePidInArguments() {
         positiveControl()
-        XCTAssertTrue(parse(block(argc: 3, args: ["tool", "CLAUDE_PID=4242",
-                                                "CLAUDE_CODE_SESSION_ID=test-session-1"])) == empty,
+        var bytes = block(argc: 3, args: ["tool", "CLAUDE_PID=4242",
+                                          "CLAUDE_CODE_SESSION_ID=test-session-1"])
+        XCTAssertTrue(parse(bytes) == empty,
                       "Argumente dürfen keine Zuordnung ergeben")
+        var argc: Int32 = 1
+        withUnsafeBytes(of: &argc) { bytes.replaceSubrange(0..<4, with: $0) }
+        XCTAssertTrue(parse(bytes) == expected, "Gleiche Zeichenketten als Umgebung müssen gelten")
+    }
+
+    func testZeroArgumentsGiveEmptyLaunch() {
+        XCTAssertTrue(parse(block(argc: 0, args: [])) == empty, "argc null muss leer ergeben")
+        for entries in [[], ["CLAUDE_PID=4242", "CLAUDE_CODE_SESSION_ID=test-session-1"]] {
+            var bytes = block(argc: 0, env: entries,
+                              apple: ["CLAUDE_PID=55", "CLAUDE_CODE_SESSION_ID=apple-fake"])
+            XCTAssertTrue(parse(bytes) == empty, "Ohne Argumentgrenze dürfen keine Werte gelten")
+            var argc: Int32 = 1
+            withUnsafeBytes(of: &argc) { bytes.replaceSubrange(0..<4, with: $0) }
+            XCTAssertTrue(parse(bytes) == (entries.isEmpty ? empty : expected),
+                          "Mit Argumentgrenze muss allein die Umgebung entscheiden")
+        }
+        var argc: Int32 = 0
+        XCTAssertTrue(parse(withUnsafeBytes(of: &argc) { Array($0) }) == empty,
+                      "argc null muss sofort ein leeres Ergebnis liefern")
+    }
+
+    func testEmptyFirstArgumentLosesFirstEnvironmentEntry() {
+        positiveControl()
+        for padding in [0, 3] {
+            for firstEntry in ["CLAUDE_PID=4242", "OTHER=fake"] {
+                XCTAssertTrue(parse(block(argc: 2, args: ["", "x"], env: [firstEntry],
+                                          apple: ["CLAUDE_PID=55"], padding: padding)) == empty,
+                              "Leeres erstes Argument verliert den ersten Eintrag; Apple bleibt unbeachtet")
+                XCTAssertTrue(parse(block(argc: 2, args: ["", "x"],
+                                          env: [firstEntry, "CLAUDE_CODE_SESSION_ID=test-session-1"],
+                                          apple: ["CLAUDE_PID=55"], padding: padding)) ==
+                              ClaudeLaunch(pid: nil, sessionID: "test-session-1"),
+                              "Nur der erste Umgebungseintrag darf verloren gehen")
+            }
+        }
     }
 
     func testIgnoresAppleStrings() {
@@ -123,8 +159,9 @@ final class LaunchEnvironmentTests: XCTestCase {
         for bytes in invalid {
             XCTAssertTrue(parse(bytes) == nil, "Strukturfehler muss nil ergeben")
         }
-        XCTAssertTrue(parse(block(argc: 0, args: [], env: ["CLAUDE_PID=4242"])) ==
-                      ClaudeLaunch(pid: 4242, sessionID: nil), "argc null muss erlaubt sein")
+        // argc null: kein verlässlicher Umgebungsanfang, Ergebnis leer
+        XCTAssertTrue(parse(block(argc: 0, args: [], env: ["CLAUDE_PID=4242"])) == empty,
+                      "argc null muss ein leeres Ergebnis liefern")
         XCTAssertTrue(parse(block(argc: 4096, args: Array(repeating: "x", count: 4096))) == empty,
                       "Argumentgrenze muss erlaubt sein")
         XCTAssertTrue(parse(block(env: Array(repeating: "X=y", count: 8192))) == empty,
@@ -148,17 +185,56 @@ final class LaunchEnvironmentTests: XCTestCase {
     }
 
     func testRandomBlocksNeverCrash() {
+        let started = ProcessInfo.processInfo.systemUptime
         positiveControl()
         var state: UInt64 = 0x512ABCD
         func next() -> UInt64 {
             state = state &* 6364136223846793005 &+ 1442695040888963407
             return state
         }
-        for _ in 0..<2000 {
-            let count = Int(next() % 513)
-            let bytes = (0..<count).map { _ in UInt8(truncatingIfNeeded: next() >> 32) }
-            _ = parse(bytes)
+        let fragments = ["CLAUDE_PID=", "CLAUDE_CODE_SESSION_ID=", "0123456789",
+                         "AbcXYZxyz-", "="].map { Array($0.utf8) }
+        var parsedBeyondArgc = 0
+        var pidResults = 0
+        var sessionResults = 0
+        for index in 0..<3000 {
+            var argc = Int32((next() >> 32) % 9)
+            var bytes = withUnsafeBytes(of: &argc) { Array($0) }
+            let count = 4 + index % 297
+            while bytes.count < count {
+                let fragment = fragments[Int((next() >> 32) % UInt64(fragments.count))]
+                let choice = (next() >> 32) % 4
+                // Gleich lange NUL-Folgen und Fragmente ergeben ungefähr zur Hälfte NULs.
+                let addition = choice < 2 ? Array(repeating: UInt8(0), count: fragment.count) :
+                    (choice == 2 ? fragment : fragment.map { _ in UInt8(truncatingIfNeeded: next() >> 32) })
+                bytes += addition.prefix(count - bytes.count)
+            }
+            if index % 5 == 0 {
+                // Gültige Köpfe und Umgebungen belegen den Weg bis zur Wertprüfung.
+                argc = Int32(1 + index % 8)
+                let head = block(argc: argc, args: Array(repeating: "x", count: Int(argc)),
+                                 env: ["CLAUDE_PID=4242", "CLAUDE_CODE_SESSION_ID=test-session-1"])
+                bytes = head + bytes.dropFirst(4).prefix(300 - head.count)
+            }
+            let result = parse(bytes)
+            if argc > 0, result != nil { parsedBeyondArgc += 1 }
+            if let pid = result?.pid {
+                pidResults += 1
+                XCTAssertTrue((2...9_999_999).contains(pid), "PID außerhalb des strengen Bereichs")
+            }
+            if let sessionID = result?.sessionID {
+                sessionResults += 1
+                let valid = (1...64).contains(sessionID.utf8.count) && sessionID.utf8.allSatisfy {
+                    (48...57).contains($0) || (65...90).contains($0) ||
+                    (97...122).contains($0) || $0 == 45
+                }
+                XCTAssertTrue(valid, "Sitzungs-ID außerhalb des strengen Musters")
+            }
         }
+        XCTAssertTrue(parsedBeyondArgc >= 200, "Zu wenige Blöcke jenseits der argc-Prüfung")
+        XCTAssertTrue(pidResults >= 200 && sessionResults >= 200, "Wertprüfung zu selten erreicht")
+        XCTAssertTrue(ProcessInfo.processInfo.systemUptime - started < 2,
+                      "Blockprüfung muss unter zwei Sekunden bleiben")
     }
 
     private func copiedSleep() -> URL? {
