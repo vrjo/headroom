@@ -120,7 +120,9 @@ final class AgentsPolishTests: XCTestCase {
         c.history = ChatHistory(phases: [(ModelAlias.opus, PhaseState.working), (.sonnet, .paused), (.haiku, .waiting)].enumerated().map {
             Phase(start: 7000 + Double($0.offset) * 100, end: 7100 + Double($0.offset) * 100,
                   state: $0.element.1, model: $0.element.0, effort: nil, planning: false, promptOffset: nil)
-        }, lanes: [AgentLane(agentID: "lane", lane: 1, start: 7500, end: 7600, running: false, model: nil, effort: nil)])
+        }, agentLanes: HistoryLanes(lanes: [
+            AgentLane(agentID: "lane", lane: 1, start: 7500, end: 7600, running: false, model: nil, effort: nil)
+        ]))
         let rows: [AgentRow] = [.chat(fable), .timeline(chatID: c.id)]
         XCTAssertEqual(AgentsLayout.legendTones(rows: rows, chats: [c], now: 10000), [.fable, .opus, .haiku, .other])
         XCTAssertEqual(AgentsLayout.legendTones(rows: rows, chats: [c], now: nil), [.fable])

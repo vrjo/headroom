@@ -115,12 +115,28 @@ final class HistoryRowsTests: XCTestCase {
 
     func testListHeightIncludesOnlyVisibleTimelineRows() {
         let renderedRows = rows(chat()) + rows(chat("second"))
-        let count = AgentsLayout.timelineCount(in: renderedRows)
-        XCTAssertEqual(count, 2)
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000, timelineCount: count), 254)
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000, timelineCount: count), 334)
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 300, timelineCount: count), 300)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000, rows: renderedRows), 254)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000, rows: renderedRows), 334)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 300, rows: renderedRows), 300)
         XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000), 320)
+    }
+
+    func testListHeightUsesEachTimelineRowsOwnLaneCount() {
+        let first = chat()
+        var second = chat("second")
+        let runs = (1...6).map { number in
+            AgentRun(agentID: "agent-\(number)", start: 100, end: nil,
+                     running: true, model: nil, effort: nil)
+        }
+        second.history = HistoryBuilder().history(runs: runs, now: 1000)
+        let heightWithThreeLanesEach = AgentsLayout.listHeight(slots: 6, ceiling: 1000,
+            rows: rows(first) + rows(chat("second")))
+        let heightWithSixLanesInSecondRow = AgentsLayout.listHeight(slots: 6, ceiling: 1000,
+            rows: rows(first) + rows(second))
+        XCTAssertEqual(heightWithSixLanesInSecondRow - heightWithThreeLanesEach,
+                       3 * Double(HistoryGeometry.laneHeight + HistoryGeometry.laneGap))
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000,
+            rows: rows(first) + rows(second, expanded: false)), 247)
     }
 
     func testRowIDsUnique() {

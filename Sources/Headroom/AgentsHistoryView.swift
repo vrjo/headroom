@@ -44,18 +44,19 @@ enum HistoryPalette {
     }
 }
 
-/// Die Streifen-Zeile ist 47 pt hoch: 2 + 12 + 3 + 3·8 + 2·3.
 enum HistoryGeometry {
     static let top: CGFloat = 2
     static let band: CGFloat = 12
     static let gap: CGFloat = 3
     static let laneHeight: CGFloat = 8
     static let laneGap: CGFloat = 3
-    static let laneCount = 3
     static let hatchStep: CGFloat = 4
 
     static var bandBottom: CGFloat { top + band }
-    static let height = laneTop(laneCount) + laneHeight
+
+    static func height(laneCount: Int) -> CGFloat {
+        laneTop(laneCount) + laneHeight
+    }
 
     static func laneTop(_ number: Int) -> CGFloat {
         bandBottom + gap + CGFloat(number - 1) * (laneHeight + laneGap)
@@ -96,7 +97,7 @@ enum HistoryGeometry {
     }
 }
 
-/// Zeile „Streifen“: Bahn 0 (Hauptchat) und bis zu drei Agent-Bahnen in einem `Canvas`.
+/// Zeile „Streifen“: Bahn 0 (Hauptchat) und bis zu acht Agent-Bahnen in einem `Canvas`.
 struct AgentsTimelineRow: View, Equatable {
     let history: ChatHistory?
     let live: LiveState
@@ -137,7 +138,7 @@ struct AgentsTimelineRow: View, Equatable {
         }
         .padding(.leading, indent)
         .padding(.trailing, 6)
-        .frame(height: HistoryGeometry.height)
+        .frame(height: HistoryGeometry.height(laneCount: history?.laneCount ?? HistoryLanes.minimumCount))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Activity in the last 60 minutes")
         .onDisappear { onHover(nil) }
@@ -160,11 +161,12 @@ struct AgentsTimelineRow: View, Equatable {
             drawPhase(&context, phase, now: now, width: size.width, tool: tool,
                       selected: hover?.agentID == nil && hover?.phase == phase)
         }
-        for lane in history.lanes where (1...HistoryGeometry.laneCount).contains(lane.lane) {
+        let laneCount = history.laneCount
+        for lane in history.lanes where (1...laneCount).contains(lane.lane) {
             drawLane(&context, lane, now: now, width: size.width, selected: hover?.agentID == lane.agentID)
         }
         if history.hiddenAgents > 0 {
-            let laneY = HistoryGeometry.laneTop(HistoryGeometry.laneCount) + HistoryGeometry.laneHeight / 2
+            let laneY = HistoryGeometry.laneTop(laneCount) + HistoryGeometry.laneHeight / 2
             let text = context.resolve(Text("+\(history.hiddenAgents)").font(.system(size: 9)).foregroundColor(Nebula.mute))
             let y = min(laneY, size.height - text.measure(in: size).height / 2)
             context.draw(text, at: CGPoint(x: size.width, y: y), anchor: .trailing)

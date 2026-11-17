@@ -175,7 +175,8 @@ struct RunLedger: Equatable {
             }
         }
         return ChatHistory(phases: phases,
-                           lanes: runs.count > 1 ? HistoryBuilder().history(runs: runs, now: now).lanes : [],
+                           agentLanes: runs.count > 1 ? HistoryBuilder().history(runs: runs, now: now).agentLanes
+                               : HistoryLanes(),
                            loadedFrom: windowStart, runTotals: totals)
     }
 }

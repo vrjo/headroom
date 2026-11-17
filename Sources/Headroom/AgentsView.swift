@@ -227,10 +227,10 @@ struct AgentsDashboard: View {
     }
 
     /// Sichtbare Streifen bestimmen die Zusatzhöhe der Liste und ob die Legende erscheint.
-    private var timelineCount: Int {
-        if let combined { return AgentsLayout.timelineCount(in: combined.rows) }
-        return activeSections.filter { $0.remoteRows == nil }.reduce(0) { count, section in
-            count + AgentsLayout.timelineCount(in: AgentsLayout.rows(
+    private var timelineExtraHeight: Double {
+        if let combined { return AgentsLayout.timelineExtraHeight(in: combined.rows) }
+        return activeSections.filter { $0.remoteRows == nil }.reduce(0) { height, section in
+            height + AgentsLayout.timelineExtraHeight(in: AgentsLayout.rows(
                 section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
         }
     }
@@ -251,7 +251,7 @@ struct AgentsDashboard: View {
     @State private var frozenOrder: [String]?
 
     var body: some View {
-        let timelineCount = timelineCount
+        let timelineExtraHeight = timelineExtraHeight
         VStack(spacing: 0) {
             header
             Rectangle().fill(Nebula.hair).frame(height: 1)
@@ -265,14 +265,14 @@ struct AgentsDashboard: View {
                     allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
                 )
             }
-            if timelineCount > 0 { AgentsLegend(tones: legendTones) }
+            if timelineExtraHeight > 0 { AgentsLegend(tones: legendTones) }
             footer
         }
         .padding(.horizontal, 18)
         .padding(.top, 18)
         .padding(.bottom, 10)
         .frame(width: surface == .board ? boardWidth : BoardWidth.defaultWidth)
-        .onChange(of: timelineCount) { _, _ in onTimelineHeightChanged() }
+        .onChange(of: timelineExtraHeight) { _, _ in onTimelineHeightChanged() }
     }
 
     private var tabBar: some View {
@@ -707,8 +707,7 @@ struct AgentHostSectionView: View {
                 }
             }
             .scrollIndicators(.never)
-            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling,
-                timelineCount: AgentsLayout.timelineCount(in: rows))))
+            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling, rows: rows)))
             .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
             if reserve.appsLine {
                 if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }

@@ -157,7 +157,7 @@ enum AgentsLayout {
             guard let phase = phases.first(where: { contains($0.start, $0.end) }) else { return nil }
             return HistoryHover(chatID: "", phase: phase, agentID: nil)
         }
-        for number in 1...HistoryGeometry.laneCount {
+        for number in 1...HistoryLanes.maximumCount {
             let top = HistoryGeometry.laneTop(number)
             guard y >= top && y < top + HistoryGeometry.laneHeight else { continue }
             guard let lane = lanes.first(where: {
@@ -488,17 +488,29 @@ enum AgentsLayout {
         max(reserve.rows, used, 1)
     }
 
-    static func timelineCount(in rows: [AgentRow]) -> Int {
-        rows.reduce(into: 0) { count, row in
-            if case .timeline = row { count += 1 }
+    /// Ein Verlauf-Streifen folgt direkt auf seine Chat-Zeile.
+    static func timelineExtraHeight(in rows: [AgentRow]) -> Double {
+        var extraHeight = 0.0
+        var parent: AgentChat?
+        for row in rows {
+            switch row {
+            case .chat(let chat):
+                parent = chat
+            case .timeline(let chatID):
+                let history = parent?.id == chatID ? parent?.history : nil
+                let laneCount = history?.laneCount ?? HistoryLanes.minimumCount
+                extraHeight += Double(HistoryGeometry.height(laneCount: laneCount)) - rowHeight
+            default:
+                parent = nil
+            }
         }
+        return extraHeight
     }
 
     /// Der Bildschirmdeckel lässt mindestens drei normale Zeilenhöhen Platz.
     /// Nur belegte Streifen-Zeilen brauchen die zusätzliche Höhe.
-    static func listHeight(slots: Int, ceiling: Double, timelineCount: Int = 0) -> Double {
-        let height = Double(max(slots, 1)) * rowHeight
-            + Double(timelineCount) * (Double(HistoryGeometry.height) - rowHeight)
+    static func listHeight(slots: Int, ceiling: Double, rows: [AgentRow] = []) -> Double {
+        let height = Double(max(slots, 1)) * rowHeight + timelineExtraHeight(in: rows)
         return min(height, max(ceiling, 3 * rowHeight))
     }
 

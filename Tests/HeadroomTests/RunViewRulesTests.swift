@@ -99,7 +99,8 @@ final class RunViewRulesTests: XCTestCase {
 
     func testLegendEntriesOrderAndOnlyVisible() {
         var c = chat()
-        c.history = ChatHistory(phases: [phase(model: .opus)], lanes: [lane(), lane(.agy), lane(.claude)])
+        c.history = ChatHistory(phases: [phase(model: .opus)],
+                                agentLanes: HistoryLanes(lanes: [lane(), lane(.agy), lane(.claude)]))
         XCTAssertEqual(legend(c), [.model(.opus), .tool(.codex), .tool(.agy), .model(.other)])
         c.history?.lanes[0] = lane(start: now-4000, end: now-3600)
         XCTAssertEqual(legend(c), [.model(.opus), .tool(.agy), .model(.other)])
@@ -129,7 +130,7 @@ final class RunViewRulesTests: XCTestCase {
 
     func testLegendEntriesOnlyCodexLane() {
         var c = chat()
-        c.history = ChatHistory(lanes: [lane()])
+        c.history = ChatHistory(agentLanes: HistoryLanes(lanes: [lane()]))
         XCTAssertEqual(legend(c), [.tool(.codex)])
     }
 

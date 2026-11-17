@@ -98,6 +98,17 @@ final class HistoryHoverTests: XCTestCase {
         XCTAssertNil(hit(now + 1, y: 35.99, lanes: [lane(end: nil)]))
     }
 
+    func testHitSixthLaneAtItsYPosition() {
+        let lanes = (1...6).map { number in
+            AgentLane(agentID: "agent-\(number)", lane: number, start: 4300, end: 5000,
+                      running: false, model: .sonnet, effort: .low)
+        }
+        let top = HistoryGeometry.laneTop(6)
+        XCTAssertEqual(hit(4500, y: top, lanes: lanes)?.agentID, "agent-6")
+        XCTAssertNil(hit(4500, y: top - 1, lanes: lanes))
+        XCTAssertNil(hit(4500, y: top + HistoryGeometry.laneHeight, lanes: lanes))
+    }
+
     func testHitGapIsNil() {
         XCTAssertNil(hit(4700, y: 5))
         XCTAssertNil(hit(5100, y: 29, lanes: [lane()]))

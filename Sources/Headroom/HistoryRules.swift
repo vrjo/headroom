@@ -67,6 +67,18 @@ extension ModelAlias {
     }
 }
 
+struct HistoryLanes: Equatable {
+    static let minimumCount = 3
+    static let maximumCount = 8
+
+    var lanes: [AgentLane] = []
+    var hiddenAgents = 0
+
+    var count: Int {
+        min(Self.maximumCount, max(Self.minimumCount, lanes.lazy.map(\.lane).max() ?? 0))
+    }
+}
+
 struct ChatHistory: Equatable {
     var phases: [Phase] = []
     var lastEvent: TimeInterval? = nil
@@ -75,10 +87,19 @@ struct ChatHistory: Equatable {
     var lastEffort: Effort? = nil
     var lastPlanning = false
     var lastPrompt: Int64? = nil
-    var lanes: [AgentLane] = []
-    var hiddenAgents = 0
+    var agentLanes = HistoryLanes()
     var loadedFrom: TimeInterval? = nil
     var runTotals: [RunTotal] = []
+
+    var lanes: [AgentLane] {
+        get { agentLanes.lanes }
+        set { agentLanes.lanes = newValue }
+    }
+    var hiddenAgents: Int {
+        get { agentLanes.hiddenAgents }
+        set { agentLanes.hiddenAgents = newValue }
+    }
+    var laneCount: Int { agentLanes.count }
 }
 
 /// Nur Strukturwerte: kein Dateiinhalt und keine an jetzt gebundene offene Phase im Cache.
@@ -192,7 +213,7 @@ struct HistoryBuilder: Equatable {
         }
         result.phases = merged
 
-        var ends = [TimeInterval](repeating: -.infinity, count: 3)
+        var ends = [TimeInterval](repeating: -.infinity, count: HistoryLanes.maximumCount)
         let visibleRuns = runs.filter { $0.end == nil || ($0.end ?? 0) >= now - Self.window }
             .sorted { $0.start == $1.start ? $0.agentID < $1.agentID : $0.start < $1.start }
         for run in visibleRuns {

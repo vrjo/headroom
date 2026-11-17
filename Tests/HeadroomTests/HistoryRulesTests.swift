@@ -197,17 +197,42 @@ final class HistoryRulesTests: XCTestCase {
         XCTAssertTrue(HistoryRules.phases(ChatHistory(), live: .idle, agentsRunning: false, now: 3600).isEmpty)
     }
 
-    func testLanesPackThreeAndHide() {
-        let runs = ["e", "c", "a", "d", "b"].map { run($0, start: 100, end: 200) }
+    func testSixSimultaneousAgentsHaveSixLanes() {
+        let runs = ["f", "e", "c", "a", "d", "b"].map { run($0, start: 100) }
         let history = HistoryBuilder().history(runs: runs, now: 1000)
-        XCTAssertEqual(history.lanes.map(\.agentID), ["a", "b", "c"])
-        XCTAssertEqual(history.lanes.map(\.lane), [1, 2, 3])
+        XCTAssertEqual(history.lanes.map(\.agentID), ["a", "b", "c", "d", "e", "f"])
+        XCTAssertEqual(history.lanes.map(\.lane), Array(1...6))
+        XCTAssertEqual(history.laneCount, 6)
+        XCTAssertEqual(history.hiddenAgents, 0)
+    }
+
+    func testLanesPackEightAndHideTwo() {
+        let runs = "jihgfedcba".map { run(String($0), start: 100) }
+        let history = HistoryBuilder().history(runs: runs, now: 1000)
+        XCTAssertEqual(history.lanes.map(\.agentID), "abcdefgh".map(String.init))
+        XCTAssertEqual(history.lanes.map(\.lane), Array(1...8))
+        XCTAssertEqual(history.laneCount, 8)
         XCTAssertEqual(history.hiddenAgents, 2)
-        let reused = HistoryBuilder().history(runs: runs + [run("f", start: 200, end: 300),
-                                                           run("old", start: -4000, end: -3601)], now: 0)
-        XCTAssertEqual(reused.lanes.last?.lane, 1)
-        XCTAssertEqual(reused.lanes.last?.agentID, "f")
-        XCTAssertEqual(reused.hiddenAgents, 2)
+    }
+
+    func testZeroOrTwoAgentsKeepThreeLanesAndOriginalHeight() {
+        for runs in [[], [run("a", start: 100), run("b", start: 100)]] {
+            let history = HistoryBuilder().history(runs: runs, now: 1000)
+            XCTAssertEqual(history.lanes.count, runs.count)
+            XCTAssertEqual(history.laneCount, 3)
+            XCTAssertEqual(history.hiddenAgents, 0)
+            XCTAssertEqual(HistoryGeometry.height(laneCount: history.laneCount), 47)
+        }
+    }
+
+    func testConsecutiveAgentsReuseTheSameLane() {
+        let runs = [run("a", start: 100, end: 200), run("b", start: 200, end: 300),
+                    run("old", start: -4000, end: -3601)]
+        let history = HistoryBuilder().history(runs: runs, now: 1000)
+        XCTAssertEqual(history.lanes.map(\.agentID), ["a", "b"])
+        XCTAssertEqual(history.lanes.map(\.lane), [1, 1])
+        XCTAssertEqual(history.laneCount, 3)
+        XCTAssertEqual(history.hiddenAgents, 0)
     }
 
     func testSummaryOrderAndExclusions() {

@@ -1245,8 +1245,7 @@ final class MonitorModel: ObservableObject {
                 limit: board ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows)
             let slots = AgentsLayout.slots(reserve: agentReserve[board ? .board : .bubble],
                 used: board ? agentVisibleRows.board : agentVisibleRows.bubble)
-            return AgentsLayout.listHeight(slots: slots, ceiling: agentListCeiling,
-                                           timelineCount: AgentsLayout.timelineCount(in: rows))
+            return AgentsLayout.listHeight(slots: slots, ceiling: agentListCeiling, rows: rows)
         }
         guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: listHeight(board: board), window: window)
         else { return }
