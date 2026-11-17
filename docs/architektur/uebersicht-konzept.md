@@ -298,9 +298,20 @@ Nutzer, 2026-11-16: „iPhone gerne vrjo.eu.“ Die Tailnet-Varianten aus Fassun
 - **Mac schläft / MacBook zu:** Der letzte Stand bleibt sichtbar, mit Alter.
 - **Headroom dabei:** öffnet weiter keinen Port und sendet nichts selbst (E2). Es liefert lokal über `headroom-query --hosts` (E18)
   Zahlen an den Solo-Dienst; was davon hinausgeht, bestimmt allein die Projektion der Solo-Übersicht.
+- **Wer filtert (Review 2026-11-17):** Headroom liefert lokal über `--agents --hosts` mehr, als hinausgehen darf (`host` = Hostname, `project`,
+  Chat-Titel, `tool`, Modell/Stufe, Prozessnamen in `apps[]`, dieselben Texte aus `remotes`). **Gefiltert wird allein im Solo-Dienst** (Riegel 4);
+  „nur Zahlen gehen hinaus“ gilt für das, was die Seite ausliefert, nicht für die lokale Ausgabe von Headroom.
 - **Was aus Headroom hinausgehen darf (Positivliste – die Seite liegt im Internet hinter einem Passwort):** je Rechner der Kurzname
-  (`This Mac`, `mbp`; nie Hostname, Tailnet-Name oder Adresse), Anzahl arbeitender Agenten, CPU %, RAM, Watt, Alter des Werts;
-  je Chat Rechner-Kurzname, RAM, CPU, Zustand, Anzahl Subagenten. Sonst nichts.
+  (nie Hostname, Tailnet-Name oder Adresse), Anzahl arbeitender Agenten (= Zählung aus §4: `workingAgents`, also Claude-Subagenten **plus**
+  Codex-/agy-Läufe), CPU % und Compute % (= max(CPU, GPU), gleiche Zahl wie das Board, E14), RAM, Watt, Alter des Werts;
+  je Chat Rechner-Kurzname, RAM, CPU, Zustand, Anzahl arbeitender Agenten (`workingAgents`). Sonst nichts.
+- **Kurzname-Regel (V-S2):** Der lokale Rechner heißt fest „This Mac“. Ein Fernrechner geht nur mit seinem SSH-Alias hinaus, wenn dieser weder dem
+  Hostnamen noch dem Tailnet-Namen gleicht (Alias = Name aus der SSH-Konfiguration, kann gleich dem Tailnet-Namen sein); sonst „Mac 2“, „Mac 3“ …
+- **Fern-Chats (Vorschlag, vom Nutzer zu bestätigen):** Fern-Chats haben kein `sid` und können keinem lokalen Chat zugeordnet werden; Titel und Projekt
+  gehen nicht hinaus. Die Seite zeigt je Fernrechner nur die Summe (Chats, arbeitende Agenten, RAM, CPU) und optional namenlose Zeilen
+  „Chat auf <Kurzname>“ mit Zustand/RAM/CPU.
+- **Hingenommenes Restrisiko:** Zustand je Chat und das Alter des Werts verraten jedem mit dem Passwort, wann gearbeitet wird und wann ein Mac schläft
+  (Arbeitszeiten, Anwesenheit). Chat-Inhalt lässt sich daraus nicht ableiten, solange `sid` und Titel draußen bleiben.
 - **Nie hinaus:** `description`, Subagent-Namen, Eingabe-Anfang (E13b), Pfade, Prozessnamen, `sid`, Kennungen aus dem Laufbuch des
   Verteilers (DASH-E21). `sid` dient nur lokal im Solo-Dienst als Schlüssel zum Zuordnen (E19). Modell und Stufe liest die
   Solo-Übersicht weiter selbst (§8). Chat-Titel und Projektnamen regelt die Solo-Projektion (dort entschieden).
@@ -308,8 +319,9 @@ Nutzer, 2026-11-16: „iPhone gerne vrjo.eu.“ Die Tailnet-Varianten aus Fassun
   (3) Inhalt ist nur das projizierte, geschwärzte Bild ohne Token und lokale Pfade; (4) der Solo-Dienst übernimmt aus `--hosts` nur die
   Felder der Positivliste und verwirft alles andere (V-S2).
 - **Abnahme (Pflicht, am Gerät, im Solo-Chat):** ohne Passwort 401; `POST`/`PUT` werden abgelehnt; die ausgelieferte Datei enthält
-  keines der Felder aus „Nie hinaus“ (Probe: eine Test-`description`, ein Test-Pfad und eine `sid` kommen in der Datei nicht vor);
-  Kurzname statt Hostname; Dateirechte wie in Solo M6; bei schlafendem Mac steht das Alter des Stands da.
+  keines der Felder aus „Nie hinaus“ (Proben, die wirklich in der Headroom-Ausgabe stehen: der Hostname des Rechners, ein Prozessname aus `apps[]`,
+  Projekt- und Chat-Titel aus `remotes`, Modell/Stufe, ein Test-Pfad und eine `sid` kommen in der Datei nicht vor; `description` gibt Headroom nie aus);
+  Kurzname statt Hostname (auch ein SSH-Alias, der dem Tailnet-Namen gleicht, wird ersetzt); Dateirechte wie in Solo M6; bei schlafendem Mac steht das Alter des Stands da.
 - **Mindestumfang:** Kopf (Limit/Verbrauch), „Braucht dich“, **Geräte** (neu, aus Headroom), Projekte mit „Wer arbeitet“, „Letzte 60 min“.
 - **Aufwand:** Headroom klein (M-Ü4). Solo: Baustein „Geräte“, M6 wie geplant. Nutzer: nichts Zusätzliches.
 - **Verworfen (Fassung 2):** Tailnet-Variante A (der Mac liefert selbst über `tailscale serve`) und B (Träger-Gerät im Tailnet);
@@ -326,8 +338,11 @@ Nutzer, 2026-11-16: „iPhone gerne vrjo.eu.“ Die Tailnet-Varianten aus Fassun
 - Ohne Fernrechner oder vor M-N1: `remotes` fehlt.
 - Abfragen der Solo-Übersicht halten Headroom nur im Hintergrundtakt (15 s, ohne Transkript-Lesen) – gewollt, das kostet fast nichts.
 
-**[E19] Ein Verbindungsschlüssel: `sid`.** Je Agent ein optionales Feld `sid` (Sitzungskennung, Muster `[A-Za-z0-9_-]{1,64}`, DASH-E13).
-Damit hängt die Solo-Übersicht Rechner/RAM/CPU an denselben Chat, den sie aus ihren Quellen kennt. `v` bleibt 1 (Feld wird ergänzt).
+**[E19] Ein Verbindungsschlüssel: `sid`.** Je **Claude-Chat** ein optionales Feld `sid` (Sitzungskennung aus der Sitzungsdatei, Muster `[A-Za-z0-9-]{1,64}`,
+einheitlich mit `LaunchEnvironment`; Claude-IDs sind UUIDs). Damit hängt die Solo-Übersicht Rechner/RAM/CPU an denselben Chat, den sie aus ihren Quellen kennt. `v` bleibt 1 (Feld wird ergänzt).
+**Bindung (Review 2026-11-17, hoch):** `sid` wird **nur ausgegeben, wenn die Anfrage `--hosts` enthält** (lokale Anfrage des Solo-Dienstes). Der feste Fernbefehl
+`<pfad> --agents` (N1-E5) und jeder `RemoteSnapshot` tragen nie ein `sid`; nie für Codex-/agy-Zeilen (auch nicht für ungefaltete) und nie für Chats auf Fernrechnern.
+Das erhält die Zusage aus `codex-unter-claude.md` §6 („Fernbericht ohne Sitzungs-ID“). **M-Ü4 „Fertig wenn“ (Test):** `--agents` ohne `--hosts` und jede `RemoteSnapshot`-Kodierung enthalten kein `sid`.
 Die Anzeige-ID im Board bleibt indexbasiert (M-N1: nie aus Fern-Text).
 
 **[E19a] Was Headroom der Solo-Übersicht gibt – und was nicht.** Headroom gibt, was nur Headroom misst: Rechnerwerte, RAM/CPU je Chat,
@@ -435,4 +450,4 @@ Verteiler-Probe nur auf Klick, nie durch den Zeiger (E15); hängende Rechteabfra
 Messkarte (O2); Beispielzahlen in §4, §6 und Skizze vereinheitlicht; Träger = Produktionsrechner und Wortlaut der Solo-Invariante (§7, V-S1);
 DASH-E15 und DASH-E16 als geänderte Festlegungen genannt (§9).
 Nicht am Gerät geprüft (bewusst offen): alle Kostenwerte des Verlaufs.
-Nicht von `zweitblick` geprüft: der Nachtrag vom 2026-11-16 (§7 neu mit Positivliste, V-S1, §11) – vor den Karten von M-Ü4 nachholen.
+Geprüft von `zweitblick` am 2026-11-17: der Nachtrag vom 2026-11-16 (§7 neu mit Positivliste): 8 Befunde (hoch 1), eingearbeitet: `sid` nur mit `--hosts` und nur für Claude-Chats (E19), „Wer filtert“, Kurzname-Regel, Fern-Chats (Vorschlag, Nutzer bestätigt), Compute %/`workingAgents`, Restrisiko Arbeitszeiten, Abnahme-Proben, Sitzungs-ID-Muster. Offen für die Solo-Seite (Solo-Chat): Absicherung von Schieber/Caddy (nur Verweis auf Solo M6).
