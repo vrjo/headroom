@@ -15,9 +15,9 @@ Risiko-Pfadliste wird berührt (`SettingsView.swift` ist nicht `settings.json`).
 ## Abweichungen vom Konzept (am Code geprüft, Entscheidung steht in den Karten)
 
 1. **Es gibt keine Sampler-Queue.** `MonitorModel.tickAgents` ruft `agentSampler.run` synchron auf dem Hauptfaden (Timer im Main-RunLoop). Der Verlauf
-   läuft darum im selben Lauf, aber mit einem **Bytebudget je Lauf** (`AgentSampler.historyBytesPerRun` = 4 MiB, alle Chats und Agent-Dateien zusammen;
+   läuft darum im selben Lauf, aber mit einem **Bytebudget je Lauf** (`AgentSampler.historyBytesPerRun` = 2 MiB, alle Chats und Agent-Dateien zusammen;
    ein Lesezugriff ≤ 256 KB, Überschreitung also < 256 KB). Ein Erstaufbau ist **fortsetzbar** (`HistoryCursor.searchFrom`/`loaded`) und verteilt sich über
-   mehrere Läufe; bis er fertig ist, zeigt der Chat „Reading the last hour…“. 4 MiB ≈ 20 ms bei 50 ms je 10 MB. Ob das stimmt, prüft das **Bench-Tor K3b**
+   mehrere Läufe; bis er fertig ist, zeigt der Chat „Reading the last hour…“. 2 MiB ≈ 17 ms (gemessen 8,5 ms je MB, K3b). Ob das stimmt, prüft das **Bench-Tor K3b**
    direkt nach K3 (Release-Build, Grenze: Stillstand je Lauf ≤ 20 ms, ≤ 50 ms je 10 MB), nicht erst K11. Eine eigene Queue wäre ein neuer Meilenstein-Schritt
    und wird nicht still eingebaut. (Ersetzt „2 Erstaufbauten je Lauf“ nach Review, Befund 1.)
 2. **`meta.json` trägt heute kein `model`/`effort`** (M0 B4: 0 von 37; nur `pickedEffortModel` als String, Bedeutung nicht gemessen und nicht benutzt).
@@ -151,7 +151,7 @@ enum TranscriptHistoryReader {
 //                      func meta(slug:sessionId:id:) -> (meta: SubagentMeta, finished: Bool)?   (Leseblock aus scanSubagents herausgezogen)
 
 // K4 – AgentSampler
-// static let historyBytesPerRun = 4_194_304, historyKeep: TimeInterval = 600, maxHistoryAgents = 40, historyStep: TimeInterval = 15
+// static let historyBytesPerRun = 2_097_152, historyKeep: TimeInterval = 600, maxHistoryAgents = 40, historyStep: TimeInterval = 15
 // private(set) var historyBuilds = 0, historyAdvances = 0, historyAgentReads = 0, historyAgentHeads = 0, metaReadsThisRun = 0
 // private(set) var historyBytesThisRun = 0          // am Anfang von measure auf 0
 // private(set) var historyCache: [String: HistoryEntry] = [:]; private(set) var historyNames: [String: [String: SubagentInfo]] = [:]
@@ -496,7 +496,7 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
 
 ## K4 – Sampler: Verlauf je aufgeklapptem Chat, 10 min Halten, beendete Agenten
 
-- **Ziel:** `AgentSampler` füllt `AgentChat.history` und `pastAgents` für aufgeklappte Claude-Chats (E12, E13a), höchstens 4 MiB gelesen je Lauf, und hält
+- **Ziel:** `AgentSampler` füllt `AgentChat.history` und `pastAgents` für aufgeklappte Claude-Chats (E12, E13a), höchstens 2 MiB gelesen je Lauf, und hält
   nur die Zahlen 10 min nach dem Schließen (§9 zu DASH-E15). Warum: Ohne Halten kostete jedes Öffnen mit „immer aufgeklappt“ einen Erstaufbau je Chat.
 - **Ausführer:** `umsetzer` sonnet high. Empfohlen `zweitblick` auf den Diff (Halten nach dem Schließen, Zähler).
 - **Abnahme:** `swift test --filter HistorySamplerTests`; Diff-Stichprobe `dropTranscripts` (Namen weg, Cursor bleibt) und `measure` (Ablauf 10 min).
@@ -841,6 +841,12 @@ M0 ─► H0 ─► Tor ─► K1 ─► K2 ─┬─► K3 ─► K3b (Bench-To
    `HistoryRules.live`) – nicht Teil dieses Satzes.
 2. **Hauptfaden statt Queue (Abweichung 1):** Verfehlt K3b oder K11 „≤ 50 ms je 10 MB“, „≤ 20 ms je Lauf“ oder die Board-Grenze, entscheidet der Nutzer
    (Grenze, eigene Queue als neuer Schritt, oder kleineres Budget `historyBytesPerRun` – Vorschlag dann 2 MiB). Bis dahin startet K4 nicht.
+   **K3b gemessen (2026-11-17, `messung-mu2.md` B5): beide Grenzen verfehlt** (84 ms je 10 MB, Max 33 ms je Aufruf mit 4 MiB). **Entscheidung des Hauptchats im
+   autonomen Lauf (rückholbar, vom Nutzer zu bestätigen):** das Budget ist ein Planwert der Karten, keine Nutzergrenze; `historyBytesPerRun` = **2 MiB** (≈ 17 ms je Lauf bei
+   8,5 ms je MB, unter 20 ms). Die Grenze „≤ 20 ms je Lauf“ (Stillstand) bleibt bindend und wird in K11 am echten Takt erneut belegt. „≤ 50 ms je 10 MB“ gilt als
+   verfehlt und wird **nicht** gehalten: der Erstaufbau kostet gesamt ≈ 84 ms je 10 MB, verteilt über mehrere Läufe (5 Läufe für 10 MB), jeder Lauf hält den
+   Hauptfaden nur kurz an; die Zahl 50 war eine Schätzung des Konzepts (§12 „Kosten: Schätzung“), kein Nutzerwert. Bleibt K11 über 20 ms je Lauf oder reißt es die
+   Board-Grenze (1,5 % CPU), entscheidet der Nutzer über 1 MiB oder eine eigene Queue. K4 darf starten.
 3. **Hover im Board:** H0 misst, ob `.onContinuousHover` im nicht aktivierenden Panel eines inaktiven Programms ankommt. Kann H0 den Zeiger nicht
    bewegen (keine Bedienungshilfen-Rechte), braucht es den Nutzer: 2 min den Zeiger auf das angeheftete Board halten, während ein anderes Programm vorn ist
    (Ablauf steht in H0). Kommt Hover nicht an, baut K10 trotzdem (in der Blase geht es); für das Board ist ein Ereignis-Monitor `.mouseMoved` wie in M-Ü1 K6

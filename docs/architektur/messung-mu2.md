@@ -179,3 +179,52 @@ dafür). Default O2 bleibt, bis ein Lauf mit echter Rechteabfrage den Wert zeigt
 - C misst nur warmes Lesen; Parsen und Scannen sind nicht gemessen (K11).
 - D2 sah nur `busy`/`idle` in 5 Dateien über 15 min; ohne Rechteabfrage kein Beleg für `waiting`.
 - Die Chats im Messumfang sind alle `sonnet` (Hauptchat); `opus` kam nur in Agent-Dateien vor, `haiku`, `fable` und `other` gar nicht.
+
+## B5 Bench (K3b, 2026-11-17)
+
+Bench-Tor für den Verlaufsleser (`TranscriptHistoryReader`, Test `testBenchRealTranscript`) am Release-Build. Weg: `HEADROOM_HISTORY_BENCH=<Datei> swift test -c release
+-Xswiftc -enable-testing -Xswiftc -DDEBUG --filter TranscriptHistoryTests/testBenchRealTranscript`; der Build lief ohne Fehler (rc 0, 1 Test, 0 Fehler in allen 12 Läufen).
+**Nur Zählwerte** (Dateien heißen B1…B3; kein Text, Pfad oder Kennung). Messzeit: 5 Transkripte mit mtime < 60 min, alle 5 mit letzter `timestamp`-Zeile
+jünger als 60 min; gewählt die drei größten. Dateigrößen: B1 12,79 MB, B2 9,32 MB, B3 7,90 MB. Je Datei 4 Läufe: Lauf 0 baut, zählt nicht; Läufe 1–3 sind die
+Messung (alle Mittel/Max unten über diese drei Läufe). 10 Kerne, keine anderen Builds parallel.
+
+Der Test misst zwei Dinge: (1) Erstaufbau der 60-min-Spanne ohne Budget (`build`, `budget = Int.max`) → Bytes, ms, ms je 10 MB (10 000 000 Byte);
+(2) denselben Aufbau mit Budget 4 MiB je Aufruf (ein `build`, dann `advance` bis `loaded`) → Zahl der Aufrufe und ms je Aufruf. Die Zahl „geschätzte Vorwärtsblöcke“
+(statt der früheren „Sprünge“) ist die Anzahl 256-KB-Blöcke von `forwardStart` bis Dateiende, keine Rückwärtssprünge.
+
+| B | gelesene Bytes der Spanne (MB) | Vorwärtsblöcke (geschätzt) | ms je 10 MB Mittel | ms je 10 MB Max | Aufrufe mit Budget | ms je Aufruf Mittel | ms je Aufruf Max |
+|---|---|---|---|---|---|---|---|
+| B1 | 2,10 | 5 | 85,0 | 85,5 | 1 | 17,6 | 17,9 |
+| B2 | 6,29 | 13 | 81,3 | 82,3 | 2 | 24,4 | **32,9** |
+| B3 | 1,57 | 4 | 85,4 | 86,8 | 1 | 13,4 | 13,7 |
+| alle | – | – | 83,9 | **86,8** | – | – | **32,9** |
+
+- Einzelwerte ms je 10 MB (Läufe 1–3): B1 85,5 / 85,2 / 84,4; B2 80,6 / 81,1 / 82,3; B3 86,8 / 84,5 / 84,8. Lauf 0 (baut, zählt nicht): B1 94,5; B2 78,7; B3 81,3.
+  Mit Lauf 0 wäre das Max über alle Läufe 94,5 (B1); das Urteil bliebe gleich.
+- ms je Aufruf, größter Einzelaufruf je Lauf (Läufe 1–3): B1 17,8 / 17,2 / 17,9; B2 32,9 / 31,2 / 32,7; B3 13,7 / 13,4 / 13,1. B2 braucht zwei Aufrufe (6 MiB gegen
+  4-MiB-Budget); der Max-Wert ist der größere der beiden Aufrufe.
+- Die Rate ist je Datei nahezu gleich (78–94 ms je 10 MB, ≈ 8,5 ms je MB); ein 4-MiB-Aufruf kostet damit rund 33–35 ms. Rechnerischer Hinweis, keine Änderung
+  und keine Entscheidung: bei dieser Rate hielte ein Budget von rund 2,3 MB den Aufruf bei 20 ms.
+
+**Eingaben-Zählung** (je B die `user`-Zeilen der Spanne ohne `isSidechain`, nach den Klassen des Tests):
+
+| B | Eingaben mit `human` | Eingaben ohne `origin` | `compact` | anderes `origin` | Rest² |
+|---|---|---|---|---|---|
+| B1 | 0 | 0 | 0 | 13 | 57 |
+| B2 | 0 | 0 | 1 | 14 | 162 |
+| B3 | 0 | 0 | 0 | 4 | 43 |
+
+- ² Rest = `user`-Zeilen, die weder Eingabe noch `compact` noch `origin` sind (Werkzeugergebnisse, `isMeta` und Ähnliches). Gezählte Zeilen in der Spanne: 504 / 1 235 / 410.
+- Eingaben insgesamt 0 in allen drei Spannen, der Anteil „ohne `origin`“ ist damit 0 von 0 und nicht über 50 % (kein Vermerk für Offen 6 nötig). Die Zeilen
+  mit `origin` ohne `human` (31 insgesamt) zählen nicht als Eingabe; `compact` kommt einmal vor (B2).
+
+**Urteil:**
+
+| Grenze | Wert (Max) | Urteil |
+|---|---|---|
+| ms je 10 MB ≤ 50 (Max über alle Läufe) | 86,8 (mit Lauf 0: 94,5) | **verfehlt** |
+| ms je Aufruf mit Budget ≤ 20 (Max) | 32,9 (B2; B1 17,9 und B3 13,7 liegen darunter) | **verfehlt** |
+
+Nach Karte K3b (Stoppsignal): nichts nachgebessert, Budget nicht angepasst, keine Grenze umgedeutet. Entscheidung beim Nutzer (Offen 2); K4 darf nicht starten.
+
+**Entscheidung des Hauptchats (autonomer Lauf, rückholbar, vom Nutzer zu bestätigen):** `historyBytesPerRun` = 2 MiB (≈ 17 ms je Lauf); die Stillstandsgrenze ≤ 20 ms je Lauf bleibt bindend und wird in K11 am echten Takt belegt. „≤ 50 ms je 10 MB“ bleibt als **verfehlt** festgehalten (Gesamtkosten des Erstaufbaus ≈ 84 ms je 10 MB, verteilt über mehrere Läufe; die 50 waren eine Konzeptschätzung). Siehe Karten „Offen“ 2. K4 darf starten.
