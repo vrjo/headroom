@@ -415,20 +415,13 @@ struct TranscriptDirectory {
             }
             guard scan.metaReads < Self.maxMetaFiles else { continue }
             scan.metaReads += 1
-            guard let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
-                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { continue }
-            if object["finished"] as? Bool == true {
+            guard let result = meta(slug: slug, sessionId: sessionId, id: entry.id) else { continue }
+            if result.finished {
                 memory.finished.insert(entry.id)
                 memory.metas[entry.id] = nil
                 continue
             }
-            // Nur Strukturfelder; Modell und Stufe sofort auf feste Formen (E20, E21).
-            let model = ModelInfo(model: ModelName.display(object["model"] as? String),
-                                  effort: ModelName.effort(object["effort"]))
-            let meta = SubagentMeta(stamp: stamp,
-                                    name: AgentActivityRules.agentName(object["agentType"] as? String),
-                                    description: AgentActivityRules.agentDescription(object["description"] as? String),
-                                    model: model.model == nil && model.effort == nil ? nil : model)
+            let meta = result.meta
             memory.metas[entry.id] = meta
             running.append(SubagentInfo(id: entry.id, type: meta.name, description: meta.description,
                                         model: meta.model))
@@ -442,6 +435,25 @@ struct TranscriptDirectory {
         return scan
     }
 
+    /// Kleine Metadatei lesen, ohne das Gedächtnis des Aufrufers zu verändern.
+    func meta(slug: String, sessionId: String, id: String) -> (meta: SubagentMeta, finished: Bool)? {
+        guard Self.isSafeSlug(slug), Self.isSafeID(sessionId), Self.isSafeID(id),
+              subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return nil }
+        let path = subagentsFolder(slug: slug, sessionId: sessionId)
+            .appendingPathComponent("agent-\(id).meta.json", isDirectory: false).path
+        guard let stamp = Self.fileStamp(path),
+              let data = Self.readSmallFile(path, limit: Self.maxMetaBytes),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        // Nur Strukturfelder; Modell und Stufe sofort auf feste Formen (E20, E21).
+        let model = ModelInfo(model: ModelName.display(object["model"] as? String),
+                              effort: ModelName.effort(object["effort"]))
+        let meta = SubagentMeta(stamp: stamp,
+                                name: AgentActivityRules.agentName(object["agentType"] as? String),
+                                description: AgentActivityRules.agentDescription(object["description"] as? String),
+                                model: model.model == nil && model.effort == nil ? nil : model)
+        return (meta, object["finished"] as? Bool == true)
+    }
+
     /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.meta.json, regulär → Stempel (mtime, Größe).
     func metaStamp(slug: String, sessionId: String, id: String) -> FileStamp? {
         guard Self.isSafeSlug(slug), Self.isSafeID(sessionId), Self.isSafeID(id) else { return nil }
@@ -451,18 +463,18 @@ struct TranscriptDirectory {
 
     /// lstat url/<slug>/<sessionId>/subagents/agent-<id>.jsonl, regulär → Stempel.
     func agentStamp(slug: String, sessionId: String, id: String) -> FileStamp? {
-        guard let path = agentPath(slug: slug, sessionId: sessionId, id: id) else { return nil }
+        guard let path = agentFilePath(slug: slug, sessionId: sessionId, id: id) else { return nil }
         return Self.fileStamp(path)
     }
 
     /// Letzte tailBytes von agent-<id>.jsonl, gleiche Regeln wie readTail.
     func agentTail(slug: String, sessionId: String, id: String) -> TranscriptTail? {
-        guard let path = agentPath(slug: slug, sessionId: sessionId, id: id) else { return nil }
+        guard let path = agentFilePath(slug: slug, sessionId: sessionId, id: id) else { return nil }
         return Self.tail(of: path)
     }
 
     /// Pfad der Agent-Datei, wenn slug, sessionId und id sicher sind und alle drei Ordnerebenen echte Ordner.
-    private func agentPath(slug: String, sessionId: String, id: String) -> String? {
+    func agentFilePath(slug: String, sessionId: String, id: String) -> String? {
         guard Self.isSafeSlug(slug), Self.isSafeID(sessionId), Self.isSafeID(id),
               subagentsStamp(slug: slug, sessionId: sessionId) != nil else { return nil }
         return subagentsFolder(slug: slug, sessionId: sessionId)
