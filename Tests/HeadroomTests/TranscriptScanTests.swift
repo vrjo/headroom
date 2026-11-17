@@ -65,12 +65,13 @@ final class TranscriptScanTests: XCTestCase {
         }
     }
 
-    func testModelInToolInputIgnored() {
+    func testModelInToolInputIgnored() throws {
         control()
         let record = scan(#"{"message":{"content":[{"input":{"model":"claude-haiku-4-5"}}],"model":"sonnet"},"toolUseResult":{"model":"haiku"},"model":"opus"}"# + "\n").records.first
         XCTAssertEqual(record?.model, .sonnet)
         XCTAssertTrue(record?.toolResult == true)
-        XCTAssertNil(scan(#"{"message":{"content":[{"input":{"model":"haiku"}}]},"toolUseResult":{"model":"opus"}}"# + "\n").records.first?.model)
+        let ignored = try XCTUnwrap(scan(#"{"message":{"content":[{"input":{"model":"haiku"}}]},"toolUseResult":{"model":"opus"}}"# + "\n").records.first)
+        XCTAssertNil(ignored.model)
     }
 
     func testOriginKindOnlyUnderOrigin() {
@@ -107,12 +108,12 @@ final class TranscriptScanTests: XCTestCase {
         XCTAssertEqual(scan("{}\n").records.first?.compact, false)
     }
 
-    func testSyntheticModel() {
+    func testSyntheticModel() throws {
         control()
         XCTAssertEqual(scan("{\"message\":{\"model\":\"sonnet\"}}\n").records.first?.model, .sonnet)
-        let record = scan("{\"message\":{\"model\":\"<synthetic>\"}}\n").records.first
-        XCTAssertNil(record?.model)
-        XCTAssertEqual(record?.synthetic, true)
+        let record = try XCTUnwrap(scan("{\"message\":{\"model\":\"<synthetic>\"}}\n").records.first)
+        XCTAssertNil(record.model)
+        XCTAssertEqual(record.synthetic, true)
         XCTAssertNil(ModelAlias.of(raw: "<synthetic>"))
     }
 
@@ -132,15 +133,15 @@ final class TranscriptScanTests: XCTestCase {
         XCTAssertEqual(ModelAlias.allCases.map(\.display), ["Fable", "Opus", "Sonnet", "Haiku", "Other"])
     }
 
-    func testEffortAndPlan() {
+    func testEffortAndPlan() throws {
         for effort in Effort.allCases {
             XCTAssertEqual(scan("{\"effort\":\"\(effort.rawValue)\"}\n").records.first?.effort, effort)
         }
         XCTAssertEqual(scan("{\"permissionMode\":\"plan\"}\n").records.first?.plan, true)
         XCTAssertEqual(scan("{\"permissionMode\":\"default\"}\n").records.first?.plan, false)
-        XCTAssertNil(scan("{}\n").records.first?.plan)
-        XCTAssertNil(scan("{\"message\":{\"effort\":\"high\",\"permissionMode\":\"plan\"}}\n").records.first?.effort)
-        XCTAssertNil(scan("{\"effort\":true}\n").records.first?.effort)
+        XCTAssertNil(try XCTUnwrap(scan("{}\n").records.first).plan)
+        XCTAssertNil(try XCTUnwrap(scan("{\"message\":{\"effort\":\"high\",\"permissionMode\":\"plan\"}}\n").records.first).effort)
+        XCTAssertNil(try XCTUnwrap(scan("{\"effort\":true}\n").records.first).effort)
         for value in ["false", "true", "0", "\"fake\"", "{}", "[]", "null"] {
             XCTAssertEqual(scan("{\"toolUseResult\":\(value)}\n", chunk: 1).records.first?.toolResult, value != "null")
         }
@@ -151,32 +152,31 @@ final class TranscriptScanTests: XCTestCase {
         }
     }
 
-    func testLongValueInvalid() {
+    func testLongValueInvalid() throws {
         control()
         for count in [64, 65] {
             let value = String(repeating: "x", count: count)
-            let record = scan("{\"effort\":\"\(value)\",\"permissionMode\":\"\(value)\",\"origin\":{\"kind\":\"\(value)\"},\"message\":{\"model\":\"\(value)\"}}\n", chunk: 7).records.first
-            XCTAssertNil(record?.effort)
-            XCTAssertEqual(record?.plan, count == 64 ? false : nil)
-            XCTAssertEqual(record?.model, count == 64 ? .other : nil)
-            XCTAssertEqual(record?.isInput, false)
+            let record = try XCTUnwrap(scan("{\"effort\":\"\(value)\",\"permissionMode\":\"\(value)\",\"origin\":{\"kind\":\"\(value)\"},\"message\":{\"model\":\"\(value)\"}}\n", chunk: 7).records.first)
+            XCTAssertNil(record.effort)
+            XCTAssertEqual(record.plan, count == 64 ? false : nil)
+            XCTAssertEqual(record.model, count == 64 ? .other : nil)
+            XCTAssertEqual(record.isInput, false)
         }
         XCTAssertEqual(scan("{\"type\":\"user\",\"origin\":{\"kind\":\"\(String(repeating: "x", count: 65))\"}}\n").records.first?.isInput, false)
     }
 
-    func testEscapedValueInvalid() {
+    func testEscapedValueInvalid() throws {
         control()
         for fields in [#""effort":"h\u0069gh""#, #""permissionMode":"pl\u0061n""#,
                        #""message":{"model":"son\u006eet"}"#, #""type":"us\u0065r""#] {
-            let record = scan("{" + fields + "}\n", chunk: 1).records.first
-            XCTAssertNotNil(record)
-            XCTAssertNil(record?.effort)
-            XCTAssertNil(record?.plan)
-            XCTAssertNil(record?.model)
-            XCTAssertEqual(record?.kind, .other)
+            let record = try XCTUnwrap(scan("{" + fields + "}\n", chunk: 1).records.first)
+            XCTAssertNil(record.effort)
+            XCTAssertNil(record.plan)
+            XCTAssertNil(record.model)
+            XCTAssertEqual(record.kind, .other)
         }
         XCTAssertEqual(scan(#"{"type":"user","origin":{"kind":"hum\u0061n"}}"# + "\n").records.first?.isInput, false)
-        XCTAssertNil(scan(#"{"eff\u006frt":"high"}"# + "\n").records.first?.effort)
+        XCTAssertNil(try XCTUnwrap(scan(#"{"eff\u006frt":"high"}"# + "\n").records.first).effort)
     }
 
     func testHugeLineAcrossChunks() {
@@ -253,7 +253,7 @@ final class TranscriptScanTests: XCTestCase {
         }
     }
 
-    func testTimestampFormats() {
+    func testTimestampFormats() throws {
         let cases: [(String, Double?)] = [
             ("1970-01-01T00:00:00Z", 0), ("1969-12-31T23:59:59Z", -1),
             ("2026-01-01T00:00:00Z", 1_767_225_600),
@@ -266,23 +266,106 @@ final class TranscriptScanTests: XCTestCase {
             ("2026-01-01T00:60:00Z", nil), ("2026-01-01T00:00:60Z", nil),
             ("2026-01-01T00:00:00.Z", nil), ("2026-01-01T00:00:00.1234567890Z", nil)]
         for (value, expected) in cases {
-            let actual = scan("{\"timestamp\":\"\(value)\"}\n", chunk: 1).records.first?.time
+            let record = try XCTUnwrap(scan("{\"timestamp\":\"\(value)\"}\n", chunk: 1).records.first)
+            let actual = record.time
             if let expected { XCTAssertEqual(actual ?? .infinity, expected, accuracy: 0.000001) }
             else { XCTAssertNil(actual) }
         }
     }
 
-    func testRandomBytesNeverCrash() {
+    func testDeepNestingBounded() throws {
+        // Mit dem Wurzelobjekt sind 63 Listen erlaubt, die 64. wird verworfen.
+        for depth in [63, 64] {
+            let text = "{\"x\":" + String(repeating: "[", count: depth) +
+                String(repeating: "]", count: depth) + "}\n"
+            XCTAssertEqual(scan(text, chunk: 7).records.count, depth == 63 ? 1 : 0)
+        }
+        let unfinished = String(repeating: "{\"x\":[", count: 50_000)
+        let recovered = scan(unfinished + "\n{\"type\":\"user\"}\n", chunk: 31, start: 23)
+        XCTAssertEqual(recovered.records.count, 1)
+        let record = try XCTUnwrap(recovered.records.first)
+        XCTAssertEqual(record.kind, .user)
+        XCTAssertEqual(record.offset, 23 + Int64(unfinished.utf8.count + 1))
+
+        var scanner = TranscriptScan(startOffset: 37, skipFirstPartial: false)
+        var records: [ScanRecord] = []
+        let chunk = [UInt8](repeating: 91, count: 65_536)
+        let started = ProcessInfo.processInfo.systemUptime
+        Array("{\"x\":".utf8).withUnsafeBytes { scanner.feed($0) { records.append($0) } }
+        for _ in 0..<160 {
+            chunk.withUnsafeBytes { scanner.feed($0) { records.append($0) } }
+        }
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 1)
+        Array("\n{\"type\":\"user\"}\n".utf8).withUnsafeBytes { scanner.feed($0) { records.append($0) } }
+        XCTAssertEqual(records.count, 1)
+        let valid = try XCTUnwrap(records.first)
+        XCTAssertEqual(valid.kind, .user)
+        XCTAssertEqual(valid.offset, 37 + 5 + 10 * 1_048_576 + 1)
+        XCTAssertEqual(scanner.consumedOffset, valid.offset + 16)
+    }
+
+    func testRandomBytesNeverCrash() throws {
         control()
         var state: UInt64 = 0xCAFE_1234
-        func next() -> UInt64 { state = state &* 6_364_136_223_846_793_005 &+ 1; return state }
-        for _ in 0..<2000 {
-            let count = Int(next() % 4097)
-            var bytes = (0..<count).map { _ in UInt8(truncatingIfNeeded: next() >> 32) }
-            bytes += [10] + Array("{\"type\":\"user\"}\n".utf8)
-            let result = scan(bytes, chunk: 17)
+        func next() -> UInt64 { state = state &* 6_364_136_223_846_793_005 &+ 1; return state >> 32 }
+        let templates = [
+            #"{"message":{"content":{"model":"haiku","stop_reason":"end_turn","effort":"high","permissionMode":"plan","type":"user","timestamp":"2026-01-01T00:00:00Z","isMeta":true,"isSidechain":true,"isCompactSummary":true,"origin":{"kind":"human"},"toolUseResult":{}}},"x":"erfundener Text"}"#,
+            #"{"message":{"model":"sonnet"},"effort":"high","x":"erfundener Text"}"#,
+            #"{"type":"user","origin":{"kind":"human"},"effort":"high","x":[0,true,false,null,"ä🙂"]}"#
+        ].map { Array($0.utf8) }
+        let alphabet = Array(#"{}[]":,\u0123456789tfn"#.utf8) + Array(UInt8(128)...UInt8(255))
+        var emittedRuns = 0, stringRuns = 0
+        let started = ProcessInfo.processInfo.systemUptime
+        for run in 0..<6000 {
+            var bytes: [UInt8]
+            if run < 4000 {
+                bytes = templates[Int(next() % UInt64(templates.count))]
+                let index = Int(next() % UInt64(bytes.count))
+                switch run % 4 {
+                case 0: bytes[index] ^= UInt8(1 << (next() % 8))
+                case 1: bytes.insert(UInt8(truncatingIfNeeded: next()), at: index)
+                case 2: bytes.remove(at: index)
+                default: bytes.removeSubrange(index...)
+                }
+            } else {
+                bytes = [123] + (0..<Int(next() % 513)).map { _ in alphabet[Int(next() % UInt64(alphabet.count))] }
+            }
+            // Eingefügte Zeilenumbrüche gehören zum Fremddatenfall; jede Ausgabe wird einzeln geprüft.
+            let result = scan(bytes + [10] + Array("{\"type\":\"user\"}\n".utf8), chunk: 17)
             XCTAssertEqual(result.records.last?.kind, .user)
-            XCTAssertEqual(result.consumed, Int64(bytes.count))
+            XCTAssertEqual(result.records.last?.offset, Int64(bytes.count + 1))
+            let mutatedRecords = result.records.filter { $0.offset < Int64(bytes.count + 1) }
+            if !mutatedRecords.isEmpty {
+                emittedRuns += 1
+                // Eine ausgegebene Zeile mit diesem Präfix musste den Schlüssel-Zeichenkettenzustand durchlaufen.
+                if bytes.starts(with: [123, 34]) && mutatedRecords.contains(where: { $0.offset == 0 }) {
+                    stringRuns += 1
+                }
+            }
+            for record in mutatedRecords {
+                let tail = bytes.dropFirst(Int(record.offset))
+                let line = Array(tail.prefix { $0 != 10 })
+                let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])
+                let message = root["message"] as? [String: Any] ?? [:]
+                let origin = root["origin"] as? [String: Any] ?? [:]
+                // Unabhängige Strukturprüfung: Felder aus fremder Tiefe dürfen nichts setzen.
+                if message["model"] == nil { XCTAssertNil(record.model); XCTAssertFalse(record.synthetic) }
+                if message["stop_reason"] == nil { XCTAssertFalse(record.endTurn) }
+                if origin["kind"] == nil { XCTAssertFalse(record.human) }
+                if root["type"] == nil { XCTAssertEqual(record.kind, .other) }
+                if root["timestamp"] == nil { XCTAssertNil(record.time) }
+                if root["effort"] == nil { XCTAssertNil(record.effort) }
+                if root["permissionMode"] == nil { XCTAssertNil(record.plan) }
+                if root["isMeta"] == nil { XCTAssertFalse(record.meta) }
+                if root["isSidechain"] == nil { XCTAssertFalse(record.sidechain) }
+                if root["isCompactSummary"] == nil { XCTAssertFalse(record.compact) }
+                if root["toolUseResult"] == nil { XCTAssertFalse(record.toolResult) }
+                if root["origin"] == nil { XCTAssertFalse(record.origin) }
+            }
+            XCTAssertEqual(result.consumed, Int64(bytes.count + 17))
         }
+        XCTAssertGreaterThanOrEqual(emittedRuns, 500)
+        XCTAssertGreaterThanOrEqual(stringRuns, 500)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 2)
     }
 }

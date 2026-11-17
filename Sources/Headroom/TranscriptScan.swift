@@ -125,6 +125,7 @@ struct TranscriptScan {
             if field == .tool { record.toolResult = b != 110 }
             if field == .origin { record.origin = b == 123; record.human = false }
             if b == 123 || b == 91 {
+                guard frames.count < 64 else { bad = true; return }
                 let scope: Field = frames.count == 1 && b == 123 ? field : .none
                 frames.append(Frame(state: b == 123 ? 0 : 5, scope: scope))
             } else if b == 34 { beginString(key: false) }
