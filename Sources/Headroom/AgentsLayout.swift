@@ -51,12 +51,20 @@ enum AgentRow: Equatable, Identifiable {
     case chat(AgentChat)
     case agent(chatID: String, SubagentInfo)
     case more(chatID: String, count: Int)
+    case timeline(chatID: String)
+    case summary(chatID: String)
+    case pastAgent(chatID: String, SubagentInfo)
+    case earlier(chatID: String, count: Int)
     var id: String {
         switch self {
         case .remote(let row): return row.id
         case .chat(let chat): return chat.id
         case .agent(let chatID, let agent): return "\(chatID)/agent/\(agent.id)"
         case .more(let chatID, _): return "\(chatID)/more"
+        case .timeline(let chatID): return "\(chatID)/timeline"
+        case .summary(let chatID): return "\(chatID)/summary"
+        case .pastAgent(let chatID, let agent): return "\(chatID)/past/\(agent.id)"
+        case .earlier(let chatID, _): return "\(chatID)/earlier"
         }
     }
 }
@@ -123,8 +131,8 @@ enum AgentsLayout {
     }
 
     /// Gruppen, darin Speicher absteigend, dann Name, dann id. Eingefroren (Zeiger in der Liste): Bekanntes an
-    /// alter Stelle, Neues hinten. Aufgeklappte Chats tragen ihre Agentenzeilen direkt darunter, höchstens
-    /// `maxAgentRows`, der Rest als „more“-Zeile.
+    /// alter Stelle, Neues hinten. Aufgeklappte Hauptchats reservieren zwei Verlaufsplätze; danach höchstens
+    /// `maxAgentRows` laufende und beendete Agenten, der Rest als „more“- oder „earlier“-Zeile.
     static func rows(_ chats: [AgentChat], groups: [String: AgentGroup], expanded: Set<String>,
                      frozen: [String]?) -> [AgentRow] {
         func group(_ chat: AgentChat) -> AgentGroup {
@@ -150,9 +158,18 @@ enum AgentsLayout {
         for chat in ordered {
             result.append(.chat(chat))
             guard expanded.contains(chat.id) else { continue }
+            if chat.role == .main {
+                result.append(.timeline(chatID: chat.id))
+                result.append(.summary(chatID: chat.id))
+            }
             result += chat.subagents.prefix(maxAgentRows).map { .agent(chatID: chat.id, $0) }
+            let pastSlots = max(0, maxAgentRows - chat.subagents.count)
+            result += chat.pastAgents.prefix(pastSlots).map { .pastAgent(chatID: chat.id, $0) }
+            let hidden = chat.subagents.count + chat.pastAgents.count - maxAgentRows
             if chat.subagents.count > maxAgentRows {
-                result.append(.more(chatID: chat.id, count: chat.subagents.count - maxAgentRows))
+                result.append(.more(chatID: chat.id, count: hidden))
+            } else if hidden > 0 {
+                result.append(.earlier(chatID: chat.id, count: hidden))
             }
         }
         return result
@@ -195,14 +212,32 @@ enum AgentsLayout {
         return parts.joined(separator: " · ")
     }
 
-    /// Zweite Zeile eines Subagenten: „Modell · Stufe · Working“.
-    static func agentDetail(_ agent: SubagentInfo) -> String {
-        [ModelName.text(agent.model), "Working"].compactMap { $0 }.joined(separator: " · ")
+    /// Zweite Zeile eines Subagenten: Modell und Stufe, mit Bahn auch Zeitraum, dann „Working“.
+    static func agentDetail(_ agent: SubagentInfo, lane: AgentLane? = nil,
+                            zone: TimeZone = .current) -> String {
+        let span = lane.map {
+            HistoryText.span($0.start, $0.end ?? Date().timeIntervalSince1970, running: true, zone: zone)
+        }
+        return [ModelName.text(agent.model), span, "Working"].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// R12: behält nur ids von Chats in `chats` mit workingAgents > 0 (Review 9).
+    /// Beendete Agenten tragen Zeitraum und Dauer statt einer laufenden Tätigkeit.
+    static func pastAgentDetail(_ agent: SubagentInfo, lane: AgentLane?,
+                                zone: TimeZone = .current) -> String {
+        let span = lane.map {
+            HistoryText.span($0.start, $0.end ?? Date().timeIntervalSince1970, running: false, zone: zone)
+        }
+        let parts = [ModelName.text(agent.model), span].compactMap { $0 }
+        return parts.isEmpty ? "Finished" : parts.joined(separator: " · ")
+    }
+
+    static func canExpand(_ chat: AgentChat) -> Bool {
+        chat.workingAgents > 0 || chat.role == .main
+    }
+
+    /// R12: behält nur ids vorhandener, aufklappbarer Chats.
     static func pruneExpanded(_ expanded: Set<String>, chats: [AgentChat]) -> Set<String> {
-        let open = Set(chats.filter { $0.workingAgents > 0 }.map(\.id))
+        let open = Set(chats.filter { canExpand($0) }.map(\.id))
         return expanded.intersection(open)
     }
 
@@ -211,7 +246,7 @@ enum AgentsLayout {
         -> (expanded: Set<String>, collapsed: [String: AgentGroup]) {
         let collapsedNext = collapsed.filter { groups[$0.key] == $0.value }
         let auto = Set(chats.filter {
-            (groups[$0.id] == .working || groups[$0.id] == .waiting) && $0.workingAgents > 0
+            (groups[$0.id] == .working || groups[$0.id] == .waiting) && canExpand($0)
         }.map(\.id))
         return (pruneExpanded(current.union(auto).subtracting(collapsedNext.keys), chats: chats), collapsedNext)
     }

@@ -486,6 +486,12 @@ private struct AgentHostSectionView: View {
                             AgentSubRow(agent: agent)
                         case .more(_, let count):
                             AgentMoreRow(count: count)
+                        case .timeline, .summary:
+                            Color.clear.frame(height: CGFloat(AgentsLayout.rowHeight))
+                        case .pastAgent(_, let agent):
+                            AgentSubRow(agent: agent)
+                        case .earlier(_, let count):
+                            AgentMoreRow(count: count, word: "earlier")
                         }
                     }
                     if more > 0 { AgentMoreRow(count: more) }
@@ -707,10 +713,10 @@ private struct AgentChatRow: View {
         .accessibilityLabel("Quit")
     }
 
-    /// Pfeil nur mit laufenden Agenten; ohne bleibt die Spalte leer. Keine Animation beim Umschalten.
+    /// Pfeil für aufklappbare Chats; sonst bleibt die Spalte leer. Keine Animation beim Umschalten.
     @ViewBuilder
     private var chevron: some View {
-        if allowsExpansion && chat.workingAgents > 0 {
+        if allowsExpansion && AgentsLayout.canExpand(chat) {
             Button { onToggle(chat.id) } label: {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8))
@@ -800,12 +806,13 @@ private struct AgentSubRow: View {
     }
 }
 
-/// „+ n more“, wenn mehr als `maxAgentRows` Agenten laufen.
+/// Überlauf der Agentenliste: „+ n more“ oder „+ n earlier“.
 private struct AgentMoreRow: View {
     let count: Int
+    var word = "more"
 
     var body: some View {
-        Text("+ \(count) more")
+        Text("+ \(count) \(word)")
             .font(.system(size: 11))
             .foregroundStyle(Nebula.mute)
             .padding(.leading, AgentColumns.indent)
