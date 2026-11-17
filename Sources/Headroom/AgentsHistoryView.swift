@@ -92,7 +92,7 @@ private enum HistoryGeometry {
 }
 
 /// Zeile „Streifen“: Bahn 0 (Hauptchat) und bis zu drei Agent-Bahnen in einem `Canvas`.
-struct AgentsTimelineRow: View {
+struct AgentsTimelineRow: View, Equatable {
     let history: ChatHistory?
     let live: LiveState
     let agentsRunning: Bool
@@ -101,6 +101,13 @@ struct AgentsTimelineRow: View {
 
     var hover: HistoryHover? = nil
     var onHover: (HistoryHover?) -> Void = { _ in }
+
+    // Der Rückruf trägt keinen Zeicheninhalt und bleibt beim Vergleich außen vor.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.history == rhs.history && lhs.live == rhs.live
+            && lhs.agentsRunning == rhs.agentsRunning && lhs.now == rhs.now
+            && lhs.indent == rhs.indent && lhs.hover == rhs.hover
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -125,6 +132,7 @@ struct AgentsTimelineRow: View {
         .frame(height: CGFloat(AgentsLayout.rowHeight))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Activity in the last 60 minutes")
+        .onDisappear { onHover(nil) }
     }
 
     private static func draw(_ context: inout GraphicsContext, size: CGSize, history: ChatHistory?,
@@ -237,7 +245,7 @@ struct AgentsTimelineRow: View {
 }
 
 /// Zeile „Achse + Summe“: Teilstriche mit Uhrzeit rechts, darunter eine Zeile Minuten je Modell und Stufe.
-struct AgentsSummaryRow: View {
+struct AgentsSummaryRow: View, Equatable {
     let history: ChatHistory?
     let live: LiveState
     let agentsRunning: Bool
@@ -246,12 +254,21 @@ struct AgentsSummaryRow: View {
 
     var hover: HistoryHover? = nil
     var agent: SubagentInfo? = nil
-    @Binding var hoverPrompt: String?
+    var hoverPrompt: String? = nil
+    var zone: TimeZone = .current
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.history == rhs.history && lhs.live == rhs.live
+            && lhs.agentsRunning == rhs.agentsRunning && lhs.now == rhs.now
+            && lhs.indent == rhs.indent && lhs.hover == rhs.hover
+            && lhs.agent == rhs.agent && lhs.hoverPrompt == rhs.hoverPrompt
+            && lhs.zone == rhs.zone
+    }
 
     private var hoverHeader: String? {
         guard let hover, let phase = hover.phase else { return nil }
         return (hover.agentID == nil ? "Main chat" : (agent?.type ?? "Agent"))
-            + " · " + HistoryText.phaseHeader(phase)
+            + " · " + HistoryText.phaseHeader(phase, zone: zone)
     }
 
     private var summary: String? {
@@ -263,7 +280,7 @@ struct AgentsSummaryRow: View {
     /// Rechter Rand der Achse: mit Verlauf und „jetzt“ die Uhrzeit, sonst nur „now“.
     private var nowLabel: String {
         guard history != nil, let now else { return "now" }
-        return "now (\(HistoryText.clock(now)))"
+        return "now (\(HistoryText.clock(now, zone: zone)))"
     }
 
     var body: some View {

@@ -565,13 +565,15 @@ struct AgentHostSectionView: View {
                                               now: historyNow, indent: AgentColumns.indent,
                                               hover: historyHover?.chatID == chatID ? historyHover : nil,
                                               onHover: { updateHistoryHover($0, chatID: chatID) })
+                                .equatable()
                         case .summary(let chatID):
                             let chat = chat(chatID)
                             AgentsSummaryRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
                                              agentsRunning: (chat?.workingAgents ?? 0) > 0,
                                              now: historyNow, indent: AgentColumns.indent,
                                              hover: historyHover?.chatID == chatID ? historyHover : nil,
-                                             agent: hoveredAgent(in: chat), hoverPrompt: $hoverPrompt)
+                                             agent: hoveredAgent(in: chat), hoverPrompt: hoverPrompt)
+                                .equatable()
                         case .pastAgent(let chatID, let agent):
                             AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID),
                                          highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)

@@ -17,6 +17,62 @@ final class HistoryHoverTests: XCTestCase {
                                 phases: phases ?? [phase], lanes: lanes, now: now)
     }
 
+    func testTimelineRowEqualityIgnoresClosure() {
+        func row(history: ChatHistory? = ChatHistory(), live: LiveState = .working,
+                 agentsRunning: Bool = true, now: TimeInterval? = 7200, indent: CGFloat = 20,
+                 hover: HistoryHover? = nil,
+                 onHover: @escaping (HistoryHover?) -> Void = { _ in }) -> AgentsTimelineRow {
+            AgentsTimelineRow(history: history, live: live, agentsRunning: agentsRunning,
+                              now: now, indent: indent, hover: hover, onHover: onHover)
+        }
+        let baseline = row()
+        var callbackCalled = false
+        XCTAssertEqual(baseline, row(onHover: { _ in callbackCalled = true }))
+        XCTAssertFalse(callbackCalled)
+        XCTAssertNotEqual(baseline, row(history: nil))
+        XCTAssertNotEqual(baseline, row(live: .waiting))
+        XCTAssertNotEqual(baseline, row(agentsRunning: false))
+        XCTAssertNotEqual(baseline, row(now: now + 15))
+        XCTAssertNotEqual(baseline, row(now: nil))
+        XCTAssertNotEqual(baseline, row(indent: 21))
+        let hover = HistoryHover(chatID: "chat-fake", phase: phase, agentID: nil)
+        XCTAssertNotEqual(baseline, row(hover: hover))
+        XCTAssertEqual(row(hover: hover), row(hover: hover, onHover: { _ in callbackCalled = true }))
+        XCTAssertNotEqual(row(hover: hover), row(hover: HistoryHover(chatID: "chat-fake", phase: phase,
+                                                                  agentID: "agent-fake")))
+    }
+
+    func testSummaryRowEqualityIgnoresClosure() {
+        // Die Summenzeile erhält nur Werte; der Hover-Rückruf gehört allein zum Streifen.
+        func row(history: ChatHistory? = ChatHistory(), live: LiveState = .working,
+                 agentsRunning: Bool = true, now: TimeInterval? = 7200, indent: CGFloat = 20,
+                 hover: HistoryHover? = nil, agent: SubagentInfo? = nil,
+                 hoverPrompt: String? = nil, zone: TimeZone = .gmt) -> AgentsSummaryRow {
+            AgentsSummaryRow(history: history, live: live, agentsRunning: agentsRunning,
+                             now: now, indent: indent, hover: hover, agent: agent,
+                             hoverPrompt: hoverPrompt, zone: zone)
+        }
+        let baseline = row()
+        XCTAssertEqual(baseline, row())
+        XCTAssertNotEqual(baseline, row(history: nil))
+        XCTAssertNotEqual(baseline, row(live: .waiting))
+        XCTAssertNotEqual(baseline, row(agentsRunning: false))
+        XCTAssertNotEqual(baseline, row(now: now + 15))
+        XCTAssertNotEqual(baseline, row(now: nil))
+        XCTAssertNotEqual(baseline, row(indent: 21))
+        let hover = HistoryHover(chatID: "chat-fake", phase: phase, agentID: nil)
+        XCTAssertNotEqual(baseline, row(hover: hover))
+        XCTAssertNotEqual(row(hover: hover), row(hover: HistoryHover(chatID: "chat-fake", phase: phase,
+                                                                  agentID: "agent-fake")))
+        XCTAssertEqual(row(hover: hover, hoverPrompt: "Imaginary task"),
+                       row(hover: hover, hoverPrompt: "Imaginary task"))
+        XCTAssertNotEqual(row(hover: hover), row(hover: hover, hoverPrompt: "Imaginary task"))
+        XCTAssertNotEqual(row(hover: hover, hoverPrompt: "Imaginary task"),
+                          row(hover: hover, hoverPrompt: "Another imaginary task"))
+        XCTAssertNotEqual(baseline, row(agent: SubagentInfo(id: "agent-fake", type: "Reader", description: "Read")))
+        XCTAssertNotEqual(baseline, row(zone: TimeZone(secondsFromGMT: 3600) ?? .gmt))
+    }
+
     func testHitMainPhase() {
         let result = hit(4200, y: 3)
         XCTAssertEqual(result?.phase, phase)
