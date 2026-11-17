@@ -13,7 +13,7 @@ enum SecretRedaction {
         (#"xox[abprs]-[A-Za-z0-9-]{10,}"#, mark),
         (#"AKIA[0-9A-Z]{16}"#, mark),
         // Der kürzeste Präfix erhält vollständige Schlüsselwörter wie api_key in Gruppe 1.
-        (#"(?i)[A-Za-z0-9_]*?(token|key|secret|password|passwort|pwd|api[_-]?key)["']?\s*[:=]\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)"#, "$1=" + mark),
+        (#"(?i)[A-Za-z0-9_]*?(token|key|secret|password|passwort|pwd|api[_-]?key)["']?\s*[:=]\s*(?:"[^"]*(?:"\S*|$)|'[^']*(?:'\S*|$)|\S+)"#, "$1=" + mark),
         (#"://[^\s:/@]+:[^\s@]+@"#, "://" + mark + "@"),
         (#"\b[A-Fa-f0-9]{32,}\b"#, mark),
         (#"[A-Za-z0-9+/_-]{40,}={0,2}"#, mark)

@@ -684,7 +684,9 @@ final class AgentSampler {
             }
             var runs = entry.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID }
             if entry.cursor.loaded {
-                let past = pastHistoryAgents(runs, chatID: id, entry: entry, now: time)
+                // Derselbe 15-s-Schritt wie in `history(runs:now:)`, sonst fehlt einer Bahn bis zu 15 s ihre Listenzeile.
+                let step = floor(time / Self.historyStep) * Self.historyStep
+                let past = pastHistoryAgents(runs, chatID: id, entry: entry, now: step)
                 let models = Dictionary(past.compactMap { info in info.model.map { (info.id, $0) } },
                                         uniquingKeysWith: { first, _ in first })
                 for index in runs.indices where !runs[index].running {
@@ -693,7 +695,6 @@ final class AgentSampler {
                         runs[index].effort = model.effort.flatMap(Effort.init(rawValue:))
                     }
                 }
-                let step = floor(time / Self.historyStep) * Self.historyStep
                 let last = entry.cursor.builder.phases.last.map {
                     HistoryRefreshKey.Section(start: $0.start, state: $0.state, model: $0.model,
                         effort: $0.effort, planning: $0.planning, promptOffset: $0.promptOffset)

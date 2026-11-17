@@ -128,6 +128,10 @@ final class PromptPeekTests: XCTestCase {
             same(PromptPeek.text(line: try line(input)), expected)
         }
         same(SecretRedaction.redact("password=FAKEhunter2"), "password=[redacted]")
+        // Nach dem schließenden Anführungszeichen geht der Wert weiter (so schwärzte es auch das alte `\S+`).
+        for input in [#"password=""FAKEhunter2"#, #"password="abc"def"#, "password='x'tail"] {
+            same(SecretRedaction.redact(input), "password=[redacted]")
+        }
         for input in ["Das password ist wichtig", #"he said "key findings""#] {
             same(SecretRedaction.redact(input), input)
             same(PromptPeek.text(line: try line(input)), input)
