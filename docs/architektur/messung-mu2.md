@@ -228,3 +228,49 @@ Der Test misst zwei Dinge: (1) Erstaufbau der 60-min-Spanne ohne Budget (`build`
 Nach Karte K3b (Stoppsignal): nichts nachgebessert, Budget nicht angepasst, keine Grenze umgedeutet. Entscheidung beim Nutzer (Offen 2); K4 darf nicht starten.
 
 **Entscheidung des Hauptchats (autonomer Lauf, rückholbar, vom Nutzer zu bestätigen):** `historyBytesPerRun` = 2 MiB (≈ 17 ms je Lauf); die Stillstandsgrenze ≤ 20 ms je Lauf bleibt bindend und wird in K11 am echten Takt belegt. „≤ 50 ms je 10 MB“ bleibt als **verfehlt** festgehalten (Gesamtkosten des Erstaufbaus ≈ 84 ms je 10 MB, verteilt über mehrere Läufe; die 50 waren eine Konzeptschätzung). Siehe Karten „Offen“ 2. K4 darf starten.
+
+## E1 Bench am Release-Build (K11 Schritt 1, 2026-11-17)
+
+Schritt 1 der Karte K11 (Bench am Release-Build, ohne laufende App und ohne Bildschirm). **Schritte 2–4 stehen aus (Mac gesperrt)**: `./build.sh`, 1 h angeheftet, Hover im Board und `sample` am laufenden Programm (Stillstand je Lauf am echten Takt) sind nicht gemessen; ebenso Footprint-Differenz und 1-h-Tabelle.
+
+**Methode.** Befehl (je Lauf, Pfad der Messdatei nur über die Umgebungsvariable): `HEADROOM_HISTORY_BENCH=<Datei> swift test -c release -Xswiftc -enable-testing -Xswiftc -DDEBUG --filter TranscriptHistoryTests/testBenchRealTranscript`, mit `SOLO6_DATEN` auf einem Temp-Ordner. Je B 4 Läufe: Lauf 0 zählt nicht, Läufe 1–3 sind die Messung (Mittel/Max über diese drei). 10 Kerne, kein anderer Bau parallel, keine App gestartet. Der Bench gibt nur Zahlen aus (Bytes, ms, Zählwerte); nichts davon steht hier außer B1–B3 und Zahlen.
+
+- **Auswahl nach Nachrichtenzeit (Abweichung 9):** Zu Messbeginn erfüllten **nur drei** Transkripte (von 543 Hauptchat-Dateien) die Regel „letzte Zeile mit `timestamp` jünger als 60 min“ (Alter 0,4 / 8,0 / 30,9 min; mtime-Alter gleich). Alle drei sind B1–B3, nach Größe geordnet; ein „nächstpassendes“ war nicht nötig. Es sind nicht dieselben Dateien wie in B5 (anderer Zeitpunkt).
+- **Kopie je Lauf:** Das Transkript wird vor jedem Lauf in einen Temp-Ordner kopiert (B1 war ein laufender Chat und wuchs; so ist die Größe je Lauf gleich). Die Kopien liegen nur dort und wurden nicht ausgewertet außer durch den Bench.
+- **Zwei Läufe-Sätze, weil der Test fest 4 MiB je Aufruf nutzt:** Satz A ist der unveränderte Test aus dem Repo (Budget **4 MiB** je Aufruf, wie B5; Quellcode und Test unverändert). Der Bench kennt `historyBytesPerRun` (2 MiB, `AgentSampler`) nicht und misst auch keinen Zuwachs. Für das Budget 2 MiB und den Zuwachs lief Satz B in einer **Scratch-Kopie** des Pakets außerhalb des Repos: dort ist das Budget im Bench 2 097 152 und nach dem Laden hängt eine Schleife 30× die letzte vollständige Zeile der Kopie an und ruft je Anhängen ein `advance` (= Zuwachs), danach ein `advance` ohne Neues (= Leerlauf). Das Repo wurde nicht geändert.
+- Nicht gemessen und nicht aus dem Bench ableitbar: Stillstand je Lauf am echten Takt (`sample`, Schritt 1 zweiter Teil: nur am laufenden Programm).
+
+**Größen.** Gesamtgröße der Datei und gelesene Spanne des Erstaufbaus (60 min, in 256-KB-Blöcken):
+
+| B | Datei (MB) | gelesene Spanne (MB) | Aufrufe mit 4 MiB (Satz A) | Aufrufe mit 2 MiB (Satz B) |
+|---|---|---|---|---|
+| B1 | 16,87 | 3,15 | 1 | 2 |
+| B2 | 9,77 | 1,57 | 1 | 1 |
+| B3 | 1,25 | 0,52 | 1 | 1 |
+
+**Tabelle (Läufe 1–3).**
+
+| B | ms je 10 MB Mittel (A) | Max (A) | ms je 10 MB Mittel (B) | Max (B) | ms je Aufruf Mittel (2 MiB) | ms je Aufruf Max (2 MiB) | ms je Aufruf Max (4 MiB, A) | Zuwachs ms Mittel | Zuwachs ms Max |
+|---|---|---|---|---|---|---|---|---|---|
+| B1 | 75,1 | 75,7 | 80,2 | 82,8 | 11,0 | 13,3 | 22,7 | 0,025 | 0,184 |
+| B2 | 100,1 | 101,7 | 108,6 | 113,5 | 15,6 | 15,9 | 15,8 | 0,042 | 0,081 |
+| B3 | 56,5 | 58,4 | 58,5 | 62,3 | 2,8 | 2,9 | 2,9 | 0,023 | 0,068 |
+| alle | 77,2 | 101,7 | 82,4 | **113,5** | – | **15,9** | 22,7 | – | **0,184** |
+
+- Einzelwerte ms je 10 MB (Läufe 1–3), Satz A: B1 74,2 / 75,4 / 75,7; B2 101,7 / 98,5 / 100,0; B3 54,2 / 57,1 / 58,4. Satz B: B1 82,8 / 79,2 / 78,7; B2 109,0 / 103,2 / 113,5; B3 57,4 / 62,3 / 55,7. Lauf 0 (zählt nicht), A / B: B1 78,8 / 78,3; B2 106,2 / 115,6; B3 61,6 / 61,3.
+- ms je Aufruf, größter Aufruf je Lauf (Läufe 1–3), 2 MiB: B1 13,3 / 12,5 / 12,6 (zwei Aufrufe, Mittel 11,5 / 10,9 / 10,8); B2 15,3 / 15,6 / 15,9; B3 2,8 / 2,9 / 2,8. Mit 4 MiB (Satz A, ein Aufruf je B): B1 22,7 / 22,0 / 22,6; B2 15,6 / 15,8 / 15,4; B3 2,8 / 2,9 / 2,8.
+- Zuwachs: ein `advance` mit einer angehängten Zeile (Länge 726 / 2 448 / 688 Byte für B1 / B2 / B3), 30 Messungen je Lauf, Mittel aus drei Läufen, Max größter Einzelwert über 90 Messungen. Leerlauf-`advance` ohne Neues: Mittel 0,009 ms, Max 0,064 ms (alle B).
+- Alle Läufe: 1 Test, 0 Fehler.
+
+**Vergleich mit B5 (K3b, 4 MiB, andere Dateien).** B5: ms je 10 MB Mittel 83,9, Max 86,8, ms je Aufruf Max 32,9 (B2 mit 6,3 MB Spanne). Heute: ms je 10 MB Max 101,7 (A) / 113,5 (B), also je Datei zwischen 57 und 113 (B5: 78–94); die Spannen sind kleiner (0,5 bis 3,1 MB gegen 1,6 bis 6,3 MB), und die Rate je Byte streut stärker (B2 mit 441 Zeilen auf 1,57 MB am höchsten). Ein Aufruf kostet höchstens 15,9 ms mit 2 MiB (B5 mit 4 MiB: 32,9). B1 braucht mit 2 MiB zwei Aufrufe (ein Aufruf kostet dort höchstens 13,3 ms, beide zusammen rund 22 ms). Die Raten in Satz A und B sind je B gleich bis auf 4–9 %; Satz B lag je B höher. Das Urteil ändert das nicht.
+
+**Urteil (Schritt 1):**
+
+| Grenze | Wert (Max) | Urteil |
+|---|---|---|
+| Erstaufbau ≤ 50 ms je 10 MB | 113,5 (Satz B; Satz A 101,7; B3 allein 58,4 / 62,3) | **verfehlt** (wie in B5; gilt nach Offen 2 als verfehlt festgehalten) |
+| Stillstand je Lauf ≤ 20 ms (größter Aufruf mit 2 MiB, Bench) | 15,9 (B2) | **erfüllt** im Bench; Beleg am echten Takt (`sample`) steht aus |
+| Zuwachs < 1 ms | 0,184 (Max), Mittel 0,023–0,042 | **erfüllt** |
+| Footprint-Spitze + < 1 MB je Erstaufbau, 1,5 % CPU, Footprint-Mittel ≤ 40 MB, Hover im Board | nicht gemessen | **offen (Schritte 2–4 stehen aus, Mac gesperrt)** |
+
+Nach Karte K11 (Stoppsignal): nichts nachgebessert, keine Grenze umgedeutet, Budget (2 MiB, `historyBytesPerRun`) unverändert. Die verfehlte Grenze „≤ 50 ms je 10 MB“ ist unverändert eine Entscheidung des Nutzers (Offen 2). Schritte 2–4 stehen aus (Mac gesperrt).
