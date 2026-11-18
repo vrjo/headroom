@@ -53,6 +53,45 @@ final class SnapshotTests: XCTestCase {
         model.popoverClosed()
     }
 
+    @MainActor
+    func testRenderLightweightSettings() throws {
+        let output = try snapshotOutput()
+        _ = NSApplication.shared
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedPage = model.page
+        model.popoverOpened()
+        defer {
+            model.lightweightMode = savedMode
+            model.page = savedPage
+            model.popoverClosed()
+        }
+
+        model.page = .settings
+        model.lightweightMode = false
+        settle(1)
+        try render(PopoverView(model: model), name: "settings-lightweight-off", into: output)
+        model.lightweightMode = true
+        settle(1)
+        try render(PopoverView(model: model), name: "settings-lightweight-on", into: output)
+    }
+
+    private func snapshotOutput() throws -> String {
+        let environment = ProcessInfo.processInfo.environment
+        guard let output = environment["HEADROOM_SNAPSHOTS"],
+              let home = environment["CFFIXED_USER_HOME"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS and CFFIXED_USER_HOME to render snapshots.")
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // Schutz der echten Daten: ohne umgelenktes Home wird nichts angefasst.
+        let resolvedHome = URL(fileURLWithPath: home).resolvingSymlinksInPath().path
+        guard support.resolvingSymlinksInPath().path.hasPrefix(resolvedHome) else {
+            throw XCTSkip("Application Support (\(support.path)) is not under CFFIXED_USER_HOME — refusing to run.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        return output
+    }
+
     /// Die Punkte der Menüleiste in Verlaufsfarben, hell und dunkel – ohne Modell, ohne Home.
     @MainActor
     func testRenderMenuBarDots() throws {

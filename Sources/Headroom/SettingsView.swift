@@ -24,10 +24,19 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    group("PERFORMANCE") {
+                        SettingRow(title: Lightweight.title, note: Lightweight.note) {
+                            Switch(isOn: $model.lightweightMode, accent: accent)
+                        }
+                        if model.lightweightMode {
+                            Hint(Lightweight.hint).padding(.top, 14)
+                        }
+                    }
+
                     group("HISTORY") {
                         SettingRow(
                             title: "Time span",
-                            note: "Everything older is deleted, not just hidden. Four hours is a hard limit that no setting can exceed."
+                            note: Lightweight.timeSpanNote(lightweight: model.lightweightMode)
                         ) {
                             Segments(
                                 options: HistorySpan.allCases.map { ($0.short, $0) },

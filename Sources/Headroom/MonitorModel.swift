@@ -409,6 +409,14 @@ final class MonitorModel: ObservableObject {
             updateAgentCadence()
         }
     }
+    /// Gespeicherter Lightweight-Modus (Konzept §3.1), voreingestellt aus.
+    /// Die Menüleiste bleibt beim Takt von 1 s.
+    @Published var lightweightMode: Bool {
+        didSet {
+            Lightweight.save(lightweightMode, defaults: defaults)
+            applyLightweight()
+        }
+    }
 
     func showsDot(for metric: Metric) -> Bool { visibleDots.contains(metric) }
 
@@ -657,6 +665,7 @@ final class MonitorModel: ObservableObject {
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         showAIItem = defaults.object(forKey: "showAIItem") as? Bool ?? true
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
+        lightweightMode = Lightweight.setting(defaults: defaults)
         dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
@@ -720,6 +729,13 @@ final class MonitorModel: ObservableObject {
         tickPressure()
         refreshProcesses()
         // Ab Programmstart messen, solange das AI-Item an ist (sonst bliebe die Zahl leer).
+        updateAgentCadence()
+    }
+
+    private func applyLightweight() {
+        // K3a und K3b machen den Agententakt und die TEMP-Spur modusabhängig.
+        // Das Höchstalter der Werte aus `top` und der Verlauf prüfen das Flag beim nächsten Scan bzw. Tick.
+        updateThermalTrace()
         updateAgentCadence()
     }
 

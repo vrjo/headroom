@@ -46,6 +46,19 @@ enum Tuning {
     /// So lange ist ein Programm nach der freundlichen Bitte „scharf“: der nächste
     /// Klick erzwingt. Danach ist ein Klick wieder eine Bitte.
     static let forceArmWindow: TimeInterval = 30
+
+    /// M-LW1: Alle Abweichungen des Lightweight-Modus an einer Stelle.
+    enum Light {
+        static let systemStatsMaxAgeOpen: TimeInterval = 60      // L3, sonst 10
+        static let systemStatsMaxAgeClosed: TimeInterval = 900   // L3, sonst 300
+        static let temperatureEveryNTicks = 5                    // L5, sonst 1
+        static let thermalTraceInterval: TimeInterval = 1        // L4, sonst 0.5
+        static let bubbleEveryNTicks = 2                          // L6
+        static let agentBackground: TimeInterval = 30            // L7, sonst 15
+        static let agentPinned: TimeInterval = 15                // L7, sonst 10
+        static let agentForeground: TimeInterval = 5             // L7, sonst 3
+        static let wattsDeadband = 2.0                            // L10, sonst 0.75
+    }
 }
 
 /// Auslastung in Prozent → Ampelband, mit Hysterese.
