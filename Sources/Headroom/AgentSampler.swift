@@ -45,11 +45,15 @@ enum AgentCadence: Equatable {
     var readsTranscripts: Bool { return self == .foreground || self == .pinned }
 
     var interval: TimeInterval? {
+        interval(lightweight: false)
+    }
+
+    func interval(lightweight: Bool) -> TimeInterval? {
         switch self {
         case .off: return nil
-        case .background: return 15
-        case .pinned: return 10
-        case .foreground: return 3
+        case .background: return lightweight ? Tuning.Light.agentBackground : 15
+        case .pinned: return lightweight ? Tuning.Light.agentPinned : 10
+        case .foreground: return lightweight ? Tuning.Light.agentForeground : 3
         }
     }
 

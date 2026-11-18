@@ -552,6 +552,7 @@ final class MonitorModel: ObservableObject {
     private var systemLoads: [SystemLoad] = []
     private var systemLoadsAt: TimeInterval?
     private var agentCadence = AgentCadence.off
+    private var agentCadenceLightweight = false
     private var agentsBubbleVisible = false
     private var agentsDashboardOpen = false
     private var isPopoverOpen = false
@@ -803,12 +804,15 @@ final class MonitorModel: ObservableObject {
         // Die knappe Messung hat bei geschlossener Ansicht genau einen Abnehmer: das
         // Temperatur-Item der Menüleiste. Ist es aus, wird auch nicht gemessen — die
         // 19 SMC-Zugriffe waren 80 % der Kosten des Sekundentakts.
-        let measuresTemperature = thermalTimer != nil || showTemperature
+        var temperatureMeasuredNow = false
         if thermalTimer == nil, showTemperature,
-           tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
+           tickCount % Lightweight.temperatureEveryNTicks(lightweight: lightweightMode) == 0 || !thermalReading.available {
             thermalReading = thermalSampler.sample()
+            temperatureMeasuredNow = true
             updateTemperatureReadout()
         }
+        let recordTemperature = Lightweight.recordsTemperature(measuredNow: temperatureMeasuredNow,
+                                                               traceRunning: thermalTimer != nil)
 
         fresh.watts = power.systemTotal
         fresh.dcInWatts = power.dcIn
@@ -816,8 +820,8 @@ final class MonitorModel: ObservableObject {
         // geschlossenem Fenster bereit — die Kurve hat damit keine Löcher.
         fresh.batteryPercent = battery.charge
         // Nur Gemessenes aufzeichnen; ein stehengebliebener Wert wäre eine erfundene Kurve.
-        fresh.cpuTemperature = measuresTemperature ? thermalReading.cpuMax : nil
-        fresh.gpuTemperature = measuresTemperature ? thermalReading.gpuMax : nil
+        fresh.cpuTemperature = recordTemperature ? thermalReading.cpuMax : nil
+        fresh.gpuTemperature = recordTemperature ? thermalReading.gpuMax : nil
         fresh.thermal = thermal
 
         sample = fresh
@@ -1051,7 +1055,7 @@ final class MonitorModel: ObservableObject {
         let scanned = scanner.scan(
             includeSystem: includeSystem,
             mergeByTeamID: mergeByTeamID,
-            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
+            systemStatsMaxAge: Lightweight.systemStatsMaxAge(popoverOpen: isPopoverOpen, lightweight: lightweightMode)
         )
         groups = scanned
         // K4c: Wer die Systemprozesse mitgemessen hat, gibt sie dem Dashboard weiter – ohne eigenen Scan.
@@ -1306,11 +1310,12 @@ final class MonitorModel: ObservableObject {
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
         let mode = AgentCadence.mode(itemShown: showAIItem, bubbleShowsAgents: bubble, board: board,
                                      remoteDemand: queryState.agentsDemanded(now: Date()))
-        guard mode != agentCadence else { return }
+        guard mode != agentCadence || lightweightMode != agentCadenceLightweight else { return }
         let previous = agentCadence
         agentCadence = mode
+        agentCadenceLightweight = lightweightMode
 
-        guard let interval = mode.interval else {
+        guard let interval = mode.interval(lightweight: lightweightMode) else {
             agentTimer?.invalidate()
             agentTimer = nil
             agentSampler?.stop()
@@ -2002,6 +2007,9 @@ extension MonitorModel {
 
     // nur für Tests
     func testPowerSampleCount() -> Int { powerSampleCount }
+
+    // nur für Tests
+    func testAgentTimerInterval() -> TimeInterval? { agentTimer?.timeInterval }
 
     // nur für Tests
     func testSetHeadSources(cpu: Double, gpu: Double, sample: MemorySample, steps: DotSteps) {

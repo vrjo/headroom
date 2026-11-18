@@ -48,4 +48,21 @@ enum Lightweight {
 
     static let gpuHistoryOff = "Graphics history is off in Lightweight mode."
     static let powerHistoryOff = "Power history is off in Lightweight mode."
+
+    static func systemStatsMaxAge(popoverOpen: Bool, lightweight: Bool) -> TimeInterval {
+        if lightweight {
+            return popoverOpen ? Tuning.Light.systemStatsMaxAgeOpen : Tuning.Light.systemStatsMaxAgeClosed
+        }
+        return popoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
+    }
+
+    static func temperatureEveryNTicks(lightweight: Bool) -> Int {
+        lightweight ? Tuning.Light.temperatureEveryNTicks : Tuning.temperatureEveryNTicks
+    }
+
+    /// Der Verlauf übernimmt nur eine in diesem Tick gemessene Temperatur.
+    /// Läuft die TEMP-Spur, ist ihr Messwert höchstens ein Spurintervall alt.
+    static func recordsTemperature(measuredNow: Bool, traceRunning: Bool) -> Bool {
+        measuredNow || traceRunning
+    }
 }

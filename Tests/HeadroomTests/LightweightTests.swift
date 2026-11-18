@@ -216,6 +216,106 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(model.testPowerSampleCount(), before + 1)
     }
 
+    func testSystemStatsMaxAgeTable() {
+        let cases: [(popoverOpen: Bool, lightweight: Bool, expected: TimeInterval)] = [
+            (true, false, 10),
+            (false, false, 300),
+            (true, true, 60),
+            (false, true, 900),
+        ]
+
+        for entry in cases {
+            XCTAssertEqual(Lightweight.systemStatsMaxAge(popoverOpen: entry.popoverOpen,
+                                                        lightweight: entry.lightweight),
+                           entry.expected, "\(entry)")
+        }
+    }
+
+    func testTemperatureTicks() {
+        XCTAssertEqual(Lightweight.temperatureEveryNTicks(lightweight: false), 1)
+        XCTAssertEqual(Lightweight.temperatureEveryNTicks(lightweight: true), 5)
+    }
+
+    func testAgentCadenceLightweight() {
+        let cases: [(cadence: AgentCadence, standard: TimeInterval?, lightweight: TimeInterval?)] = [
+            (.background, 15, 30),
+            (.pinned, 10, 15),
+            (.foreground, 3, 5),
+            (.off, nil, nil),
+        ]
+
+        for entry in cases {
+            XCTAssertEqual(entry.cadence.interval(lightweight: false), entry.standard, "\(entry.cadence)")
+            XCTAssertEqual(entry.cadence.interval(lightweight: true), entry.lightweight, "\(entry.cadence)")
+        }
+        XCTAssertEqual(AgentCadence.background.interval, 15)
+    }
+
+    @MainActor
+    func testAgentTimerFollowsLightweight() {
+        let model = MonitorModel.shared
+        let savedShowAIItem = model.showAIItem
+        let savedMode = model.lightweightMode
+        defer {
+            model.popoverClosed()
+            model.showAIItem = savedShowAIItem
+            model.lightweightMode = savedMode
+        }
+
+        model.popoverClosed()
+        model.showAIItem = true
+        model.lightweightMode = false
+        XCTAssertEqual(model.testAgentTimerInterval(), 15)
+        model.lightweightMode = true
+        XCTAssertEqual(model.testAgentTimerInterval(), 30)
+    }
+
+    func testRecordsTemperatureTable() {
+        let cases: [(measuredNow: Bool, traceRunning: Bool, expected: Bool)] = [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ]
+
+        for entry in cases {
+            XCTAssertEqual(Lightweight.recordsTemperature(measuredNow: entry.measuredNow,
+                                                          traceRunning: entry.traceRunning),
+                           entry.expected, "\(entry)")
+        }
+    }
+
+    @MainActor
+    func testHistoryTemperatureOnlyOnMeasuringTick() {
+        let model = MonitorModel.shared
+        let savedShowTemperature = model.showTemperature
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        defer {
+            model.popoverClosed()
+            model.showTemperature = savedShowTemperature
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+        }
+
+        model.popoverClosed()
+        model.metric = .ram
+        model.showTemperature = true
+        model.lightweightMode = true
+        model.testTick()
+
+        var recordedTemperatures = 0
+        for _ in 0..<5 {
+            model.testTick()
+            if model.sample.cpuTemperature != nil { recordedTemperatures += 1 }
+        }
+
+        XCTAssertLessThanOrEqual(recordedTemperatures, 1)
+        if model.thermalReading.available {
+            XCTAssertEqual(recordedTemperatures, 1)
+        }
+    }
+
     private func sampleWithReadings() -> MemorySample {
         var sample = memorySample()
         sample.cpuPercent = 30
