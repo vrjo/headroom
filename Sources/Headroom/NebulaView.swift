@@ -402,7 +402,7 @@ private struct Header: View {
                 case .gpu, .agents:
                     // Beide Zahlen im selben Format; die absoluten Größen stehen
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
-                    value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
+                    value(liveGPU.map { "\(Int($0.rounded()))" } ?? "—", liveGPU == nil ? "" : "%", "GPU", accent)
                     value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
                 case .energy:
                     // Was hereinkommt und was hinausgeht — die beiden Zahlen, wegen
@@ -520,8 +520,8 @@ private struct Header: View {
         index == nil ? model.displayCPU : shown.cpuPercent
     }
 
-    private var liveGPU: Double {
-        index == nil ? model.displayGPU : shown.gpuPercent
+    private var liveGPU: Double? {
+        index == nil ? (model.gpu.utilizationMeasured ? model.displayGPU : nil) : shown.gpuPercent
     }
 
     /// Der überfahrene Punkt der feinen Aufzeichnung. Nur die Temperatur-Ansicht hat

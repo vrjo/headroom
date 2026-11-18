@@ -55,7 +55,9 @@ struct MemorySample: Identifiable, Codable {
     /// Vom Modell nach der Speichermessung eingetragen — Prozessor und Grafik teilen
     /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
     var cpuPercent: Double = 0
-    var gpuPercent: Double = 0
+    /// Fehlt der Wert, wurde nicht gemessen (Lightweight, keine GPU-Lesung oder
+    /// alte Datei). Die Kurve bricht an diesem Punkt ab.
+    var gpuPercent: Double?
     /// Leistungsaufnahme, sofern der Mac sie hergibt. Optional und **nachträglich**
     /// eingeführt: eine ältere `pressure.json` lädt unverändert weiter, ihre Punkte
     /// tragen nur keinen Wert. Die Kurve beginnt dann ehrlich lückig, statt Nullen zu
@@ -72,7 +74,7 @@ struct MemorySample: Identifiable, Codable {
     var thermal: PressureLevel = .normal
 
     /// Von Hand, damit `pressure.json` aus der Zeit vor der CPU/GPU-Erweiterung
-    /// lesbar bleibt — den fehlenden Feldern wird 0 unterstellt statt zu scheitern.
+    /// lesbar bleibt. Fehlt die CPU-Auslastung, gilt weiterhin 0.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         time = try c.decode(Date.self, forKey: .time)
@@ -88,7 +90,7 @@ struct MemorySample: Identifiable, Codable {
         swapRate = try c.decode(Double.self, forKey: .swapRate)
         level = try c.decode(PressureLevel.self, forKey: .level)
         cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
-        gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
+        gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent)
         thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
         // Diese fünf standen zwar in der Datei, wurden aber nie zurückgelesen — der
         // Decoder ist von Hand geschrieben, und beim Nachrüsten der Felder blieb er

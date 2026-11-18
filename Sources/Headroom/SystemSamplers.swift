@@ -131,6 +131,9 @@ final class CPUSampler {
 final class GPUSampler {
     struct Reading {
         var available = false
+        /// Nur `true`, wenn mindestens ein Beschleuniger eine gültige Auslastung
+        /// lieferte. `available` gibt an, ob `PerformanceStatistics` lesbar war.
+        var utilizationMeasured = false
         var utilization: Double = 0
         var rendererUtilization: Double = 0
         var tilerUtilization: Double = 0
@@ -164,6 +167,24 @@ final class GPUSampler {
             entry = IOIteratorNext(iterator)
         }
         return accelerators
+    }
+
+    static func utilization(from statistics: [String: Any]) -> Double? {
+        guard let raw = statistics["Device Utilization %"] else { return nil }
+        // Die Registry liefert auch CFBoolean, das sich als Zahl umwandeln ließe.
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return nil
+        }
+
+        let value: Double
+        if let raw = raw as? Double {
+            value = raw
+        } else if let raw = raw as? Int {
+            value = Double(raw)
+        } else {
+            return nil
+        }
+        return value.isFinite ? value : nil
     }
 
     func sample() -> Reading {
@@ -200,7 +221,10 @@ final class GPUSampler {
 
             reading.available = true
             // Bei mehreren Beschleunigern zählt der ausgelastetste.
-            reading.utilization = max(reading.utilization, number("Device Utilization %"))
+            if let value = Self.utilization(from: statistics) {
+                reading.utilization = max(reading.utilization, value)
+                reading.utilizationMeasured = true
+            }
             reading.rendererUtilization = max(reading.rendererUtilization, number("Renderer Utilization %"))
             reading.tilerUtilization = max(reading.tilerUtilization, number("Tiler Utilization %"))
             reading.memoryUsed = saturatingAdd(

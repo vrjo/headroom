@@ -773,7 +773,7 @@ final class MonitorModel: ObservableObject {
         let cpuReading = cpuSampler.sample()
         let gpuReading = gpuSampler.sample()
         fresh.cpuPercent = cpuReading.usagePercent
-        fresh.gpuPercent = gpuReading.utilization
+        fresh.gpuPercent = gpuReading.utilizationMeasured ? gpuReading.utilization : nil
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
