@@ -65,4 +65,14 @@ enum Lightweight {
     static func recordsTemperature(measuredNow: Bool, traceRunning: Bool) -> Bool {
         measuredNow || traceRunning
     }
+
+    static func thermalTraceInterval(lightweight: Bool) -> TimeInterval {
+        lightweight ? Tuning.Light.thermalTraceInterval : Tuning.thermalTraceInterval
+    }
+
+    static func thermalCaption(lightweight: Bool) -> String {
+        lightweight
+            ? "Recorded once a second since you opened this view"
+            : "Recorded twice a second since you opened this view"
+    }
 }

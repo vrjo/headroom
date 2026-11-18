@@ -475,6 +475,7 @@ final class MonitorModel: ObservableObject {
     private let thermalSampler: ThermalSampler
     private let frequencySampler = FrequencySampler()
     private var thermalTimer: Timer?
+    private var thermalTimerInterval: TimeInterval = 0
     private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
@@ -878,7 +879,9 @@ final class MonitorModel: ObservableObject {
     /// die über die Lücke hinwegzeichnet, behauptete es trotzdem.
     private func updateThermalTrace() {
         let wanted = isPopoverOpen && metric == .thermal
-        guard wanted != (thermalTimer != nil) else { return }
+        let interval = Lightweight.thermalTraceInterval(lightweight: lightweightMode)
+        let previousTimer = thermalTimer
+        guard wanted != (previousTimer != nil) || (wanted && interval != thermalTimerInterval) else { return }
 
         guard wanted else {
             thermalTimer?.invalidate()
@@ -889,16 +892,23 @@ final class MonitorModel: ObservableObject {
             return
         }
 
-        thermalTrace.removeAll()
-        frequencySampler.reset()
-        let timer = Timer(timeInterval: Tuning.thermalTraceInterval, repeats: true) { [weak self] _ in
+        // Konzept §3.1: Beim Umschalten bleiben die Punkte mit ihrer Zeit erhalten.
+        // Die Zeichnung legt sie nach ThermalPoint.time.
+        let nextFire = previousTimer?.fireDate ?? Date().addingTimeInterval(interval)
+        previousTimer?.invalidate()
+        if previousTimer == nil {
+            thermalTrace.removeAll()
+            frequencySampler.reset()
+        }
+        let timer = Timer(fire: nextFire, interval: interval, repeats: true) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in self.tickThermal() }
         }
         // Ohne `.common` steht die Aufzeichnung still, solange jemand die Liste scrollt.
         RunLoop.main.add(timer, forMode: .common)
         thermalTimer = timer
-        tickThermal()
+        thermalTimerInterval = interval
+        if previousTimer == nil { tickThermal() }
     }
 
     private func tickThermal() {
@@ -2010,6 +2020,9 @@ extension MonitorModel {
 
     // nur für Tests
     func testAgentTimerInterval() -> TimeInterval? { agentTimer?.timeInterval }
+
+    // nur für Tests
+    func testThermalTimerInterval() -> TimeInterval? { thermalTimer?.timeInterval }
 
     // nur für Tests
     func testSetHeadSources(cpu: Double, gpu: Double, sample: MemorySample, steps: DotSteps) {

@@ -838,6 +838,28 @@ private struct ChartPlaceholder: View {
     }
 }
 
+enum ThermalTraceLayout {
+    // Solange sich die Spur füllt, reicht sie über die ganze Breite.
+    // Bei gleichmäßigen Abständen liegen die Punkte wie bei der alten Indexrechnung.
+    static func x(time: Date, first: Date, last: Date, width: CGFloat, window: TimeInterval) -> CGFloat {
+        let shown = min(last.timeIntervalSince(first), window)
+        guard shown > 0 else { return width }
+        return width - CGFloat(last.timeIntervalSince(time)) / CGFloat(shown) * width
+    }
+
+    static func nearestIndex(times: [Date], locationX: CGFloat, width: CGFloat, window: TimeInterval) -> Int? {
+        guard let first = times.first, let last = times.last else { return nil }
+        let shown = min(last.timeIntervalSince(first), window)
+        let target = shown > 0 && width > 0
+            ? last.addingTimeInterval(-Double((width - locationX) / width) * shown)
+            : last
+        // Rückwärts sucht bei gleichem Abstand zuerst nach dem größeren Index.
+        return times.indices.reversed().min {
+            abs(times[$0].timeIntervalSince(target)) < abs(times[$1].timeIntervalSince(target))
+        }
+    }
+}
+
 /// Das Diagramm der Temperatur-Ansicht.
 ///
 /// ## Warum es ein eigenes ist
@@ -861,11 +883,6 @@ private struct ThermalTrace: View {
     var body: some View {
         GeometryReader { geometry in
             let points = model.thermalTrace
-            // Solange der Puffer sich füllt, verteilen sich die Punkte über die ganze
-            // Breite, statt sich am rechten Rand zu drängen. Nach drei Minuten ist es
-            // derselbe Abstand wie zuvor.
-            let capacity = Int(Tuning.thermalTraceWindow / Tuning.thermalTraceInterval)
-            let step = geometry.size.width / CGFloat(max(min(points.count, capacity) - 1, 1))
             let floor = model.traceFloor
             let span = max(model.traceTop - floor, 1)
             let ceilings = model.clusterCeilings
@@ -881,7 +898,9 @@ private struct ThermalTrace: View {
                 guard points.count >= 2 else { return }
 
                 func x(_ index: Int) -> CGFloat {
-                    size.width - CGFloat(points.count - 1 - index) * step
+                    ThermalTraceLayout.x(time: points[index].time, first: points.first!.time,
+                                         last: points.last!.time, width: size.width,
+                                         window: Tuning.thermalTraceWindow)
                 }
                 func degreeY(_ value: Double) -> CGFloat {
                     size.height * (1 - (CGFloat(value) - floor) / span)
@@ -1042,9 +1061,9 @@ private struct ThermalTrace: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    let fromRight = (geometry.size.width - location.x) / step
-                    let index = points.count - 1 - Int(fromRight.rounded())
-                    hoverIndex = points.indices.contains(index) ? index : nil
+                    hoverIndex = ThermalTraceLayout.nearestIndex(times: points.map(\.time), locationX: location.x,
+                                                                 width: geometry.size.width,
+                                                                 window: Tuning.thermalTraceWindow)
                 case .ended:
                     hoverIndex = nil
                 }
@@ -1248,7 +1267,7 @@ private struct ProgramList: View {
         // **Eine Zeile wie alle anderen.** Die Legende brach hier auf drei Zeilen um,
         // und das Fenster sprang bei jedem Wechsel nach TEMP um 28 Punkte. Sie steht
         // jetzt in der Tafel darunter, im festen Rahmen der Liste.
-        case .thermal: return "Recorded twice a second since you opened this view"
+        case .thermal: return Lightweight.thermalCaption(lightweight: model.lightweightMode)
         }
     }
 }

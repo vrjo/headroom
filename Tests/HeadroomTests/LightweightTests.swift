@@ -316,6 +316,79 @@ final class LightweightTests: XCTestCase {
         }
     }
 
+    func testThermalTraceInterval() {
+        XCTAssertEqual(Lightweight.thermalTraceInterval(lightweight: false), 0.5)
+        XCTAssertEqual(Lightweight.thermalTraceInterval(lightweight: true), 1)
+    }
+
+    func testThermalCaption() {
+        XCTAssertEqual(Lightweight.thermalCaption(lightweight: false),
+                       "Recorded twice a second since you opened this view")
+        XCTAssertEqual(Lightweight.thermalCaption(lightweight: true),
+                       "Recorded once a second since you opened this view")
+    }
+
+    func testThermalTraceLayoutUniformSpacing() {
+        let first = Date(timeIntervalSince1970: 123)
+        let last = first.addingTimeInterval(1)
+        let times = [first, first.addingTimeInterval(0.5), last]
+        let positions = times.map {
+            ThermalTraceLayout.x(time: $0, first: first, last: last, width: 100, window: 180)
+        }
+        XCTAssertEqual(positions, [0, 50, 100])
+    }
+
+    func testThermalTraceLayoutMixedSpacing() {
+        let first = Date(timeIntervalSince1970: 123)
+        let last = first.addingTimeInterval(3)
+        let times = [0, 0.5, 1, 2, 3].map { first.addingTimeInterval($0) }
+        let positions = times.map {
+            ThermalTraceLayout.x(time: $0, first: first, last: last, width: 300, window: 180)
+        }
+        XCTAssertEqual(positions, [0, 50, 100, 200, 300])
+        XCTAssertEqual(ThermalTraceLayout.x(time: last.addingTimeInterval(-90),
+                                           first: last.addingTimeInterval(-200), last: last,
+                                           width: 300, window: 180), 150)
+    }
+
+    func testThermalTraceHoverNearestByTime() {
+        let first = Date(timeIntervalSince1970: 123)
+        let times = [0, 0.5, 1, 2, 3].map { first.addingTimeInterval($0) }
+        XCTAssertEqual(ThermalTraceLayout.nearestIndex(times: times, locationX: 160, width: 300, window: 180), 3)
+        XCTAssertEqual(ThermalTraceLayout.nearestIndex(times: times, locationX: 40, width: 300, window: 180), 1)
+        XCTAssertEqual(ThermalTraceLayout.nearestIndex(times: times, locationX: 300, width: 300, window: 180), 4)
+        XCTAssertEqual(ThermalTraceLayout.nearestIndex(times: times, locationX: 150, width: 300, window: 180), 3)
+        XCTAssertNil(ThermalTraceLayout.nearestIndex(times: [], locationX: 160, width: 300, window: 180))
+    }
+
+    @MainActor
+    func testThermalTraceKeepsPointsOnModeSwitch() throws {
+        let model = MonitorModel.shared
+        let savedMetric = model.metric
+        let savedMode = model.lightweightMode
+        model.lightweightMode = false
+        model.metric = .thermal
+        model.popoverOpened()
+        defer {
+            model.metric = savedMetric
+            model.lightweightMode = savedMode
+            model.popoverClosed()
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(1.3))
+        let n = model.thermalTrace.count
+        XCTAssertGreaterThan(n, 1)
+        let firstTime = try XCTUnwrap(model.thermalTrace.first).time
+
+        model.lightweightMode = true
+        XCTAssertEqual(model.thermalTrace.count, n)
+        XCTAssertEqual(model.thermalTrace.first?.time, firstTime)
+        XCTAssertEqual(model.testThermalTimerInterval(), 1)
+
+        RunLoop.main.run(until: Date().addingTimeInterval(1.2))
+        XCTAssertGreaterThan(model.thermalTrace.count, n)
+    }
+
     private func sampleWithReadings() -> MemorySample {
         var sample = memorySample()
         sample.cpuPercent = 30
