@@ -463,6 +463,7 @@ final class MonitorModel: ObservableObject {
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
     private let powerSampler: PowerSampler
+    private var powerSampleCount = 0
     private let batterySampler = BatterySampler()
     /// Je Zeile eine eigene Erinnerung — siehe `SensorHold`.
     private var cpuTemperatureHold = SensorHold()
@@ -778,11 +779,18 @@ final class MonitorModel: ObservableObject {
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
 
-        // Spannung, Strom und die Registry des Akkus nur, solange jemand hinsieht:
-        // sie stehen ausschließlich in der Energie-Ansicht. Die drei Leistungswerte
-        // laufen immer mit, weil sie in die Menüleiste gehören.
-        let showingEnergy = isPopoverOpen && (metric == .energy || metric == .battery)
-        power = powerSampler.sample(detailed: showingEnergy)
+        // Nur der sichtbare Energiereiter zählt: Einstellungen und Hilfe zeigen ihn
+        // nicht. Das gilt auch ohne Lightweight-Modus für die Detailwerte.
+        let showingEnergy = isPopoverOpen && page == .main && (metric == .energy || metric == .battery)
+        if Lightweight.measuresPower(lightweight: lightweightMode, showWatts: showWatts,
+                                     showBattery: showBattery, batteryPresent: battery.available,
+                                     showingEnergy: showingEnergy) {
+            powerSampleCount += 1
+            power = powerSampler.sample(detailed: showingEnergy)
+        } else {
+            // L2b: Kein SMC-Zugriff ohne Abnehmer.
+            power = PowerSampler.Reading()
+        }
         if showingEnergy {
             batterySampler.refresh()
             battery = batterySampler.reading
@@ -825,7 +833,7 @@ final class MonitorModel: ObservableObject {
         // die erste Prozessormessung, die mangels Vorwert eine erfundene Null ist.
         if cpuReading.measured,
            history.last.map({ fresh.time.timeIntervalSince($0.time) >= historyPointInterval }) ?? true {
-            history.append(fresh)
+            history.append(Lightweight.recorded(fresh, lightweight: lightweightMode))
             trimHistory()
         }
 
@@ -1989,6 +1997,12 @@ final class MonitorModel: ObservableObject {
 
 #if DEBUG
 extension MonitorModel {
+    // nur für Tests
+    func testTick() { tickPressure() }
+
+    // nur für Tests
+    func testPowerSampleCount() -> Int { powerSampleCount }
+
     // nur für Tests
     func testSetHeadSources(cpu: Double, gpu: Double, sample: MemorySample, steps: DotSteps) {
         displayCPU = cpu

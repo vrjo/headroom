@@ -82,6 +82,138 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(GPUSampler.utilization(from: ["Device Utilization %": 37]), 37)
     }
 
+    func testRecordedDropsGPUAndPowerInLightweight() {
+        let recorded = Lightweight.recorded(sampleWithReadings(), lightweight: true)
+
+        XCTAssertNil(recorded.gpuPercent)
+        XCTAssertNil(recorded.watts)
+        XCTAssertNil(recorded.dcInWatts)
+        XCTAssertEqual(recorded.cpuPercent, 30)
+        XCTAssertEqual(recorded.batteryPercent, 80)
+        XCTAssertEqual(recorded.cpuTemperature, 50)
+    }
+
+    func testRecordedKeepsAllWithoutLightweight() {
+        let recorded = Lightweight.recorded(sampleWithReadings(), lightweight: false)
+
+        XCTAssertEqual(recorded.cpuPercent, 30)
+        XCTAssertEqual(recorded.gpuPercent, 40)
+        XCTAssertEqual(recorded.watts, 12)
+        XCTAssertEqual(recorded.dcInWatts, 20)
+        XCTAssertEqual(recorded.batteryPercent, 80)
+        XCTAssertEqual(recorded.cpuTemperature, 50)
+    }
+
+    func testMeasuresPowerTable() {
+        let cases: [(showWatts: Bool, showBattery: Bool, batteryPresent: Bool,
+                     showingEnergy: Bool, expected: Bool)] = [
+            (false, false, false, false, false),
+            (true, false, false, false, true),
+            (false, true, true, false, true),
+            (false, false, false, true, true),
+            (false, true, false, false, false),
+            (false, false, true, false, false),
+        ]
+
+        for entry in cases {
+            XCTAssertTrue(Lightweight.measuresPower(lightweight: false, showWatts: entry.showWatts,
+                showBattery: entry.showBattery, batteryPresent: entry.batteryPresent,
+                showingEnergy: entry.showingEnergy), "\(entry)")
+            XCTAssertEqual(Lightweight.measuresPower(lightweight: true, showWatts: entry.showWatts,
+                showBattery: entry.showBattery, batteryPresent: entry.batteryPresent,
+                showingEnergy: entry.showingEnergy), entry.expected, "\(entry)")
+        }
+    }
+
+    @MainActor
+    func testPowerSamplerCallsUnderRest() {
+        let model = MonitorModel.shared
+        var opened = false
+        let savedWatts = model.showWatts
+        let savedBattery = model.showBattery
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        defer {
+            if opened { model.popoverClosed() }
+            model.showWatts = savedWatts
+            model.showBattery = savedBattery
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        model.popoverClosed()
+        model.showWatts = false
+        model.showBattery = false
+        model.metric = .ram
+        model.lightweightMode = true
+        let before = model.testPowerSampleCount()
+        for _ in 0..<3 { model.testTick() }
+        XCTAssertEqual(model.testPowerSampleCount(), before)
+        XCTAssertNil(model.power.systemTotal)
+
+        model.popoverOpened()
+        opened = true
+        model.page = .main
+        model.metric = .energy
+        model.testTick()
+        XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+    }
+
+    @MainActor
+    func testPowerRestsOnSettingsPage() {
+        let model = MonitorModel.shared
+        var opened = false
+        let savedWatts = model.showWatts
+        let savedBattery = model.showBattery
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        defer {
+            if opened { model.popoverClosed() }
+            model.showWatts = savedWatts
+            model.showBattery = savedBattery
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        model.lightweightMode = true
+        model.showWatts = false
+        model.showBattery = false
+        model.popoverOpened()
+        opened = true
+        model.metric = .energy
+        model.page = .settings
+        let before = model.testPowerSampleCount()
+        model.testTick()
+        XCTAssertEqual(model.testPowerSampleCount(), before)
+
+        model.page = .main
+        model.testTick()
+        XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+    }
+
+    private func sampleWithReadings() -> MemorySample {
+        var sample = memorySample()
+        sample.cpuPercent = 30
+        sample.gpuPercent = 40
+        sample.watts = 12
+        sample.dcInWatts = 20
+        sample.batteryPercent = 80
+        sample.cpuTemperature = 50
+        return sample
+    }
+
     private func memorySample() -> MemorySample {
         MemorySample(time: Date(timeIntervalSince1970: 123), total: 1_024, appMemory: 256,
                      wired: 128, compressed: 64, cachedFiles: 256, free: 128,

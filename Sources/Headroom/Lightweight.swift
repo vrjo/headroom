@@ -25,4 +25,20 @@ enum Lightweight {
         let note = "Everything older is deleted, not just hidden. Four hours is a hard limit that no setting can exceed."
         return lightweight ? note + " Applies to memory, processor and battery." : note
     }
+
+    static func recorded(_ sample: MemorySample, lightweight: Bool) -> MemorySample {
+        guard lightweight else { return sample }
+        var recorded = sample
+        recorded.gpuPercent = nil
+        recorded.watts = nil
+        recorded.dcInWatts = nil
+        return recorded
+    }
+
+    /// Ein beobachtender Fern-Mac zählt dabei nicht als Abnehmer. Diese bekannte
+    /// Einschränkung steht im Hinweis zum Lightweight-Modus.
+    static func measuresPower(lightweight: Bool, showWatts: Bool, showBattery: Bool,
+                              batteryPresent: Bool, showingEnergy: Bool) -> Bool {
+        !lightweight || showingEnergy || showWatts || (showBattery && batteryPresent)
+    }
 }
