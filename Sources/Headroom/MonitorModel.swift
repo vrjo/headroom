@@ -266,6 +266,8 @@ final class MonitorModel: ObservableObject {
     private var agentGroupMemory = AgentGroupMemory()
     private var agentReportHeld = false
     private var collapsedAgentChats: [String: AgentGroup] = [:]
+    private var openedAgentChats: Set<String> = []
+    private var agentCollapsePending: [String: Date] = [:]
     private var reserveLowSince: Date?
     private var reserveUserActionPending = false
     private var agentActionSurface: AgentsSurface = .board
@@ -1509,9 +1511,11 @@ final class MonitorModel: ObservableObject {
         var expanded = expandedAgentChats
         if expanded.contains(id) {
             expanded.remove(id)
+            openedAgentChats.remove(id)
             if agentsKeepExpanded { collapsedAgentChats[id] = agentGroups[id] }
         } else {
             expanded.insert(id)
+            openedAgentChats.insert(id)
             collapsedAgentChats.removeValue(forKey: id)
         }
         updateAgentExpansion(current: expanded, actionSurface: surface)
@@ -1626,8 +1630,13 @@ final class MonitorModel: ObservableObject {
             keepExpanded: agentsKeepExpanded,
             tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
             report: agentReport, remoteStates: remoteStates, reserve: agentReserve.bubble,
-            limit: AgentsLayout.maxAllRows)
+            limit: AgentsLayout.maxAllRows, openedByUser: openedAgentChats, since: agentGroupMemory.since,
+            pending: agentCollapsePending, now: Date())
         collapsedAgentChats = next.collapsed
+        if agentReport != nil {
+            openedAgentChats = next.openedByUser
+            agentCollapsePending = next.pending
+        }
         // Beide Reserven entstehen vor der Veröffentlichung des Aufklappzustands.
         let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
         let appsLine = agentReport?.apps.contains { $0.footprint > 0 } == true

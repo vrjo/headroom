@@ -150,4 +150,79 @@ final class KeepExpandedTests: XCTestCase {
         XCTAssertEqual(limited.visibleRows, 7) // +2 Überschriften, +1 separate Fernrechner-more
         XCTAssertEqual(limited.reserve.rows, 7) // +2 Überschriften, +1 separate Fernrechner-more
     }
+
+    func testWaitingChatStaysOpenBeforeDelay() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let start = now.addingTimeInterval(-59)
+        let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
+            groups: ["a": .waiting], collapsed: [:], since: ["a": start], now: now)
+
+        XCTAssertEqual(result.expanded, ["a"])
+        XCTAssertEqual(result.pending["a"], start)
+    }
+
+    func testWaitingChatCollapsesAfterDelay() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
+            groups: ["a": .waiting], collapsed: [:], since: ["a": now.addingTimeInterval(-60)], now: now)
+
+        XCTAssertTrue(result.expanded.isEmpty)
+        XCTAssertTrue(result.pending.isEmpty)
+    }
+
+    func testClockStartsNowWithoutSince() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let initial = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
+            groups: ["a": .waiting], collapsed: [:], now: now)
+
+        XCTAssertEqual(initial.expanded, ["a"])
+        XCTAssertEqual(initial.pending["a"], now)
+
+        let later = AgentsLayout.keepExpanded(current: initial.expanded, chats: [chat()],
+            groups: ["a": .waiting], collapsed: [:], pending: initial.pending, now: now.addingTimeInterval(60))
+
+        XCTAssertTrue(later.expanded.isEmpty)
+        XCTAssertTrue(later.pending.isEmpty)
+    }
+
+    func testBackToWorkingKeepsOpenAndClearsClock() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
+            groups: ["a": .working], collapsed: [:], pending: ["a": now.addingTimeInterval(-60)], now: now)
+
+        XCTAssertEqual(result.expanded, ["a"])
+        XCTAssertTrue(result.pending.isEmpty)
+    }
+
+    func testUserOpenedChatNeverAutoCollapses() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()], groups: ["a": .waiting],
+            collapsed: [:], openedByUser: ["a"], since: ["a": now.addingTimeInterval(-600)], now: now)
+
+        XCTAssertEqual(result.expanded, ["a"])
+        XCTAssertEqual(result.openedByUser, ["a"])
+        XCTAssertTrue(result.pending.isEmpty)
+    }
+
+    func testUserOpenedEndsWhenWorking() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
+            groups: ["a": .working], collapsed: [:], openedByUser: ["a"], now: now)
+
+        XCTAssertEqual(result.expanded, ["a"])
+        XCTAssertTrue(result.openedByUser.isEmpty)
+    }
+
+    func testIdleAndLeftRunningAlsoCollapse() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let start = now.addingTimeInterval(-60)
+        let chats: [(AgentGroup, AgentChat)] = [(.idle, chat()), (.leftRunning, chat(kind: .leftRunning))]
+        for (group, agentChat) in chats {
+            let result = AgentsLayout.keepExpanded(current: ["a"], chats: [agentChat],
+                groups: ["a": group], collapsed: [:], since: ["a": start], now: now)
+
+            XCTAssertTrue(result.expanded.isEmpty, "\(group)")
+            XCTAssertTrue(result.pending.isEmpty, "\(group)")
+        }
+    }
 }

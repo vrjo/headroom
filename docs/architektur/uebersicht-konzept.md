@@ -100,7 +100,7 @@ Wiederverwendet wird der bewährte Größenmechanismus (`intrinsicContentSize`, 
 
 **[E7] „Immer aufgeklappt“.** Schalter im Kopf (UserDefaults `agentsKeepExpanded`), gilt für Blase und Board. Bedeutung: Jeder Chat der
 Gruppe „arbeitet“ klappt von selbst auf (Agentenzeilen + Verlaufsstreifen); „wartet“, „idle“ und „left running“ öffnen nicht von selbst
-(Stand 2026-11-17, vorher auch „wartet“). Ein schon offener Chat bleibt offen, auch wenn er von „arbeitet“ auf „wartet“ wechselt.
+(Stand 2026-11-17, vorher auch „wartet“). Ein Chat, der nicht mehr „arbeitet“ (wartet, idle, left running), klappt 60 s nach dem Wechsel von selbst zu (Stand 2026-11-18), außer der Nutzer hat ihn von Hand geöffnet; wird er vorher wieder „arbeitet“, bleibt er offen.
 Ein von Hand zugeklappter Chat bleibt zu, bis er die Gruppe wechselt. Dazu ändert sich: Aufklappen ist für jeden Claude-Chat erlaubt
 (auch ohne laufende Agenten, wegen des Verlaufs) und wird beim Schließen der Blase nicht mehr geleert, solange das Board offen ist.
 

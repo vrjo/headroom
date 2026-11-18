@@ -450,28 +450,61 @@ enum AgentsLayout {
         return expanded.intersection(open)
     }
 
+    // Sekunden bis zum automatischen Zuklappen nach dem Ende der Arbeitsphase.
+    static let autoCollapseDelay: TimeInterval = 60
+
+    // Aufrufer mit explizitem Zweier-Tupel behalten ihren Rückgabetyp.
+    @_disfavoredOverload
     static func keepExpanded(current: Set<String>, chats: [AgentChat], groups: [String: AgentGroup],
                              collapsed: [String: AgentGroup])
         -> (expanded: Set<String>, collapsed: [String: AgentGroup]) {
+        let next = keepExpanded(current: current, chats: chats, groups: groups, collapsed: collapsed,
+                                openedByUser: [])
+        return (next.expanded, next.collapsed)
+    }
+
+    static func keepExpanded(current: Set<String>, chats: [AgentChat], groups: [String: AgentGroup],
+                             collapsed: [String: AgentGroup], openedByUser: Set<String> = [],
+                             since: [String: Date] = [:], pending: [String: Date] = [:], now: Date = Date())
+        -> (expanded: Set<String>, collapsed: [String: AgentGroup], openedByUser: Set<String>,
+            pending: [String: Date]) {
         let collapsedNext = collapsed.filter { groups[$0.key] == $0.value }
+        let chatIDs = Set(chats.map(\.id))
+        let openedNext = openedByUser.intersection(chatIDs).filter { groups[$0] != .working }
         // Nur live arbeitende Chats klappen von selbst auf; wartende bleiben zu, bis der Nutzer sie öffnet.
         let auto = Set(chats.filter { groups[$0.id] == .working && canExpand($0) }.map(\.id))
-        return (pruneExpanded(current.union(auto).subtracting(collapsedNext.keys), chats: chats), collapsedNext)
+        var open = current.union(auto).subtracting(collapsedNext.keys)
+        var pendingNext: [String: Date] = [:]
+        for id in open {
+            guard let group = groups[id], group != .working, !openedNext.contains(id) else { continue }
+            let start = pending[id] ?? since[id] ?? now
+            if now.timeIntervalSince(start) >= autoCollapseDelay {
+                open.remove(id)
+            } else {
+                pendingNext[id] = start
+            }
+        }
+        let expanded = pruneExpanded(open, chats: chats)
+        return (expanded, collapsedNext, openedNext, pendingNext.filter { expanded.contains($0.key) })
     }
 
     /// Aufklappzustand und Höhenbedarf entstehen gemeinsam, bevor das Modell sie veröffentlicht.
     static func expansionState(current: Set<String>, chats: [AgentChat], groups: [String: AgentGroup],
                                collapsed: [String: AgentGroup], keepExpanded: Bool, tab: AgentsTab,
                                report: AgentReport?, remoteStates: [RemoteHostState], reserve: AgentsReserve,
-                               limit: Int)
-        -> (expanded: Set<String>, collapsed: [String: AgentGroup], visibleRows: Int, reserve: AgentsReserve) {
+                               limit: Int, openedByUser: Set<String> = [], since: [String: Date] = [:],
+                               pending: [String: Date] = [:], now: Date = Date())
+        -> (expanded: Set<String>, collapsed: [String: AgentGroup], visibleRows: Int, reserve: AgentsReserve,
+            openedByUser: Set<String>, pending: [String: Date]) {
         let next = keepExpanded
-            ? Self.keepExpanded(current: current, chats: chats, groups: groups, collapsed: collapsed)
-            : (expanded: pruneExpanded(current, chats: chats), collapsed: [String: AgentGroup]())
+            ? Self.keepExpanded(current: current, chats: chats, groups: groups, collapsed: collapsed,
+                                openedByUser: openedByUser, since: since, pending: pending, now: now)
+            : (expanded: pruneExpanded(current, chats: chats), collapsed: [:],
+               openedByUser: openedByUser, pending: [:])
         let count = visibleRows(tab: tab, report: report, remoteStates: remoteStates,
                                 groups: groups, expanded: next.expanded, limit: limit)
         let needed = Self.needed(visibleRows: count, appsLine: report?.apps.contains { $0.footprint > 0 } == true)
-        return (next.expanded, next.collapsed, count, reserve.grown(to: needed))
+        return (next.expanded, next.collapsed, count, reserve.grown(to: needed), next.openedByUser, next.pending)
     }
 
     static func needed(for report: AgentReport?, expanded: Set<String> = []) -> AgentsReserve {
