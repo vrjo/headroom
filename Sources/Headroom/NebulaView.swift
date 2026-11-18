@@ -452,7 +452,9 @@ private struct Header: View {
             // Takt, eigene Skala. In den gemeinsamen `Trace` gefaltet, hätte jede
             // Zeile dort eine Ausnahme für sie tragen müssen.
             Group {
-                if model.metric == .thermal {
+                if !Lightweight.showsHistoryChart(metric: model.metric, lightweight: model.lightweightMode) {
+                    ChartPlaceholder(text: model.metric == .gpu ? Lightweight.gpuHistoryOff : Lightweight.powerHistoryOff)
+                } else if model.metric == .thermal {
                     ThermalTrace(model: model, hoverIndex: $hoverIndex)
                 } else {
                     Trace(model: model, hoverIndex: $hoverIndex, marker: index)
@@ -469,7 +471,7 @@ private struct Header: View {
             .overlay(alignment: .topLeading) {
                 if model.metric == .thermal {
                     scaleLabel(String(Int(model.traceTop)) + "°")
-                } else if model.metric == .energy {
+                } else if model.metric == .energy, !model.lightweightMode {
                     scaleLabel(String(Int(model.chartTop)) + " W")
                 }
             }
@@ -811,6 +813,27 @@ private struct Trace: View {
                     hoverIndex = nil
                 }
             }
+        }
+    }
+}
+
+private struct ChartPlaceholder: View {
+    let text: String
+
+    var body: some View {
+        ZStack {
+            Canvas(opaque: false) { context, size in
+                for fraction in [0.0, 0.5, 1.0] {
+                    var grid = Path()
+                    let y = size.height * fraction
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                    context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
+                }
+            }
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(Nebula.mute)
         }
     }
 }
@@ -1694,7 +1717,9 @@ private struct EnergyPanel: View {
                     watts("Battery", model.power.battery)
                     watts("DC In", model.power.dcIn)
                     watts("System total", model.power.systemTotal)
-                    watts("Average system total", averageWatts)
+                    if !model.lightweightMode {
+                        watts("Average system total", averageWatts)
+                    }
                 }
 
                 if model.power.dcInVolts != nil || model.power.railVolts != nil {

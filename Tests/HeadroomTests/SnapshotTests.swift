@@ -76,6 +76,38 @@ final class SnapshotTests: XCTestCase {
         try render(PopoverView(model: model), name: "settings-lightweight-on", into: output)
     }
 
+    @MainActor
+    func testRenderLightweightCharts() throws {
+        let output = try snapshotOutput()
+        _ = NSApplication.shared
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedExpanded = model.programsExpanded
+        model.popoverOpened()
+        defer {
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.programsExpanded = savedExpanded
+            model.popoverClosed()
+        }
+
+        model.programsExpanded = true
+        settle(4)
+        var heights: [String: CGFloat] = [:]
+        for lightweight in [false, true] {
+            for metric in [Metric.ram, .cpu, .gpu, .energy, .battery, .thermal] {
+                model.lightweightMode = lightweight
+                model.metric = metric
+                settle(metric == .thermal ? 6 : 2)
+                let size = try render(PopoverView(model: model),
+                                      name: "lightweight-\(lightweight ? "on" : "off")-\(metric.rawValue)", into: output)
+                heights["\(lightweight)-\(metric.rawValue)"] = size.height
+            }
+        }
+        XCTAssertEqual(Set(heights.values).count, 1, "\(heights)")
+    }
+
     private func snapshotOutput() throws -> String {
         let environment = ProcessInfo.processInfo.environment
         guard let output = environment["HEADROOM_SNAPSHOTS"],
@@ -283,8 +315,9 @@ final class SnapshotTests: XCTestCase {
     }
 
     @MainActor
+    @discardableResult
     private func render<V: View>(_ view: V, name: String, into directory: String,
-                                 onePixelPerPoint: Bool = false) throws {
+                                 onePixelPerPoint: Bool = false) throws -> CGSize {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(
@@ -314,6 +347,7 @@ final class SnapshotTests: XCTestCase {
         host.cacheDisplay(in: host.bounds, to: rep)
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+        return host.bounds.size
     }
 
     /// Feste Fernwerte in allen Zuständen, ohne Modell und ohne Home.

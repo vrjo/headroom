@@ -41,4 +41,11 @@ enum Lightweight {
                               batteryPresent: Bool, showingEnergy: Bool) -> Bool {
         !lightweight || showingEnergy || showWatts || (showBattery && batteryPresent)
     }
+
+    static func showsHistoryChart(metric: Metric, lightweight: Bool) -> Bool {
+        !lightweight || (metric != .gpu && metric != .energy)
+    }
+
+    static let gpuHistoryOff = "Graphics history is off in Lightweight mode."
+    static let powerHistoryOff = "Power history is off in Lightweight mode."
 }

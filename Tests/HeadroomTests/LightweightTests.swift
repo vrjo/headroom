@@ -104,6 +104,19 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(recorded.cpuTemperature, 50)
     }
 
+    func testShowsHistoryChartTable() {
+        for metric in Metric.allCases {
+            XCTAssertTrue(Lightweight.showsHistoryChart(metric: metric, lightweight: false), "\(metric)")
+            XCTAssertEqual(Lightweight.showsHistoryChart(metric: metric, lightweight: true),
+                           metric != .gpu && metric != .energy, "\(metric)")
+        }
+    }
+
+    func testPlaceholderTexts() {
+        XCTAssertEqual(Lightweight.gpuHistoryOff, "Graphics history is off in Lightweight mode.")
+        XCTAssertEqual(Lightweight.powerHistoryOff, "Power history is off in Lightweight mode.")
+    }
+
     func testMeasuresPowerTable() {
         let cases: [(showWatts: Bool, showBattery: Bool, batteryPresent: Bool,
                      showingEnergy: Bool, expected: Bool)] = [
