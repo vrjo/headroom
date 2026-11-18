@@ -18,7 +18,8 @@ enum Lightweight {
     static let hint = """
         Paused: graphics and power history. Slower: system processes in the CPU list (every minute), agent count (every 30 s), menu bar temperature (every 5 s), figures in this window (every 2 s). \
         The temperature view records once a second; while it is open, it and the menu bar temperature update once a second. \
-        Power is not measured while the power readout is off and the battery percentage is off or this Mac has no battery, unless the POWER or BATTERY view is open; a Mac that monitors this one then shows no watts for it.
+        Power is not measured while the power readout is off and the battery percentage is off or this Mac has no battery, unless the POWER or BATTERY view is open; a Mac that monitors this one then shows no watts for it. \
+        The power readout changes only when the reading moves by more than 2 W.
         """
 
     static func timeSpanNote(lightweight: Bool) -> String {
@@ -86,5 +87,9 @@ enum Lightweight {
                                publish: Bool, lightweightOpen: Bool) -> Bool {
         guard lightweightOpen else { return sinceLast.map { $0 >= pointInterval } ?? true }
         return publish && (sinceLast.map { $0 >= pointInterval - Tuning.tickInterval / 2 } ?? true)
+    }
+
+    static func wattsDeadband(lightweight: Bool) -> Double {
+        lightweight ? Tuning.Light.wattsDeadband : Tuning.wattsDeadband
     }
 }

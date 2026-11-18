@@ -1083,9 +1083,10 @@ final class MonitorModel: ObservableObject {
         }
         let dcIn = dcInWattsHold.update(latestPower.dcIn)
         let current = menuBar.watts
+        let deadband = Lightweight.wattsDeadband(lightweight: lightweightMode)
         let next = WattsReadout(
-            dcIn: dcIn.map { Watts.settle($0, shown: current?.dcIn) },
-            systemTotal: Watts.settle(system, shown: current?.systemTotal)
+            dcIn: dcIn.map { Watts.settle($0, shown: current?.dcIn, deadband: deadband) },
+            systemTotal: Watts.settle(system, shown: current?.systemTotal, deadband: deadband)
         )
         if current != next { menuBar.watts = next }
     }
