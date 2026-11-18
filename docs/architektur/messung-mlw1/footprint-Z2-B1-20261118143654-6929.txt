@@ -1,0 +1,294 @@
+# minute 0 2026-11-18T14:37:30
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4032 KB         18    MALLOC_SMALL
+2448 KB        0 B          0 B        101    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 576 KB        0 B          0 B          1    libdispatch
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 336 KB        0 B       144 KB         18    stack
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  64 KB        0 B          0 B          4    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5248 KB       8467    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+
+# minute 1 2026-11-18T14:38:30
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4304 KB         18    MALLOC_SMALL
+2448 KB        0 B          0 B        102    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 368 KB        0 B       208 KB          1    libdispatch
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 336 KB        0 B       144 KB         22    stack
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  48 KB        0 B          0 B          3    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5728 KB       8471    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+
+# minute 2 2026-11-18T14:39:30
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4480 KB         18    MALLOC_SMALL
+2544 KB        0 B          0 B        106    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 384 KB        0 B       192 KB         24    stack
+ 368 KB        0 B       208 KB          1    libdispatch
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  48 KB        0 B          0 B          3    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5952 KB       8477    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+
+# minute 3 2026-11-18T14:40:31
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4480 KB         18    MALLOC_SMALL
+2704 KB        0 B          0 B        115    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 368 KB        0 B       208 KB          1    libdispatch
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 304 KB        0 B        96 KB         20    stack
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  48 KB        0 B          0 B          3    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5856 KB       8482    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+
+# minute 4 2026-11-18T14:41:32
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4480 KB         18    MALLOC_SMALL
+2768 KB        0 B          0 B        116    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 416 KB        0 B          0 B         20    stack
+ 368 KB        0 B       208 KB          1    libdispatch
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  48 KB        0 B          0 B          3    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5760 KB       8483    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+
+# minute 5 2026-11-18T14:42:32
+======================================================================
+Headroom [3431]: 64-bit    Footprint: 39 MB (16384 bytes per page)
+======================================================================
+
+  Dirty      Clean  Reclaimable    Regions    Category
+    ---        ---          ---        ---    ---
+  25 MB        0 B      4480 KB         18    MALLOC_SMALL
+2768 KB        0 B          0 B        116    CG image
+2233 KB        0 B          0 B        866    __DATA_DIRTY
+1929 KB        0 B          0 B        960    __DATA
+1088 KB        0 B          0 B         12    MALLOC metadata
+ 896 KB        0 B          0 B         22    Owned physical footprint (unmapped) (graphics)
+ 800 KB        0 B          0 B         45    IOAccelerator (graphics)
+ 641 KB        0 B          0 B          1    page table
+ 548 KB        0 B          0 B        626    __AUTH
+ 496 KB        0 B      1072 KB         27    untagged (VM_ALLOCATE)
+ 496 KB        0 B          0 B         29    Owned physical footprint (unmapped)
+ 368 KB        0 B       208 KB          1    libdispatch
+ 352 KB        0 B       192 KB         22    stack
+ 352 KB        0 B          0 B         20    CoreAnimation
+ 298 KB        0 B          0 B       2515    unused dyld shared cache area
+ 288 KB        0 B          0 B          1    MALLOC_TINY
+ 256 KB        0 B          0 B          2    Accelerate image backing stores
+ 112 KB        0 B          0 B       1009    __AUTH_CONST
+ 112 KB        0 B          0 B          2    __TPRO_CONST
+  80 KB        0 B          0 B          8    IOKit
+  64 KB      64 KB          0 B       1017    __DATA_CONST
+  64 KB        0 B          0 B          2    IOAccelerator
+  64 KB        0 B          0 B          1    CoreUI image data
+  48 KB        0 B          0 B          3    CoreGraphics
+  32 KB        0 B          0 B          1    Activity Tracing
+  16 KB        0 B          0 B          1    tag 22
+  16 KB        0 B          0 B          1    os_alloc_once
+  16 KB        0 B          0 B          1    Foundation
+  16 KB        0 B          0 B          1    ColorSync
+    0 B      22 MB          0 B         79    mapped file
+    0 B    4448 KB          0 B       1039    __TEXT
+    0 B     144 KB          0 B          6    __LINKEDIT
+    0 B        0 B          0 B          1    __FONT_DATA
+    0 B        0 B          0 B         27    IOSurface
+    0 B        0 B          0 B          1    __CTF
+    ---        ---          ---        ---    ---
+  39 MB      27 MB      5952 KB       8485    TOTAL
+
+Auxiliary data:
+    phys_footprint: 39 MB
+    phys_footprint_peak: 102 MB
+

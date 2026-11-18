@@ -69,7 +69,17 @@ end tell" 2>>"$LOG")"
     osascript -l JavaScript scripts/klick-mlw1.js $xy >/dev/null 2>>"$LOG"
 }
 blase_auf() { [ "$(fenster)" -gt "$BASIS" ] || { statusklick 3; sleep 2; }; [ "$(fenster)" -gt "$BASIS" ]; }
-blase_zu() { [ "$(fenster)" -le "$BASIS" ] || { statusklick 3; sleep 2; }; }
+# Schließt die Blase und prüft das: das Fenster schließt verzögert, ein Klick kann auch ins Leere gehen
+# (K5 vom 2026-11-18: Z1-B1/B2 liefen bei offener Blase). Bis zu 3 Klicks, je bis 8 s warten.
+blase_zu() {
+    local k w
+    for k in 1 2 3; do
+        [ "$(fenster)" -le "$BASIS" ] && return 0
+        statusklick 3
+        for w in 1 2 3 4; do sleep 2; [ "$(fenster)" -le "$BASIS" ] && { sleep 1; return 0; }; done
+    done
+    [ "$(fenster)" -le "$BASIS" ]
+}
 
 # Schaltet den Modus in den Einstellungen um und prüft das Ergebnis über die gespeicherte Einstellung.
 setze_modus() { # 0|1
@@ -129,7 +139,7 @@ APPLESCRIPT
 
 zustand() { # Z → Oberfläche herstellen
     case "$1" in
-        Z1|Z2) blase_zu ;;
+        Z1|Z2) blase_zu || return 1 ;;
         Z3) blase_auf && knopf_fuer ram ;;
         Z4) blase_auf && knopf_fuer cpu ;;
         Z5) blase_auf && knopf_fuer gpu ;;
@@ -147,8 +157,19 @@ teil() { # Z Modus(0|1) Label Zusatz…
         setze_modus "$m" || return 8
         zustand "$z" || { note "$label: Zustand $z ließ sich nicht herstellen"; return 7; }
         note "$label Versuch $versuch: Modus=$(modus) metric=$(defaults read com.headroom.app metric) Fenster=$(fenster)"
+        zeilen="$(wc -l < "$OUT/teile.csv" 2>/dev/null || echo 0)"
         scripts/measure-mlw1.sh "$(hpid)" 10 "$OUT" "$label" "$@" 2>>"$LOG"; rc=$?
         note "$label Versuch $versuch: Exit $rc, gesperrt=$(gesperrt && echo ja || echo nein)"
+        # Blase nach dem Teil noch im richtigen Zustand? Sonst Teil verwerfen (Zeile in teile.csv streichen) und wiederholen.
+        # (K5 vom 2026-11-18: in Z7 schloss die Blase von selbst bzw. stand schon zu.)
+        if [ "$rc" -eq 0 ]; then
+            case "$z" in Z1|Z2) [ "$(fenster)" -le "$BASIS" ] && ok=1 || ok=0 ;; *) [ "$(fenster)" -gt "$BASIS" ] && ok=1 || ok=0 ;; esac
+            if [ "$ok" -eq 0 ]; then
+                note "$label Versuch $versuch: Fenster am Ende $(fenster) passt nicht zum Zustand $z – Teil verworfen"
+                head -n "$zeilen" "$OUT/teile.csv" > "$OUT/teile.csv.neu" && mv "$OUT/teile.csv.neu" "$OUT/teile.csv"
+                rc=5
+            fi
+        fi
         [ "$rc" -eq 0 ] && break
     done
     sample "$(hpid)" 10 -file "$OUT/sample-$label.txt" >/dev/null 2>>"$LOG"

@@ -1,0 +1,489 @@
+02:18:41 Bildschirm ist gesperrt – bitte entsperren und neu starten.
+11:18:39 Start probe. PID 59004, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:18:42 Blase offen: ja
+11:18:43 Reiter ram: ok
+11:18:45 Reiter cpu: ok
+11:18:49 Reiter gpu: ok
+11:18:56 Reiter energy: NICHT gefunden
+11:19:01 Reiter thermal: ok
+11:19:07 Reiter battery: ok
+272:278: execution error: „System Events“ hat einen Fehler erhalten: item 2 of position of item 1 of every button of group 1 of window 1 of application process "Headroom" kann nicht in Typ specifier umgewandelt werden. (-1700)
+11:19:09 Modus ließ sich nicht auf 1 stellen (ist 0)
+11:19:09 Umschalten: FEHLER
+11:26:23 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:26:25 Blase offen: NEIN
+11:26:31 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:26:34 Blase offen: NEIN
+11:26:39 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:26:42 Blase offen: ja
+11:26:43 Reiter ram: NICHT gefunden
+11:26:47 Reiter cpu: ok
+11:26:50 Reiter gpu: ok
+11:26:54 Reiter energy: ok
+11:26:57 Reiter thermal: ok
+11:27:00 Reiter battery: ok
+button 1 of group 1 of window 1 of application process Headroom
+11:27:07 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:27:12 Modus = 0
+11:27:12 Umschalten: ok
+11:27:35 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:27:37 Blase offen: NEIN
+11:27:42 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:27:44 Blase offen: ja
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:46 Reiter ram: NICHT gefunden
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:48 Reiter cpu: NICHT gefunden
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:50 Reiter gpu: ok
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:52 Reiter energy: NICHT gefunden
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:54 Reiter thermal: NICHT gefunden
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+11:27:56 Reiter battery: NICHT gefunden
+569:573: execution error: „System Events“ hat einen Fehler erhalten: „rest of process "Headroom"“ kann nicht als „{{4491, 1}, {4536, 2}, {4580, 3}, {4624, 4}, {4684, 5}, {4735, 6}}“ gesetzt werden. (-10006)
+button 1 of group 1 of window 1 of application process Headroom
+11:28:03 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:28:08 Modus = 0
+11:28:08 Umschalten: ok
+11:28:18 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:28:21 Blase offen: ja
+button 1 of group 1 of window 1 of application process Headroom
+11:28:23 Reiter ram: ok
+button 2 of group 1 of window 1 of application process Headroom
+11:28:25 Reiter cpu: NICHT gefunden
+button 3 of group 1 of window 1 of application process Headroom
+11:28:27 Reiter gpu: NICHT gefunden
+button 4 of group 1 of window 1 of application process Headroom
+11:28:29 Reiter energy: NICHT gefunden
+button 5 of group 1 of window 1 of application process Headroom
+11:28:31 Reiter thermal: ok
+button 6 of group 1 of window 1 of application process Headroom
+11:28:34 Reiter battery: ok
+button 1 of group 1 of window 1 of application process Headroom
+button 1 of group 1 of window 1 of application process Headroom
+11:28:43 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:28:48 Modus = 0
+11:28:48 Umschalten: ok
+11:31:29 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:31:31 Blase offen: NEIN
+11:31:36 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:31:38 Blase offen: ja
+button 1 of group 1 of window 1 of application process Headroom
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:31:43 Reiter ram: NICHT gefunden
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:31:45 Reiter cpu: ok
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:31:50 Reiter gpu: NICHT gefunden
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:31:55 Reiter energy: NICHT gefunden
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:32:00 Reiter thermal: NICHT gefunden
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:32:05 Reiter battery: NICHT gefunden
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+73:80: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+button 1 of group 1 of window 1 of application process Headroom
+11:32:17 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:32:22 Modus = 0
+11:32:22 Umschalten: ok
+11:32:44 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:32:47 Blase offen: ja
+11:32:48 Reiter ram: ok
+11:32:53 Reiter cpu: NICHT gefunden
+11:32:59 Reiter gpu: NICHT gefunden
+11:33:02 Reiter energy: ok
+11:33:07 Reiter thermal: NICHT gefunden
+11:33:10 Reiter battery: ok
+63:100: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+63:100: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+button 1 of group 1 of window 1 of application process Headroom
+11:33:23 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:33:28 Modus = 0
+11:33:28 Umschalten: ok
+11:34:11 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:34:14 Blase offen: ja
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:19 Reiter ram: NICHT gefunden
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:21 Reiter cpu: ok
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:27 Reiter gpu: NICHT gefunden
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:33 Reiter energy: NICHT gefunden
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:39 Reiter thermal: NICHT gefunden
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:34:45 Reiter battery: NICHT gefunden
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+70:78: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+button 1 of group 1 of window 1 of application process Headroom
+11:34:58 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:35:03 Modus = 0
+11:35:03 Umschalten: ok
+11:36:23 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:36:25 Blase offen: ja
+11:36:26 Reiter ram: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:36:29 Reiter cpu: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:36:30 Reiter gpu: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:36:30 Reiter energy: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:36:30 Reiter thermal: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+11:36:30 Reiter battery: NICHT gefunden
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+button 1 of group 1 of window 1 of application process Headroom
+11:36:37 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:36:42 Modus = 0
+11:36:42 Umschalten: ok
+11:37:11 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:37:13 Blase offen: NEIN
+11:37:20 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:37:22 Blase offen: ja
+11:37:23 Reiter ram: NICHT gefunden
+11:37:31 Reiter cpu: NICHT gefunden
+11:37:40 Reiter gpu: NICHT gefunden
+11:37:48 Reiter energy: NICHT gefunden
+11:37:56 Reiter thermal: NICHT gefunden
+11:38:05 Reiter battery: NICHT gefunden
+button 1 of group 1 of window 1 of application process Headroom
+11:38:10 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:38:16 Modus = 0
+11:38:16 Umschalten: ok
+11:40:12 Start probe. PID 65987, Fenster in Ruhe 1, Modus 0, showTemperature=0
+11:40:15 Blase offen: NEIN
+11:40:23 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:40:26 Blase offen: ja
+11:40:26 Reiter ram: NICHT gefunden
+11:40:33 Reiter cpu: NICHT gefunden
+11:40:40 Reiter gpu: NICHT gefunden
+11:40:46 Reiter energy: NICHT gefunden
+11:40:53 Reiter thermal: NICHT gefunden
+11:41:00 Reiter battery: NICHT gefunden
+button 1 of group 1 of window 1 of application process Headroom
+11:41:05 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:41:11 Modus = 0
+11:41:11 Umschalten: ok
+11:41:30 Start probe. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:41:33 Blase offen: ja
+11:41:35 Reiter ram: ok
+11:41:38 Reiter cpu: ok
+11:41:40 Reiter gpu: ok
+11:41:42 Reiter energy: ok
+11:41:45 Reiter thermal: ok
+11:41:47 Reiter battery: ok
+button 1 of group 1 of window 1 of application process Headroom
+11:41:55 Modus = 1
+button 1 of group 1 of window 1 of application process Headroom
+11:42:00 Modus = 0
+11:42:00 Umschalten: ok
+11:43:48 Start k5. PID 65987, Fenster in Ruhe 0, Modus 0, showTemperature=0
+11:43:49 Z1-A1 Versuch 1: Modus=0 metric=gpu Fenster=0
+11:49:27 Z1-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z1-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+11:49:45 Modus = 1
+11:49:48 Z1-B1 Versuch 1: Modus=1 metric=ram Fenster=1
+11:55:26 Z1-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z1-B1.txt
+11:55:40 Z1-B2 Versuch 1: Modus=1 metric=cpu Fenster=1
+12:01:17 Z1-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z1-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+12:01:33 Modus = 0
+12:01:36 Z1-A2 Versuch 1: Modus=0 metric=cpu Fenster=0
+12:07:14 Z1-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z1-A2.txt
+12:07:30 Z3-A1 Versuch 1: Modus=0 metric=ram Fenster=1
+12:13:09 Z3-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z3-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+12:13:25 Modus = 1
+12:13:28 Z3-B1 Versuch 1: Modus=1 metric=ram Fenster=1
+12:19:06 Z3-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z3-B1.txt
+12:19:20 Z3-B2 Versuch 1: Modus=1 metric=ram Fenster=1
+12:24:57 Z3-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z3-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+12:25:13 Modus = 0
+12:25:16 Z3-A2 Versuch 1: Modus=0 metric=ram Fenster=1
+12:30:55 Z3-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z3-A2.txt
+12:31:11 Z4-A1 Versuch 1: Modus=0 metric=cpu Fenster=1
+12:36:49 Z4-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z4-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+12:37:05 Modus = 1
+12:37:08 Z4-B1 Versuch 1: Modus=1 metric=cpu Fenster=1
+12:42:46 Z4-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z4-B1.txt
+12:43:00 Z4-B2 Versuch 1: Modus=1 metric=cpu Fenster=1
+12:48:39 Z4-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z4-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+12:48:55 Modus = 0
+12:48:58 Z4-A2 Versuch 1: Modus=0 metric=cpu Fenster=1
+12:54:37 Z4-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z4-A2.txt
+12:54:56 Z5-A1 Versuch 1: Modus=0 metric=gpu Fenster=1
+13:00:35 Z5-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z5-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+13:00:51 Modus = 1
+13:00:54 Z5-B1 Versuch 1: Modus=1 metric=gpu Fenster=1
+13:06:33 Z5-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z5-B1.txt
+13:06:47 Z5-B2 Versuch 1: Modus=1 metric=gpu Fenster=1
+13:12:26 Z5-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z5-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+13:12:42 Modus = 0
+13:12:45 Z5-A2 Versuch 1: Modus=0 metric=gpu Fenster=1
+13:18:22 Z5-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z5-A2.txt
+13:18:40 Z6-A1 Versuch 1: Modus=0 metric=energy Fenster=1
+13:24:19 Z6-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z6-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+13:24:35 Modus = 1
+13:24:38 Z6-B1 Versuch 1: Modus=1 metric=energy Fenster=1
+13:30:15 Z6-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z6-B1.txt
+13:30:29 Z6-B2 Versuch 1: Modus=1 metric=energy Fenster=1
+13:36:06 Z6-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z6-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+13:36:22 Modus = 0
+13:36:25 Z6-A2 Versuch 1: Modus=0 metric=energy Fenster=1
+13:42:05 Z6-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z6-A2.txt
+13:42:21 Z7-A1 Versuch 1: Modus=0 metric=thermal Fenster=1
+13:48:00 Z7-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z7-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+13:48:19 Modus = 1
+13:48:22 Z7-B1 Versuch 1: Modus=1 metric=thermal Fenster=1
+13:54:01 Z7-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z7-B1.txt
+13:54:14 Z7-B2 Versuch 1: Modus=1 metric=thermal Fenster=1
+13:59:52 Z7-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z7-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+14:00:08 Modus = 0
+14:00:10 Z7-A2 Versuch 1: Modus=0 metric=thermal Fenster=1
+14:05:49 Z7-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z7-A2.txt
+14:06:07 Z8-A1 Versuch 1: Modus=0 metric=agents Fenster=1
+14:11:45 Z8-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z8-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+14:12:01 Modus = 1
+14:12:06 Z8-B1 Versuch 1: Modus=1 metric=agents Fenster=1
+14:17:44 Z8-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z8-B1.txt
+14:18:00 Z8-B2 Versuch 1: Modus=1 metric=agents Fenster=1
+14:23:37 Z8-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z8-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+14:23:53 Modus = 0
+14:23:59 Z8-A2 Versuch 1: Modus=0 metric=agents Fenster=1
+14:29:37 Z8-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 65987 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 65987 written to file docs/architektur/messung-mlw1/sample-Z8-A2.txt
+14:30:55 Z2-A1 Versuch 1: Modus=0 metric=cpu Fenster=0
+14:36:33 Z2-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 3431 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 3431 written to file docs/architektur/messung-mlw1/sample-Z2-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+14:36:52 Modus = 1
+14:36:54 Z2-B1 Versuch 1: Modus=1 metric=energy Fenster=0
+14:42:32 Z2-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 3431 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 3431 written to file docs/architektur/messung-mlw1/sample-Z2-B1.txt
+14:42:43 Z2-B2 Versuch 1: Modus=1 metric=energy Fenster=0
+14:48:22 Z2-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 3431 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 3431 written to file docs/architektur/messung-mlw1/sample-Z2-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+14:48:41 Modus = 0
+14:48:43 Z2-A2 Versuch 1: Modus=0 metric=energy Fenster=0
+14:54:21 Z2-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 3431 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 3431 written to file docs/architektur/messung-mlw1/sample-Z2-A2.txt
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+14:55:37 Ende k5. Modus 0, metric energy
+14:56:32 Start k5. PID 18783, Fenster in Ruhe 0, Modus 0, showTemperature=0
+14:56:32 Z1-A1 Versuch 1: Modus=0 metric=energy Fenster=0
+15:02:10 Z1-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z1-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+15:02:29 Modus = 1
+15:02:33 Z1-B1 Versuch 1: Modus=1 metric=cpu Fenster=0
+15:08:11 Z1-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z1-B1.txt
+15:08:22 Z1-B2 Versuch 1: Modus=1 metric=cpu Fenster=0
+15:14:01 Z1-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z1-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+15:14:19 Modus = 0
+15:14:23 Z1-A2 Versuch 1: Modus=0 metric=cpu Fenster=0
+15:20:01 Z1-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z1-A2.txt
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+15:20:12 Ende k5. Modus 0, metric cpu
+15:21:09 Start k5. PID 18783, Fenster in Ruhe 0, Modus 0, showTemperature=0
+15:21:14 Z7-A1 Versuch 1: Modus=0 metric=thermal Fenster=1
+15:26:53 Z7-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+15:27:11 Modus = 1
+15:27:14 Z7-B1 Versuch 1: Modus=1 metric=thermal Fenster=1
+15:32:51 Z7-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-B1.txt
+15:33:05 Z7-B2 Versuch 1: Modus=1 metric=thermal Fenster=0
+15:38:43 Z7-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+15:39:01 Modus = 0
+15:39:04 Z7-A2 Versuch 1: Modus=0 metric=thermal Fenster=1
+15:44:41 Z7-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-A2.txt
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+15:45:05 Ende k5. Modus 0, metric gpu
+15:46:20 Start k5. PID 18783, Fenster in Ruhe 0, Modus 0, showTemperature=0
+15:46:25 Z7-A1 Versuch 1: Modus=0 metric=thermal Fenster=1
+15:52:03 Z7-A1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-A1.txt
+button 1 of group 1 of window 1 of application process Headroom
+15:52:19 Modus = 1
+15:52:22 Z7-B1 Versuch 1: Modus=1 metric=thermal Fenster=1
+15:58:00 Z7-B1 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-B1.txt
+15:58:14 Z7-B2 Versuch 1: Modus=1 metric=thermal Fenster=1
+16:03:52 Z7-B2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-B2.txt
+button 1 of group 1 of window 1 of application process Headroom
+16:04:08 Modus = 0
+16:04:11 Z7-A2 Versuch 1: Modus=0 metric=thermal Fenster=1
+16:09:48 Z7-A2 Versuch 1: Exit 0, gesperrt=nein
+Sampling process 18783 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-A2.txt
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+16:10:12 Ende k5. Modus 0, metric cpu
