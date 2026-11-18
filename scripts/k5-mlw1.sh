@@ -19,18 +19,57 @@ gesperrt() { ioreg -n Root -d1 | grep -q 'CGSSessionScreenIsLocked"=Yes'; }
 modus() { defaults read com.headroom.app lightweightMode 2>/dev/null || echo 0; }
 fenster() { ev 'count windows'; }
 
-# Reiter-Knöpfe der Blase (Reihenfolge der Leiste, nicht metricOrder): Name → erwarteter metric-Wert.
-knopf_fuer() { # metric → Knopfnummer, durch Ausprobieren 2…7
-    local ziel="$1" n
-    for n in 2 3 4 5 6 7; do
-        ev "click button $n of group 1 of window 1" >/dev/null; sleep 1
+# Reiter der Blase von links nach rechts (metricOrder): 1 ram, 2 cpu, 3 gpu, 4 energy, 5 thermal, 6 battery.
+# Gemessen: Bedienhilfe-Klicks auf die Reiter wirken unzuverlässig (erst beim nächsten Ereignis oder gar nicht),
+# die Knopfnummern wechseln, und das kleine Symbol links (Breite 19) zählt mal mit, mal nicht. Darum: die Reiter
+# (Breite über 30, oberste Zeile) nach x sortieren und den k-ten mit einem echten Mausklick treffen.
+reiter_mitten() { # Zeilen „x y“ der Reitermitten, nach x sortiert
+    osascript -e 'tell application "System Events" to tell process "Headroom"
+set g to group 1 of window 1
+set o to ""
+repeat with i from 1 to (count of buttons of g)
+set pp to position of button i of g
+set ss to size of button i of g
+if (item 2 of pp) < 100 and (item 1 of ss) > 30 then
+set cx to ((item 1 of pp) + (item 1 of ss) / 2) as integer
+set cy to ((item 2 of pp) + (item 2 of ss) / 2) as integer
+set o to o & cx & " " & cy & linefeed
+end if
+end repeat
+return o
+end tell' 2>>"$LOG" | sed '/^$/d' | sort -n
+}
+knopf_fuer() { # metric
+    local ziel="$1" k mitte versuch
+    case "$ziel" in ram) k=1 ;; cpu) k=2 ;; gpu) k=3 ;; energy) k=4 ;; thermal) k=5 ;; battery) k=6 ;; *) return 1 ;; esac
+    for versuch in 1 2 3; do
+        mitte="$(reiter_mitten | sed -n "${k}p")"
+        [ -n "$mitte" ] || return 1
+        # shellcheck disable=SC2086
+        osascript -l JavaScript scripts/klick-mlw1.js $mitte >/dev/null 2>>"$LOG"
+        sleep 1.5
         [ "$(defaults read com.headroom.app metric)" = "$ziel" ] && return 0
     done
     return 1
 }
 
-blase_auf() { [ "$(fenster)" -gt "$BASIS" ] || { ev 'click menu bar item 3 of menu bar 2' >/dev/null; sleep 2; }; [ "$(fenster)" -gt "$BASIS" ]; }
-blase_zu() { [ "$(fenster)" -le "$BASIS" ] || { ev 'click menu bar item 3 of menu bar 2' >/dev/null; sleep 2; }; }
+# Echter Mausklick auf das Statusitem. Der Bedienhilfe-Klick (click menu bar item …) öffnet die Blase bei
+# zwei Bildschirmen außerhalb jedes Bildschirms (Fenster bei x 8, y 1464) – nicht sichtbar, nicht messbar.
+statusklick() { # Nummer des Items in „menu bar 2“
+    local xy
+    xy="$(osascript -e "tell application \"System Events\" to tell process \"Headroom\"
+set mi to menu bar item $1 of menu bar 2
+set p to position of mi
+set s to size of mi
+set cx to ((item 1 of p) + (item 1 of s) / 2) as integer
+set cy to ((item 2 of p) + (item 2 of s) / 2) as integer
+return (cx as text) & \" \" & (cy as text)
+end tell" 2>>"$LOG")"
+    # shellcheck disable=SC2086
+    osascript -l JavaScript scripts/klick-mlw1.js $xy >/dev/null 2>>"$LOG"
+}
+blase_auf() { [ "$(fenster)" -gt "$BASIS" ] || { statusklick 3; sleep 2; }; [ "$(fenster)" -gt "$BASIS" ]; }
+blase_zu() { [ "$(fenster)" -le "$BASIS" ] || { statusklick 3; sleep 2; }; }
 
 # Schaltet den Modus in den Einstellungen um und prüft das Ergebnis über die gespeicherte Einstellung.
 setze_modus() { # 0|1
@@ -40,32 +79,34 @@ setze_modus() { # 0|1
     osascript >>"$LOG" 2>&1 <<'APPLESCRIPT'
 tell application "System Events" to tell process "Headroom"
     set g to group 1 of window 1
-    -- Zahnrad: erster der kleinen Knöpfe in der Fußzeile (unterste Zeile, ganz links)
-    set fuss to {}
+    -- Zahnrad: erster der kleinen Knöpfe in der Fußzeile (unterste Zeile, ganz links).
+    -- Index statt Referenz und Zwischenvariable: „item 2 of (position of b)“ scheitert mit -1700.
+    set n to count of buttons of g
     set tiefstes to 0
-    repeat with b in buttons of g
-        set y to item 2 of (position of b)
-        if y > tiefstes then set tiefstes to y
+    repeat with i from 1 to n
+        set pp to position of button i of g
+set ss to size of button i of g
+        set py to item 2 of pp
+        if py > tiefstes then set tiefstes to py
     end repeat
     set links to 100000
-    set zahnrad to missing value
-    repeat with b in buttons of g
-        set p to position of b
+    set zi to 0
+    repeat with i from 1 to n
+        set p to position of button i of g
         if (item 2 of p) > tiefstes - 6 and (item 1 of p) < links then
             set links to item 1 of p
-            set zahnrad to b
+            set zi to i
         end if
     end repeat
-    click zahnrad
-    delay 1.5
-    -- Schalter: das erste bedienbare Element nach dem Text „Lightweight mode“
+    click button zi of g
+    delay 2
+    -- Schalter: die Seite liegt in einem Scrollbereich; das erste Kästchen nach „Lightweight mode“
     set gefunden to false
-    set els to entire contents of window 1
+    set els to entire contents of scroll area 1 of g
     repeat with e in els
         try
             if gefunden then
-                set r to role of e as text
-                if r is in {"AXCheckBox", "AXButton", "AXSwitch", "AXToggle", "AXRadioButton"} then
+                if (role of e as text) is "AXCheckBox" then
                     click e
                     exit repeat
                 end if
@@ -94,7 +135,7 @@ zustand() { # Z → Oberfläche herstellen
         Z5) blase_auf && knopf_fuer gpu ;;
         Z6) blase_auf && knopf_fuer energy ;;
         Z7) blase_auf && knopf_fuer thermal ;;
-        Z8) blase_zu; ev 'click menu bar item 4 of menu bar 2' >/dev/null; sleep 2 ;;
+        Z8) blase_zu; statusklick 4; sleep 2 ;;
     esac
 }
 
@@ -117,6 +158,7 @@ teil() { # Z Modus(0|1) Label Zusatz…
 art="${1:-probe}"; [ "$#" -gt 0 ] && shift
 gesperrt && { note "Bildschirm ist gesperrt – bitte entsperren und neu starten."; exit 9; }
 caffeinate -d -i -w $$ &
+if [ "$(fenster)" -gt 0 ]; then statusklick 3; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 2; [ "$(fenster)" -eq 0 ] && break; done; fi   # Blase von früher schließen
 BASIS="$(fenster)"
 START_MODUS="$(modus)"
 note "Start $art. PID $(hpid), Fenster in Ruhe $BASIS, Modus $START_MODUS, showTemperature=$(defaults read com.headroom.app showTemperature)"
