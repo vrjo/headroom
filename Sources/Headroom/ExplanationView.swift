@@ -221,6 +221,28 @@ struct ExplanationView: View {
                     )
 
                     Topic(
+                        title: "What does Lightweight mode change?",
+                        text: """
+                        Lightweight mode stops recording graphics and power over time: the GPU and POWER \
+                        views keep their live figures but show no curve. The readings themselves are still \
+                        taken, because the compute dot and the power readout need them. Only when the power \
+                        readout is off, the battery percentage is off or this Mac has no battery, and neither \
+                        the POWER nor the BATTERY view is open, is power not measured at all; a Mac that \
+                        monitors this one then shows no watts for it.
+
+                        It also measures some things less often: system processes in the CPU list once a \
+                        minute, the agent count every 30 seconds, the temperature in the menu bar every \
+                        5 seconds, and the figures in an open window every 2 seconds. The temperature view \
+                        records once a second; while it is open, it and the menu bar temperature update once \
+                        a second. The dots in the menu bar stay on the one-second beat.
+
+                        The mode itself deletes nothing: what is already recorded ages out of your time \
+                        span as usual. Switching the mode off brings the curves back; the time it was on \
+                        stays a gap.
+                        """
+                    )
+
+                    Topic(
                         title: "What does the AI dashboard show?",
                         text: """
                         One row per chat: a Claude Code session, a Codex project or an Antigravity agent, \

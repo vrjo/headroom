@@ -34,6 +34,7 @@ App-Texte Englisch, Kommentare und Doku Deutsch.
 | `ai-dashboard.md` | Plan M-A1 … M-L2 (aktuell) |
 | `ai-dashboard-ma1a-*.md` | M-A1a Karten und Fix (erledigt) |
 | `headroom-netz-mf1-*.md` | M-F1 Karten und Review (erledigt) |
+| [`lightweight-konzept.md`](lightweight-konzept.md), [`lightweight-karten.md`](lightweight-karten.md), [`messung-mlw1.md`](messung-mlw1.md) | M-LW1 Konzept, Karten, Messung |
 
 ## Stand der Meilensteine
 M1 ✓ · M-F1 ✓ · M-P1 ✓ · M-T1 ✓ · M-A1a ✓ · M-A1b ✓ · M-A1c ✓ (9cb83dd, Gerätetest offen) · M-A1d ✓ (alle Chats, Zeile Tätigkeit/Rolle; Gerätetest offen) · M-L1 ✓ (24,9 MB nach 5 min; nach 1 h 54 MB / Spitze 170 MB, Ursache offen, `messung-ml1.md`) · M-A1e ✓ (487a6ff: Status pulsiert, Hauptchats aufklappbar mit Agenten, Modell/Stufe, Last-Block; 233 Tests; CPU offen 3,4 % → M-L2; Gerätetest offen) · M-C1 ✓ (281dee3: Unix-Socket 0600 + `headroom-query` im Bundle, 313 Tests, zweitblick Z1–Z5 ohne hohen Befund; Footprint 25,9 MB, mit Abfrage alle 3 s 24,8 MB; Gerätetest offen: `sudo -u nobody nc -U` scheitert, 1 h Lauf) → **M-N1** (Fernabfrage per SSH, Sicherheit: Kartenplan Opus hoch; Nutzer bestätigt Installation auf `mbp`; Offen aus M-C1: O10 `since` aus fernem `at`, O11 Format-Erweiterung model/effort, Hinweis in Settings → Remote bei fehlendem Socket) → M-R1 → M-L2 (inkl. CPU offen 3,4 %) → M-C1 → M-N1 → M-R1 → M-L2.
@@ -77,6 +78,15 @@ Messung K3b: beide Bench-Grenzen verfehlt → Entscheidung Budget 2 MiB je Lauf 
 (Punkt = Modell, keine Schrift im Balken, ein Rahmen je Chat, Rechner als Überschrift im Reiter `All`, nichts abgeschnitten). Konzept
 `verlauf-codex-agy-konzept.md`, Skizze `verlauf-codex-agy-skizze.svg`. Quelle Codex: `~/.codex/sessions/…/rollout-*.jsonl` (nur Struktur);
 agy in zwei Stufen nach Messkarte K0. Nächster Schritt: Karten für K7a/K7b (Feinschliff zuerst) und K0 durch `kartenplaner`.
+
+**M-LW1 gebaut** (2026-11-18). Der Schalter unter Settings → PERFORMANCE setzt die Aufzeichnung des GPU-/Power-Verlaufs aus und lockert die Takte
+nur im Lightweight-Modus. Bei offener TEMP-Ansicht werden diese Ansicht und die Temperatur in der Menüleiste weiterhin jede Sekunde aktualisiert.
+Ein Fern-Mac sieht keine Watt, wenn die Leistungsmessung ruht. Der Watt-Totzonen-Teil (L10) wurde nach der Messung wieder entfernt.
+Dazu (KZ, unabhängig vom Modus): Bei „Keep chats expanded“ klappt ein offener Chat 60 s nach dem Ende von „arbeitet“ von selbst zu, außer der Nutzer hat ihn von Hand geöffnet.
+Mit Modus aus → an sank die mittlere CPU-Zeit bei offener Blase im CPU-Reiter (Z4) von 1,294 auf 1,019 s je 30 s, eine Ersparnis von etwa 0,28 s
+von 1,29 s. Bei geschlossener Blase (Z1) lag die Änderung von 0,129 auf 0,109 s je 30 s im Rahmen der Schwankung.
+Der maximale Footprint der Stichproben lag in Z1 bei 47 gegen 42 MB und in Z4 bei 122 gegen 115 MB (Modus aus gegen an); die Mittel (Z1 35,0 gegen 38,5 MB, Z4 111,8 gegen 96,8 MB, nur 6 Stichproben je Teil) belegen keinen Speichereffekt
+(20 Messfenster zu 30 s je Modus, Board nicht angeheftet, [Messung des ausgelieferten Stands](messung-mlw1.md#ausgeliefert)).
 
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,

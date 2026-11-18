@@ -98,6 +98,9 @@ owner already noticed once.
   clock ticks at 24 MHz; dividing by 1e9 understates CPU time 41-fold. The app converts
   through `mach_timebase_info` — a throwaway measuring tool did not, and reported a
   busy-loop at 2.4 %.
+- Lightweight mode (off by default) never lengthens the one-second menu-bar beat and
+  never stops the GPU reading (compute dot = max(CPU, GPU)); it only stops recording
+  GPU/power history and slows what the measurement in `messung-mlw1.md` justified.
 
 ### Colour discipline
 
@@ -170,7 +173,8 @@ Measured, not estimated. Regressions here matter.
 | Memory | 25–29 MB physical footprint over 10 min (74 MB before the menu bar image caches went) |
 | Idle wakeups | 272 in the first 10 min after launch |
 | Process scan | 4 ms, every 30 s closed / 3 s open |
-| `top` for system processes | ~0.9 s CPU per run; every 10 s open, every 5 min closed, only when shown |
+| `top` for system processes | 0.51 s CPU per run (measured); every 10 s open, every 5 min closed, only when shown; Lightweight: every 60 s open / 15 min closed |
+| Lightweight mode | Mode off → on, mean CPU per 30 s: Z1 (window closed) 0.129 → 0.109 s (within noise: d 0.020, s 0.023), Z4 (CPU view open) 1.294 → 1.019 s (d 0.275, s 0.099). Maximum sampled footprint: Z1 47 → 42 MB, Z4 122 → 115 MB; mean footprint Z1 35.0 → 38.5 MB, Z4 111.8 → 96.8 MB, 6 samples per part, so no proven memory effect; measured with other conditions (board not pinned, other load) than the 25–29 MB row, not comparable (20 windows of 30 s per mode, see [docs/architektur/messung-mlw1.md](architektur/messung-mlw1.md#ausgeliefert)). |
 | Graphics query | 0.28 ms (was 6.8 ms before the lean read) |
 | SMC, three keys | 0.91 ms |
 | Download | about 3.7 MB |
