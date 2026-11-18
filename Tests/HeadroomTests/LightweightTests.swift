@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import Headroom
 
@@ -387,6 +388,214 @@ final class LightweightTests: XCTestCase {
 
         RunLoop.main.run(until: Date().addingTimeInterval(1.2))
         XCTAssertGreaterThan(model.thermalTrace.count, n)
+    }
+
+    func testPublishesBubbleEverySecondTickInLightweight() {
+        let publications = (1...6).map {
+            Lightweight.publishesBubble(tick: $0, lightweight: true, popoverOpen: true)
+        }
+        XCTAssertEqual(publications, [false, true, false, true, false, true])
+    }
+
+    func testPublishesBubbleAlwaysOtherwise() {
+        let cases = [(lightweight: false, popoverOpen: true),
+                     (lightweight: true, popoverOpen: false),
+                     (lightweight: false, popoverOpen: false)]
+        for entry in cases {
+            for tick in 1...6 {
+                XCTAssertTrue(Lightweight.publishesBubble(tick: tick, lightweight: entry.lightweight,
+                                                         popoverOpen: entry.popoverOpen), "\(entry), Tick \(tick)")
+            }
+        }
+    }
+
+    func testAppendsHistoryTable() {
+        let standard: [(sinceLast: TimeInterval?, expected: Bool)] = [(nil, true), (1.9, false), (2, true)]
+        for entry in standard {
+            for publish in [false, true] {
+                XCTAssertEqual(Lightweight.appendsHistory(sinceLast: entry.sinceLast, pointInterval: 2,
+                                                          publish: publish, lightweightOpen: false),
+                               entry.expected, "\(entry), publish: \(publish)")
+            }
+        }
+
+        let lightweight: [(sinceLast: TimeInterval?, publish: Bool, expected: Bool)] = [
+            (5, false, false), (nil, true, true), (1.6, true, true), (1.4, true, false),
+        ]
+        for entry in lightweight {
+            XCTAssertEqual(Lightweight.appendsHistory(sinceLast: entry.sinceLast, pointInterval: 2,
+                                                      publish: entry.publish, lightweightOpen: true),
+                           entry.expected, "\(entry)")
+        }
+    }
+
+    @MainActor
+    func testOpenBubblePublishesEverySecondTick() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedTemperature = model.showTemperature
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        model.metric = .ram
+        model.showTemperature = false
+        model.lightweightMode = true
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.page = savedPage
+            model.showTemperature = savedTemperature
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        var fired = 0
+        let sub = model.objectWillChange.sink { _ in fired += 1 }
+        let lightweight = (1...6).map { _ in
+            fired = 0
+            model.testTick()
+            return fired > 0
+        }
+        XCTAssertEqual(lightweight.filter { $0 }.count, 3)
+        XCTAssertTrue(zip(lightweight, lightweight.dropFirst()).allSatisfy { $0.0 != $0.1 })
+
+        model.lightweightMode = false
+        let standard = (1...6).map { _ in
+            fired = 0
+            model.testTick()
+            return fired > 0
+        }
+        XCTAssertEqual(standard, Array(repeating: true, count: 6))
+        sub.cancel()
+    }
+
+    @MainActor
+    func testEnergyViewPublishesEverySecondTick() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedTemperature = model.showTemperature
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        model.page = .main
+        model.metric = .energy
+        model.showTemperature = false
+        model.lightweightMode = true
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.page = savedPage
+            model.showTemperature = savedTemperature
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        var fired = 0
+        let sub = model.objectWillChange.sink { _ in fired += 1 }
+        let lightweight = (1...6).map { _ in
+            fired = 0
+            model.testTick()
+            return fired > 0
+        }
+        XCTAssertEqual(lightweight.filter { $0 }.count, 3)
+        XCTAssertTrue(zip(lightweight, lightweight.dropFirst()).allSatisfy { $0.0 != $0.1 })
+        sub.cancel()
+    }
+
+    @MainActor
+    func testSkippedTickMenuBarFreshBubbleKept() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedWatts = model.showWatts
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        model.showWatts = true
+        model.metric = .ram
+        model.lightweightMode = true
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.showWatts = savedWatts
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        var fired = 0
+        let sub = model.objectWillChange.sink { _ in fired += 1 }
+        defer { sub.cancel() }
+
+        let first = PowerSampler.Reading(available: true, systemTotal: 10, dcIn: 10)
+        for _ in 0..<2 {
+            model.testTick(power: first)
+            if fired > 0 { break }
+        }
+        XCTAssertGreaterThan(fired, 0)
+
+        fired = 0
+        model.testTick(power: PowerSampler.Reading(available: true, systemTotal: 20, dcIn: 20))
+        XCTAssertEqual(fired, 0)
+        XCTAssertEqual(model.menuBar.watts?.systemTotal, 20)
+        XCTAssertEqual(model.power.systemTotal, 10)
+        XCTAssertEqual(model.sample.watts, 10)
+    }
+
+    @MainActor
+    func testSkippedTickComputeClickUsesFreshLoad() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirmingQuitAll = model.confirmingQuitAll
+        model.metric = .ram
+        model.lightweightMode = true
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.metric = savedMetric
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirmingQuitAll
+        }
+
+        var fired = 0
+        let sub = model.objectWillChange.sink { _ in fired += 1 }
+        defer { sub.cancel() }
+
+        func clickedMetric() -> Metric {
+            let load = model.menuBarComputeLoad
+            return DotLayout.metric(forCell: [.cpu, .gpu], current: model.metric, panelOpen: true,
+                                    cpu: load.cpu, gpu: load.gpu)
+        }
+
+        let cpu = CPUSampler.Reading(usagePercent: 60, measured: true)
+        let gpu = GPUSampler.Reading(available: true, utilizationMeasured: true, utilization: 40)
+        model.testTick(cpu: cpu, gpu: gpu)
+        fired = 0
+        model.testTick(cpu: cpu, gpu: gpu)
+        if fired == 0 { model.testTick(cpu: cpu, gpu: gpu) }
+        XCTAssertGreaterThan(fired, 0)
+        XCTAssertEqual(clickedMetric(), .cpu)
+
+        fired = 0
+        model.testTick(cpu: CPUSampler.Reading(usagePercent: 0, measured: true),
+                       gpu: GPUSampler.Reading(available: true, utilizationMeasured: true, utilization: 100))
+        XCTAssertEqual(fired, 0)
+        XCTAssertEqual(clickedMetric(), .gpu)
+        XCTAssertEqual(model.displayCPU, 60)
+        XCTAssertEqual(model.displayGPU, 40)
     }
 
     private func sampleWithReadings() -> MemorySample {

@@ -738,12 +738,13 @@ final class MenuBarController: NSObject, ObservableObject {
         guard let event, !cells.isEmpty else { return model.metric }
         let x = button.convert(event.locationInWindow, from: nil).x
         let index = min(max(Int(x / StatusDot.cellWidth), 0), cells.count - 1)
+        let load = model.menuBarComputeLoad
         return DotLayout.metric(
             forCell: cells[index],
             current: model.metric,
             panelOpen: FloatingWindow.shared.isOpen || TransientPanel.shared.isOpen,
-            cpu: model.displayCPU / 100,
-            gpu: model.gpu.available ? model.displayGPU / 100 : nil
+            cpu: load.cpu,
+            gpu: load.gpu
         )
     }
 

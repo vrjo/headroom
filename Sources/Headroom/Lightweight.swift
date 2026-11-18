@@ -75,4 +75,16 @@ enum Lightweight {
             ? "Recorded once a second since you opened this view"
             : "Recorded twice a second since you opened this view"
     }
+
+    static func publishesBubble(tick: Int, lightweight: Bool, popoverOpen: Bool) -> Bool {
+        !lightweight || !popoverOpen || tick % Tuning.Light.bubbleEveryNTicks == 0
+    }
+
+    /// Bei offener Blase hängt der Lightweight-Modus nur an Veröffentlichungsticks einen Punkt an.
+    /// Eine halbe Sekunde Spiel verhindert, dass Timer-Jitter den Punkt um einen ganzen 2-s-Schritt verzögert.
+    static func appendsHistory(sinceLast: TimeInterval?, pointInterval: TimeInterval,
+                               publish: Bool, lightweightOpen: Bool) -> Bool {
+        guard lightweightOpen else { return sinceLast.map { $0 >= pointInterval } ?? true }
+        return publish && (sinceLast.map { $0 >= pointInterval - Tuning.tickInterval / 2 } ?? true)
+    }
 }
