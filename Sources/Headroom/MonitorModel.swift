@@ -188,9 +188,8 @@ final class MonitorModel: ObservableObject {
     private var feedWatcher: AnyCancellable?
     private var latestPower = PowerSampler.Reading()
     private var latestBattery = BatterySampler.Reading()
-    private var latestGPUAvailable = false
     private var smoothedCPU = 0.0
-    private var smoothedGPU = 0.0
+    private var smoothedGPU: Double?
     private var temperatureDue = false
     private var testPowerOverride: PowerSampler.Reading? = nil
 
@@ -206,7 +205,12 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var detailSeries: [String: [HistoryPoint]] = [:]
     /// Welche Seite das Fenster zeigt. Im Modell, damit das schwebende Panel und das
     /// Menüleisten-Fenster denselben Zustand teilen.
-    @Published var page: Page = .main { didSet { syncAgentsDashboard() } }
+    @Published var page: Page = .main {
+        didSet {
+            if oldValue != .main, showingEnergy { resumePowerMeasurement() }
+            syncAgentsDashboard()
+        }
+    }
 
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
@@ -215,6 +219,7 @@ final class MonitorModel: ObservableObject {
             applyProcessScanCadence()
             refreshProcesses()
             updateThermalTrace()
+            if oldValue != .energy, oldValue != .battery, showingEnergy { resumePowerMeasurement() }
             syncAgentsDashboard()
         }
     }
@@ -387,7 +392,10 @@ final class MonitorModel: ObservableObject {
 
     /// Die Watt-Anzeige in der Menüleiste.
     @Published var showWatts: Bool {
-        didSet { defaults.set(showWatts, forKey: "showWatts") }
+        didSet {
+            defaults.set(showWatts, forKey: "showWatts")
+            if showWatts, !measuresPower(showWatts: oldValue) { resumePowerMeasurement() }
+        }
     }
     /// Die Temperatur in der Menüleiste. **Nutzerentscheid: standardmäßig aus.** Wer sie
     /// schon an hatte, wird einmalig auf aus gesetzt (`MenuBarDefaults.migrate`); wer sie
@@ -405,7 +413,11 @@ final class MonitorModel: ObservableObject {
     @Published var showBattery: Bool {
         didSet {
             defaults.set(showBattery, forKey: "showBattery")
-            updateBatteryReadout()
+            if showBattery, latestBattery.available, !measuresPower(showBattery: oldValue) {
+                resumePowerMeasurement()
+            } else {
+                updateBatteryReadout()
+            }
         }
     }
     /// Das AI-Item in der Menüleiste. Aus: keine Agentenmessung.
@@ -776,7 +788,33 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    private func tickPressure(computeOverride: (cpu: CPUSampler.Reading, gpu: GPUSampler.Reading)? = nil) {
+    // Nur der sichtbare Energiereiter zählt für die Detailwerte.
+    private var showingEnergy: Bool {
+        isPopoverOpen && page == .main && (metric == .energy || metric == .battery)
+    }
+
+    private func measuresPower(showWatts: Bool? = nil, showBattery: Bool? = nil) -> Bool {
+        Lightweight.measuresPower(lightweight: lightweightMode, showWatts: showWatts ?? self.showWatts,
+                                  showBattery: showBattery ?? self.showBattery, batteryPresent: latestBattery.available,
+                                  showingEnergy: showingEnergy)
+    }
+
+    private func measurePower(detailed: Bool) {
+        powerSampleCount += 1
+        latestPower = testPowerOverride ?? powerSampler.sample(detailed: detailed)
+    }
+
+    /// Beim Öffnen der Energieansicht oder Einschalten des ersten Items gleich messen.
+    private func resumePowerMeasurement() {
+        guard lightweightMode else { return }
+        measurePower(detailed: showingEnergy)
+        power = latestPower
+        updateWatts()
+        updateBatteryReadout()
+    }
+
+    private func tickPressure(computeOverride: (cpu: CPUSampler.Reading, gpu: GPUSampler.Reading)? = nil,
+                              temperatureOverride: ThermalSampler.Reading? = nil) {
         tickCount += 1
         // Die Menüleiste bleibt im 1-s-Takt (Owner-Entscheidung). Nur die offene Blase
         // wird im Lightweight-Modus alle 2 s neu berechnet. Die TEMP-Spur hat als
@@ -793,17 +831,11 @@ final class MonitorModel: ObservableObject {
         let gpuReading = computeOverride?.gpu ?? gpuSampler.sample()
         fresh.cpuPercent = cpuReading.usagePercent
         fresh.gpuPercent = gpuReading.utilizationMeasured ? gpuReading.utilization : nil
-        latestGPUAvailable = gpuReading.available
         let thermalNow = PressureLevel.fromThermal(ProcessInfo.processInfo.thermalState)
 
-        // Nur der sichtbare Energiereiter zählt: Einstellungen und Hilfe zeigen ihn
-        // nicht. Das gilt auch ohne Lightweight-Modus für die Detailwerte.
-        let showingEnergy = isPopoverOpen && page == .main && (metric == .energy || metric == .battery)
-        if Lightweight.measuresPower(lightweight: lightweightMode, showWatts: showWatts,
-                                     showBattery: showBattery, batteryPresent: latestBattery.available,
-                                     showingEnergy: showingEnergy) {
-            powerSampleCount += 1
-            latestPower = testPowerOverride ?? powerSampler.sample(detailed: showingEnergy)
+        let showingEnergy = self.showingEnergy
+        if measuresPower() {
+            measurePower(detailed: showingEnergy)
         } else {
             // L2b: Kein SMC-Zugriff ohne Abnehmer.
             latestPower = PowerSampler.Reading()
@@ -825,7 +857,7 @@ final class MonitorModel: ObservableObject {
         var temperatureMeasuredNow = false
         if thermalTimer == nil, showTemperature, publish, temperatureDue || !thermalReading.available {
             temperatureDue = false
-            thermalReading = thermalSampler.sample()
+            thermalReading = temperatureOverride ?? thermalSampler.sample()
             temperatureMeasuredNow = true
             updateTemperatureReadout()
         }
@@ -850,12 +882,14 @@ final class MonitorModel: ObservableObject {
             power = latestPower
             if showingEnergy { battery = latestBattery }
         }
-        queryState.update(system: QueryState.system(sample: fresh, cpu: cpuReading, gpu: gpuReading,
+        // Das optionale GPU-Feld bleibt leer, wenn der Treiber keine Auslastung meldet.
+        let queryGPU = gpuReading.utilizationMeasured ? gpuReading : GPUSampler.Reading()
+        queryState.update(system: QueryState.system(sample: fresh, cpu: cpuReading, gpu: queryGPU,
                                                     cores: ProcessInfo.processInfo.processorCount))
 
         // **Uhr zurückgestellt:** was jetzt in der Zukunft läge, fällt weg. Sonst stünde
         // das Diagramm still, bis die Uhr den alten Stand wieder eingeholt hat.
-        if let last = history.last, fresh.time < last.time {
+        if publish, let last = history.last, fresh.time < last.time {
             history.removeAll { $0.time > fresh.time }
         }
         // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters — und nie
@@ -873,9 +907,8 @@ final class MonitorModel: ObservableObject {
         // und der Takt stehen ausschließlich in jener Ansicht und werden deshalb auch
         // nur dort gemessen. Ist sie offen, misst ihr eigener, feinerer Takt beides,
         // und hier wäre es doppelt.
-        if cpuReading.measured {
-            updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization, publish: publish)
-        }
+        updateSmoothedReadings(cpu: cpuReading.measured ? cpuReading.usagePercent : nil,
+                               gpu: fresh.gpuPercent, publish: publish)
         updateMenuBar(sample: fresh)
         updateWatts()
         // Auch im Takt, nicht nur bei Systemmeldungen: der Ladestand selbst ändert
@@ -981,23 +1014,34 @@ final class MonitorModel: ObservableObject {
     /// Menüleiste „—“ und einen grauen Punkt statt einer erfundenen Null.
     private var displayMeasured = false
 
-    /// Geglättete Lasten für die Klickauswahl des Compute-Punkts, als Anteil von 0 bis 1.
-    var menuBarComputeLoad: (cpu: Double, gpu: Double?) {
-        (smoothedCPU / 100, latestGPUAvailable ? smoothedGPU / 100 : nil)
+    var displayGPUPercent: Double? {
+        guard displayMeasured, gpu.utilizationMeasured else { return nil }
+        return displayGPU
     }
 
-    private func updateSmoothedReadings(cpu: Double, gpu: Double, publish: Bool) {
+    /// Geglättete Lasten für die Klickauswahl des Compute-Punkts, als Anteil von 0 bis 1.
+    var menuBarComputeLoad: (cpu: Double, gpu: Double?) {
+        (smoothedCPU / 100, smoothedGPU.map { $0 / 100 })
+    }
+
+    private func updateSmoothedReadings(cpu: Double?, gpu: Double?, publish: Bool) {
         func push(_ value: Double, into buffer: inout [Double]) -> Double {
             buffer.append(value)
             if buffer.count > Tuning.smoothingTicks { buffer.removeFirst() }
             return buffer.reduce(0, +) / Double(buffer.count)
         }
-        displayMeasured = true
-        smoothedCPU = push(cpu, into: &recentCPU)
-        smoothedGPU = push(gpu, into: &recentGPU)
-        if publish {
-            displayCPU = smoothedCPU
-            displayGPU = smoothedGPU
+        if let cpu {
+            displayMeasured = true
+            smoothedCPU = push(cpu, into: &recentCPU)
+            if publish { displayCPU = smoothedCPU }
+        }
+        if let gpu {
+            let smoothed = push(gpu, into: &recentGPU)
+            smoothedGPU = smoothed
+            if publish { displayGPU = smoothed }
+        } else {
+            recentGPU.removeAll(keepingCapacity: true)
+            smoothedGPU = nil
         }
     }
 
@@ -1011,7 +1055,8 @@ final class MonitorModel: ObservableObject {
         // `Tuning.smoothingTicks` gemittelt; RAM wird nicht zusätzlich geglättet — er ändert
         // sich langsam, und die Hysterese der Stufen genügt.
         let cpu = displayMeasured ? Load.cpu(percent: smoothedCPU) : nil
-        let gpu = displayMeasured ? Load.gpu(percent: smoothedGPU, available: latestGPUAvailable) : nil
+        let gpuPercent = displayMeasured ? smoothedGPU : nil
+        let gpu = gpuPercent.flatMap { Load.gpu(percent: $0, available: true) }
         let ram = Load.ram(usedFraction: sample.usedPercent / 100, pressure: sample.level)
         let compute = Load.compute(cpu: cpu, gpu: gpu)
         let nextSteps = DotSteps(
@@ -1023,7 +1068,7 @@ final class MonitorModel: ObservableObject {
         if menuBar.steps != nextSteps { menuBar.steps = nextSteps }
         let nextTip = DotTooltip.text(
             cpuPercent: displayMeasured ? smoothedCPU : nil,
-            gpuPercent: displayMeasured && latestGPUAvailable ? smoothedGPU : nil,
+            gpuPercent: gpuPercent,
             memoryPercent: sample.usedPercent,
             pressure: sample.level
         )
@@ -1093,6 +1138,19 @@ final class MonitorModel: ObservableObject {
 
     private var radarContext: String { "team:\(mergeByTeamID)" }
 
+    #if DEBUG
+    // nur für Tests
+    private var lastScanSystemStatsMaxAge: TimeInterval?
+    #endif
+
+    private func scanSystemStatsMaxAge() -> TimeInterval {
+        let maxAge = Lightweight.systemStatsMaxAge(popoverOpen: isPopoverOpen, lightweight: lightweightMode)
+        #if DEBUG
+        lastScanSystemStatsMaxAge = maxAge
+        #endif
+        return maxAge
+    }
+
     func refreshProcesses() {
         // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
         // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
@@ -1101,7 +1159,7 @@ final class MonitorModel: ObservableObject {
         let scanned = scanner.scan(
             includeSystem: includeSystem,
             mergeByTeamID: mergeByTeamID,
-            systemStatsMaxAge: Lightweight.systemStatsMaxAge(popoverOpen: isPopoverOpen, lightweight: lightweightMode)
+            systemStatsMaxAge: scanSystemStatsMaxAge()
         )
         groups = scanned
         // K4c: Wer die Systemprozesse mitgemessen hat, gibt sie dem Dashboard weiter – ohne eigenen Scan.
@@ -1545,9 +1603,9 @@ final class MonitorModel: ObservableObject {
 
     private func currentAgentsHead() -> AgentsHeadValues {
         let measured = menuBar.steps.compute != nil
-        let gpu = self.gpu.available ? displayGPU : 0
+        let compute = displayGPUPercent.map { max(displayCPU, $0) } ?? displayCPU
         return AgentsHeadValues(ramStep: menuBar.steps.ram, computeStep: menuBar.steps.compute,
-            computePercent: measured ? max(displayCPU, gpu) : nil,
+            computePercent: measured ? compute : nil,
             usedBytes: sample.used, totalBytes: sample.total,
             watts: menuBar.watts?.systemTotal, cores: cpu.coreCount)
     }
@@ -1598,6 +1656,7 @@ final class MonitorModel: ObservableObject {
         applyProcessScanCadence()
         refreshProcesses()
         updateThermalTrace()
+        if showingEnergy { resumePowerMeasurement() }
         syncAgentsDashboard()
     }
 
@@ -2061,6 +2120,21 @@ extension MonitorModel {
     // nur für Tests
     func testTick(cpu: CPUSampler.Reading, gpu: GPUSampler.Reading) {
         tickPressure(computeOverride: (cpu: cpu, gpu: gpu))
+    }
+
+    // nur für Tests
+    func testTick(temperature: ThermalSampler.Reading) {
+        tickPressure(computeOverride: (cpu: CPUSampler.Reading(), gpu: gpuSampler.sample()),
+                     temperatureOverride: temperature)
+    }
+
+    // nur für Tests
+    func testPressureTickCount() -> Int { tickCount }
+
+    // nur für Tests
+    func testSystemStatsMaxAge() -> TimeInterval? {
+        defer { lastScanSystemStatsMaxAge = nil }
+        return lastScanSystemStatsMaxAge
     }
 
     // nur für Tests

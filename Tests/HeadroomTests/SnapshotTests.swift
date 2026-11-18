@@ -84,14 +84,23 @@ final class SnapshotTests: XCTestCase {
         let savedMode = model.lightweightMode
         let savedMetric = model.metric
         let savedExpanded = model.programsExpanded
+        let savedPage = model.page
+        let savedConfirming = model.confirmingQuitAll
+        let savedListHeight = model.listHeight
         model.popoverOpened()
         defer {
+            model.popoverClosed()
             model.lightweightMode = savedMode
             model.metric = savedMetric
             model.programsExpanded = savedExpanded
-            model.popoverClosed()
+            model.page = savedPage
+            model.confirmingQuitAll = savedConfirming
+            model.listHeight = savedListHeight
         }
 
+        model.page = .main
+        model.confirmingQuitAll = false
+        model.listHeight = MonitorModel.minimumListHeight
         model.programsExpanded = true
         settle(4)
         var heights: [String: CGFloat] = [:]

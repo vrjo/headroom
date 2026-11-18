@@ -47,6 +47,10 @@ enum Lightweight {
         !lightweight || (metric != .gpu && metric != .energy)
     }
 
+    static func historyHoverIndex(_ index: Int?, metric: Metric, lightweight: Bool) -> Int? {
+        showsHistoryChart(metric: metric, lightweight: lightweight) ? index : nil
+    }
+
     static let gpuHistoryOff = "Graphics history is off in Lightweight mode."
     static let powerHistoryOff = "Power history is off in Lightweight mode."
 

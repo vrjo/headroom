@@ -1,4 +1,6 @@
 import Combine
+import CoreFoundation
+import HeadroomQueryCore
 import XCTest
 @testable import Headroom
 
@@ -92,6 +94,31 @@ final class LightweightTests: XCTestCase {
         XCTAssertNil(GPUSampler.utilization(from: ["Device Utilization %": Double.nan]))
         XCTAssertNil(GPUSampler.utilization(from: ["Device Utilization %": Double.infinity]))
         XCTAssertNil(GPUSampler.utilization(from: ["Device Utilization %": "12"]))
+        XCTAssertNil(GPUSampler.utilization(from: ["Device Utilization %": kCFBooleanTrue!]))
+    }
+
+    @MainActor
+    func testUnmeasuredGPUClearsSmoothing() throws {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        defer { model.lightweightMode = savedMode }
+        model.lightweightMode = true
+
+        let cpu = CPUSampler.Reading(usagePercent: 30, measured: true)
+        let measured = GPUSampler.Reading(available: true, utilizationMeasured: true, utilization: 80)
+        model.testTick(cpu: cpu, gpu: measured)
+        model.testTick(cpu: cpu, gpu: measured)
+        XCTAssertEqual(model.displayGPU, 80)
+        model.testTick(cpu: cpu, gpu: GPUSampler.Reading(available: true))
+        XCTAssertNil(model.menuBarComputeLoad.gpu)
+        XCTAssertTrue(model.menuBar.dotsTooltip.contains("GPU —"))
+        XCTAssertNil(model.displayGPUPercent)
+        let response = model.queryState.response(for: QueryRequest(agents: false))
+        let decoded = QueryDecode.outcome(exitCode: 0, timedOut: false, truncated: false, stdout: response,
+                                          receivedAt: Date())
+        XCTAssertNil(try XCTUnwrap(decoded.get().system).gpuPct)
+        model.testTick(cpu: cpu, gpu: GPUSampler.Reading(available: true, utilizationMeasured: true, utilization: 20))
+        XCTAssertEqual(model.displayGPU, 20)
     }
 
     func testGPUUtilizationZeroIsMeasured() {
@@ -192,8 +219,9 @@ final class LightweightTests: XCTestCase {
         opened = true
         model.page = .main
         model.metric = .energy
-        model.testTick()
         XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+        model.testTick()
+        XCTAssertEqual(model.testPowerSampleCount(), before + 2)
     }
 
     @MainActor
@@ -230,8 +258,103 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(model.testPowerSampleCount(), before)
 
         model.page = .main
-        model.testTick()
         XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+        model.testTick()
+        XCTAssertEqual(model.testPowerSampleCount(), before + 2)
+    }
+
+    @MainActor
+    func testPowerResumesAsSoonAsAConsumerAppears() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedWatts = model.showWatts
+        let savedBattery = model.showBattery
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirming = model.confirmingQuitAll
+        model.lightweightMode = true
+        model.showWatts = false
+        model.showBattery = false
+        model.metric = .ram
+        model.page = .main
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.showWatts = savedWatts
+            model.showBattery = savedBattery
+            model.metric = savedMetric
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirming
+        }
+
+        let before = model.testPowerSampleCount()
+        model.showWatts = true
+        XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+        model.showWatts = true
+        XCTAssertEqual(model.testPowerSampleCount(), before + 1)
+        model.showWatts = false
+
+        model.showBattery = true
+        let afterBattery = before + (model.battery.available ? 2 : 1)
+        XCTAssertEqual(model.testPowerSampleCount(), afterBattery)
+        model.showBattery = false
+
+        model.metric = .energy
+        XCTAssertEqual(model.testPowerSampleCount(), afterBattery + 1)
+        model.metric = .battery
+        XCTAssertEqual(model.testPowerSampleCount(), afterBattery + 1)
+        model.page = .settings
+        model.page = .main
+        XCTAssertEqual(model.testPowerSampleCount(), afterBattery + 2)
+
+        model.popoverClosed()
+        model.popoverOpened()
+        XCTAssertEqual(model.testPowerSampleCount(), afterBattery + 3)
+    }
+
+    func testPlaceholderIgnoresHistoryHover() {
+        for metric in Metric.allCases {
+            XCTAssertEqual(Lightweight.historyHoverIndex(7, metric: metric, lightweight: false), 7)
+            let expected: Int? = metric == .gpu || metric == .energy ? nil : 7
+            XCTAssertEqual(Lightweight.historyHoverIndex(7, metric: metric, lightweight: true), expected)
+        }
+        XCTAssertNil(Lightweight.historyHoverIndex(nil, metric: .ram, lightweight: true))
+    }
+
+    @MainActor
+    func testProcessRefreshPassesModeAndPopoverSpecificMaxAge() {
+        let model = MonitorModel.shared
+        var opened = false
+        let savedMode = model.lightweightMode
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirming = model.confirmingQuitAll
+        defer {
+            if opened { model.popoverClosed() }
+            model.lightweightMode = savedMode
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirming
+        }
+
+        for lightweight in [false, true] {
+            model.lightweightMode = lightweight
+            model.refreshProcesses()
+            XCTAssertEqual(model.testSystemStatsMaxAge(), Lightweight.systemStatsMaxAge(popoverOpen: false,
+                                                                                       lightweight: lightweight))
+        }
+
+        model.popoverOpened()
+        opened = true
+        for lightweight in [true, false] {
+            model.lightweightMode = lightweight
+            model.refreshProcesses()
+            XCTAssertEqual(model.testSystemStatsMaxAge(), Lightweight.systemStatsMaxAge(popoverOpen: true,
+                                                                                       lightweight: lightweight))
+        }
     }
 
     func testSystemStatsMaxAgeTable() {
@@ -286,6 +409,14 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(model.testAgentTimerInterval(), 15)
         model.lightweightMode = true
         XCTAssertEqual(model.testAgentTimerInterval(), 30)
+        model.lightweightMode = false
+        XCTAssertEqual(model.testAgentTimerInterval(), 15)
+        model.showAIItem = false
+        XCTAssertNil(model.testAgentTimerInterval())
+        model.lightweightMode = true
+        XCTAssertNil(model.testAgentTimerInterval())
+        model.lightweightMode = false
+        XCTAssertNil(model.testAgentTimerInterval())
     }
 
     func testRecordsTemperatureTable() {
@@ -334,6 +465,56 @@ final class LightweightTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testDueTemperatureWaitsForNextPublishingTick() {
+        let model = MonitorModel.shared
+        let savedMode = model.lightweightMode
+        let savedTemperature = model.showTemperature
+        let savedMetric = model.metric
+        let savedPage = model.page
+        let savedExpanded = model.programsExpanded
+        let savedConfirming = model.confirmingQuitAll
+        model.lightweightMode = true
+        model.metric = .ram
+        model.page = .main
+        model.showTemperature = true
+        model.popoverOpened()
+        defer {
+            model.popoverClosed()
+            model.lightweightMode = savedMode
+            model.showTemperature = savedTemperature
+            model.metric = savedMetric
+            model.page = savedPage
+            model.programsExpanded = savedExpanded
+            model.confirmingQuitAll = savedConfirming
+        }
+
+        let reading = ThermalSampler.Reading(available: true, cpuMax: 64)
+        let period = Lightweight.temperatureEveryNTicks(lightweight: true)
+        for _ in 0..<(2 * period) {
+            if model.testPressureTickCount() % (2 * period) == period - 1 { break }
+            model.testTick(temperature: reading)
+        }
+        XCTAssertEqual(model.testPressureTickCount() % (2 * period), period - 1)
+
+        var measurements = 0
+        let observer = model.$thermalReading.dropFirst().sink { _ in measurements += 1 }
+        defer { observer.cancel() }
+        let previous = model.sample.time
+        model.testTick(temperature: reading)
+        XCTAssertEqual(model.sample.time, previous)
+        XCTAssertEqual(measurements, 0)
+
+        model.testTick(temperature: reading)
+        XCTAssertEqual(model.sample.cpuTemperature, 64)
+        XCTAssertEqual(measurements, 1)
+
+        model.testTick(temperature: reading)
+        model.testTick(temperature: reading)
+        XCTAssertNil(model.sample.cpuTemperature)
+        XCTAssertEqual(measurements, 1)
+    }
+
     func testThermalTraceInterval() {
         XCTAssertEqual(Lightweight.thermalTraceInterval(lightweight: false), 0.5)
         XCTAssertEqual(Lightweight.thermalTraceInterval(lightweight: true), 1)
@@ -354,6 +535,18 @@ final class LightweightTests: XCTestCase {
             ThermalTraceLayout.x(time: $0, first: first, last: last, width: 100, window: 180)
         }
         XCTAssertEqual(positions, [0, 50, 100])
+    }
+
+    func testThermalTraceKeepsFullScaleWithinOneSampleInterval() {
+        let start = Date(timeIntervalSince1970: 0)
+        let times = (0...360).map { start.addingTimeInterval(Double($0) / 2) }
+        for firstIndex in [0, 1] {
+            let visible = Array(times[firstIndex...])
+            XCTAssertEqual(ThermalTraceLayout.x(time: times[180], first: visible[0], last: times[360],
+                                                width: 360, window: 180), 180, accuracy: 0.001)
+            XCTAssertEqual(ThermalTraceLayout.nearestIndex(times: visible, locationX: 180,
+                                                           width: 360, window: 180), 180 - firstIndex)
+        }
     }
 
     func testThermalTraceLayoutMixedSpacing() {

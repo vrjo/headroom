@@ -365,7 +365,9 @@ private struct Header: View {
     @State private var hoverIndex: Int?
 
     /// Welcher Punkt gerade gilt: der überfahrene.
-    private var index: Int? { hoverIndex }
+    private var index: Int? {
+        Lightweight.historyHoverIndex(hoverIndex, metric: model.metric, lightweight: model.lightweightMode)
+    }
 
     private var accent: Color { Nebula.accent(model.stateLevel) }
     /// Im Rückblick trägt die RAM-Zahl die Farbe ihres damaligen Zustands.
@@ -476,6 +478,7 @@ private struct Header: View {
                 }
             }
         }
+        .onChange(of: model.lightweightMode) { _, _ in hoverIndex = nil }
     }
 
     /// Die Skala oben links. Mit Unterlage: die Kurve läuft am oberen Rand oft genau
@@ -523,7 +526,8 @@ private struct Header: View {
     }
 
     private var liveGPU: Double? {
-        index == nil ? (model.gpu.utilizationMeasured ? model.displayGPU : nil) : shown.gpuPercent
+        guard index == nil else { return shown.gpuPercent }
+        return model.displayGPUPercent
     }
 
     /// Der überfahrene Punkt der feinen Aufzeichnung. Nur die Temperatur-Ansicht hat
@@ -840,21 +844,30 @@ private struct ChartPlaceholder: View {
 
 enum ThermalTraceLayout {
     // Solange sich die Spur füllt, reicht sie über die ganze Breite.
-    // Bei gleichmäßigen Abständen liegen die Punkte wie bei der alten Indexrechnung.
-    static func x(time: Date, first: Date, last: Date, width: CGFloat, window: TimeInterval) -> CGFloat {
-        let shown = min(last.timeIntervalSince(first), window)
+    // Sobald nur noch ein Messintervall fehlt, bleibt der Maßstab fest.
+    private static func shownDuration(first: Date, last: Date, window: TimeInterval,
+                                      interval: TimeInterval) -> TimeInterval {
+        let elapsed = last.timeIntervalSince(first)
+        return elapsed >= window - interval ? window : elapsed
+    }
+
+    static func x(time: Date, first: Date, last: Date, width: CGFloat, window: TimeInterval,
+                  interval: TimeInterval = Tuning.thermalTraceInterval) -> CGFloat {
+        let shown = shownDuration(first: first, last: last, window: window, interval: interval)
         guard shown > 0 else { return width }
         return width - CGFloat(last.timeIntervalSince(time)) / CGFloat(shown) * width
     }
 
-    static func nearestIndex(times: [Date], locationX: CGFloat, width: CGFloat, window: TimeInterval) -> Int? {
+    static func nearestIndex(times: [Date], locationX: CGFloat, width: CGFloat, window: TimeInterval,
+                             interval: TimeInterval = Tuning.thermalTraceInterval) -> Int? {
         guard let first = times.first, let last = times.last else { return nil }
-        let shown = min(last.timeIntervalSince(first), window)
+        let shown = shownDuration(first: first, last: last, window: window, interval: interval)
         let target = shown > 0 && width > 0
             ? last.addingTimeInterval(-Double((width - locationX) / width) * shown)
             : last
         // Rückwärts sucht bei gleichem Abstand zuerst nach dem größeren Index.
-        return times.indices.reversed().min {
+        let visibleStart = last.addingTimeInterval(-window)
+        return times.indices.reversed().lazy.filter { times[$0] >= visibleStart }.min {
             abs(times[$0].timeIntervalSince(target)) < abs(times[$1].timeIntervalSince(target))
         }
     }
@@ -886,6 +899,7 @@ private struct ThermalTrace: View {
             let floor = model.traceFloor
             let span = max(model.traceTop - floor, 1)
             let ceilings = model.clusterCeilings
+            let interval = Lightweight.thermalTraceInterval(lightweight: model.lightweightMode)
 
             Canvas(opaque: false) { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
@@ -896,11 +910,12 @@ private struct ThermalTrace: View {
                     context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
                 }
                 guard points.count >= 2 else { return }
+                context.clip(to: Path(CGRect(origin: .zero, size: size)))
 
                 func x(_ index: Int) -> CGFloat {
                     ThermalTraceLayout.x(time: points[index].time, first: points.first!.time,
                                          last: points.last!.time, width: size.width,
-                                         window: Tuning.thermalTraceWindow)
+                                         window: Tuning.thermalTraceWindow, interval: interval)
                 }
                 func degreeY(_ value: Double) -> CGFloat {
                     size.height * (1 - (CGFloat(value) - floor) / span)
@@ -980,6 +995,7 @@ private struct ThermalTrace: View {
 
                 guard let hoverIndex, points.indices.contains(hoverIndex) else { return }
                 let hx = x(hoverIndex)
+                guard hx >= 0 else { return }
                 var guideline = Path()
                 guideline.move(to: CGPoint(x: hx, y: 0))
                 guideline.addLine(to: CGPoint(x: hx, y: size.height))
@@ -1063,7 +1079,7 @@ private struct ThermalTrace: View {
                 case .active(let location):
                     hoverIndex = ThermalTraceLayout.nearestIndex(times: points.map(\.time), locationX: location.x,
                                                                  width: geometry.size.width,
-                                                                 window: Tuning.thermalTraceWindow)
+                                                                 window: Tuning.thermalTraceWindow, interval: interval)
                 case .ended:
                     hoverIndex = nil
                 }
@@ -1492,7 +1508,7 @@ private struct GPUPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.gpu.available {
-                row("Device", percent(model.gpu.utilization), first: true)
+                row("Device", model.gpu.utilizationMeasured ? percent(model.gpu.utilization) : "—", first: true)
                 if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {
                     row("Renderer", percent(model.gpu.rendererUtilization))
                     row("Tiler", percent(model.gpu.tilerUtilization))
