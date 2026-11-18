@@ -33,23 +33,6 @@ final class LightweightTests: XCTestCase {
         XCTAssertEqual(Lightweight.timeSpanNote(lightweight: true), note + " Applies to memory, processor and battery.")
     }
 
-    func testWattsDeadband() {
-        XCTAssertEqual(Lightweight.wattsDeadband(lightweight: false), 0.75)
-        XCTAssertEqual(Lightweight.wattsDeadband(lightweight: true), 2.0)
-    }
-
-    func testWattsDeadbandBoundary() {
-        let deadband = Lightweight.wattsDeadband(lightweight: true)
-        XCTAssertEqual(Watts.settle(12.0, shown: 10, deadband: deadband), 10)
-        XCTAssertEqual(Watts.settle(12.01, shown: 10, deadband: deadband), 12)
-        XCTAssertEqual(Watts.settle(8.0, shown: 10, deadband: deadband), 10)
-        XCTAssertEqual(Watts.settle(7.99, shown: 10, deadband: deadband), 8)
-    }
-
-    func testHintMentionsDeadband() {
-        XCTAssertTrue(Lightweight.hint.hasSuffix("The power readout changes only when the reading moves by more than 2 W."))
-    }
-
     @MainActor
     func testModelStoresSetting() {
         let model = MonitorModel.shared

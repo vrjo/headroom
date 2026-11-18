@@ -57,7 +57,6 @@ enum Tuning {
         static let agentBackground: TimeInterval = 30            // L7, sonst 15
         static let agentPinned: TimeInterval = 15                // L7, sonst 10
         static let agentForeground: TimeInterval = 5             // L7, sonst 3
-        static let wattsDeadband = 2.0                            // L10, sonst 0.75
     }
 }
 

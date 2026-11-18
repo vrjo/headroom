@@ -198,3 +198,5 @@ die Wirkung nur als Paket. (4) **Fern-Watt:** `QueryState.system` meldet `sample
 (keine Fern-Macs aktiv).
 (5) Die Messung stammt von einem Rechner mit Fremdlast und nicht angeheftetem Board; die Absolutwerte sind mit K0b nicht vergleichbar, die A/B-Richtung in
 allen acht Zuständen ist einheitlich.
+
+**Folge (L10):** Rückbau nach Regel (K5-Karte, „kein Code ohne Beleg“): Watt-Totzone 2 W im Modus entfernt (`Lightweight.wattsDeadband`, `Tuning.Light.wattsDeadband`, Hinweis-Satz, drei Tests); die Menüleiste nutzt in beiden Modi die Totzone 0,75 W wie zuvor. `swift test`: 964 Tests, 19 übersprungen, 0 Fehler. Rückbau ist ein Commit und lässt sich zurücknehmen, falls der Nutzer „Wattzahl springt seltener“ ausdrücklich als Wunsch behalten will (dann Abweichung von Konzept §4 vermerken).
