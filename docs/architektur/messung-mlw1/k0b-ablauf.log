@@ -1,0 +1,54 @@
+23:31:15 Start. PID 41531, Fenster in Ruhe: 1 (angeheftetes Board zählt mit)
+23:31:15 Einstellungen: showWatts=1 showTemperature=0 boardPinned=1 keepExpanded=1
+23:31:15 Z1 Versuch 1: Fenster=1 metric=ram
+23:41:56 Z1 Versuch 1: Exit 0, Fenster danach=1
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z1.txt
+23:42:11 Z3 Versuch 1: Fenster=2 metric=ram
+23:52:53 Z3 Versuch 1: Exit 0, Fenster danach=2
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z3.txt
+23:53:06 Z4 Versuch 1: Fenster=2 metric=cpu
+00:03:49 Z4 Versuch 1: Exit 0, Fenster danach=2
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z4.txt
+00:04:02 Z5 Versuch 1: Fenster=2 metric=gpu
+00:14:44 Z5 Versuch 1: Exit 0, Fenster danach=2
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z5.txt
+00:14:57 Z6 Versuch 1: Fenster=2 metric=thermal
+00:25:39 Z6 Versuch 1: Exit 0, Fenster danach=2
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z6.txt
+00:25:52 Z7 Versuch 1: Fenster=2 metric=battery
+00:36:34 Z7 Versuch 1: Exit 0, Fenster danach=2
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z7.txt
+00:36:48 Blase geschlossen: Fenster=1 metric=ram
+00:36:51 Z8 Versuch 1: Fenster=1 metric=ram
+00:47:34 Z8 Versuch 1: Exit 0, Fenster danach=1
+Sampling process 41531 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 41531 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z8.txt
+00:47:45 Nach Z8: Fenster=1
+00:48:49 Z2: neu gestartet, PID 2665, Items: 5
+00:48:49 Z2 Versuch 1: Fenster=1 metric=ram
+00:59:31 Z2 Versuch 1: Exit 0, Fenster danach=0
+Sampling process 2665 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 2665 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z2.txt
+00:59:56 Ende. Temperatur-Item wieder aus, PID 28642, Items: 4
+63:100: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+01:01:47 Z6-POWER: Fenster=0 (Ruhe 0) metric=ram
+01:12:29 Z6-POWER: Exit 0, Fenster danach=0
+Sampling process 28642 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 28642 written to file /Users/gab/Documents/LLM/Ram Monitor Mac/docs/architektur/messung-mlw1/sample-Z6-POWER.txt
+63:100: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+01:12:43 Ende Nachmessung: Fenster=0 metric=ram
