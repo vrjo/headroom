@@ -200,3 +200,36 @@ die Wirkung nur als Paket. (4) **Fern-Watt:** `QueryState.system` meldet `sample
 allen acht Zuständen ist einheitlich.
 
 **Folge (L10):** Rückbau nach Regel (K5-Karte, „kein Code ohne Beleg“): Watt-Totzone 2 W im Modus entfernt (`Lightweight.wattsDeadband`, `Tuning.Light.wattsDeadband`, Hinweis-Satz, drei Tests); die Menüleiste nutzt in beiden Modi die Totzone 0,75 W wie zuvor. `swift test`: 964 Tests, 19 übersprungen, 0 Fehler. Rückbau ist ein Commit und lässt sich zurücknehmen, falls der Nutzer „Wattzahl springt seltener“ ausdrücklich als Wunsch behalten will (dann Abweichung von Konzept §4 vermerken).
+
+## Ausgeliefert
+
+Messung K5b, 2026-11-18 16:27–17:09, `scripts/k5-mlw1.sh k5b` (Labels `Z<n>-<A|B><1|2>-aus`), Release-Bau aus `c75b946` (nach K6a: ohne Zeichenzähler, ohne L10),
+App frisch gestartet, 60 s gewartet. Gleiches Verfahren wie K5 (A-B-B-A in derselben Instanz, 10 Fenster zu 30 s je Teil), Einstellungen wie in K5 (Board nicht
+angeheftet, Temperatur-Item aus). Das Skript prüfte am Ende jedes Teils die Blase; kein Teil wurde verworfen, alle Fensterzahlen passten (Z1: 0, Z4: 1).
+Zahlen aus `scripts/auswerten-mlw1.sh docs/architektur/messung-mlw1 --urteil --endung -aus`. Kein neues Urteil, kein Rückbau aus K5b.
+
+| Z | Zustand | A Mittel | A Median | A Max | A Std | B Mittel | B Median | B Max | B Std | d | s | ≈ % eines Kerns A → B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Z1 | Blase zu, Standard | 0,129 | 0,130 | 0,180 | 0,022 | 0,109 | 0,100 | 0,180 | 0,024 | 0,020 | 0,023 | 0,43 → 0,36 |
+| Z4 | Blase offen, CPU | 1,294 | 1,290 | 1,480 | 0,093 | 1,019 | 1,010 | 1,240 | 0,105 | 0,275 | 0,099 | 4,3 → 3,4 |
+
+(`cpu_s` je 30 s, 20 Fenster je Modus. Nach der K5-Regel wäre Z1 `unwirksam` und Z4 `wirksam`; das ist nur Einordnung, kein Urteil.)
+
+**`top`-Läufe je 30 s (Z4):** A 2,500 (Median 2,500, Max 3,0), B 0,500 (Median 0,500, Max 1,0), d 2,000, s 0,513; bei 0,51 s CPU je Lauf (Direktmessung, `## Tor`)
+gerechnet 1,02 s je 30 s außerhalb des Prozesses, gleich wie in K5.
+
+**Footprint (`phys_footprint`, MB; Mittel der Teilmittel, Max über alle Stichproben, je Teil 6 Stichproben):**
+
+| Z | A Mittel | A Max | B Mittel | B Max |
+|---|---|---|---|---|
+| Z1 | 35,0 | 47,0 | 38,5 | 42,0 |
+| Z4 | 111,8 | 122,0 | 96,8 | 115,0 |
+
+Prozess-Höchstwert `phys_footprint_peak` (seit App-Start, keinem Teil zuordenbar): Z1 34–112 MB, Z4 113–126 MB.
+
+**Vergleich mit K5 (instrumentiert, anderer Bau):** Z1 und Z4 liegen in beiden Modi **niedriger** (Z1 A 0,312 → 0,129, B 0,211 → 0,109; Z4 A 1,536 → 1,294, B 1,066 → 1,019).
+Das Vorzeichen von d ist gleich (Z1 0,101 → 0,020, Z4 0,470 → 0,275), die Größe schrumpft: die K5-Zahlen enthielten Zähler und das Debug-Logging aus K0a sowie in Z1-A1 einen
+Anlauf-Ausreißer (0,410); beides fällt hier weg. Ob die Abnahme der Ersparnis in Z4 (0,470 → 0,275) vom entfernten Zähler, von der Fremdlast oder von der Streuung kommt,
+ist aus diesen Daten nicht trennbar. Die ehrliche Zahl für die Doku ist die aus K5b: Modus an spart bei offener Blase (CPU-Reiter) etwa 0,28 s von 1,29 s je 30 s
+(≈ 21 %) und bei geschlossener Blase im Schnitt nichts, das sich von der Schwankung abhebt (0,02 s von 0,13 s). Absolutwerte sind mit K0b nicht vergleichbar
+(Board nicht angeheftet, Fremdlast nicht kontrolliert).

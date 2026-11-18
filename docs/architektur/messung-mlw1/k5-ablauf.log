@@ -487,3 +487,54 @@ Sampling completed, processing symbols...
 Sample analysis of process 18783 written to file docs/architektur/messung-mlw1/sample-Z7-A2.txt
 69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
 16:10:12 Ende k5. Modus 0, metric cpu
+16:27:06 Start k5b. PID 69824, Fenster in Ruhe 0, Modus 0, showTemperature=0
+16:27:06 Z1-A1-aus Versuch 1: Modus=0 metric=cpu Fenster=0
+16:32:10 Z1-A1-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z1-A1-aus.txt
+button 1 of group 1 of window 1 of application process Headroom
+16:32:29 Modus = 1
+16:32:33 Z1-B1-aus Versuch 1: Modus=1 metric=cpu Fenster=0
+16:37:35 Z1-B1-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z1-B1-aus.txt
+16:37:46 Z1-B2-aus Versuch 1: Modus=1 metric=cpu Fenster=0
+16:42:50 Z1-B2-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z1-B2-aus.txt
+button 1 of group 1 of window 1 of application process Headroom
+16:43:09 Modus = 0
+16:43:13 Z1-A2-aus Versuch 1: Modus=0 metric=cpu Fenster=0
+16:48:16 Z1-A2-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z1-A2-aus.txt
+16:48:32 Z4-A1-aus Versuch 1: Modus=0 metric=cpu Fenster=1
+16:53:35 Z4-A1-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z4-A1-aus.txt
+button 1 of group 1 of window 1 of application process Headroom
+16:53:51 Modus = 1
+16:53:54 Z4-B1-aus Versuch 1: Modus=1 metric=cpu Fenster=1
+16:58:57 Z4-B1-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z4-B1-aus.txt
+16:59:11 Z4-B2-aus Versuch 1: Modus=1 metric=cpu Fenster=1
+17:04:14 Z4-B2-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z4-B2-aus.txt
+button 1 of group 1 of window 1 of application process Headroom
+17:04:30 Modus = 0
+17:04:33 Z4-A2-aus Versuch 1: Modus=0 metric=cpu Fenster=1
+17:09:36 Z4-A2-aus Versuch 1: Exit 0, gesperrt=nein
+Sampling process 69824 for 10 seconds with 1 millisecond of run time between samples
+Sampling completed, processing symbols...
+Sample analysis of process 69824 written to file docs/architektur/messung-mlw1/sample-Z4-A2-aus.txt
+69:76: execution error: „System Events“ hat einen Fehler erhalten: „window 1 of process "Headroom"“ kann nicht gelesen werden. Ungültiger Index. (-1719)
+17:09:51 Ende k5b. Modus 0, metric cpu
