@@ -128,6 +128,25 @@ final class RunSamplerTests: XCTestCase {
         try handle.write(contentsOf: Data(text.utf8))
     }
 
+    func testRolloutTaskStaysInItsOwnTurnAndWorker() throws {
+        let s = try setup()
+        let clock = s.world.date.timeIntervalSince1970
+        let start = event(clock - 18, "task_started")
+        let input = """
+        {"timestamp":"\(stamp(clock - 17))","type":"event_msg","payload":{"type":"user_message","message":"Check the worker result"}}
+
+        """
+        try append(start + input + event(clock - 12, "task_complete") + turn(clock - 10), to: s.rolloutFiles[0])
+        let chat = try owner(s)
+        let lane = try XCTUnwrap(chat.history?.lanes.first { $0.agentID == s.key() })
+        let worked = try XCTUnwrap(lane.segments.first { $0.start == clock - 18 })
+        let nextTurn = try XCTUnwrap(lane.segments.first { $0.start == clock - 10 })
+        let reference = try XCTUnwrap(AgentsLayout.lanePhase(lane, segment: worked, now: clock).rolloutPrompt)
+        XCTAssertEqual(s.sampler.rolloutPromptPreview(chatID: chat.id, prompt: reference), "Check the worker result")
+        XCTAssertNil(s.sampler.rolloutPromptPreview(chatID: "wrong-chat", prompt: reference))
+        XCTAssertNil(AgentsLayout.lanePhase(lane, segment: nextTurn, now: clock).rolloutPrompt)
+    }
+
     func testLoadedRunOpenedOncePerRun() throws {
         let s = try setup()
         _ = try owner(s)

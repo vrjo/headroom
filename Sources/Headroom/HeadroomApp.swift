@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MonitorModel.shared.flushPersistence()
         // Nach dem Sichern: `stop()` entfernt nur den eigenen Socket.
         Self.queryServer?.stop()
-        MonitorModel.shared.remote.shutdown()
+        MonitorModel.shared.stop()
     }
 
     /// Öffnet den Socket für `headroom-query`. Hält ihn eine ältere Instanz noch, versucht es der Start bis zu

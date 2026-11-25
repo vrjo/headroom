@@ -49,7 +49,8 @@ final class RunModelTests: XCTestCase {
         }
         let lane = try XCTUnwrap(history(pieces).lanes.first)
         XCTAssertEqual(lane.tool, .codex)
-        XCTAssertEqual(lane.segments, pieces)
+        XCTAssertEqual(history(pieces).lanes.flatMap(\.segments), pieces)
+        XCTAssertEqual(history(pieces).lanes.map(\.lane), [1, 2])
         let clipped = history([LaneSegment(start: now - 10_000, end: now - 7200),
                                LaneSegment(start: now - 7200, end: now - 1800),
                                LaneSegment(start: now - 100, end: now + 100)])

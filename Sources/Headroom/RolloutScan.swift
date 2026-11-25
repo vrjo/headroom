@@ -1,18 +1,21 @@
 import Foundation
 
 struct RolloutRecord: Equatable {
-    enum Kind: Equatable { case taskStarted, taskComplete, turnAborted, turnContext, other }
+    enum Kind: Equatable { case taskStarted, taskComplete, turnAborted, turnContext, userMessage, other }
     var kind: Kind = .other
     var time: TimeInterval? = nil
     var model: String? = nil
     var effort: Effort? = nil
     var offset: Int64 = 0
+    var modelID: String? = nil
+    var turnID: UUID? = nil
+    var isResponseItem = false
 }
 
-/// Eigene JSON-Grammatik; nur das Modell hat einen festen Inhaltsbyte-Puffer.
+/// Eigene JSON-Grammatik mit einem festen Puffer für Modell und Turn-ID.
 struct RolloutScan {
     static let maxValueBytes = 64, chunkBytes = 262_144
-    private enum Field: Int { case none, type, timestamp, payload, model, effort, eventType }
+    private enum Field: Int { case none, type, timestamp, payload, model, effort, turnID, eventType }
     // Objekt: 0 Schlüssel/Ende, 1 Doppelpunkt, 2 Wert, 3 Komma/Ende, 4 Schlüssel.
     // Liste: 5 Wert/Ende, 6 Komma/Ende, 7 Wert (nach einem Komma kein Ende).
     private struct Frame {
@@ -20,23 +23,29 @@ struct RolloutScan {
         var scope: Field
         var key: Field = .none
     }
-    private static let keys: [StaticString] = ["", "type", "timestamp", "payload", "model", "effort"]
-    private static let words: [StaticString] = ["turn_context", "event_msg", "task_started", "task_complete", "turn_aborted", "low", "medium", "high", "xhigh", "max"]
+    private static let keys: [StaticString] = ["", "type", "timestamp", "payload", "model", "effort", "turn_id"]
+    private static let words: [StaticString] = ["turn_context", "event_msg", "task_started", "task_complete", "turn_aborted", "low", "medium", "high", "xhigh", "max", "response_item", "user_message"]
     private var frames: [Frame] = [] // Ausschließlich Grammatikzustände, keine Textpuffer.
     private var record = RolloutRecord()
     private var position: Int64
     private(set) var consumedOffset: Int64
     private var skipping: Bool
+    private let trackModelSwitches: Bool
     private var bad = false {
-        didSet { if bad { clearModel() } }
+        didSet {
+            if bad {
+                clearValue()
+                record.model = nil; record.modelID = nil; record.turnID = nil
+            }
+        }
     }
     private var started = false, finished = false
     private var rootType = 0
     private var eventKind: RolloutRecord.Kind = .other
     // Immer genau 64 Plätze; weder Kapazität noch Länge folgen der Eingabe.
-    private var modelBytes = [UInt8](repeating: 0, count: maxValueBytes)
-    private var modelCount = 0
-    private var modelAllowed = false
+    private var valueBytes = [UInt8](repeating: 0, count: maxValueBytes)
+    private var valueCount = 0
+    private var valueAllowed = false
     // Token: 0 keines, 1 Schlüssel, 2 Zeichenkettenwert, 3 Literal, 4 Zahl.
     private var mode = 0, length = 0, escape = 0, unicode = 0, utfLeft = 0
     private var utfMin: UInt8 = 128, utfMax: UInt8 = 191
@@ -48,8 +57,9 @@ struct RolloutScan {
     private var year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0
     private var fraction = 0.0, divisor = 1.0, stampValid = true, stampZ = false
 
-    init(startOffset: Int64, skipFirstPartial: Bool) {
+    init(startOffset: Int64, skipFirstPartial: Bool, trackModelSwitches: Bool = false) {
         position = startOffset; consumedOffset = startOffset; skipping = skipFirstPartial
+        self.trackModelSwitches = trackModelSwitches
         record.offset = startOffset
     }
     mutating func feed(_ bytes: UnsafeRawBufferPointer, _ emit: (RolloutRecord) -> Void) {
@@ -59,14 +69,14 @@ struct RolloutScan {
                 if !skipping && !bad && finished && mode == 0 && frames.isEmpty {
                     var output = record
                     output.kind = rootType == 1 ? .turnContext : rootType == 2 ? eventKind : .other
-                    if output.kind == .turnContext {
-                        if modelAllowed {
-                            output.model = ModelName.display(String(decoding: modelBytes.prefix(modelCount), as: UTF8.self))
-                        }
-                    } else { output.model = nil; output.effort = nil }
+                    output.isResponseItem = rootType == 3
+                    if output.kind != .turnContext {
+                        output.model = nil; output.modelID = nil; output.effort = nil
+                    }
+                    if output.kind == .other { output.turnID = nil }
                     emit(output)
                 }
-                self = Self(startOffset: position, skipFirstPartial: false)
+                self = Self(startOffset: position, skipFirstPartial: false, trackModelSwitches: trackModelSwitches)
                 continue
             }
             if !skipping && !bad { read(byte) }
@@ -115,7 +125,15 @@ struct RolloutScan {
             case .eventType: eventKind = .other
             case .timestamp: record.time = nil
             case .effort: record.effort = nil
-            case .model: clearModel(); modelAllowed = b == 34
+            case .model:
+                record.model = nil; record.modelID = nil
+                valueAllowed = b == 34
+            case .turnID:
+                record.turnID = nil
+                valueAllowed = b == 34
+            case .payload:
+                eventKind = .other
+                record.model = nil; record.modelID = nil; record.effort = nil; record.turnID = nil
             default: break
             }
             if b == 123 || b == 91 {
@@ -135,6 +153,7 @@ struct RolloutScan {
         }
         guard frames.count == 2, frames.last?.scope == .payload else { return .none }
         if key == .type { return .eventType }
+        if key == .turnID && trackModelSwitches { return key }
         return key == .model || key == .effort ? key : .none
     }
     private mutating func close(_ b: UInt8) {
@@ -194,10 +213,10 @@ struct RolloutScan {
         let limit = mode == 1 ? 16 : Self.maxValueBytes
         if length <= limit { // Sättigung bei Grenze + 1, auch bei beliebig langen Texten.
             let candidates = mode == 1 ? Self.keys : Self.words
-            if mode == 2 && field == .model {
-                if !escaped && length < Self.maxValueBytes && modelAllowed {
-                    modelBytes[length] = b; modelCount = length + 1
-                } else { clearModel() }
+            if mode == 2 && valueAllowed {
+                if !escaped && length < Self.maxValueBytes {
+                    valueBytes[length] = b; valueCount = length + 1
+                } else { clearValue() }
             }
             for index in candidates.indices where mask & (1 << index) != 0 {
                 if !Self.matches(candidates[index], b, length) { mask &= ~(1 << index) }
@@ -220,19 +239,31 @@ struct RolloutScan {
             frames[frames.count - 1].key = key; frames[frames.count - 1].state = 1
         } else if !escaped && length <= Self.maxValueBytes {
             switch field {
-            case .type: rootType = word(0) ? 1 : word(1) ? 2 : 0
+            case .type: rootType = word(0) ? 1 : word(1) ? 2 : word(10) ? 3 : 0
             case .eventType:
-                eventKind = word(2) ? .taskStarted : word(3) ? .taskComplete : word(4) ? .turnAborted : .other
+                eventKind = word(2) ? .taskStarted : word(3) ? .taskComplete : word(4) ? .turnAborted : word(11) ? .userMessage : .other
             case .effort: record.effort = (5...9).first(where: { word($0) }).map { Effort.allCases[$0 - 5] }
             case .timestamp: record.time = timestamp()
+            case .model where valueAllowed:
+                let value = String(decoding: valueBytes.prefix(valueCount), as: UTF8.self)
+                record.model = ModelName.display(value)
+                if trackModelSwitches {
+                    record.modelID = ModelName.rolloutID(value, display: record.model)
+                }
+                clearValue()
+            case .turnID where valueAllowed:
+                if valueCount == 36 {
+                    record.turnID = UUID(uuidString: String(decoding: valueBytes.prefix(valueCount), as: UTF8.self))
+                }
+                clearValue()
             default: break
             }
         }
         mode = 0
     }
-    private mutating func clearModel() {
-        for index in modelBytes.indices { modelBytes[index] = 0 }
-        modelCount = 0; modelAllowed = false
+    private mutating func clearValue() {
+        for index in 0..<valueCount { valueBytes[index] = 0 }
+        valueCount = 0; valueAllowed = false
     }
     private mutating func timestampByte(_ b: UInt8) {
         let digit = (48...57).contains(b)
@@ -272,6 +303,7 @@ struct RunTurn: Equatable {
     var start: TimeInterval
     var end: TimeInterval?
     var aborted = false
+    var promptOffset: Int64? = nil
     var model: String? = nil
     var effort: Effort? = nil
 }
@@ -279,7 +311,69 @@ struct RunTurn: Equatable {
 struct RunTimeline: Equatable {
     var turns: [RunTurn] = []
     var lastLine: TimeInterval? = nil
+    var lastWorkAt: TimeInterval? = nil
     static let maxTurns = 40
+}
+
+struct ModelSwitch: Equatable {
+    let time: TimeInterval
+    let from: String
+    let to: String
+}
+
+/// Turn evidence stays independent of the display model inherited by activity segments.
+struct RunModelHistory: Equatable {
+    private enum Evidence: Equatable {
+        case awaiting, unknown, confirmed(String, at: TimeInterval)
+    }
+
+    private var turnID: UUID?
+    private var startedAt: TimeInterval?
+    private var previous: Evidence = .unknown
+    private var current: Evidence = .unknown
+    private var finished: [ModelSwitch] = []
+
+    private var currentSwitch: ModelSwitch? {
+        guard case let .confirmed(from, earlier) = previous,
+              case let .confirmed(to, later) = current,
+              earlier < later, from != to else { return nil }
+        return ModelSwitch(time: later, from: from, to: to)
+    }
+
+    mutating func add(_ record: RolloutRecord) {
+        switch record.kind {
+        case .taskStarted:
+            if let id = record.turnID, id == turnID { return }
+            if let change = currentSwitch {
+                finished.removeAll { $0.time < change.time - HistoryBuilder.window }
+                finished.append(change)
+            }
+            previous = current
+            current = .awaiting
+            turnID = record.turnID
+            startedAt = record.time
+        case .turnContext:
+            guard let turnID, turnID == record.turnID, let startedAt else { return }
+            guard let time = record.time, time >= startedAt, let model = record.modelID else {
+                current = .unknown
+                return
+            }
+            switch current {
+            case .awaiting: current = .confirmed(model, at: time)
+            case .confirmed(let existing, _) where existing != model: current = .unknown
+            default: break
+            }
+        case .taskComplete, .turnAborted:
+            if turnID == record.turnID { startedAt = nil }
+        case .userMessage, .other: break
+        }
+    }
+
+    func switches(now: TimeInterval) -> [ModelSwitch] {
+        (finished + [currentSwitch].compactMap { $0 }).filter {
+            $0.time >= now - HistoryBuilder.window && $0.time <= now
+        }
+    }
 }
 
 struct RunTimelineBuilder: Equatable {
@@ -290,15 +384,18 @@ struct RunTimelineBuilder: Equatable {
     private var currentModel: String? = nil
     private var currentEffort: Effort? = nil
     private var stored = RunTimeline()
+    private(set) var modelHistory: RunModelHistory?
 
-    init(processStart: TimeInterval, openAtFirstRecord: Bool = false) {
+    init(processStart: TimeInterval, openAtFirstRecord: Bool = false, trackModelSwitches: Bool = false) {
         self.processStart = processStart
         self.openAtFirstRecord = openAtFirstRecord
+        modelHistory = trackModelSwitches ? RunModelHistory() : nil
     }
 
     var timeline: RunTimeline { stored }
 
     mutating func add(_ record: RolloutRecord) {
+        modelHistory?.add(record)
         guard let time = record.time else { return }
         let t = max(time, stored.lastLine ?? time)
         if stored.lastLine == nil && openAtFirstRecord {
@@ -306,6 +403,10 @@ struct RunTimelineBuilder: Equatable {
             provisional = true
         }
         stored.lastLine = t
+        if time >= processStart && (record.kind == .taskStarted || record.kind == .taskComplete
+            || record.kind == .turnAborted || (record.isResponseItem && openIndex != nil)) {
+            stored.lastWorkAt = max(time, stored.lastWorkAt ?? time)
+        }
         switch record.kind {
         case .turnContext:
             currentModel = record.model; currentEffort = record.effort
@@ -322,6 +423,11 @@ struct RunTimelineBuilder: Equatable {
         case .taskComplete, .turnAborted:
             provisional = false
             close(at: t, aborted: record.kind == .turnAborted)
+        case .userMessage:
+            if !provisional, let index = openIndex, stored.turns[index].promptOffset == nil,
+               time >= stored.turns[index].start {
+                stored.turns[index].promptOffset = record.offset
+            }
         case .other: break
         }
     }
@@ -356,24 +462,24 @@ struct RunTimelineBuilder: Equatable {
             let start = min(turn.start, now)
             if let closed = turn.end {
                 let stop = min(closed, limit)
-                result.append(LaneSegment(start: start, end: stop, effort: turn.effort, model: turn.model))
+                result.append(LaneSegment(start: start, end: stop, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset))
                 if interactive && !turn.aborted {
                     let next = index + 1 < stored.turns.count ? stored.turns[index + 1].start : alive ? now : closed
                     let waitEnd = min(next, closed + Self.waitCap, limit)
-                    if waitEnd > stop { result.append(LaneSegment(start: stop, end: waitEnd, state: .waiting)) }
+                    if waitEnd > stop { result.append(LaneSegment(start: stop, end: waitEnd, state: .waiting, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset)) }
                 }
             } else if alive {
                 let lastLine = stored.lastLine ?? turn.start
                 if now - lastLine > Self.staleAfter {
                     let staleStart = min(max(start, lastLine + Self.staleAfter), now)
-                    result.append(LaneSegment(start: start, end: staleStart, effort: turn.effort, model: turn.model))
-                    result.append(LaneSegment(start: staleStart, end: nil, state: .stale, effort: turn.effort, model: turn.model))
+                    result.append(LaneSegment(start: start, end: staleStart, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset))
+                    result.append(LaneSegment(start: staleStart, end: nil, state: .stale, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset))
                 } else {
-                    result.append(LaneSegment(start: start, end: nil, effort: turn.effort, model: turn.model))
+                    result.append(LaneSegment(start: start, end: nil, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset))
                 }
             } else {
                 let stop = min(max(start, end ?? stored.lastLine ?? turn.start), now)
-                result.append(LaneSegment(start: start, end: stop, effort: turn.effort, model: turn.model))
+                result.append(LaneSegment(start: start, end: stop, effort: turn.effort, model: turn.model, rolloutPromptOffset: turn.promptOffset))
             }
         }
         return result

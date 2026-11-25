@@ -15,8 +15,8 @@ struct AgentChat: Equatable, Identifiable {
     let kind: Kind
     let project: AgentProject?
     let title: String
-    /// Nur Claude Code mit gültiger, zum Prozess passender Sitzungsdatei.
-    let status: AgentStatus?
+    /// Zustand aus Sitzungsdaten oder einem eindeutig aktiven CLI-Aufruf.
+    var status: AgentStatus?
     let rootPID: pid_t
     let rootStartMicroseconds: Int64
     /// Aufsteigend.
@@ -34,11 +34,16 @@ struct AgentChat: Equatable, Identifiable {
     var subagents: [SubagentInfo] = []     // nur offenes Dashboard, sortiert (type, id)
     var childCPUPercent: Double = 0        // Summe CPU der Mitglieder ohne Wurzel, roh wie top; nur offen (Ziel 5)
 
+    var desktopURL: URL? = nil
+    var desktopIsInteractive = true
+    var waitingSince: TimeInterval? = nil
     var parentID: String? = nil
     var runCount = 0
     var workingAgents: Int { runningAgents + runCount }
     var history: ChatHistory? = nil
     var pastAgents: [SubagentInfo] = []
+    /// Phasen-Badges aller laufenden Solo-Jobs dieses Chats, stabil sortiert (Desktop-Chats).
+    var soloTaskBadges: [SoloTaskBadge] = []
 
     /// E7: Anteil der ganzen Maschine, nicht eines Kerns.
     func compute(cores: Int) -> Double {
@@ -60,7 +65,36 @@ struct AgentReport: Equatable {
     var apps: [AgentApp]
     /// false im ersten Lauf einer `ProcessTable`: die CPU ist dort noch 0, nicht gemessen.
     var cpuMeasured: Bool = true
+    /// Running jobs with their own device row. Local jobs attached to a Desktop chat live in that chat.
+    var soloJobs: [SoloActivity.Job] = []
+    var soloFinishedJobs: [SoloActivity.Job] = []
+    var soloHosts: [String] = []
+    var soloParentNames: [String: String] = [:]
+    var orchestratorWorkers: [OrchestratorWorkerStatus] = []
+    var orchestratorChatIDs: [UUID: String] = [:]
+    var soloWorkers: [SoloWorker] {
+        soloJobs.filter { $0.ended == nil }
+            .sorted { ($0.started ?? 0, $0.id) > ($1.started ?? 0, $1.id) }
+            .map(soloWorker)
+    }
+    var soloFinishedWorkers: [SoloWorker] {
+        soloFinishedJobs.map(soloWorker)
+    }
+    private func soloWorker(_ job: SoloActivity.Job) -> SoloWorker {
+        SoloWorker(job: job, parentName: job.parentThread.flatMap { soloParentNames[$0] })
+    }
     var load: AgentLoad? = nil             // K1b; nur offenes Dashboard
+    var lastWorkByChat: [String: TimeInterval] = [:]
+    var recentWorkChatIDs: Set<String> = []
+
+    // Die Arbeitszeitstempel steuern das Aufklappen, ohne den Bericht neu zu zeichnen.
+    static func == (lhs: AgentReport, rhs: AgentReport) -> Bool {
+        lhs.chats == rhs.chats && lhs.apps == rhs.apps && lhs.cpuMeasured == rhs.cpuMeasured
+            && lhs.soloJobs == rhs.soloJobs && lhs.soloFinishedJobs == rhs.soloFinishedJobs && lhs.soloHosts == rhs.soloHosts
+            && lhs.soloParentNames == rhs.soloParentNames && lhs.load == rhs.load
+            && lhs.orchestratorWorkers == rhs.orchestratorWorkers && lhs.orchestratorChatIDs == rhs.orchestratorChatIDs
+            && lhs.recentWorkChatIDs == rhs.recentWorkChatIDs
+    }
 
     var busyCount: Int { chats.filter { $0.status == .busy }.count }
     /// Nur Chats – die App-Grundlast steht nicht im Summenwert des AI-Items.
@@ -97,12 +131,18 @@ enum AgentClassifier {
 
     // MARK: Begriffe
 
-    private static func tool(of process: ProcessSnapshot) -> AgentTool? {
+    private static let claudeDesktopSSHPath = #//Users/[^/]+/\.claude/remote/ccd-cli/[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]+/#
+
+    /// ProcessTable meldet bei Claude Desktop über SSH den Versionsdateinamen als Prozessnamen.
+    static func isClaude(_ process: ProcessSnapshot) -> Bool {
+        process.name == "claude" || process.path.wholeMatch(of: claudeDesktopSSHPath) != nil
+    }
+
+    private static func tool(of process: ProcessSnapshot, launch: ClaudeLaunch?) -> AgentTool? {
+        if isClaude(process) { return .claude }
         switch process.name {
-        case "claude": return .claude
         case "agy": return .agy
-        // Das Codex-CLI aus der ChatGPT-App ist ein Server, kein eigener Chat (siehe isServer).
-        case "codex": return process.path.contains("/ChatGPT.app/") ? nil : .codex
+        case "codex": return isServer(process, launch: launch) ? nil : .codex
         default: return nil
         }
     }
@@ -121,8 +161,9 @@ enum AgentClassifier {
         return !parts[1].hasPrefix(".") && !parts[2].hasPrefix(".") && parts[2] != "Library"
     }
 
-    private static func isServer(_ process: ProcessSnapshot) -> Bool {
+    static func isServer(_ process: ProcessSnapshot, launch: ClaudeLaunch? = nil) -> Bool {
         process.name == "codex" && process.path.contains("/ChatGPT.app/")
+            && (launch?.codexMode ?? .appServer) == .appServer
     }
 
     /// Erster Pfadteil, der auf `.app` endet (ohne Endung, Groß/klein genau).
@@ -147,11 +188,13 @@ enum AgentClassifier {
 
     /// Nächste Wurzel oder nächster Codex-Server auf dem Weg über `ppid` nach oben
     /// (der Prozess selbst eingeschlossen). Der Besucht-Satz bricht Zyklen ab.
-    private static func anchor(of process: ProcessSnapshot, in byPID: [pid_t: ProcessSnapshot]) -> ProcessSnapshot? {
+    private static func anchor(of process: ProcessSnapshot, in byPID: [pid_t: ProcessSnapshot],
+                               launches: [pid_t: ClaudeLaunch]) -> ProcessSnapshot? {
         var current = process
         var visited = Set<pid_t>()
         while visited.insert(current.pid).inserted {
-            if tool(of: current) != nil || isServer(current) { return current }
+            let launch = launches[current.pid]
+            if tool(of: current, launch: launch) != nil || isServer(current, launch: launch) { return current }
             guard let parent = byPID[current.ppid] else { return nil }
             current = parent
         }
@@ -166,24 +209,25 @@ enum AgentClassifier {
 
     // MARK: Kandidaten
 
-    /// Nur CLI-Wurzeln, deren Startumgebung für eine Eltern-Zuordnung gebraucht wird.
+    /// CLI candidates only. Bundled Codex needs argv to distinguish server and CLI roles.
     static func launchCandidates(in processes: [ProcessSnapshot]) -> Set<pid_t> {
-        Set(processes.filter { tool(of: $0) == .codex || tool(of: $0) == .agy }.map(\.pid))
+        Set(processes.filter { $0.name == "codex" || $0.name == "agy" || isClaude($0) }.map(\.pid))
     }
 
     /// PIDs, deren cwd gebraucht wird. `proc_pidinfo(PROC_PIDVNODEPATHINFO)` ist der teuerste
     /// Einzelaufruf – alle anderen Prozesse bleiben ungefragt.
-    static func cwdCandidates(in processes: [ProcessSnapshot]) -> Set<pid_t> {
+    static func cwdCandidates(in processes: [ProcessSnapshot], launches: [pid_t: ClaudeLaunch] = [:]) -> Set<pid_t> {
         let lookup = byPID(processes)
         var result = Set<pid_t>()
         for process in processes {
-            if tool(of: process) != nil {
+            let launch = launches[process.pid]
+            if tool(of: process, launch: launch) != nil {
                 result.insert(process.pid)
-            } else if isServer(process) {
+            } else if isServer(process, launch: launch) {
                 continue
-            } else if let owner = anchor(of: process, in: lookup) {
+            } else if let owner = anchor(of: process, in: lookup, launches: launches) {
                 // Nur Nachfahren eines Servers kommen hier an (Wurzeln gelten oben schon).
-                if isServer(owner) { result.insert(process.pid) }
+                if isServer(owner, launch: launches[owner.pid]) { result.insert(process.pid) }
             } else if isOrphanCandidate(process) {
                 result.insert(process.pid)
             }
@@ -192,11 +236,15 @@ enum AgentClassifier {
     }
 
     /// PIDs der Nachfahren eines Codex-Servers (ohne ihn selbst), die als Kandidaten gelten.
-    static func serverDescendants(in processes: [ProcessSnapshot]) -> Set<pid_t> {
+    static func serverDescendants(in processes: [ProcessSnapshot],
+                                  launches: [pid_t: ClaudeLaunch] = [:]) -> Set<pid_t> {
         let lookup = byPID(processes)
         var result = Set<pid_t>()
-        for process in processes where tool(of: process) == nil && !isServer(process) {
-            if let owner = anchor(of: process, in: lookup), isServer(owner) { result.insert(process.pid) }
+        for process in processes {
+            let launch = launches[process.pid]
+            guard tool(of: process, launch: launch) == nil, !isServer(process, launch: launch) else { continue }
+            if let owner = anchor(of: process, in: lookup, launches: launches),
+               isServer(owner, launch: launches[owner.pid]) { result.insert(process.pid) }
         }
         return result
     }
@@ -220,7 +268,7 @@ enum AgentClassifier {
 
         // Wurzeln und ihre Projekte zuerst: Scratchpad-Ordner werden gegen sie aufgelöst.
         // Zwei Durchgänge, weil eine Wurzel selbst im Scratchpad stehen kann.
-        let roots = processes.filter { tool(of: $0) != nil }.sorted { $0.pid < $1.pid }
+        let roots = processes.filter { tool(of: $0, launch: launches[$0.pid]) != nil }.sorted { $0.pid < $1.pid }
         var rootProjects: [pid_t: AgentProject] = [:]
         var pendingScratch: [(ProcessSnapshot, String)] = []
         for root in roots {
@@ -256,11 +304,11 @@ enum AgentClassifier {
         var unassigned: [ProcessSnapshot] = []
 
         for process in processes {
-            guard let owner = anchor(of: process, in: lookup) else {
+            guard let owner = anchor(of: process, in: lookup, launches: launches) else {
                 unassigned.append(process)
                 continue
             }
-            if tool(of: owner) != nil {
+            if tool(of: owner, launch: launches[owner.pid]) != nil {
                 // Regel 1: Mitglied der nächsten Wurzel.
                 rootMembers[owner.pid, default: []].append(process)
             } else if process.pid == owner.pid {
@@ -290,7 +338,8 @@ enum AgentClassifier {
             while let current = stack.popLast() {
                 guard visited.insert(current.pid).inserted else { continue }
                 for child in children[current.pid] ?? [] {
-                    if tool(of: child) != nil || isServer(child) { return true }
+                    let launch = launches[child.pid]
+                    if tool(of: child, launch: launch) != nil || isServer(child, launch: launch) { return true }
                     stack.append(child)
                 }
             }
@@ -336,7 +385,7 @@ enum AgentClassifier {
             return session
         }
 
-        let claudeRoots = roots.filter { tool(of: $0) == .claude }
+        let claudeRoots = roots.filter(isClaude)
         func parentID(for root: ProcessSnapshot) -> String? {
             guard let launch = launches[root.pid] else { return nil }
             // Die ganze Kette zählt: Ein alter Starter darf keine wiederverwendete Chat-PID erben.
@@ -370,8 +419,14 @@ enum AgentClassifier {
             return matches.count == 1 ? id(matches[0]) : nil
         }
 
+        func launchModel(of root: ProcessSnapshot) -> ModelInfo? {
+            guard let launch = launches[root.pid], let model = ModelName.display(launch.codexModel) else { return nil }
+            return ModelInfo(model: model, effort: launch.codexEffort)
+        }
+
         for root in roots {
-            guard let tool = tool(of: root), let members = rootMembers[root.pid] else { continue }
+            let launch = launches[root.pid]
+            guard let tool = tool(of: root, launch: launch), let members = rootMembers[root.pid] else { continue }
             let found = rootProjects[root.pid]
             let parent = tool == .claude ? nil : parentID(for: root)
             if tool != .claude, parent != nil || found != nil {
@@ -387,6 +442,8 @@ enum AgentClassifier {
             let total = sums(members)
             var status: AgentStatus?
             var title: String?
+            var activity: AgentActivity?
+            var model: ModelInfo?
             if tool == .claude {
                 // Die Sitzungsdatei gilt nur mit passender Startzeit – sonst hat eine
                 // wiederverwendete PID die Datei eines längst beendeten Chats geerbt.
@@ -394,6 +451,13 @@ enum AgentClassifier {
                    session.matches(startedAtMicroseconds: root.identity.startedAtMicroseconds) {
                     status = session.status
                     title = session.title
+                }
+                if launch?.isPrintMode == true {
+                    if status != .idle {
+                        status = .busy
+                        activity = .working
+                    }
+                    model = launchModel(of: root)
                 }
                 if title == nil {
                     if let cwd = hasUsableCwd(root) {
@@ -403,12 +467,18 @@ enum AgentClassifier {
                 }
             } else {
                 title = found?.name ?? (tool == .codex ? "Codex" : "Antigravity")
+                if tool == .codex, launch?.codexMode == .cli {
+                    status = .busy
+                    activity = .working
+                    model = launchModel(of: root)
+                }
             }
             chats.append(AgentChat(
                 id: "\(tool.rawValue):\(root.pid):\(root.identity.startedAtMicroseconds)",
                 kind: .chat(tool), project: found, title: title ?? "", status: status,
                 rootPID: root.pid, rootStartMicroseconds: root.identity.startedAtMicroseconds,
-                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu))
+                memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu,
+                activity: activity, model: model))
         }
 
         for (key, group) in runGroups {
@@ -421,14 +491,19 @@ enum AgentClassifier {
             let agents = runs.map { root in
                 let start = root.identity.startedAtMicroseconds
                 return SubagentInfo(id: "\(root.pid):\(start)", type: key.tool.rawValue,
-                                    description: "run", tool: key.tool)
+                                    description: "run", model: key.tool == .codex ? launchModel(of: root) : nil,
+                                    tool: key.tool)
             }
+            let firstModel = agents.first?.model
+            let model = agents.allSatisfy { $0.model == firstModel } ? firstModel : nil
+            let activeCLI = key.tool == .codex && runs.contains { launches[$0.pid]?.codexMode == .cli }
             chats.append(AgentChat(
                 id: "\(key.tool.rawValue)-run:\(key.parentID.map { "@" + $0 } ?? key.path ?? "")", kind: .chat(key.tool), project: group.project,
-                title: group.project?.name ?? (key.tool == .codex ? "Codex" : "Antigravity"), status: nil,
+                title: group.project?.name ?? (key.tool == .codex ? "Codex" : "Antigravity"), status: activeCLI ? .busy : nil,
                 rootPID: first.pid, rootStartMicroseconds: first.identity.startedAtMicroseconds,
                 memberPIDs: total.pids, footprint: total.footprint, cpuPercent: total.cpu,
-                runningAgents: runs.count, subagents: agents, parentID: key.parentID))
+                activity: activeCLI ? .working : nil, model: model, runningAgents: runs.count,
+                subagents: agents, parentID: key.parentID))
         }
 
         for group in serverGroups.values {

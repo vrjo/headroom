@@ -138,7 +138,7 @@ final class KeepExpandedTests: XCTestCase {
         let switchedOff = AgentsLayout.expansionState(current: ["a"], chats: report.chats,
             groups: ["a": .working], collapsed: ["a": .working], keepExpanded: false,
             tab: .all, report: report, remoteStates: [remote], reserve: result.reserve, limit: 8)
-        XCTAssertEqual(switchedOff.expanded, ["a"])
+        XCTAssertTrue(switchedOff.expanded.isEmpty)
         XCTAssertTrue(switchedOff.collapsed.isEmpty)
         XCTAssertEqual(switchedOff.reserve, result.reserve)
 
@@ -153,7 +153,7 @@ final class KeepExpandedTests: XCTestCase {
 
     func testWaitingChatStaysOpenBeforeDelay() {
         let now = Date(timeIntervalSince1970: 1_000)
-        let start = now.addingTimeInterval(-59)
+        let start = now.addingTimeInterval(-299)
         let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
             groups: ["a": .waiting], collapsed: [:], since: ["a": start], now: now)
 
@@ -161,10 +161,53 @@ final class KeepExpandedTests: XCTestCase {
         XCTAssertEqual(result.pending["a"], start)
     }
 
+    @MainActor
+    func testRecentMainExpansionUsesSampleTimeAcrossReopenAndTimelineChanges() {
+        let model = MonitorModel.shared
+        let shown = model.showAIItem
+        let keep = model.agentsKeepExpanded
+        let defaults = UserDefaults.standard
+        let key = "agentsHistoryMinutes"
+        let original = defaults.object(forKey: key)
+        model.showAIItem = false
+        model.agentsKeepExpanded = false
+        defer {
+            model.agentsDashboardClosed()
+            model.testSetDashboardOpen(false, board: false)
+            model.agentsKeepExpanded = keep
+            model.showAIItem = shown
+            defaults.set(original, forKey: key)
+        }
+        let worked = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970) - 600)
+        var main = chat(count: 0)
+        main.role = .main
+        let report = AgentReport(chats: [main], apps: [], lastWorkByChat: [main.id: worked.timeIntervalSince1970])
+        for minutes in [5, 60] {
+            model.testSetDashboardOpen(true, board: false)
+            defaults.set(minutes, forKey: key)
+            model.testApplyAgents(summary: nil, report: report, now: worked.addingTimeInterval(899))
+            XCTAssertEqual(model.expandedAgentChats, [main.id])
+            model.agentsDashboardClosed()
+            XCTAssertTrue(model.expandedAgentChats.isEmpty)
+        }
+        model.testSetDashboardOpen(true, board: false)
+        model.testApplyAgents(summary: nil, report: report, now: worked.addingTimeInterval(600))
+        model.toggleAgentChat(main.id)
+        model.testApplyAgents(summary: nil, report: report, now: worked.addingTimeInterval(700))
+        XCTAssertTrue(model.expandedAgentChats.isEmpty)
+        model.toggleAgentChat(main.id)
+        model.testApplyAgents(summary: nil, report: report, now: worked.addingTimeInterval(900))
+        XCTAssertEqual(model.expandedAgentChats, [main.id])
+        model.agentsDashboardClosed()
+        model.testSetDashboardOpen(true, board: false)
+        model.testApplyAgents(summary: nil, report: report, now: worked.addingTimeInterval(900))
+        XCTAssertTrue(model.expandedAgentChats.isEmpty)
+    }
+
     func testWaitingChatCollapsesAfterDelay() {
         let now = Date(timeIntervalSince1970: 1_000)
         let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
-            groups: ["a": .waiting], collapsed: [:], since: ["a": now.addingTimeInterval(-60)], now: now)
+            groups: ["a": .waiting], collapsed: [:], since: ["a": now.addingTimeInterval(-300)], now: now)
 
         XCTAssertTrue(result.expanded.isEmpty)
         XCTAssertTrue(result.pending.isEmpty)
@@ -179,7 +222,7 @@ final class KeepExpandedTests: XCTestCase {
         XCTAssertEqual(initial.pending["a"], now)
 
         let later = AgentsLayout.keepExpanded(current: initial.expanded, chats: [chat()],
-            groups: ["a": .waiting], collapsed: [:], pending: initial.pending, now: now.addingTimeInterval(60))
+            groups: ["a": .waiting], collapsed: [:], pending: initial.pending, now: now.addingTimeInterval(300))
 
         XCTAssertTrue(later.expanded.isEmpty)
         XCTAssertTrue(later.pending.isEmpty)
@@ -188,7 +231,7 @@ final class KeepExpandedTests: XCTestCase {
     func testBackToWorkingKeepsOpenAndClearsClock() {
         let now = Date(timeIntervalSince1970: 1_000)
         let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
-            groups: ["a": .working], collapsed: [:], pending: ["a": now.addingTimeInterval(-60)], now: now)
+            groups: ["a": .working], collapsed: [:], pending: ["a": now.addingTimeInterval(-300)], now: now)
 
         XCTAssertEqual(result.expanded, ["a"])
         XCTAssertTrue(result.pending.isEmpty)
@@ -204,18 +247,18 @@ final class KeepExpandedTests: XCTestCase {
         XCTAssertTrue(result.pending.isEmpty)
     }
 
-    func testUserOpenedEndsWhenWorking() {
+    func testUserOpenedSurvivesWorking() {
         let now = Date(timeIntervalSince1970: 1_000)
         let result = AgentsLayout.keepExpanded(current: ["a"], chats: [chat()],
             groups: ["a": .working], collapsed: [:], openedByUser: ["a"], now: now)
 
         XCTAssertEqual(result.expanded, ["a"])
-        XCTAssertTrue(result.openedByUser.isEmpty)
+        XCTAssertEqual(result.openedByUser, ["a"])
     }
 
     func testIdleAndLeftRunningAlsoCollapse() {
         let now = Date(timeIntervalSince1970: 1_000)
-        let start = now.addingTimeInterval(-60)
+        let start = now.addingTimeInterval(-300)
         let chats: [(AgentGroup, AgentChat)] = [(.idle, chat()), (.leftRunning, chat(kind: .leftRunning))]
         for (group, agentChat) in chats {
             let result = AgentsLayout.keepExpanded(current: ["a"], chats: [agentChat],

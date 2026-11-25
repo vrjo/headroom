@@ -276,4 +276,29 @@ final class PromptPeekTests: XCTestCase {
         }
         try control()
     }
+
+    func testUnwrapsTaskNotificationAndCommandBeforeCutAndRedacts() throws {
+        let notification = """
+        <task-notification>
+        <task-id>a1234567890abcdef</task-id>
+        <tool-use-id>toolu_0123456789abcdefghijkl</tool-use-id>
+        <output-file>/private/tmp/claude-501/very/long/path/to/task/output.txt</output-file>
+        <status>completed</status>
+        <summary>Agent "Prüfe das Layout im Hauptfenster" completed</summary>
+        </task-notification>
+        """
+        same(PromptPeek.text(line: try line(notification)), "Agent \"Prüfe das Layout im Hauptfenster\" completed")
+
+        let secretNotification = """
+        <task-notification>
+        <task-id>a1234567890</task-id>
+        <summary>Agent sk-FAKE0000000000000000 fertig</summary>
+        </task-notification>
+        """
+        same(PromptPeek.text(line: try line(secretNotification)), "Agent [redacted] fertig")
+
+        let command = "<command-name>/plan</command-name><command-args>Hover-Anzeige</command-args>"
+        same(PromptPeek.text(line: try line(command)), "/plan Hover-Anzeige")
+        try control()
+    }
 }

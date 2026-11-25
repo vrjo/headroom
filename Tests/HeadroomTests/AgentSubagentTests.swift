@@ -90,6 +90,7 @@ final class AgentSubagentTests: XCTestCase {
     private func makeSetup(status: String, lines: [String]? = nil) throws -> Setup {
         let sessions = try makeTempDirectory()
         let projects = try makeTempDirectory()
+        let runHome = try makeTempDirectory()
         let root = process(pid: 7000, ppid: 1, name: "claude", path: "/usr/local/bin/claude")
         let json = "{\"pid\":7000,\"procStart\":\"\(procStart)\",\"status\":\"\(status)\",\"name\":\"Chat A\",\"sessionId\":\"\(sid)\"}"
         try json.write(to: sessions.appendingPathComponent("7000.json"), atomically: true, encoding: .utf8)
@@ -103,7 +104,8 @@ final class AgentSubagentTests: XCTestCase {
             projectsDirectory: projects,
             resolver: ProjectResolver(uid: 501, fileExists: { _ in false }),
             scan: { _ in [root] },
-            currentDirectory: { $0 == 7000 ? "/Users/test/Shooter" : nil }
+            currentDirectory: { $0 == 7000 ? "/Users/test/Shooter" : nil },
+            runHome: runHome.path
         )
         return Setup(projects: projects, sampler: sampler, transcript: transcript, subagents: subagents)
     }
@@ -282,6 +284,31 @@ final class AgentSubagentTests: XCTestCase {
         let before = setup.sampler.subagentAccesses
         _ = setup.sampler.run(keepReport: false)
         XCTAssertEqual(setup.sampler.subagentAccesses - before, 1)
+    }
+
+    func testCompletedClaudeAgentCanExpandIdleParentOnReopen() throws {
+        let setup = try makeSetup(status: "idle")
+        let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        let workAt = now.addingTimeInterval(-600)
+        let timestamp = ISO8601DateFormatter().string(from: workAt)
+        try writeAgent(setup.subagents, "done", age: 600, meta: ["agentType": "worker", "status": "completed"],
+                       now: now, content: line(["type": "assistant", "timestamp": timestamp, "isSidechain": true,
+                                                "message": ["model": "claude-sonnet-4-6", "stop_reason": "end_turn"]]))
+        _ = setup.sampler.run(keepReport: false)
+        let report = try XCTUnwrap(setup.sampler.run(keepReport: true).report)
+        let parent = try XCTUnwrap(report.chats.first)
+        XCTAssertEqual(parent.runningAgents, 0)
+        XCTAssertNil(parent.history)
+        XCTAssertEqual(report.lastWorkByChat[parent.id], workAt.timeIntervalSince1970)
+        XCTAssertEqual(AgentsLayout.keepExpanded(current: [], chats: [parent], groups: [parent.id: .idle],
+            collapsed: [:], now: now, keepExpanded: false, lastWorkByChat: report.lastWorkByChat).expanded, [parent.id])
+        setup.sampler.dropTranscripts()
+        XCTAssertEqual(setup.sampler.run(keepReport: true).report?.lastWorkByChat[parent.id], workAt.timeIntervalSince1970)
+
+        let oldWork = ISO8601DateFormatter().string(from: now.addingTimeInterval(-1_000))
+        try writeAgent(setup.subagents, "done", age: 0, meta: nil, now: now,
+                       content: line(["type": "assistant", "timestamp": oldWork]))
+        XCTAssertNil(setup.sampler.run(keepReport: true).report?.lastWorkByChat[parent.id])
     }
 
     func testExpiredAgentReturnsAfterMetaStampChange() throws {

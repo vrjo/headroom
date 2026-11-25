@@ -4,3 +4,5 @@ dist/
 assets/makeicon
 assets/Headroom.iconset/
 .DS_Store
+__pycache__/
+.solo/

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import XCTest
 @testable import Headroom
 
@@ -116,6 +116,34 @@ final class BoardPlacementTests: XCTestCase {
     }
 
     @MainActor
+    func testDetachedBoardStartsAtNormalLevelAndCanFloat() throws {
+        _ = NSApplication.shared
+        let board = FloatingWindow.agentsBoard
+        board.open(model: .shared)
+        defer { board.close() }
+
+        let window = try XCTUnwrap(board.window)
+        XCTAssertEqual(window.level, .normal)
+        XCTAssertFalse(window.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenNone))
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertFalse(window.isMovableByWindowBackground)
+        board.setAlwaysOnTop(true)
+        XCTAssertEqual(window.level, .floating)
+        XCTAssertTrue(window.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenAuxiliary))
+        board.setAlwaysOnTop(false)
+        XCTAssertEqual(window.level, .normal)
+        XCTAssertFalse(window.collectionBehavior.contains(.canJoinAllSpaces))
+        XCTAssertTrue(window.collectionBehavior.contains(.fullScreenNone))
+        board.setAlwaysOnTop(true)
+        board.close()
+        board.open(model: .shared)
+        XCTAssertEqual(board.window?.level, .normal)
+        XCTAssertFalse(board.alwaysOnTop)
+    }
+
+    @MainActor
     func testAgentsShownWithBoardOnly() {
         XCTAssertTrue(MonitorModel.agentsShown(bubble: false, boardOpen: true))
         XCTAssertTrue(MonitorModel.agentsShown(bubble: true, boardOpen: true))
@@ -150,23 +178,10 @@ final class BoardPlacementTests: XCTestCase {
     }
 
     @MainActor
-    func testCombinedCeilingTakesMinimum() {
-        XCTAssertEqual(ContentWindow.combinedCeiling(400, 250), 250)
-        XCTAssertEqual(ContentWindow.combinedCeiling(250, 400), 250)
-        XCTAssertEqual(ContentWindow.combinedCeiling(250, 250), 250)
-    }
-
-    @MainActor
-    func testCombinedCeilingWithoutOtherSurface() {
-        XCTAssertEqual(ContentWindow.combinedCeiling(400, nil), 400)
-    }
-
-    @MainActor
-    func testClosingBubbleRestoresBoardCeiling() {
-        let board = ContentWindow.ceiling(frame: NSRect(x: 200, y: 250, width: 400, height: 350),
-                                          visible: visible, currentListHeight: 200)
-        XCTAssertEqual(ContentWindow.combinedCeiling(board, 180), 180)
-        XCTAssertEqual(ContentWindow.combinedCeiling(board, nil), 392)
+    func testPopoverCeilingUsesTopAndAllowsForArrow() {
+        XCTAssertEqual(ContentWindow.agentPopoverCeiling(top: 600, visible: visible, arrowHeight: 8), 534)
+        XCTAssertEqual(ContentWindow.agentPopoverCeiling(top: 600, visible: visible, arrowHeight: 0), 542)
+        XCTAssertEqual(ContentWindow.agentPopoverCeiling(top: 3, visible: visible, arrowHeight: 8), 0)
     }
 
 }

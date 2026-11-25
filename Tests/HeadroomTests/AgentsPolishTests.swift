@@ -25,25 +25,25 @@ final class AgentsPolishTests: XCTestCase {
     }
     func testDetailThreeVariants() {
         XCTAssertEqual(texts(chat(), expanded: true), [
-            "Sonnet 5.5 · medium · Editing · for 12 min",
-            "Sonnet · medium · Editing · for 12 min", "Sonnet · medium · Editing"])
+            "Sonnet 5.5 · medium · Bearbeitet · seit 12 Min.",
+            "Sonnet · medium · Bearbeitet · seit 12 Min.", "Sonnet · medium · Bearbeitet"])
         XCTAssertEqual(AgentsLayout.detail(chat(), cores: 10, sinceMinutes: 12, expanded: true), texts(chat(), expanded: true)[0])
     }
     func testDetailAgentsOnlyWhenCollapsed() {
         var c = chat(); c.runningAgents = 2
-        XCTAssertEqual(texts(c)[0], "Sonnet 5.5 · medium · Editing · 2 agents working · for 12 min")
+        XCTAssertEqual(texts(c)[0], "Sonnet 5.5 · medium · Bearbeitet · 2 Agenten aktiv · seit 12 Min.")
         XCTAssertEqual(texts(c, expanded: true), texts(chat(), expanded: true))
     }
     func testDetailNoPlaceholder() {
         var c = chat(kind: .chat(.codex), status: nil, activity: nil, model: nil)
         c.runCount = 1
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "1 agent working")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "1 Agent aktiv")
         c.runCount = 0
         XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "")
         XCTAssertEqual(AgentsLayout.details(c, cores: 10), [[], [], []])
     }
     func testDetailWaitingEmphasized() {
-        for (activity, text) in [(AgentActivity.waitingForUser, "Waiting for you"), (.asking, "Asks you")] {
+        for (activity, text) in [(AgentActivity.waitingForUser, "Wartet auf dich"), (.asking, "Fragt dich")] {
             for parts in AgentsLayout.details(chat(activity: activity), cores: 10) {
                 XCTAssertEqual(parts.filter(\.emphasized), [DetailPart(text: text, emphasized: true)])
             }
@@ -61,38 +61,38 @@ final class AgentsPolishTests: XCTestCase {
     }
     func testDetailLeftRunning() {
         var c = chat(kind: .leftRunning); c.runningAgents = 2; c.childCPUPercent = 50
-        XCTAssertEqual(texts(c), Array(repeating: "Left running · no chat attached", count: 3))
+        XCTAssertEqual(texts(c), Array(repeating: "Läuft weiter · kein Chat verbunden", count: 3))
     }
     func testDetailModelWithoutEffort() {
-        XCTAssertEqual(texts(chat(model: "Opus 5.5", effort: nil))[1], "Opus · Editing · for 12 min")
+        XCTAssertEqual(texts(chat(model: "Opus 5.5", effort: nil))[1], "Opus · Bearbeitet · seit 12 Min.")
     }
     func testSummaryLinesThreeVariants() {
         let s = summary([(.fable, 540), (.opus, 1560), (.sonnet, 720)], waited: 480, paused: 300)
         XCTAssertEqual(HistoryText.summaryLines(s), [
-            "Fable 9 min · Opus 26 min · Sonnet 12 min · waited for you 8 min · paused 5 min",
-            "Fable 9 · Opus 26 · Sonnet 12 min · waited 8 min", "Opus 26 · Sonnet 12 min · waited 8 min"])
+            "Fable 9 Min. · Opus 26 Min. · Sonnet 12 Min. · auf dich gewartet 8 Min. · pausiert 5 Min.",
+            "Fable 9 · Opus 26 · Sonnet 12 Min. · gewartet 8 Min.", "Opus 26 · Sonnet 12 Min. · gewartet 8 Min."])
     }
     func testSummaryLinesDelegatedKept() {
         let lines = HistoryText.summaryLines(summary([(.opus, 60)], delegated: 240))
-        XCTAssertEqual(lines[1], "Opus 1 min · delegated 4 min")
-        XCTAssertEqual(lines[2], "Opus 1 min")
+        XCTAssertEqual(lines[1], "Opus 1 Min. · delegiert 4 Min.")
+        XCTAssertEqual(lines[2], "Opus 1 Min.")
     }
     func testSummaryLinesTopTwoInAppearanceOrder() {
-        XCTAssertEqual(HistoryText.summaryLines(summary([(.haiku, 180), (.opus, 1560), (.sonnet, 720)]))[2], "Opus 26 · Sonnet 12 min")
+        XCTAssertEqual(HistoryText.summaryLines(summary([(.haiku, 180), (.opus, 1560), (.sonnet, 720)]))[2], "Opus 26 · Sonnet 12 Min.")
         let s = summary([(.haiku, 60), (.opus, 120), (.sonnet, 120), (.haiku, 60), (.other, 0)])
-        XCTAssertEqual(HistoryText.summaryLines(s)[2], "Haiku 2 · Opus 2 min")
+        XCTAssertEqual(HistoryText.summaryLines(s)[2], "Haiku 2 · Opus 2 Min.")
     }
     func testSummaryLinesShortAndLong() {
-        XCTAssertEqual(HistoryText.summaryLines(summary([(.opus, 30), (.sonnet, 4500)]))[1], "Opus <1 · Sonnet 75 min")
+        XCTAssertEqual(HistoryText.summaryLines(summary([(.opus, 30), (.sonnet, 4500)]))[1], "Opus <1 · Sonnet 75 Min.")
     }
     func testSummaryLinesEmptyAndPausedOnly() {
-        XCTAssertEqual(HistoryText.summaryLines(summary()), Array(repeating: "No activity in the last hour", count: 3))
-        XCTAssertEqual(HistoryText.summaryLines(summary(paused: 300)), Array(repeating: "paused 5 min", count: 3))
+        XCTAssertEqual(HistoryText.summaryLines(summary()), Array(repeating: "Keine Aktivität in der letzten Stunde", count: 3))
+        XCTAssertEqual(HistoryText.summaryLines(summary(paused: 300)), Array(repeating: "pausiert 5 Min.", count: 3))
     }
     func testHeaderTextDropsZeros() {
-        for (c, a, w, text) in [(0,3,0,"3 agents working"), (0,0,0,"No agents working"),
-            (2,0,0,"2 chats working"), (1,0,0,"1 chat working"), (0,0,1,"1 waiting for you"),
-            (1,1,1,"1 chat · 1 agent working · 1 waiting for you")] {
+        for (c, a, w, text) in [(0,3,0,"3 Agenten aktiv"), (0,0,0,"Keine Agenten aktiv"),
+            (2,0,0,"2 Chats aktiv"), (1,0,0,"1 Chat aktiv"), (0,0,1,"1 wartet auf dich"),
+            (1,1,1,"1 Chat · 1 Agent aktiv · 1 wartet auf dich")] {
             XCTAssertEqual(AgentsCount(chats: c, agents: a, waiting: w).text, text)
         }
     }
@@ -113,22 +113,5 @@ final class AgentsPolishTests: XCTestCase {
         for tool in ["codex", "unknown"] { XCTAssertEqual(AgentsLayout.remoteDot(remote(tool)), .working(.tool(.codex))) }
         XCTAssertEqual(AgentsLayout.remoteDot(remote(status: "waiting")), .waiting)
         XCTAssertEqual(AgentsLayout.remoteDot(remote(status: nil)), .idle)
-    }
-    func testLegendTonesOnlyVisible() {
-        let fable = chat(model: "Fable 5.5")
-        var c = chat(status: .idle, activity: nil)
-        c.history = ChatHistory(phases: [(ModelAlias.opus, PhaseState.working), (.sonnet, .paused), (.haiku, .waiting)].enumerated().map {
-            Phase(start: 7000 + Double($0.offset) * 100, end: 7100 + Double($0.offset) * 100,
-                  state: $0.element.1, model: $0.element.0, effort: nil, planning: false, promptOffset: nil)
-        }, agentLanes: HistoryLanes(lanes: [
-            AgentLane(agentID: "lane", lane: 1, start: 7500, end: 7600, running: false, model: nil, effort: nil)
-        ]))
-        let rows: [AgentRow] = [.chat(fable), .timeline(chatID: c.id)]
-        XCTAssertEqual(AgentsLayout.legendTones(rows: rows, chats: [c], now: 10000), [.fable, .opus, .haiku, .other])
-        XCTAssertEqual(AgentsLayout.legendTones(rows: rows, chats: [c], now: nil), [.fable])
-        XCTAssertEqual(AgentsLayout.legendTones(rows: [.chat(chat(status: .idle, activity: nil, model: "Opus 5.5"))], chats: [], now: 10000), [])
-        XCTAssertEqual(AgentsLayout.legendTones(rows: [.remote(RemoteAgentRow(id: "remote", host: "test", agent: remote()))], chats: [], now: nil), [.opus])
-        c.history?.lanes = [AgentLane(agentID: "old", lane: 1, start: 1, end: 2, running: false, model: .other, effort: nil)]
-        XCTAssertEqual(AgentsLayout.legendTones(rows: [.timeline(chatID: c.id)], chats: [c], now: 10000), [.opus, .haiku])
     }
 }

@@ -21,17 +21,9 @@ final class RunViewRulesTests: XCTestCase {
                   rootPID: 10, rootStartMicroseconds: 1_800_000_000_000_000,
                   memberPIDs: [10], footprint: 100, cpuPercent: 0)
     }
-    private func phase(_ state: PhaseState = .working, model: ModelAlias? = nil) -> Phase {
-        Phase(start: now - 600, end: now, state: state, model: model, effort: nil,
-              planning: false, promptOffset: nil)
-    }
     private func rows(_ chat: AgentChat) -> [AgentRow] {
         AgentsLayout.rows([chat], groups: [:], expanded: [chat.id], frozen: nil)
     }
-    private func legend(_ c: AgentChat) -> [DotTone] {
-        AgentsLayout.legendEntries(rows: [.timeline(chatID: c.id)], chats: [c], now: now)
-    }
-
     func testRunSubagentNames() throws {
         for tool in [AgentTool.codex, .agy] {
             let process = ProcessSnapshot(identity: ProcessCore.ProcessIdentity(pid: 10, startedAtMicroseconds: 1_800_000_000_000_000),
@@ -73,17 +65,12 @@ final class RunViewRulesTests: XCTestCase {
     func testRunDetailWorkingAndStale() {
         var l = lane(segments: [LaneSegment(start: 43_320, end: nil)])
         XCTAssertEqual(AgentsLayout.agentDetail(agent(), lane: l, zone: zone, now: now),
-                       "since 12:02 (14 min) · Working")
+                       "seit 12:02 (14 Min.) · Aktiv")
         l.segments[0].state = .stale
         XCTAssertEqual(AgentsLayout.agentDetail(agent(), lane: l, zone: zone, now: now),
-                       "since 12:02 (14 min) · No activity")
+                       "seit 12:02 (14 Min.) · Keine Aktivität")
         XCTAssertEqual(AgentsLayout.agentDetail(agent(model: nil), lane: lane(), zone: zone, now: now),
-                       "since 12:02 (14 min) · Working")
-    }
-
-    func testPastRunDetail() {
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent(), lane: lane(start: 42_120, end: 42_600), zone: zone, now: now),
-                       "11:42–11:50 (8 min)")
+                       "seit 12:02 (14 Min.) · Aktiv")
     }
 
     func testAgentDotTones() {
@@ -97,57 +84,46 @@ final class RunViewRulesTests: XCTestCase {
         }
     }
 
-    func testLegendEntriesOrderAndOnlyVisible() {
-        var c = chat()
-        c.history = ChatHistory(phases: [phase(model: .opus)],
-                                agentLanes: HistoryLanes(lanes: [lane(), lane(.agy), lane(.claude)]))
-        XCTAssertEqual(legend(c), [.model(.opus), .tool(.codex), .tool(.agy), .model(.other)])
-        c.history?.lanes[0] = lane(start: now-4000, end: now-3600)
-        XCTAssertEqual(legend(c), [.model(.opus), .tool(.agy), .model(.other)])
-        c.history?.phases = [phase(.delegated, model: .fable), phase(.waiting, model: .haiku)]
-        XCTAssertEqual(legend(c), [.model(.fable), .model(.haiku), .tool(.agy), .model(.other)])
-        XCTAssertEqual(AgentsLayout.legendEntries(rows: [.timeline(chatID: c.id)], chats: [c], now: nil), [])
-        let a = agent(.claude, model: "Sonnet")
-        XCTAssertEqual(AgentsLayout.legendEntries(rows: [.agent(chatID: c.id, agent()), .pastAgent(chatID: c.id, a)], chats: [], now: nil),
-                       [.model(.sonnet), .tool(.codex)])
-        var busy = chat(); busy.model = ModelInfo(model: "Opus", effort: nil)
-        busy = AgentChat(id: busy.id, kind: busy.kind, project: nil, title: busy.title, status: .busy,
-            rootPID: 10, rootStartMicroseconds: 1, memberPIDs: [10], footprint: 0, cpuPercent: 0, model: busy.model)
-        XCTAssertEqual(AgentsLayout.legendEntries(rows: [.chat(busy)], chats: [], now: nil), [.model(.opus)])
+    func testCompactTrackLabelsAndFullDetails() {
+        XCTAssertEqual(HistoryText.trackLabel(role: "Main", model: "Astra", effort: "high"), "Main Astra H")
+        var sol = lane(segments: [LaneSegment(start: now - 1, end: now)])
+        sol.modelName = "Sol"
+        sol.host = "mac"
+        XCTAssertEqual(sol.trackLabel, "Sol M")
+        XCTAssertTrue(sol.trackDetails.contains("Air"))
+        let neon = AgentLane(agentID: "solo:neon", lane: 2, start: now - 1, end: now, running: false,
+            model: nil, effort: .high, tool: .agy, modelName: "Gemini 3 Pro", workerName: "Neon", host: "mbp")
+        XCTAssertEqual(neon.trackLabel, "Neon H")
+        XCTAssertEqual(HistoryText.trackLabel(role: "AGY", model: "gemini-4-hydrogen-medium",
+                                              effort: "medium", worker: true), "Hydrogen M")
+        XCTAssertEqual(HistoryText.trackLabel(role: "Agent", model: "Gemini 4 Neon",
+                                              effort: "medium"), "Neon M")
+        XCTAssertEqual(neon.trackDetails, "Pro · Neon · Gemini 3 Pro · High")
     }
 
-    func testLegendEntriesStandalone() {
-        for tool in [AgentTool.codex, .agy] {
-            var c = chat("\(tool.rawValue)-run:/Users/test/Projects/Shooter", tool: tool, status: nil)
-            c.history = ChatHistory(phases: [phase()])
-            XCTAssertEqual(legend(c), [.tool(tool)])
-            c.history?.phases = [phase(.stale)]
-            XCTAssertEqual(legend(c), [])
-            c.activity = .editing
-            XCTAssertEqual(AgentsLayout.legendEntries(rows: [.chat(c)], chats: [], now: nil), [.tool(tool)])
+    func testShortProRunCanBeHoveredOverItsVisibleBar() {
+        let width: CGFloat = 240
+        let segment = LaneSegment(start: now - 2, end: now - 1, state: .waiting, effort: .high, model: "Astra")
+        var worker = lane(start: segment.start, end: segment.end, segments: [segment])
+        let range = HistoryGeometry.barRange(left: 239.8, right: 239.9, width: width, pro: true)
+        XCTAssertEqual(range, 236...240)
+        func hit() -> HistoryHover? {
+            AgentsLayout.historyHit(x: 237, y: HistoryGeometry.laneTop(worker.lane), width: width,
+                                    phases: [], lanes: [worker], now: now)
         }
-    }
-
-    func testLegendEntriesOnlyCodexLane() {
-        var c = chat()
-        c.history = ChatHistory(agentLanes: HistoryLanes(lanes: [lane()]))
-        XCTAssertEqual(legend(c), [.tool(.codex)])
-    }
-
-    func testLegendEntriesRemoteTools() {
-        func remote(_ tool: String, _ model: String? = nil) -> AgentRow {
-            .remote(RemoteAgentRow(id: tool, host: "test", agent: RemoteAgent(tool: tool, project: nil,
-                chat: "Synthetic", status: "busy", ram: nil, cpuPct: nil, procs: nil, model: model, effort: nil, subagents: nil)))
-        }
-        XCTAssertEqual(AgentsLayout.legendEntries(rows: [remote("codex"), remote("agy"), remote("claude", "claude-opus-4-1")], chats: [], now: nil),
-                       [.model(.opus), .tool(.codex), .tool(.agy)])
-        XCTAssertEqual(AgentsLayout.legendEntries(rows: [remote("claude")], chats: [], now: nil), [])
+        worker.host = "mac"
+        XCTAssertNil(hit())
+        worker.host = "mbp"
+        XCTAssertEqual(hit()?.agentID, worker.agentID)
+        XCTAssertEqual(hit()?.phase?.state, .waiting)
+        XCTAssertEqual(hit()?.phase?.end, segment.end)
     }
 
     func testStandaloneRowsGetTimeline() {
         var c = chat("codex-run:/Users/test/Projects/Shooter", tool: .codex)
         c.subagents = [agent()]; c.runningAgents = 1; c.history = ChatHistory()
         XCTAssertTrue(AgentsLayout.isStandaloneRun(c))
+        XCTAssertTrue(AgentsLayout.canExpand(c))
         XCTAssertEqual(rows(c), [.chat(c), .timeline(chatID: c.id), .summary(chatID: c.id), .agent(chatID: c.id, c.subagents[0])])
         XCTAssertEqual(AgentsLayout.rows([c], groups: [:], expanded: [], frozen: nil), [.chat(c)])
         c.history = nil
@@ -213,11 +189,12 @@ final class RunViewRulesTests: XCTestCase {
     func testRunHitOnlyOnSegments() {
         let l = lane(start: 43_200, end: 45_000, segments: [LaneSegment(start: 43_200, end: 43_800), LaneSegment(start: 44_400, end: 45_000)])
         func hit(_ time: TimeInterval, _ lane: AgentLane) -> HistoryHover? {
-            AgentsLayout.historyHit(x: time - 41_400, y: 24, width: 3600, phases: [], lanes: [lane], now: 45_000)
+            AgentsLayout.historyHit(x: time - 41_400, y: HistoryGeometry.laneTop(lane.lane) + HistoryGeometry.laneHeight / 2,
+                                    width: 3600, phases: [], lanes: [lane], now: 45_000)
         }
         XCTAssertEqual(hit(43_500, l)?.agentID, "run")
         XCTAssertEqual(hit(43_500, l)?.phase?.start, l.start)
-        XCTAssertEqual(hit(43_500, l)?.phase?.end, l.end)
+        XCTAssertEqual(hit(43_500, l)?.phase?.end, 43_800)
         XCTAssertNil(hit(44_100, l))
         XCTAssertNotNil(hit(43_200, l))
         XCTAssertNil(hit(43_800, l))
@@ -243,8 +220,9 @@ final class RunViewRulesTests: XCTestCase {
 
     func testHistoryHitCodexLaneWithoutSegments() {
         func hit(_ tool: AgentTool) -> HistoryHover? {
-            AgentsLayout.historyHit(x: 2700, y: 24, width: 3600, phases: [],
-                                    lanes: [lane(tool, start: 43_200, end: 45_000)], now: 45_000)
+            let track = lane(tool, start: 43_200, end: 45_000)
+            return AgentsLayout.historyHit(x: 2700, y: HistoryGeometry.laneTop(track.lane) + HistoryGeometry.laneHeight / 2,
+                                           width: 3600, phases: [], lanes: [track], now: 45_000)
         }
         XCTAssertNil(hit(.codex))
         XCTAssertEqual(hit(.claude)?.agentID, "run")
@@ -254,31 +232,31 @@ final class RunViewRulesTests: XCTestCase {
 
     func testAgentLaneHeader() {
         XCTAssertEqual(HistoryText.agentLaneHeader(name: "zweitblick", model: "Opus", effort: "medium", seconds: 120),
-                       "zweitblick · Opus · medium · 2 min")
+                       "zweitblick · Opus · medium · 2 Min.")
         XCTAssertEqual(HistoryText.agentLaneHeader(name: "zweitblick", model: nil, effort: nil, seconds: 120),
-                       "zweitblick · 2 min")
+                       "zweitblick · 2 Min.")
     }
 
     func testRunHover() {
         XCTAssertEqual(HistoryText.runHover(lane(), agent: agent(), now: now, zone: zone),
-                       ["Codex · Sol · medium · 14 min", ""])
+                       ["Codex · Sol · medium · 14 Min.", ""])
         XCTAssertEqual(HistoryText.runHover(lane(.agy, start: 43_620, end: now), agent: nil, now: now, zone: zone),
-                       ["agy · 9 min", ""])
+                       ["agy · medium · 9 Min.", ""])
         let stale = lane(segments: [LaneSegment(start: 43_320, end: nil, state: .stale)])
         XCTAssertEqual(HistoryText.runHover(stale, agent: nil, now: now, zone: zone)[0],
-                       "Codex · 14 min")
+                       "Codex · medium · 14 Min.")
         let custom = SubagentInfo(id: "run", type: "codex", description: "Synthetic task", tool: .codex)
         XCTAssertEqual(HistoryText.runHover(lane(), agent: custom, now: now, zone: zone)[1], "Synthetic task")
     }
 
     func testRunSummaryLines() {
         XCTAssertEqual(HistoryText.runSummaryLines([RunTotal(name: "Sol", seconds: 840), RunTotal(name: "Astra", seconds: 180)]),
-                       ["Sol 14 min · Astra 3 min", "Sol 14 · Astra 3 min", "Sol 14 · Astra 3 min"])
-        XCTAssertEqual(HistoryText.runSummaryLines([RunTotal(name: "Codex", seconds: 840)]), Array(repeating: "Codex 14 min", count: 3))
-        XCTAssertEqual(HistoryText.runSummaryLines([]), Array(repeating: "No activity in the last hour", count: 3))
+                       ["Sol 14 Min. · Astra 3 Min.", "Sol 14 · Astra 3 Min.", "Sol 14 · Astra 3 Min."])
+        XCTAssertEqual(HistoryText.runSummaryLines([RunTotal(name: "Codex", seconds: 840)]), Array(repeating: "Codex 14 Min.", count: 3))
+        XCTAssertEqual(HistoryText.runSummaryLines([]), Array(repeating: "Keine Aktivität in der letzten Stunde", count: 3))
         let totals = [RunTotal(name: "First", seconds: 30), RunTotal(name: "Second", seconds: 4500), RunTotal(name: "Third", seconds: 120)]
-        XCTAssertEqual(HistoryText.runSummaryLines(totals)[1], "First <1 · Second 75 · Third 2 min")
-        XCTAssertEqual(HistoryText.runSummaryLines(totals)[2], "Second 75 · Third 2 min")
-        XCTAssertEqual(HistoryText.runSummaryLines([RunTotal(name: "A", seconds: 60), RunTotal(name: "B", seconds: 60), RunTotal(name: "C", seconds: 60)])[2], "A 1 · B 1 min")
+        XCTAssertEqual(HistoryText.runSummaryLines(totals)[1], "First <1 · Second 75 · Third 2 Min.")
+        XCTAssertEqual(HistoryText.runSummaryLines(totals)[2], "Second 75 · Third 2 Min.")
+        XCTAssertEqual(HistoryText.runSummaryLines([RunTotal(name: "A", seconds: 60), RunTotal(name: "B", seconds: 60), RunTotal(name: "C", seconds: 60)])[2], "A 1 · B 1 Min.")
     }
 }

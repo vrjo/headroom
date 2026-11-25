@@ -14,7 +14,19 @@ struct AgentLoad: Equatable {
 }
 
 struct SystemLoad: Equatable { let pid: pid_t; let name: String; let cpuPercent: Double }   // roh wie top
-struct GPUClientSample: Equatable { let pid: pid_t; let name: String; let nanoseconds: UInt64 }
+struct GPUClientSample: Equatable {
+    let pid: pid_t
+    let name: String
+    let nanoseconds: UInt64
+    let registryID: UInt64?
+
+    init(pid: pid_t, name: String, nanoseconds: UInt64, registryID: UInt64? = nil) {
+        self.pid = pid
+        self.name = name
+        self.nanoseconds = nanoseconds
+        self.registryID = registryID
+    }
+}
 
 /// Gesamt-CPU des Rechners aus Δ-Ticks (Entscheidung 5, Review 1). `ticks` im Aufbau von host_processor_info
 /// (PROCESSOR_CPU_LOAD_INFO): je Kern CPU_STATE_MAX (= 4) Zähler user, system, idle, nice.
@@ -66,7 +78,7 @@ protocol GPUClientReading { func read() -> [GPUClientSample] }
 
 /// R1: GPU-Zeit je Prozess aus der IORegistry – `IOAccelerator` → Kinder `AGXDeviceUserClient`. Je Client nur die
 /// zwei Schlüssel `IOUserClientCreator` und `AppUsage` (nie `…CreateCFProperties`: das baut den ganzen Baum auf).
-/// Anders als `GPUSampler` behält er die Beschleuniger nicht; er läuft nur bei offenem Dashboard im 3-s-Takt.
+/// Anders als `GPUSampler` behält er die Beschleuniger nicht.
 final class IOKitGPUClients: GPUClientReading {
     func read() -> [GPUClientSample] {
         var iterator: io_iterator_t = 0
@@ -76,25 +88,24 @@ final class IOKitGPUClients: GPUClientReading {
         defer { IOObjectRelease(iterator) }
 
         var samples: [GPUClientSample] = []
-        var accelerator = IOIteratorNext(iterator)
-        while accelerator != 0 {
+        while !Task.isCancelled {
+            let accelerator = IOIteratorNext(iterator)
+            guard accelerator != 0 else { break }
+            defer { IOObjectRelease(accelerator) }
             var children: io_iterator_t = 0
-            if IORegistryEntryGetChildIterator(accelerator, kIOServicePlane, &children) == KERN_SUCCESS {
-                var child = IOIteratorNext(children)
-                while child != 0 {
-                    // Die CF-Objekte je Client sollen nicht bis zum Ende des Takts liegen bleiben.
-                    autoreleasepool {
-                        if IOObjectConformsTo(child, "AGXDeviceUserClient") != 0, let sample = Self.sample(of: child) {
-                            samples.append(sample)
-                        }
+            guard IORegistryEntryGetChildIterator(accelerator, kIOServicePlane, &children) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(children) }
+            while !Task.isCancelled {
+                let child = IOIteratorNext(children)
+                guard child != 0 else { break }
+                defer { IOObjectRelease(child) }
+                // Die CF-Objekte je Client sollen nicht bis zum Ende des Takts liegen bleiben.
+                autoreleasepool {
+                    if IOObjectConformsTo(child, "AGXDeviceUserClient") != 0, let sample = Self.sample(of: child) {
+                        samples.append(sample)
                     }
-                    IOObjectRelease(child)
-                    child = IOIteratorNext(children)
                 }
-                IOObjectRelease(children)
             }
-            IOObjectRelease(accelerator)
-            accelerator = IOIteratorNext(iterator)
         }
         return samples
     }
@@ -109,41 +120,100 @@ final class IOKitGPUClients: GPUClientReading {
               ),
               let usage = usageRaw.takeRetainedValue() as? [[String: Any]]
         else { return nil }
-        // accumulatedGPUTime ist in Nanosekunden; negative oder fremde Werte zählen nicht.
+        var registryID: UInt64 = 0
+        guard IORegistryEntryGetRegistryEntryID(client, &registryID) == KERN_SUCCESS else { return nil }
+        // Eine leere AppUsage hat noch keinen Vergleichswert. Ein vorhandener Nullzähler zählt.
+        var hasCounter = false
         var nanoseconds: UInt64 = 0
         for entry in usage {
-            guard let value = (entry["accumulatedGPUTime"] as? NSNumber)?.int64Value, value > 0 else { continue }
+            guard let value = (entry["accumulatedGPUTime"] as? NSNumber)?.int64Value, value >= 0 else { continue }
+            hasCounter = true
             let (sum, overflow) = nanoseconds.addingReportingOverflow(UInt64(value))
             nanoseconds = overflow ? UInt64.max : sum
         }
-        return GPUClientSample(pid: creator.pid, name: creator.name, nanoseconds: nanoseconds)
+        guard hasCounter else { return nil }
+        return GPUClientSample(pid: creator.pid, name: creator.name, nanoseconds: nanoseconds, registryID: registryID)
     }
 }
 
 struct GPURateMemory {
-    private var previous: [pid_t: UInt64] = [:]
+    private struct Client: Hashable {
+        let pid: pid_t
+        let registryID: UInt64?
+    }
+
+    private var previous: [Client: UInt64] = [:]
     private var previousTime: TimeInterval?
 
-    /// Proben je PID summieren; Rate = Δns / (Δt · 1e9) · 100, je PID auf 100 gedeckelt. Erster Lauf, neue PID,
-    /// Zähler kleiner als zuvor, Δt ≤ 0 → kein Eintrag. Merkt sich den neuen Stand.
+    /// Zähler desselben Clients vergleichen und die Deltas je PID summieren. Ohne Client-ID dient
+    /// der summierte Zähler der PID als Basis. Neue, verschwundene und zurückgesetzte Zähler
+    /// tragen kein Delta bei.
     mutating func rates(_ samples: [GPUClientSample], at time: TimeInterval) -> [pid_t: Double] {
-        var sums: [pid_t: UInt64] = [:]
+        var sums: [Client: UInt64] = [:]
         for sample in samples {
-            let (sum, overflow) = (sums[sample.pid] ?? 0).addingReportingOverflow(sample.nanoseconds)
-            sums[sample.pid] = overflow ? UInt64.max : sum
+            let client = Client(pid: sample.pid, registryID: sample.registryID)
+            let (sum, overflow) = (sums[client] ?? 0).addingReportingOverflow(sample.nanoseconds)
+            sums[client] = overflow ? UInt64.max : sum
         }
         let before = previous
         let beforeTime = previousTime
         previous = sums
         previousTime = time
         guard let beforeTime, time > beforeTime else { return [:] }
-        let seconds = time - beforeTime
+        let intervalNanoseconds = (time - beforeTime) * 1e9
         var result: [pid_t: Double] = [:]
-        for (pid, now) in sums {
-            guard let old = before[pid], now >= old else { continue }
-            result[pid] = min(Double(now - old) / (seconds * 1e9) * 100, 100)
+        for (client, now) in sums {
+            guard let old = before[client], now >= old else { continue }
+            let percent = Double(now - old) / intervalNanoseconds * 100
+            result[client.pid] = min((result[client.pid] ?? 0) + percent, 100)
         }
         return result
+    }
+
+    mutating func processActivity(_ samples: [GPUClientSample], at time: TimeInterval) -> GPUProcessActivity {
+        var rates = rates(samples, at: time)
+        guard !samples.isEmpty else { return .unavailable }
+        guard !rates.isEmpty else { return .warmingUp }
+
+        var rows: [GPUProcessRow] = []
+        for sample in samples {
+            guard let rate = rates.removeValue(forKey: sample.pid), rate > 0 else { continue }
+            let row = GPUProcessRow(id: sample.pid, name: sample.name, percent: rate)
+            let index = rows.firstIndex { row.percent != $0.percent ? row.percent > $0.percent : row.id < $0.id }
+                ?? rows.endIndex
+            guard index < GPUProcessRow.limit else { continue }
+            if rows.count == GPUProcessRow.limit { rows.removeLast() }
+            rows.insert(row, at: index)
+        }
+        return rows.isEmpty ? .idle : .ranked(rows)
+    }
+}
+
+struct GPUProcessRow: Equatable, Identifiable, Sendable {
+    static let limit = 8
+    let id: pid_t
+    let name: String
+    let percent: Double
+}
+
+enum GPUProcessActivity: Equatable, Sendable {
+    case warmingUp
+    case unavailable
+    case idle
+    case ranked([GPUProcessRow])
+}
+
+/// Instanz pro sichtbarer Grafiktafel. Messung und Vergleich laufen auf dem Actor,
+/// und nur die wenigen tatsächlich angezeigten Zeilen gehen zurück an die Oberfläche.
+actor GPUProcessSampler {
+    private let clients = IOKitGPUClients()
+    private var memory = GPURateMemory()
+
+    func sample() -> GPUProcessActivity {
+        guard !Task.isCancelled else { return .warmingUp }
+        let samples = clients.read()
+        guard !Task.isCancelled else { return .warmingUp }
+        return memory.processActivity(samples, at: ProcessInfo.processInfo.systemUptime)
     }
 }
 

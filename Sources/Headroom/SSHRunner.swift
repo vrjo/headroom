@@ -101,7 +101,8 @@ final class SSHRunner: RemoteTransport {
         private var reaped = false
         private var completed = false
         private var stopping = false
-        private var stopReading = false
+        private var readerWakeFD: Int32 = -1
+        private var readerWakeWriter: Int32 = -1
         private var readersFinished = 0
         private var result = TransportResult(exitCode: nil, stdout: Data(), truncated: false, timedOut: false)
 
@@ -113,6 +114,18 @@ final class SSHRunner: RemoteTransport {
         }
 
         func start(_ invocation: SSHInvocation, timeout: TimeInterval) {
+            var wakePipe: [Int32] = [-1, -1]
+            guard pipe(&wakePipe) == 0 else {
+                launchFailed()
+                return
+            }
+            readerWakeFD = wakePipe[0]
+            readerWakeWriter = wakePipe[1]
+            guard fcntl(readerWakeFD, F_SETFD, FD_CLOEXEC) != -1,
+                  fcntl(readerWakeWriter, F_SETFD, FD_CLOEXEC) != -1 else {
+                launchFailed()
+                return
+            }
             let output = Pipe()
             let errors = Pipe()
             process.executableURL = invocation.executable
@@ -141,11 +154,7 @@ final class SSHRunner: RemoteTransport {
                 try? errors.fileHandleForWriting.close()
                 try? output.fileHandleForReading.close()
                 try? errors.fileHandleForReading.close()
-                lock.lock()
-                reaped = true
-                readersFinished = 2
-                lock.unlock()
-                finishIfReady()
+                launchFailed()
                 return
             }
             try? output.fileHandleForWriting.close()
@@ -172,17 +181,30 @@ final class SSHRunner: RemoteTransport {
                 guard let self = self else { return }
                 self.lock.lock()
                 if !self.reaped { _ = self.signal(self.process.processIdentifier, SIGKILL) }
-                self.stopReading = true
                 self.lock.unlock()
-                self.finishIfReady()
+                self.stopReaders()
             }
+        }
+
+        private func launchFailed() {
+            lock.lock()
+            reaped = true
+            readersFinished = 2
+            lock.unlock()
+            finishIfReady()
         }
 
         private func stopReaders() {
             lock.lock()
-            stopReading = true
+            // EOF wakes both pollers, including one that arrives after the close.
+            closeReaderWakeWriter()
             lock.unlock()
-            finishIfReady()
+        }
+
+        private func closeReaderWakeWriter() {
+            guard readerWakeWriter >= 0 else { return }
+            Darwin.close(readerWakeWriter)
+            readerWakeWriter = -1
         }
 
         private func read(_ handle: FileHandle, stdout: Bool) {
@@ -196,20 +218,20 @@ final class SSHRunner: RemoteTransport {
             }
             var buffer = [UInt8](repeating: 0, count: 16384)
             var retainedError = Data()
+            let fd = handle.fileDescriptor
+            var descriptors = [
+                pollfd(fd: fd, events: Int16(POLLIN), revents: 0),
+                pollfd(fd: readerWakeFD, events: Int16(POLLIN), revents: 0)
+            ]
             while true {
-                lock.lock()
-                let stop = stopReading
-                lock.unlock()
-                if stop { return }
-                var item = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
-                let ready = poll(&item, 1, 100)
+                let ready = poll(&descriptors, 2, -1)
                 if ready < 0 {
                     if errno == EINTR { continue }
                     return
                 }
-                if ready == 0 { continue }
-                if item.revents & Int16(POLLNVAL) != 0 { return }
-                let count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count)
+                if descriptors[1].revents != 0 { return }
+                if descriptors[0].revents & Int16(POLLNVAL | POLLERR) != 0 { return }
+                let count = Darwin.read(fd, &buffer, buffer.count)
                 if count < 0 {
                     if errno == EINTR { continue }
                     return
@@ -237,6 +259,11 @@ final class SSHRunner: RemoteTransport {
             lock.lock()
             guard reaped, readersFinished == 2, !completed else { lock.unlock(); return }
             completed = true
+            closeReaderWakeWriter()
+            if readerWakeFD >= 0 {
+                Darwin.close(readerWakeFD)
+                readerWakeFD = -1
+            }
             let callback = completion
             completion = nil
             let value = result

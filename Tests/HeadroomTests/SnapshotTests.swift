@@ -17,6 +17,94 @@ import AppKit
 /// `~/Library/Application Support/Headroom/` in das neue Home.
 final class SnapshotTests: XCTestCase {
     @MainActor
+    func testRenderExecutionSetupWithSoloHistory() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let output = environment["HEADROOM_SNAPSHOTS"],
+              let history = environment["HEADROOM_SOLO_HISTORY"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS and HEADROOM_SOLO_HISTORY to render the setup with Solo history.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let now = Date()
+        let runtime = SoloActivity.runtimeSummary(in: URL(fileURLWithPath: history), now: now)
+        XCTAssertFalse(runtime.rows.isEmpty)
+        for width: CGFloat in [360, 240] {
+            let view = SubscriptionUsageView(expanded: true, cache: UsageCache(), policy: .defaults,
+                                             now: now, runtime: runtime)
+                .padding(8)
+                .frame(width: width)
+                .background(Nebula.void)
+                .environment(\.colorScheme, .dark)
+            let size = try render(view, name: "execution-setup-\(Int(width))", into: output, minimumWidth: width)
+            XCTAssertEqual(size.width, width)
+        }
+    }
+
+    @MainActor
+    func testRenderExpandedSubscriptionPopover() throws {
+        guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
+            throw XCTSkip("Set HEADROOM_SNAPSHOTS to render snapshots.")
+        }
+        try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        _ = NSApplication.shared
+        let now = Date(timeIntervalSince1970: 1_795_105_200)
+        let at = now.timeIntervalSince1970
+        func window(_ name: String, _ remaining: Double, _ resetsIn: TimeInterval) -> UsageWindow {
+            UsageWindow(name: name, remaining: remaining, resetsAt: at + resetsIn, history: [])
+        }
+        let cache = UsageCache(providers: [
+            "codex": ProviderUsage(sampledAt: at, windows: [window("5h", 77, 9_000), window("Weekly", 79, 172_800)]),
+            "claude": ProviderUsage(sampledAt: at, windows: [window("5h", 68, 5_400), window("Weekly", 21, 180_000)]),
+            "gemini": ProviderUsage(sampledAt: at, windows: [window("5h", 86, 10_800), window("Weekly", 64, 115_200)])
+        ])
+        let local = AgentHostSection(id: "local", name: "This Mac", isLocal: true, ramStep: 14, cpuStep: 22,
+            deviceLoad: AgentDeviceLoad(cpu: 19, gpu: nil), usedBytes: 11 * 1_073_741_824,
+            totalBytes: 16 * 1_073_741_824, watts: 12, cores: 10, report: AgentReport(chats: [], apps: []))
+        let balanced: [String: Double] = ["codex": 1, "claude": 1.5, "gemini": 1]
+        func dashboard(expanded: Bool, ceiling: CGFloat, usage: UsageCache = cache,
+                       weights: [String: Double] = balanced) -> some View {
+            AgentsDashboard(sections: [local], reserve: AgentsReserve(rows: 4), popoverHeightCeiling: ceiling,
+                subscriptionUsage: SubscriptionUsageView(expanded: expanded, cache: usage, weights: weights, now: now))
+                .background(Nebula.void)
+                .environment(\.colorScheme, .dark)
+        }
+        let collapsed = NSHostingView(rootView: dashboard(expanded: false, ceiling: 640)).fittingSize
+        let combinations: [(String, [String: Double])] = [
+            ("balanced", balanced),
+            ("neon-heavy", ["codex": 0.5, "claude": 0.5, "gemini": 2]),
+            ("neon-only", ["codex": 0, "claude": 0, "gemini": 2]),
+            ("all-off", ["codex": 0, "claude": 0, "gemini": 0])
+        ]
+        for (name, weights) in combinations {
+            let size = try render(dashboard(expanded: true, ceiling: 640, weights: weights),
+                                  name: "subscription-usage-\(name)", into: output)
+            XCTAssertGreaterThan(size.height - collapsed.height, 200)
+            XCTAssertLessThanOrEqual(size.height, 640)
+        }
+        let partial = UsageCache(providers: [
+            "codex": ProviderUsage(sampledAt: at - 3600, windows: [window("Weekly", 79, 172_800)]),
+            "gemini": ProviderUsage(sampledAt: at - 1, windows: [window("Weekly", 0, 0)])
+        ])
+        let compact = try render(dashboard(expanded: true, ceiling: 350, usage: partial),
+                                 name: "subscription-usage-compact", into: output)
+        XCTAssertGreaterThan(compact.height, collapsed.height)
+        XCTAssertLessThanOrEqual(compact.height, 350)
+
+        let narrow = try render(SubscriptionUsageView(
+            heightLimit: 250, expanded: true, cache: cache, weights: balanced, now: now
+        )
+            .padding(6)
+            .frame(width: 240)
+            .background(Nebula.void)
+            .font(.system(size: 15))
+            .environment(\.colorScheme, .dark)
+            .environment(\.dynamicTypeSize, .accessibility3),
+            name: "subscription-usage-narrow-large-type", into: output, minimumWidth: 240)
+        XCTAssertEqual(narrow.width, 240)
+        XCTAssertLessThanOrEqual(narrow.height, 350)
+    }
+
+    @MainActor
     func testRenderSurfaces() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let output = environment["HEADROOM_SNAPSHOTS"],
@@ -200,16 +288,16 @@ final class SnapshotTests: XCTestCase {
                     AgentApp(name: "ChatGPT", memberPIDs: [10], footprint: 410 * mib, cpuPercent: 1)]
 
         func section(_ report: AgentReport?) -> AgentHostSection {
-            AgentHostSection(id: "local", name: "This Mac", isLocal: true, ramStep: 14, computeStep: 22,
-                             computePercent: 41, usedBytes: 11 * gib + gib / 5, totalBytes: 16 * gib,
+            AgentHostSection(id: "local", name: "This Mac", isLocal: true, ramStep: 14, cpuStep: 22,
+                             deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 11 * gib + gib / 5, totalBytes: 16 * gib,
                              watts: 33, cores: 10, report: report)
         }
         func dashboard(_ report: AgentReport?, rows: Int, groups: [String: AgentGroup] = [:],
-                       expanded: Set<String> = [], armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
+                       expanded: Set<String> = [], armedID: String? = nil, heightCeiling: CGFloat = .greatestFiniteMagnitude,
                        onQuit: ((AgentChat) -> Void)? = nil) -> some View {
-            AgentsDashboard(sections: [section(report)],
+            AgentsDashboard(showProcesses: true, sections: [section(report)],
                             reserve: AgentsReserve(rows: rows, appsLine: true), groups: groups,
-                            expanded: expanded, armedID: armedID, listCeiling: listCeiling, onQuit: onQuit)
+                            expanded: expanded, armedID: armedID, popoverHeightCeiling: heightCeiling, onQuit: onQuit)
                 .background(Nebula.void)
                 .environment(\.colorScheme, .dark)
         }
@@ -219,7 +307,7 @@ final class SnapshotTests: XCTestCase {
         try render(dashboard(AgentReport(chats: three, apps: apps), rows: 4), name: "agents-3", into: output)
         let big = AgentReport(chats: twelve, apps: apps)
         try render(dashboard(big, rows: 12), name: "agents-12-memory", into: output)
-        try render(dashboard(big, rows: 12, listCeiling: 280), name: "agents-12-ceiling", into: output)
+        try render(dashboard(big, rows: 12, heightCeiling: 480), name: "agents-12-ceiling", into: output)
         let left = AgentReport(chats: three + [leftRunning], apps: apps)
         try render(dashboard(left, rows: 5, onQuit: { _ in }), name: "agents-left-running", into: output)
         try render(dashboard(left, rows: 5, armedID: "d", onQuit: { _ in }),
@@ -326,7 +414,7 @@ final class SnapshotTests: XCTestCase {
     @MainActor
     @discardableResult
     private func render<V: View>(_ view: V, name: String, into directory: String,
-                                 onePixelPerPoint: Bool = false) throws -> CGSize {
+                                 onePixelPerPoint: Bool = false, minimumWidth: CGFloat = 384) throws -> CGSize {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(
@@ -337,7 +425,7 @@ final class SnapshotTests: XCTestCase {
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         let size = host.intrinsicContentSize
-        window.setContentSize(NSSize(width: max(size.width, 384), height: max(size.height, 100)))
+        window.setContentSize(NSSize(width: max(size.width, minimumWidth), height: max(size.height, 100)))
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
@@ -385,7 +473,7 @@ final class SnapshotTests: XCTestCase {
         }
     }
 
-    /// All und der ausgefallene Fernrechner, mit derselben Reserve über alle Reiter.
+    /// All, Einzelreiter und ausgefallener Fernrechner mit ihrer jeweiligen Inhaltshöhe.
     @MainActor
     func testRenderAgentsTabs() throws {
         guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
@@ -413,35 +501,34 @@ final class SnapshotTests: XCTestCase {
                 effort: index == 0 ? "high" : nil, subagents: index == 0 ? 2 : 0)
         }
         let localSection = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: AgentReport(chats: local, apps: []))
         let reserve = AgentsReserve(rows: 6, appsLine: false)
         let offline = RemoteHostState(alias: "mbp", status: .offline, snapshot: state.snapshot,
                                       failure: .unreachable, everSucceeded: true)
-        var expectedSize: NSSize?
-        // Reiter `All`: zwei Überschriften (This Mac, mbp) à 40 pt mehr als die Einzelreiter bei Reserve 6 ([D10]).
-        var allSize: NSSize?
+        var sizes: [String: NSSize] = [:]
         for (name, tab, remote) in [("agents-tabs-all", AgentsTab.all, state),
                                   ("agents-tabs-local", .local, state),
                                   ("agents-tabs-mbp", .host("mbp"), state),
                                   ("agents-tabs-offline", .host("mbp"), offline),
                                   ("agents-tabs-all-offline", .all, offline)] {
-            let view = AgentsDashboard(sections: [localSection, AgentsView.remoteSection(remote)],
+            let view = AgentsDashboard(showProcesses: true, sections: [localSection, AgentsView.remoteSection(remote)],
                 reserve: reserve, groups: ["local:0": .working], selectedTab: tab)
                 .background(Nebula.void).environment(\.colorScheme, .dark)
             let host = NSHostingView(rootView: view)
             host.layoutSubtreeIfNeeded()
-            let size = host.intrinsicContentSize
-            if tab == .all && name == "agents-tabs-all" { allSize = size }
-            else if tab == .all { _ = size }   // `All` mit Offline-Rechner: Höhe hängt von den Zeilen ab, kein Vergleich
-            else if let expectedSize { XCTAssertEqual(size, expectedSize) }
-            else { expectedSize = size }
+            sizes[name] = host.intrinsicContentSize
             try render(view, name: name, into: output)
         }
-        if let allSize, let expectedSize {
-            XCTAssertEqual(allSize.width, expectedSize.width)
-            XCTAssertEqual(allSize.height, expectedSize.height + 2 * CGFloat(AgentsLayout.rowHeight))
-        }
+        let all = try XCTUnwrap(sizes["agents-tabs-all"])
+        let localSize = try XCTUnwrap(sizes["agents-tabs-local"])
+        let remoteSize = try XCTUnwrap(sizes["agents-tabs-mbp"])
+        let offlineSize = try XCTUnwrap(sizes["agents-tabs-offline"])
+        let allOffline = try XCTUnwrap(sizes["agents-tabs-all-offline"])
+        XCTAssertEqual(Set(sizes.values.map(\.width)).count, 1)
+        XCTAssertEqual(localSize.height - remoteSize.height, AgentsLayout.loadBlockHeight, accuracy: 0.5)
+        XCTAssertEqual(remoteSize.height - offlineSize.height, 2 * AgentsLayout.rowHeight, accuracy: 0.5)
+        XCTAssertEqual(all.height - allOffline.height, 3 * AgentsLayout.rowHeight, accuracy: 0.5)
     }
 
     /// Codex-Projekt mit zwei aufgeklappten Läufen und Einzelgruppe mit Aufklapp-Pfeil.
@@ -470,7 +557,7 @@ final class SnapshotTests: XCTestCase {
         let single = group("Sprachapp", pids: [300], footprint: 410 * 1_048_576)
         let report = AgentReport(chats: [expanded, single], apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-                                      ramStep: 14, computeStep: 22, computePercent: 41,
+                                      ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil),
                                       usedBytes: 8_589_934_592, totalBytes: 17_179_869_184,
                                       watts: 33, cores: 10, report: report)
         try render(AgentsDashboard(sections: [section],
@@ -502,7 +589,7 @@ final class SnapshotTests: XCTestCase {
                           ramTotal: 17_179_869_184, pressure: 1, swapUsed: 0, watts: 33, dcInWatts: nil),
             agents: [], apps: nil))
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: AgentReport(chats: local, apps: []))
         // Reiter `All` mit mbp: drei Chats + zwei Überschriften = 5 Zeilen, also 2 × 40 pt höher als die Basis (3 Zeilen, Reserve 3).
         let boardRows = AgentsLayout.allRows(local: local, groups: ["local:0": .working], remote: [], hosts: ["mbp"],
@@ -542,7 +629,7 @@ final class SnapshotTests: XCTestCase {
             host: "synthetic", receivedAt: Date(timeIntervalSince1970: 0), clockDiffers: false,
             system: nil, agents: [], apps: nil))
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         let groups: [String: AgentGroup] = [chat.id: .working]
         let next = AgentsLayout.expansionState(current: [], chats: report.chats, groups: groups,
@@ -588,7 +675,7 @@ final class SnapshotTests: XCTestCase {
         waiting.activity = .waitingForUser
         let report = AgentReport(chats: [working, waiting], apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         try render(AgentsDashboard(sections: [section], reserve: AgentsReserve(rows: 3),
             groups: [working.id: .working, waiting.id: .waiting],
@@ -597,7 +684,7 @@ final class SnapshotTests: XCTestCase {
             name: "agents-since", into: output)
     }
 
-    /// K7a-2: Punkt = Modell, Unterzeile ohne Abschneiden, „Waiting for you“ heller; Legende nur mit vorhandenen Tönen.
+    /// K7a-2: Punkt = Modell, Unterzeile ohne Abschneiden, „Waiting for you“ heller.
     @MainActor
     func testRenderWaiting() throws {
         guard let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] else {
@@ -628,7 +715,7 @@ final class SnapshotTests: XCTestCase {
         let chats = [planning, waiting, reading, codex]
         let report = AgentReport(chats: chats, apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         try render(AgentsDashboard(sections: [section], reserve: AgentsReserve(rows: 4),
             groups: [planning.id: .working, reading.id: .working, codex.id: .working, waiting.id: .waiting],
@@ -662,7 +749,7 @@ extension SnapshotTests {
         XCTAssertEqual(report.chats.count, 1)
         XCTAssertEqual(report.chats.first?.runCount, 1)
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         try render(AgentsDashboard(sections: [section],
             reserve: AgentsLayout.needed(for: report, expanded: [parent.id]),
@@ -708,14 +795,13 @@ extension SnapshotTests {
         example.lastEffort = .medium
         example.lanes = [
             lane("leser", 1, -57, -47, .haiku, .high),
-            lane("kartenplaner", 1, -42, -32, .opus, .high),
-            lane("umsetzer", 1, -19, nil, .sonnet, .high),
-            lane("zweitblick", 2, -14, nil, .opus, .medium),
-            lane("x1", 2, -34, -26, .fable, .low),
-            lane("x2", 3, -38, -24, .other, .max),
-            lane("x3", 3, -22, -12, .sonnet, .xhigh),
+            lane("kartenplaner", 2, -42, -32, .opus, .high),
+            lane("umsetzer", 3, -19, nil, .sonnet, .high),
+            lane("zweitblick", 4, -14, nil, .opus, .medium),
+            lane("x1", 5, -34, -26, .fable, .low),
+            lane("x2", 6, -38, -24, .other, .max),
+            lane("x3", 7, -22, -12, .sonnet, .xhigh),
         ]
-        example.hiddenAgents = 1
         // Alle fünf Stufen und Töne hintereinander, links 8 min nicht gelesen (Schraffur).
         var ladder = ChatHistory()
         ladder.loadedFrom = now - 52 * 60
@@ -756,7 +842,7 @@ extension SnapshotTests {
         func dashboard(_ chat: AgentChat, surface: AgentsSurface) -> some View {
             let report = AgentReport(chats: [chat], apps: [])
             let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-                ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+                ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
                 totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
             return AgentsDashboard(sections: [section],
                 reserve: AgentsLayout.needed(for: report, expanded: [chat.id]),
@@ -777,11 +863,11 @@ extension SnapshotTests {
         try render(dashboard(withHistory, surface: .board), name: "history-board", into: output)
         try render(dashboard(makeChat(ladder), surface: .board), name: "history-notloaded", into: output)
         try render(dashboard(makeChat(nil), surface: .board), name: "history-loading", into: output)
-        // Zwei Ansichten mit rein lokal gesetztem Hover: Eingabe-Anfang und Agenten-Hervorhebung.
+        // Zwei Ansichten mit rein lokal gesetztem Hover über Haupt- und Arbeitsspur.
         func hoverSection(_ hover: HistoryHover?, prompt: String? = nil) -> some View {
             let report = AgentReport(chats: [withHistory], apps: [])
             let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-                ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+                ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
                 totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
             return AgentHostSectionView(section: section, groups: [withHistory.id: .working],
                 historyNow: now, promptOnHover: true, expanded: [withHistory.id],
@@ -791,9 +877,12 @@ extension SnapshotTests {
                 .background(Nebula.void).environment(\.colorScheme, .dark)
         }
         let mainHover = HistoryHover(chatID: withHistory.id, phase: example.phases[2], agentID: nil)
+        let agentLane = try XCTUnwrap(AgentsLayout.visibleLanes(example, now: now, minutes: 60).lanes
+            .first { $0.agentID == "umsetzer" })
+        let segment = try XCTUnwrap(AgentsLayout.laneBlocks(agentLane, now: now).first)
         let agentHover = HistoryHover(chatID: withHistory.id,
-            phase: Phase(start: now - 19 * 60, end: now, state: .working, model: .sonnet,
-                         effort: .high, planning: false, promptOffset: nil), agentID: "umsetzer")
+            phase: AgentsLayout.lanePhase(agentLane, segment: segment, now: now), agentID: agentLane.agentID,
+            lane: agentLane.lane)
         let mainPreview = hoverSection(mainHover, prompt: "Plan the imaginary history cards and check the layout.")
         let agentPreview = hoverSection(agentHover)
         XCTAssertEqual(height(mainPreview), height(hoverSection(nil)))
@@ -802,13 +891,13 @@ extension SnapshotTests {
         // Hilfeabschnitt zum Streifen: auf der scrollbaren Hilfeseite weit unten, daher einzeln gerendert.
         try render(StripTopic().padding(18).frame(width: 384).background(Nebula.void)
                     .environment(\.colorScheme, .dark), name: "explanation-strip", into: output)
-        // Gleiche Zeilenzahl, gleiche Höhe: die Liste springt nicht, wenn der Verlauf nachkommt.
-        XCTAssertEqual(height(dashboard(makeChat(nil), surface: .board)),
-                       height(dashboard(withHistory, surface: .board)))
+        let loading = height(dashboard(makeChat(nil), surface: .board))
+        let loaded = height(dashboard(withHistory, surface: .board))
+        XCTAssertEqual(loaded - loading, 7 * (HistoryGeometry.laneHeight + HistoryGeometry.laneGap), accuracy: 1)
     }
 }
 
-// M-Ü2b K6-2: Läufe (Codex, agy) im Streifen, als Zeilen und in der Legende. Alle Daten erfunden.
+// M-Ü2b K6-2: Läufe (Codex, agy) im Streifen und als Zeilen. Alle Daten erfunden.
 extension SnapshotTests {
     private static let runsNow = (Date().timeIntervalSince1970 / 15).rounded(.down) * 15
 
@@ -833,7 +922,7 @@ extension SnapshotTests {
     private func runsSection(_ chat: AgentChat, boardWidth: CGFloat = 384) -> some View {
         let report = AgentReport(chats: [chat], apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         return AgentsDashboard(sections: [section],
             reserve: AgentsLayout.needed(for: report, expanded: [chat.id]),
@@ -842,15 +931,15 @@ extension SnapshotTests {
             .background(Nebula.void).environment(\.colorScheme, .dark)
     }
 
-    /// Nur der lokale Abschnitt mit gesetztem Hover (wie `hoverSection` in `testRenderHistory`).
+    /// Lokaler Abschnitt mit optional gesetztem Hover.
     @MainActor
-    private func runsHoverSection(_ chat: AgentChat, hover: HistoryHover) -> some View {
+    private func runsHoverSection(_ chat: AgentChat, hover: HistoryHover? = nil) -> some View {
         let report = AgentReport(chats: [chat], apps: [])
         let section = AgentHostSection(id: "local", name: "This Mac", isLocal: true,
-            ramStep: 14, computeStep: 22, computePercent: 41, usedBytes: 8_589_934_592,
+            ramStep: 14, cpuStep: 22, deviceLoad: AgentDeviceLoad(cpu: 41, gpu: nil), usedBytes: 8_589_934_592,
             totalBytes: 17_179_869_184, watts: 33, cores: 10, report: report)
         return AgentHostSectionView(section: section, groups: [chat.id: .working],
-            historyNow: Self.runsNow, expanded: [chat.id],
+            historyNow: Self.runsNow, promptOnHover: true, expanded: [chat.id],
             reserve: AgentsLayout.needed(for: report, expanded: [chat.id]), historyHover: hover)
             .padding(18).frame(width: 384)
             .background(Nebula.void).environment(\.colorScheme, .dark)
@@ -878,15 +967,19 @@ extension SnapshotTests {
         history.lastEvent = Self.runsNow - 60
         history.lastModel = .opus
         history.lastEffort = .high
-        history.lanes = [
-            runLane("codex-1", 1, -42, nil, tool: .codex, effort: .high, [
+        let runs = [
+            runLane("codex-1", 1, -42, nil, tool: .codex, effort: .medium, [
                 runSegment(-42, -31, .working, .medium, model: "Sol"),
                 runSegment(-27, -14, .working, .high, model: "Sol"),
-                runSegment(-10, nil, .working, .medium, model: "Sol"),
+                runSegment(-10, nil, .working, .medium, model: "Terra"),
             ]),
             runLane("codex-0", 2, -49, -41, tool: .codex, effort: .low, [runSegment(-49, -41, .working, .low, model: "Astra")]),
             runLane("sonnet-1", 3, -25, nil, tool: .claude, effort: .high, model: .sonnet, []),
-        ]
+        ].map {
+            AgentRun(agentID: $0.agentID, start: $0.start, end: $0.end, running: $0.running,
+                     model: $0.model, effort: $0.effort, tool: $0.tool, segments: $0.segments)
+        }
+        history.lanes = HistoryBuilder().history(runs: runs, now: Self.runsNow).lanes
         var chat = AgentChat(id: "main", kind: .chat(.claude), project: nil, title: "Plan the cards",
             status: .busy, rootPID: 100, rootStartMicroseconds: 1, memberPIDs: [100],
             footprint: 900 * 1_048_576, cpuPercent: 12)
@@ -915,16 +1008,79 @@ extension SnapshotTests {
         let history = try XCTUnwrap(chat.history)
         let rows = AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil)
         XCTAssertEqual(rows.count, 5)
-        let tones = AgentsLayout.legendEntries(rows: rows, chats: [chat], now: Self.runsNow)
-        XCTAssertTrue(tones.contains(.tool(.codex)))
-        XCTAssertFalse(tones.contains(.tool(.agy)))
         try render(runsSection(chat), name: "history-runs", into: output)
-        // Maus auf einem Stück des Codex-Laufs: Zeile 1 aus `runHover`.
-        let hit = AgentsLayout.historyHit(x: 120, y: 24, width: 342 - 24, phases: [], lanes: history.lanes,
+        // Maus auf einem Stück des Codex-Laufs.
+        let lane = try XCTUnwrap(history.lanes.first { $0.agentID == "codex-1" })
+        let hit = AgentsLayout.historyHit(x: 23 * 60, y: HistoryGeometry.laneTop(lane.lane) + 1,
+                                          width: 3600, phases: [], lanes: history.lanes,
                                           now: Self.runsNow)
-        let hover = HistoryHover(chatID: chat.id, phase: hit?.phase, agentID: hit?.agentID)
+        let hover = HistoryHover(chatID: chat.id, phase: hit?.phase, agentID: hit?.agentID, lane: hit?.lane)
         XCTAssertEqual(hit?.agentID, "codex-1")
         try render(runsHoverSection(chat, hover: hover), name: "history-runs-hover", into: output)
+    }
+
+    @MainActor
+    func testRenderDeviceMatrixInDashboardAndZoom() throws {
+        let output = try runsOutput()
+        defer { PulseLayerView.reduceMotionOverride = nil }
+        var chat = AgentChat(id: "desktop:main", kind: .chat(.codex), project: nil, title: "Matrix history",
+            status: .idle, rootPID: 0, rootStartMicroseconds: 0, memberPIDs: [], footprint: 0, cpuPercent: 0,
+            role: .main, model: ModelInfo(model: "Astra", effort: "high"),
+            desktopURL: URL(string: "codex://threads/matrix"))
+        let now = Self.runsNow
+        let neon = AgentRun(agentID: "solo:neon", start: now - 2520, end: now - 1,
+                            running: false, model: nil, effort: .high, tool: .agy,
+                            segments: [runSegment(-42, -30, .working, .high, model: "Gemini 3 Pro"),
+                                       runSegment(-30, -20, .waiting, .high, model: "Gemini 3 Pro"),
+                                       runSegment(-20, -10, .stale, .high, model: "Gemini 3 Pro"),
+                                       runSegment(-4, -1, .working, .high, model: "Gemini 3 Pro"),
+                                       LaneSegment(start: now - 2, end: now - 1, effort: .high, model: "Gemini 3 Pro")],
+                            modelName: "Gemini 3 Pro", workerName: "Neon", host: "mbp")
+        let sol = AgentRun(agentID: "solo:sol", start: now - 2340, end: now - 300,
+                           running: false, model: nil, effort: .medium, tool: .codex,
+                           segments: [runSegment(-39, -15, .working, .medium, model: "Sol"),
+                                      runSegment(-8, -5, .working, .medium, model: "Sol")],
+                           modelName: "Sol", workerName: "Sol", host: "mac")
+        var main = runPhase(-55, -18, .working, nil, .high)
+        main.modelName = "Astra"
+        var recentMain = runPhase(-14, -10, .working, nil, .high)
+        recentMain.modelName = "Astra"
+        chat.history = ChatHistory(phases: [main, recentMain], lastModelName: "Astra", lastEffort: .high,
+                                   agentLanes: HistoryLanes(lanes: HistoryBuilder.workerLanes([neon, sol], now: now)))
+        chat.pastAgents = [SubagentInfo(id: sol.agentID, type: "Sol", description: "Verify the board footer", tool: .codex)]
+        func solHover(minutes: Int) throws -> HistoryHover {
+            let lanes = AgentsLayout.visibleLanes(chat.history, now: now, minutes: minutes).lanes
+            let lane = try XCTUnwrap(lanes.first { $0.agentID == sol.agentID })
+            let window = Double(minutes * 60)
+            let hit = try XCTUnwrap(AgentsLayout.historyHit(x: window - 6 * 60, y: HistoryGeometry.laneTop(lane.lane) + 1,
+                width: window, phases: [], lanes: lanes, now: now, window: window))
+            XCTAssertEqual(hit.agentID, sol.agentID)
+            XCTAssertEqual(hit.phase.map { $0.end - $0.start }, 180)
+            return HistoryHover(chatID: chat.id, phase: hit.phase, agentID: hit.agentID, lane: hit.lane,
+                                workerRole: hit.workerRole, workerHost: hit.workerHost)
+        }
+        let dashboardSize = try render(runsHoverSection(chat), name: "matrix-devices-dashboard", into: output)
+        let dashboardHoverSize = try render(runsHoverSection(chat, hover: solHover(minutes: 60)),
+                                            name: "matrix-devices-dashboard-hover", into: output)
+        XCTAssertEqual(dashboardSize, dashboardHoverSize)
+        func zoom(_ hover: HistoryHover? = nil) -> AgentHistoryDetail {
+            AgentHistoryDetail(chat: chat, now: now, minutes: .constant(15), promptOnHover: true,
+                               promptPreview: { _, _ in nil }, dismiss: {}, hover: hover)
+        }
+        let zoomFrame = AgentHistoryDetailWindow.frame(parent: .zero,
+            visible: CGRect(x: 0, y: 0, width: 1200, height: 800), baseWidth: 384, lanes: zoom().laneCount)
+        for (name, detail) in [("matrix-devices-zoom", zoom()), ("matrix-devices-zoom-hover", zoom(try solHover(minutes: 15)))] {
+            let size = try render(detail.frame(width: zoomFrame.width, height: zoomFrame.height)
+                .environment(\.colorScheme, .dark), name: name, into: output)
+            XCTAssertEqual(size, zoomFrame.size)
+        }
+        let history = try XCTUnwrap(chat.history)
+        try render(VStack(spacing: 0) {
+            AgentsTimelineRow(history: history, live: .idle, agentsRunning: false, now: now,
+                              indent: 0, tool: .codex, mainHost: "Pro")
+            AgentsSummaryRow(history: history, live: .idle, agentsRunning: false, now: now, indent: 0)
+        }.padding(16).frame(width: 384).background(Nebula.void).environment(\.colorScheme, .dark),
+                   name: "matrix-devices-main-pro", into: output)
     }
 
     @MainActor
@@ -961,14 +1117,18 @@ extension SnapshotTests {
             runPhase(-22, -9, .working, nil, .medium),
             runPhase(-7, -4, .working, nil, nil),
         ]
-        history.lanes = [
-            runLane("run-a", 1, -46, nil, tool: .codex, effort: .high, [
+        let runs = [
+            runLane("run-a", 1, -46, -9, tool: .codex, effort: .high, [
                 runSegment(-46, -30, .working, .medium, model: "Sol"),
                 runSegment(-30, -22, .stale),
                 runSegment(-22, -9, .working, .high, model: "Sol"),
             ]),
             runLane("run-b", 2, -7, -4, tool: .codex, effort: nil, [runSegment(-7, -4, .working)]),
-        ]
+        ].map {
+            AgentRun(agentID: $0.agentID, start: $0.start, end: $0.end, running: $0.running,
+                     model: $0.model, effort: $0.effort, tool: $0.tool, segments: $0.segments)
+        }
+        history.lanes = HistoryBuilder().history(runs: runs, now: Self.runsNow).lanes
         history.runTotals = [RunTotal(name: "Sol", seconds: 14 * 60), RunTotal(name: "Codex", seconds: 3 * 60)]
         var chat = AgentChat(id: "codex-run:/Users/test/Projects/Headroom", kind: .chat(.codex),
             project: AgentProject(path: "/Users/test/Projects/Headroom", name: "Headroom"),
@@ -1005,10 +1165,6 @@ extension SnapshotTests {
         chat.runningAgents = 1
         chat.subagents = [SubagentInfo(id: "agy-1", type: "agy", description: "run", tool: .agy)]
         chat.history = history
-        let tones = AgentsLayout.legendEntries(
-            rows: AgentsLayout.rows([chat], groups: [chat.id: .working], expanded: [chat.id], frozen: nil),
-            chats: [chat], now: Self.runsNow)
-        XCTAssertTrue(tones.contains(.tool(.agy)))
         try render(runsSection(chat), name: "history-agy-b", into: output)
     }
 }

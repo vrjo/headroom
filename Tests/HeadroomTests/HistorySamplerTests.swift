@@ -355,7 +355,7 @@ final class HistorySamplerTests: XCTestCase {
         // Reicht das Restbudget nicht für den Tail, folgt der vollständige Versuch im nächsten Lauf.
         let deferred = try setup()
         let mainLine = line(deferred.clock.date.timeIntervalSince1970 - 60)
-        let main = String(repeating: mainLine, count: 375_000 / mainLine.utf8.count)
+        let main = String(repeating: mainLine, count: 695_000 / mainLine.utf8.count)
         try Data(main.utf8).write(to: deferred.files[0])
         try agent(deferred, id: "a")
         let bad = deferred.agents[0].appendingPathComponent("agent-a.jsonl")
@@ -494,8 +494,8 @@ final class HistorySamplerTests: XCTestCase {
         let entry = try XCTUnwrap(s.sampler.historyCache[chat.id])
         XCTAssertFalse(strings(in: history).contains("Plane die Karten für K3"))
         XCTAssertFalse(strings(in: entry).contains("Plane die Karten für K3"))
-        XCTAssertEqual(Set(strings(in: history)), ["a1"])
-        XCTAssertTrue(Set(strings(in: entry)).isSubset(of: ["a1", "-Users-test-History", "s-0"]))
+        XCTAssertEqual(Set(strings(in: history)), ["a1", "Sonnet", "local"])
+        XCTAssertTrue(Set(strings(in: entry)).isSubset(of: ["a1", "Sonnet", "local", "-Users-test-History", "s-0"]))
     }
 
     func testPastAgentModelFromTail() throws {
@@ -506,5 +506,15 @@ final class HistorySamplerTests: XCTestCase {
         XCTAssertEqual(chat.history?.lanes.first?.model, .opus)
         XCTAssertEqual(chat.history?.lanes.first?.effort, .high)
         XCTAssertNotEqual(chat.pastAgents.first?.model?.model, "x")
+    }
+
+    func testRunningSubagentLaneAppearsWhileLargeMainTranscriptLoads() throws {
+        let s = try setup(large: true)
+        try agent(s, id: "live-worker", finished: false)
+        let chat = try opened(s)
+        XCTAssertEqual(s.sampler.historyCache[chat.id]?.cursor.loaded, false)
+        let lanes = try XCTUnwrap(chat.history?.lanes)
+        XCTAssertEqual(lanes.map(\.agentID), ["live-worker"])
+        XCTAssertTrue(lanes.first?.running == true)
     }
 }

@@ -103,8 +103,10 @@ final class CPUSampler {
                     }
                 }
             }
-            reading.measured = true
-            if total > 0 { reading.usagePercent = Double(busy) / Double(total) * 100 }
+            if total > 0 {
+                reading.measured = true
+                reading.usagePercent = Double(busy) / Double(total) * 100
+            }
             if hasTwoClusters {
                 if clusterTotal.e > 0 {
                     reading.eCoreUsagePercent = Double(clusterBusy.e) / Double(clusterTotal.e) * 100
@@ -125,9 +127,7 @@ final class CPUSampler {
 /// `PerformanceStatistics` des `IOAccelerator`-Treibers, derselbe Ort, aus dem auch
 /// andere Werkzeuge ohne Root schöpfen. Ein Registry-Zugriff je Messung.
 ///
-/// Was es dort **nicht** gibt: GPU-Verbrauch je Prozess. Den zeigt die
-/// Aktivitätsanzeige über private Schnittstellen; öffentlich ist er nicht zugänglich,
-/// und die Oberfläche sagt das, statt Zahlen zu erfinden.
+/// Prozesszeiten liest `IOKitGPUClients` aus den Treiberzählern einzelner Clients.
 final class GPUSampler {
     struct Reading {
         var available = false

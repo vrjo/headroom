@@ -3,6 +3,8 @@ import ProcessCore
 
 /// Bleibt bei geschlossenem Dashboard erhalten (DASH §5).
 struct AgentSummary: Equatable {
+    let localWork: Int
+    let peerWork: Int
     let busyCount: Int
     let workingChats: Int
     let footprint: UInt64
@@ -10,7 +12,9 @@ struct AgentSummary: Equatable {
     let cpuPercent: Double?
     let subagentCount: Int
 
-    init(report: AgentReport, processNames: [pid_t: String] = [:]) {
+    init(report: AgentReport, processNames: [pid_t: String] = [:],
+         now: TimeInterval = Date().timeIntervalSince1970, localDevice: String = LocalDeviceIdentity.label) {
+        (localWork, peerWork) = AgentsCounting.deviceCounts(report, now: now, localDevice: localDevice)
         workingChats = AgentsCounting.workingChats(report, names: processNames)
         busyCount = report.busyCount
         subagentCount = report.subagentCount
@@ -127,17 +131,11 @@ struct HistoryRefreshKey: Equatable {
         let planning: Bool
         let promptOffset: Int64?
     }
-    struct Lane: Equatable {
-        let agentID: String
-        let running: Bool
-        let end: TimeInterval?
-        let segments: [LaneSegment]
-    }
     let step: TimeInterval
     let phaseCount: Int
     let last: Section?
     let loadedFrom: TimeInterval?
-    let lanes: [Lane]
+    let lanes: [AgentRun]
 }
 
 /// Ein Besitzer, Hauptfaden. Hält die ProcessTable, solange er lebt (CPU-Vorlauf).
@@ -175,8 +173,14 @@ final class AgentSampler {
     private let openFiles: (pid_t) -> [String]?
     private let runHome: String
     private let runUID: uid_t
+    private let localDevice: String
     private let rolloutBuild: (Int32, FileIdentity, Int64, TimeInterval, TimeInterval, inout Int) -> RolloutCursor?
 
+    private var desktopSessions = DesktopSessions()
+    private var antigravitySessions: AntigravitySessions
+    private let orchestratorDir: URL
+    private let orchestratorHistoryDir: URL
+    private let antigravityRunning: Bool?
     private var table: ProcessTable?
     /// K3: Gesamt-CPU des Rechners aus eigenen Δ-Ticks (nicht `CPUSampler`: anderer Takt). Läuft in jedem Lauf,
     /// damit das Δ zum Δ der Prozess-CPU passt; nur Zahlen, kein Inhalt.
@@ -198,7 +202,8 @@ final class AgentSampler {
     /// Transkript-Signale je Chat (E15); Schlüssel `AgentChat.id`. Nur Enum-Werte und Pfadteile, kein Text.
     /// `model` ist die zuletzt bekannte feste Form (R5), nie Text aus dem Transkript.
     private var transcriptCache: [String: (slug: String, sessionId: String, stamp: FileStamp,
-                                           signals: TranscriptSignals?, model: ModelInfo?)] = [:]
+                                           signals: TranscriptSignals?, model: ModelInfo?, lastWork: TimeInterval?)] = [:]
+    private var agentWorkCache: [String: [String: (stamp: FileStamp, time: TimeInterval?)]] = [:]
     /// Zähl-Cache je Chat (R3, E22): läuft auch bei geschlossenem Dashboard und überlebt `dropTranscripts()`.
     /// Enthält ids, Stempel, Zähler und feste Formen aus meta.json, keinen Transkript-Inhalt; Freitext
     /// (`description`) nur, solange das Dashboard offen ist (`dropTranscripts()` leert ihn).
@@ -238,7 +243,12 @@ final class AgentSampler {
          openFiles: @escaping (pid_t) -> [String]? = { OpenFiles.vnodePaths(pid: $0) },
          runHome: String = NSHomeDirectory(),
          runUID: uid_t = getuid(),
+         localDevice: String = LocalDeviceIdentity.label,
          rolloutBuild: @escaping (Int32, FileIdentity, Int64, TimeInterval, TimeInterval, inout Int) -> RolloutCursor? = RolloutReader.build,
+         orchestratorDir: URL? = nil,
+         orchestratorHistoryDir: URL? = nil,
+         antigravityHome: URL? = nil,
+         antigravityRunning: Bool? = nil,
          now: @escaping () -> Date = Date.init) {
         self.now = now
         self.sessions = sessions
@@ -251,20 +261,61 @@ final class AgentSampler {
         self.openFiles = openFiles
         self.runHome = runHome
         self.runUID = runUID
+        self.localDevice = localDevice
         self.rolloutBuild = rolloutBuild
         self.transcripts = TranscriptDirectory(url: projectsDirectory)
+        let home = URL(fileURLWithPath: runHome, isDirectory: true)
+        let support = home.appendingPathComponent("Library/Application Support/Headroom", isDirectory: true)
+        self.orchestratorDir = orchestratorDir ?? support.appendingPathComponent("OrchestratorWorkers", isDirectory: true)
+        self.orchestratorHistoryDir = orchestratorHistoryDir
+            ?? support.appendingPathComponent("OrchestratorWorkersHistory", isDirectory: true)
+        self.antigravitySessions = AntigravitySessions(home: antigravityHome ?? home)
+        self.antigravityRunning = antigravityRunning
+    }
+
+    // Value snapshots let hover reads use the last published sample without waiting
+    // for the worker queue or sharing its mutable caches.
+    struct PromptSources {
+        let history: [String: HistoryEntry]
+        let transcripts: TranscriptDirectory
+        let runs: RunLedger
+        let desktop: DesktopSessions
+        let sampledAt: TimeInterval
+
+        func transcriptLocation(chatID: String, offset: Int64) -> (path: String, identity: FileIdentity)? {
+            guard let entry = history[chatID], entry.closedAt == nil,
+                  offset >= 0, offset < entry.cursor.readOffset else { return nil }
+            let history = entry.cursor.builder.history(runs: [], now: sampledAt)
+            guard entry.cursor.builder.phases.contains(where: { $0.promptOffset == offset })
+                    || history.lastPrompt == offset,
+                  let url = transcripts.transcriptURL(slug: entry.slug, sessionId: entry.sessionId) else { return nil }
+            return (url.path, entry.cursor.identity)
+        }
+
+        func rolloutPreview(chatID: String, prompt: RolloutPrompt) -> String? {
+            if chatID.hasPrefix("desktop:") {
+                return desktop.promptPreview(owner: chatID, prompt: prompt)
+            }
+            guard let entry = runs.entries[prompt.sourceID], entry.ownerID == chatID,
+                  case .found(let path) = entry.probe.state else { return nil }
+            return entry.cursor?.promptPreview(path: path, offset: prompt.offset)
+        }
+    }
+
+    var promptSources: PromptSources {
+        PromptSources(history: historyCache, transcripts: transcripts, runs: runLedger,
+                      desktop: desktopSessions, sampledAt: now().timeIntervalSince1970)
     }
 
     /// Liest nur gemerkte Eingabestellen eines noch geöffneten Verlaufs; behält keinen Text.
     func promptPreview(chatID: String, offset: Int64) -> String? {
-        guard let entry = historyCache[chatID], entry.closedAt == nil,
-              offset >= 0, offset < entry.cursor.readOffset else { return nil }
-        let history = entry.cursor.builder.history(runs: [], now: now().timeIntervalSince1970)
-        guard entry.cursor.builder.phases.contains(where: { $0.promptOffset == offset })
-                || history.lastPrompt == offset,
-              let url = transcripts.transcriptURL(slug: entry.slug, sessionId: entry.sessionId) else { return nil }
+        guard let location = promptSources.transcriptLocation(chatID: chatID, offset: offset) else { return nil }
         promptReads += 1
-        return PromptPeek.read(path: url.path, offset: offset, identity: entry.cursor.identity)
+        return PromptPeek.read(path: location.path, offset: offset, identity: location.identity)
+    }
+
+    func rolloutPromptPreview(chatID: String, prompt: RolloutPrompt) -> String? {
+        promptSources.rolloutPreview(chatID: chatID, prompt: prompt)
     }
 
     var isTableAlive: Bool { table != nil }
@@ -275,12 +326,20 @@ final class AgentSampler {
         return (result.summary, result.report)
     }
 
-    /// M-C1: Zusätzlich der Bericht für Fernanfragen. Mit `keepReport` derselbe wie `report`; sonst der
-    /// unannotierte (`measure` liest ohne `keepReport` keine Transkripte, E15), nur mit der billigen Zählung (E23).
+    /// M-C1: Zusätzlich der Bericht für Fernanfragen, mit der Agentenzahl des antwortenden Macs.
     func run(keepReport: Bool, remote: Bool, expanded: Set<String> = [], system: [SystemLoad] = [])
         -> (summary: AgentSummary, report: AgentReport?, remote: AgentReport?) {
         let result = measure(keepReport: keepReport, expanded: expanded, system: system)
-        return (result.0, keepReport ? result.1 : nil, remote ? result.1 : nil)
+        var remoteReport = result.1
+        if remote && !remoteReport.orchestratorChatIDs.isEmpty {
+            let peer = AgentsLayout.peerAlias(localDevice: localDevice)
+            let workerIDs = Set(remoteReport.orchestratorWorkers.filter { $0.location.matches(.host(peer)) }.map(\.agentID))
+            for index in remoteReport.chats.indices where remoteReport.chats[index].id.hasPrefix("agy-desktop:") {
+                let attached = remoteReport.chats[index].subagents.filter { workerIDs.contains($0.id) }.count
+                remoteReport.chats[index].runningAgents -= attached
+            }
+        }
+        return (result.0, keepReport ? result.1 : nil, remote ? remoteReport : nil)
     }
 
     /// Wie `run(keepReport: true)`, liefert zusätzlich die frischen Prozesse (mit cwd) für die Quit-Prüfung.
@@ -299,6 +358,7 @@ final class AgentSampler {
         self.table = table
 
         let scanned = scan(table)
+        let launches = readLaunches(for: scanned)
 
         // K3: ein host_processor_info je Lauf (im Prozess, kein Prozessstart), auch bei geschlossenem Dashboard.
         let ticks = HostTicks.read()
@@ -306,10 +366,10 @@ final class AgentSampler {
         let cores = (ticks?.count ?? 0) / Int(CPU_STATE_MAX)
 
         // cwd nur für Kandidaten holen, je Identität einmal.
-        let candidates = AgentClassifier.cwdCandidates(in: scanned)
+        let candidates = AgentClassifier.cwdCandidates(in: scanned, launches: launches)
         // Nachfahren eines Codex-Servers wechseln mit `cd` das Projekt: bei offenem Dashboard
         // jeden Lauf neu lesen. Wurzeln und der Rest bleiben gecacht.
-        let rereads = keepReport ? AgentClassifier.serverDescendants(in: scanned) : []
+        let rereads = keepReport ? AgentClassifier.serverDescendants(in: scanned, launches: launches) : []
         var processes: [ProcessSnapshot] = []
         processes.reserveCapacity(scanned.count)
         for process in scanned {
@@ -338,6 +398,149 @@ final class AgentSampler {
             ))
         }
 
+        let measuredAt = now()
+        let sampledAt = measuredAt.timeIntervalSince1970
+        let liveWorkers = OrchestratorWorkerSnapshot.read(directory: orchestratorDir, now: sampledAt).workers
+        let finishedWorkers = OrchestratorWorkerSnapshot.readHistory(directory: orchestratorHistoryDir, now: sampledAt).workers
+        let servers = processes.filter { AgentClassifier.isServer($0, launch: launches[$0.pid]) && $0.uid == runUID }
+        let paths = Set(servers.flatMap { openFiles($0.pid) ?? [] }.filter {
+            $0.hasPrefix(runHome + "/.codex/sessions/") && $0.hasSuffix(".jsonl")
+        })
+        let soloRoot = URL(fileURLWithPath: runHome, isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Headroom")
+        let jobs = SoloActivity.jobs(live: soloRoot.appendingPathComponent("Solo"),
+            history: keepReport ? soloRoot.appendingPathComponent("SoloHistory") : nil,
+            now: measuredAt.timeIntervalSince1970, localDevice: localDevice)
+        var desktop = desktopSessions.sample(paths: paths, home: runHome, now: measuredAt.timeIntervalSince1970,
+                                             soloJobs: jobs, localDevice: localDevice)
+        let separateIDs = Set(desktop.separateJobs.map(\.id))
+        let soloProcesses = workerProcessOwners(processes, jobs: jobs.filter { $0.ended == nil },
+                                                 separateIDs: separateIDs, orchestratorWorkers: liveWorkers)
+        let classifiedProcesses = processes.filter { soloProcesses[$0.pid] == nil }
+        let desktopIndices = Dictionary(uniqueKeysWithValues: desktop.chats.enumerated().map { ($0.element.id, $0.offset) })
+        for process in processes {
+            guard let owner = soloProcesses[process.pid], let index = desktopIndices[owner] else { continue }
+            desktop.chats[index].memberPIDs.append(process.pid)
+            desktop.chats[index].footprint += process.footprint
+            desktop.chats[index].cpuPercent += process.cpuPercent
+        }
+        for index in desktop.chats.indices { desktop.chats[index].memberPIDs.sort() }
+
+        let sessionFiles = readSessions(for: classifiedProcesses)
+        var report = {
+            var report = AgentClassifier.classify(classifiedProcesses, sessions: sessionFiles,
+                                                  projectSlugs: projectSlugs(), resolver: resolver, launches: launches)
+            report.cpuMeasured = !firstRun
+            return report
+        }()
+
+        // E22/E23: Die Zahl laufender Agenten gibt es in jedem Lauf (auch geschlossen), nur über Ordner- und
+        // Dateistempel – kein Transkript-Inhalt.
+        countAgents(&report, processes: processes, sessions: sessionFiles)
+        let chatIDs = Set(report.chats.map(\.id))
+        agentCountCache = agentCountCache.filter { chatIDs.contains($0.key) }
+
+        // Ablauf auch bei geschlossenem Dashboard, bevor ein Wiederöffnen den Stempel löscht.
+        var claudeSessionIDs: [String: String] = [:]
+        if keepReport {
+            for chat in report.chats where chat.kind == .chat(.claude) && chat.parentID == nil {
+                if let session = sessionFiles[chat.rootPID], let sid = session.sessionId,
+                   session.matches(startedAtMicroseconds: chat.rootStartMicroseconds) {
+                    claudeSessionIDs[chat.id] = sid
+                }
+            }
+        }
+        var observed: [ObservedRun] = []
+        for chat in report.chats {
+            guard case .chat(let tool) = chat.kind, tool == .codex || tool == .agy else { continue }
+            for info in chat.subagents where info.tool != .claude {
+                let parts = info.id.split(separator: ":", omittingEmptySubsequences: false)
+                guard parts.count == 2, let pid = pid_t(parts[0]), let micros = Int64(parts[1]) else { continue }
+                let launch = info.tool == .codex ? launches[pid] : nil
+                let workerRole: String?
+                if let launch, let parentID = chat.parentID, let sid = claudeSessionIDs[parentID],
+                   runLedger.entries[info.id]?.workerRole == nil {
+                    workerRole = ClaudeStarterRoles.label(outputPath: launch.codexOutput, pid: pid,
+                                                        sessionID: sid, home: runHome, uid: runUID)
+                } else {
+                    workerRole = nil
+                }
+                observed.append(ObservedRun(key: info.id, tool: info.tool, ownerID: chat.parentID ?? chat.id,
+                                            start: Double(micros) / 1_000_000, pid: pid,
+                                            argvModel: ModelName.display(launch?.codexModel),
+                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:)),
+                                            workerRole: workerRole))
+            }
+            let key = "\(chat.rootPID):\(chat.rootStartMicroseconds)"
+            if chat.parentID == nil, chat.subagents.isEmpty, chat.id == "\(tool.rawValue):\(key)" {
+                let launch = tool == .codex ? launches[chat.rootPID] : nil
+                observed.append(ObservedRun(key: key, tool: tool, ownerID: chat.id,
+                                            start: Double(chat.rootStartMicroseconds) / 1_000_000, pid: chat.rootPID,
+                                            argvModel: ModelName.display(launch?.codexModel),
+                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:))))
+            }
+        }
+        runLedger.observe(observed, at: measuredAt.timeIntervalSince1970)
+        historyCache = historyCache.filter {
+            chatIDs.contains($0.key) && ($0.value.closedAt.map { measuredAt.timeIntervalSince($0) <= Self.historyKeep } ?? true)
+        }
+        historyNames = historyNames.filter { historyCache[$0.key] != nil }
+        for id in historyCache.keys where !expanded.contains(id) || !keepReport {
+            if historyCache[id]?.closedAt == nil { historyCache[id]?.closedAt = measuredAt }
+        }
+
+        // CLI-Verläufe werden nur bei offenem Dashboard gelesen.
+        if keepReport {
+            annotate(&report, processes: processes, sessions: sessionFiles, expanded: expanded, at: measuredAt)
+            attachHistory(&report, processes: processes, sessions: sessionFiles, expanded: expanded, at: measuredAt)
+            transcriptCache = transcriptCache.filter { chatIDs.contains($0.key) }
+        } else {
+            dropTranscripts()
+        }
+
+        report.chats += desktop.chats
+        report.lastWorkByChat.merge(desktop.lastWorkByChat) { max($0, $1) }
+        report.soloJobs = desktop.separateJobs
+        report.soloFinishedJobs = jobs.filter { $0.ended != nil }
+        report.soloHosts = Set(jobs.map {
+            AgentsLayout.soloHost(SoloWorker(job: $0, parentName: nil), localDevice: localDevice)
+        }).subtracting(["local"]).sorted()
+        report.soloParentNames = desktop.parentNames
+        let agyRunning = antigravityRunning ?? processes.contains {
+            $0.uid == runUID && AntigravitySessions.isDesktopProcess(name: $0.name, path: $0.path)
+        }
+        let agyChats = antigravitySessions.sample(now: sampledAt, appRunning: agyRunning,
+                                                  liveWorkers: liveWorkers, finishedWorkers: finishedWorkers,
+                                                  includeHistory: keepReport)
+        addAntigravityChats(agyChats, live: liveWorkers, finished: finishedWorkers, to: &report, now: sampledAt)
+        if keepReport {
+            attachLoad(&report, processes: processes, system: system, hostShare: hostShare,
+                       cores: cores > 0 ? cores : ProcessInfo.processInfo.activeProcessorCount)
+        }
+        report = RunNesting.nest(report)
+        // Collapsed CLI chats may have observed work without a loaded timeline.
+        report.recentWorkChatIDs = Set(report.chats.compactMap { chat in
+            guard !chat.id.hasPrefix("agy-desktop:"),
+                  let lastWork = report.lastWorkByChat[chat.id],
+                  AgentsLayout.isRecentWork(lastWork, now: sampledAt) else { return nil }
+            return chat.id
+        })
+
+        // Aufräumen: nur lebende Identitäten und gesehene cwds bleiben im Speicher.
+        let alive = Set(processes.map(\.identity))
+        cwdCache = cwdCache.filter { alive.contains($0.key) }
+        cwdMissing = cwdMissing.filter { alive.contains($0.key) }
+        sessionCache = sessionCache.filter { alive.contains($0.key) }
+        launchCache = launchCache.filter { alive.contains($0.key) }
+        launchMissing = launchMissing.filter { alive.contains($0.key) }
+        resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
+
+        let names = Dictionary(processes.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
+        return (AgentSummary(report: report, processNames: names, now: measuredAt.timeIntervalSince1970,
+                             localDevice: localDevice), report, processes)
+    }
+
+    private func readLaunches(for processes: [ProcessSnapshot]) -> [pid_t: ClaudeLaunch] {
         let launchCandidates = AgentClassifier.launchCandidates(in: processes)
         var launches: [pid_t: ClaudeLaunch] = [:]
         for process in processes where launchCandidates.contains(process.pid) {
@@ -363,77 +566,128 @@ final class AgentSampler {
                 launchMissing[identity] = ((missing?.attempts ?? 0) + 1, 1)
             }
         }
+        return launches
+    }
 
-        let sessionFiles = readSessions(for: processes)
-        var report = {
-            var report = AgentClassifier.classify(processes, sessions: sessionFiles,
-                                                  projectSlugs: projectSlugs(), resolver: resolver, launches: launches)
-            report.cpuMeasured = !firstRun
-            return report
-        }()
-
-        // E22/E23: Die Zahl laufender Agenten gibt es in jedem Lauf (auch geschlossen), nur über Ordner- und
-        // Dateistempel – kein Transkript-Inhalt.
-        countAgents(&report, processes: processes, sessions: sessionFiles)
-        let chatIDs = Set(report.chats.map(\.id))
-        agentCountCache = agentCountCache.filter { chatIDs.contains($0.key) }
-
-        // Ablauf auch bei geschlossenem Dashboard, bevor ein Wiederöffnen den Stempel löscht.
-        let measuredAt = now()
-        var observed: [ObservedRun] = []
-        for chat in report.chats {
-            guard case .chat(let tool) = chat.kind, tool == .codex || tool == .agy else { continue }
-            for info in chat.subagents where info.tool != .claude {
-                let parts = info.id.split(separator: ":", omittingEmptySubsequences: false)
-                guard parts.count == 2, let pid = pid_t(parts[0]), let micros = Int64(parts[1]) else { continue }
-                let launch = info.tool == .codex ? launches[pid] : nil
-                observed.append(ObservedRun(key: info.id, tool: info.tool, ownerID: chat.parentID ?? chat.id,
-                                            start: Double(micros) / 1_000_000, pid: pid,
-                                            argvModel: ModelName.display(launch?.codexModel),
-                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:))))
+    /// Match launcher descendants before classification can group them with unrelated CLI runs.
+    private func workerProcessOwners(_ processes: [ProcessSnapshot], jobs: [SoloActivity.Job],
+                                     separateIDs: Set<String>, orchestratorWorkers: [OrchestratorWorkerStatus]) -> [pid_t: String] {
+        var owners = Dictionary(jobs.map { job in
+            let parent = separateIDs.contains(job.id) ? nil : job.parentThread
+            return (job.pid, parent.map { "desktop:" + $0 } ?? "solo:" + job.id)
+        }, uniquingKeysWith: { first, next in first.hasPrefix("desktop:") ? first : next })
+        for worker in orchestratorWorkers where worker.location.matches(.local, localDevice: localDevice) {
+            guard let pid = worker.workerPID, pid > 0 else { continue }
+            owners[pid] = "orchestrator:" + worker.agentID
+        }
+        guard !owners.isEmpty else { return [:] }
+        let children = Dictionary(grouping: processes, by: \.ppid)
+        var queue = Array(owners.keys)
+        var index = 0
+        while index < queue.count {
+            let pid = queue[index]
+            for child in children[pid] ?? [] where owners[child.pid] == nil {
+                owners[child.pid] = owners[pid]
+                queue.append(child.pid)
             }
-            let key = "\(chat.rootPID):\(chat.rootStartMicroseconds)"
-            if chat.parentID == nil, chat.subagents.isEmpty, chat.id == "\(tool.rawValue):\(key)" {
-                let launch = tool == .codex ? launches[chat.rootPID] : nil
-                observed.append(ObservedRun(key: key, tool: tool, ownerID: chat.id,
-                                            start: Double(chat.rootStartMicroseconds) / 1_000_000, pid: chat.rootPID,
-                                            argvModel: ModelName.display(launch?.codexModel),
-                                            argvEffort: launch?.codexEffort.flatMap(Effort.init(rawValue:))))
+            index += 1
+        }
+        return owners
+    }
+
+    private func isTemporaryWorktree(_ canonicalPath: String) -> Bool {
+        ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"]
+            .contains { canonicalPath.hasPrefix($0) }
+    }
+
+    private func addAntigravityChats(_ chats: [AgentChat], live: [OrchestratorWorkerStatus],
+                                    finished: [OrchestratorWorkerStatus], to report: inout AgentReport, now: TimeInterval) {
+        let active = chats.indices.filter { AgentsCounting.liveChat(chats[$0], at: now) }
+        let activeIndices = Set(active)
+        let fallback = active.count == 1 ? active.first : nil
+        let hints = chats.map { antigravitySessions.orchestratorHints(for: $0.id) }
+        var histories = chats.map(\.history)
+        let liveIDs = Set(live.map(\.id))
+        var byChat: [Int: [OrchestratorWorkerStatus]] = [:]
+
+        func bestMatch(in candidates: [Int], for worker: OrchestratorWorkerStatus, byTask: Bool) -> Int? {
+            guard candidates.count > 1 else { return candidates.first }
+            let start = worker.startedAt - 30
+            let end = (worker.endedAt ?? now) + 30
+            for index in candidates where histories[index] == nil {
+                histories[index] = antigravitySessions.history(for: chats[index].id, now: now)
+            }
+            let overlapping = candidates.filter { index in
+                histories[index]?.phases.contains {
+                    $0.state == .working && $0.start <= end && $0.end >= start
+                } == true
+            }
+            if byTask {
+                let matches = overlapping.isEmpty ? candidates : overlapping
+                return matches.first(where: activeIndices.contains) ?? matches.first
+            }
+            var matches = overlapping.isEmpty ? candidates : overlapping
+            if worker.endedAt == nil {
+                let activeOverlaps = overlapping.filter(activeIndices.contains)
+                if !activeOverlaps.isEmpty { matches = activeOverlaps }
+            }
+            return matches.min { lhs, rhs in
+                let leftDistance = abs((histories[lhs]?.lastEvent ?? 0) - worker.startedAt)
+                let rightDistance = abs((histories[rhs]?.lastEvent ?? 0) - worker.startedAt)
+                if leftDistance != rightDistance { return leftDistance < rightDistance }
+                if activeIndices.contains(lhs) != activeIndices.contains(rhs) { return activeIndices.contains(lhs) }
+                return lhs < rhs
             }
         }
-        runLedger.observe(observed, at: measuredAt.timeIntervalSince1970)
-        historyCache = historyCache.filter {
-            chatIDs.contains($0.key) && ($0.value.closedAt.map { measuredAt.timeIntervalSince($0) <= Self.historyKeep } ?? true)
+
+        for worker in live + finished.filter({ !liveIDs.contains($0.id) }) {
+            let path = AntigravitySessions.canonicalPath(worker.worktree)
+            func matchesPath(_ index: Int) -> Bool {
+                chats[index].project?.path == path || hints[index].worktrees.contains(path)
+            }
+            let taskMatches: [Int]
+            if let taskID = worker.taskID, !taskID.isEmpty {
+                taskMatches = chats.indices.filter { hints[$0].taskIDs.contains(taskID) }
+            } else {
+                taskMatches = []
+            }
+            let exact: Int?
+            if taskMatches.isEmpty {
+                exact = bestMatch(in: chats.indices.filter(matchesPath), for: worker, byTask: false)
+            } else {
+                let pathMatches = taskMatches.filter(matchesPath)
+                exact = bestMatch(in: pathMatches.isEmpty ? taskMatches : pathMatches, for: worker, byTask: true)
+            }
+            if exact == nil && isTemporaryWorktree(path) {
+                continue
+            }
+            guard let index = exact ?? fallback else { continue }
+            byChat[index, default: []].append(worker)
+            report.orchestratorChatIDs[worker.id] = chats[index].id
         }
-        historyNames = historyNames.filter { historyCache[$0.key] != nil }
-        for id in historyCache.keys where !expanded.contains(id) || !keepReport {
-            if historyCache[id]?.closedAt == nil { historyCache[id]?.closedAt = measuredAt }
+        report.orchestratorWorkers = live
+        let peerAlias = AgentsLayout.peerAlias(localDevice: localDevice)
+        for (index, original) in chats.enumerated() {
+            var chat = original
+            let workers = byChat[index] ?? []
+            let running = workers.filter { $0.endedAt == nil }
+            chat.subagents = running.map(\.subagent)
+            chat.pastAgents = workers.filter { $0.endedAt != nil }
+                .sorted { ($0.endedAt ?? 0) > ($1.endedAt ?? 0) }.map(\.subagent)
+            chat.runningAgents = chat.subagents.count
+            if running.contains(where: { $0.location.rawValue != peerAlias }) {
+                chat.status = .busy
+                chat.activity = .working
+                chat.waitingSince = nil
+            }
+            if var history = chat.history {
+                let childRuns = antigravitySessions.childSubagentRuns(for: chat.id, now: now)
+                history.lanes = HistoryBuilder.workerLanes(workers.map(\.run) + childRuns, now: now)
+                report.lastWorkByChat[chat.id] = history.lastEvent
+                chat.history = history
+            }
+            report.chats.append(chat)
         }
-
-        // E15: Transkripte nur bei offenem Dashboard anfassen; sonst kein Zugriff und kein Cache.
-        if keepReport {
-            annotate(&report, processes: processes, sessions: sessionFiles, expanded: expanded)
-            attachHistory(&report, processes: processes, sessions: sessionFiles, expanded: expanded, at: measuredAt)
-            transcriptCache = transcriptCache.filter { chatIDs.contains($0.key) }
-            attachLoad(&report, processes: processes, system: system, hostShare: hostShare,
-                       cores: cores > 0 ? cores : ProcessInfo.processInfo.activeProcessorCount)
-        } else {
-            dropTranscripts()
-        }
-
-        report = RunNesting.nest(report)
-
-        // Aufräumen: nur lebende Identitäten und gesehene cwds bleiben im Speicher.
-        let alive = Set(processes.map(\.identity))
-        cwdCache = cwdCache.filter { alive.contains($0.key) }
-        cwdMissing = cwdMissing.filter { alive.contains($0.key) }
-        sessionCache = sessionCache.filter { alive.contains($0.key) }
-        launchCache = launchCache.filter { alive.contains($0.key) }
-        launchMissing = launchMissing.filter { alive.contains($0.key) }
-        resolver.retain(cwds: Set(processes.compactMap(\.cwd)))
-
-        let names = Dictionary(processes.map { ($0.pid, $0.name) }, uniquingKeysWith: { first, _ in first })
-        return (AgentSummary(report: report, processNames: names), report, processes)
     }
 
     /// Tabelle und alle Zwischenspeicher weg (AI-Item aus).
@@ -469,6 +723,7 @@ final class AgentSampler {
             historyCache[id]?.closedAt = closed
         }
         transcriptCache = [:]
+        agentWorkCache = [:]
         gpuRates = GPURateMemory()
         agentModelCache = [:]
         for (key, var entry) in agentCountCache {
@@ -506,7 +761,7 @@ final class AgentSampler {
     /// Setzt `activity`, `role`, `model` und `subagents` (E12–E20). Nur für offenes Dashboard; liest Transkripte
     /// nur bei geänderter Datei, Agent-Transkripte nur für aufgeklappte Chats.
     private func annotate(_ report: inout AgentReport, processes: [ProcessSnapshot], sessions: [pid_t: SessionFile],
-                          expanded: Set<String>) {
+                          expanded: Set<String>, at date: Date) {
         var names: [pid_t: String] = [:]
         var directories: [pid_t: String] = [:]
         for process in processes {
@@ -514,6 +769,9 @@ final class AgentSampler {
             if let cwd = process.cwd { directories[process.pid] = cwd }
         }
         var liveAgentKeys = Set<String>()
+        let time = date.timeIntervalSince1970
+        var workReads = Self.maxHistoryAgents
+        agentWorkCache = agentWorkCache.filter { agentCountCache[$0.key] != nil }
         for index in report.chats.indices {
             let chat = report.chats[index]
             if case .leftRunning = chat.kind { continue }
@@ -528,7 +786,17 @@ final class AgentSampler {
                     if TranscriptDirectory.isSafeSlug(slug) {
                         let read = transcriptSignals(for: chat.id, slug: slug, sessionId: sessionId)
                         signals = read.signals
-                        report.chats[index].model = read.model
+                        let parentWork = transcriptCache[chat.id]?.lastWork
+                        report.lastWorkByChat[chat.id] = parentWork
+                        if parentWork.map({ AgentsLayout.isRecentWork($0, now: time) }) != true,
+                           let count = agentCountCache[chat.id] {
+                            report.lastWorkByChat[chat.id] = recentAgentWork(for: chat.id, count: count,
+                                                                           now: time, reads: &workReads) ?? parentWork
+                        }
+                        if chat.status == .idle, read.signals?.endedTurn == true {
+                            report.chats[index].waitingSince = transcriptCache[chat.id]?.stamp.modified.timeIntervalSince1970
+                        }
+                        report.chats[index].model = read.model ?? chat.model
                         var running = agentCountCache[chat.id]?.running ?? []
                         if expanded.contains(chat.id) {
                             running = running.map {
@@ -542,11 +810,53 @@ final class AgentSampler {
                     }
                 }
             }
+            if let runWork = runLedger.lastWork(owner: chat.id, now: time),
+               report.lastWorkByChat[chat.id].map({ $0 > runWork && $0 <= time }) != true {
+                report.lastWorkByChat[chat.id] = runWork
+            }
             report.chats[index].activity = AgentActivityRules.combine(
                 status: chat.status, transcript: signals, process: process)
         }
         // Nur laufende ids behalten.
         agentModelCache = agentModelCache.filter { liveAgentKeys.contains($0.key) }
+    }
+
+    private func recentAgentWork(for chatID: String, count: AgentCount, now: TimeInterval, reads: inout Int)
+        -> TimeInterval? {
+        // Der Dateistempel begrenzt die Suche. Aufklappen darf nur ein Arbeitsereignis aus dem Transkript.
+        let candidates = count.ids.compactMap { id -> (String, FileStamp)? in
+            transcriptAccesses += 1
+            guard let stamp = transcripts.agentStamp(slug: count.slug, sessionId: count.sessionId, id: id),
+                  stamp.modified.timeIntervalSince1970 > now - AgentsLayout.recentWorkWindow else { return nil }
+            return (id, stamp)
+        }.sorted { $0.1.modified > $1.1.modified }
+        let ids = Set(candidates.map(\.0))
+        var cache = agentWorkCache[chatID, default: [:]].filter { ids.contains($0.key) }
+        defer { agentWorkCache[chatID] = cache }
+        for (id, stamp) in candidates {
+            if cache[id]?.stamp != stamp {
+                guard reads > 0 else { continue }
+                reads -= 1
+                transcriptAccesses += 1
+                let tail = transcripts.agentTail(slug: count.slug, sessionId: count.sessionId, id: id)
+                cache[id] = (stamp, tail.flatMap { lastTranscriptWork($0, includeSidechain: true) })
+            }
+            if let time = cache[id]?.time, AgentsLayout.isRecentWork(time, now: now) { return time }
+        }
+        return nil
+    }
+
+    private func lastTranscriptWork(_ tail: TranscriptTail, includeSidechain: Bool = false) -> TimeInterval? {
+        var scanner = TranscriptScan(startOffset: 0, skipFirstPartial: !tail.fromFileStart)
+        var lastWork: TimeInterval?
+        tail.data.withUnsafeBytes { bytes in
+            scanner.feed(bytes) { record in
+                guard includeSidechain || !record.sidechain, !record.meta, let time = record.time,
+                      (record.kind == .assistant && !record.synthetic) || record.toolResult else { return }
+                lastWork = max(time, lastWork ?? time)
+            }
+        }
+        return lastWork
     }
 
     /// Zahl laufender Agenten je Claude-Chat mit passender Sitzung (alle Chats, E22). Ordnerstempel in jedem Lauf,
@@ -582,6 +892,7 @@ final class AgentSampler {
             return []
         }
         let cached = agentCountCache[id].flatMap { $0.slug == slug && $0.sessionId == sessionId ? $0 : nil }
+        if cached == nil { agentWorkCache[id] = nil }
         var entry = cached ?? AgentCount(slug: slug, sessionId: sessionId, folder: folder, ids: [],
                                          expired: [], missing: [], memory: SubagentMemory(), running: [])
         // Liste nur bei neuem Ordnerstempel; ein neuer Stempel prüft auch „missing“ wieder (Review 14).
@@ -660,12 +971,14 @@ final class AgentSampler {
         transcriptReads += 1
         var signals: TranscriptSignals?
         var model = cached?.model
+        var lastWork: TimeInterval?
         if let tail = transcripts.readTail(slug: slug, sessionId: sessionId) {
             signals = AgentActivityRules.signals(tail: tail.data, fromFileStart: tail.fromFileStart)
+            lastWork = lastTranscriptWork(tail)
             // R5: Findet das neue Endstück kein Modell, bleibt das zuletzt bekannte.
             model = AgentActivityRules.model(tail: tail.data, fromFileStart: tail.fromFileStart) ?? model
         }
-        transcriptCache[id] = (slug, sessionId, stamp, signals, model)
+        transcriptCache[id] = (slug, sessionId, stamp, signals, model, lastWork)
         return (signals, model)
     }
 
@@ -752,6 +1065,9 @@ final class AgentSampler {
         readRuns(budget: &quarter)
         budget -= allowance - quarter
         let ids = eligible.keys.sorted()
+        let hasSubagents = ids.contains { agentCountCache[$0]?.ids.isEmpty == false }
+        let agentAllowance = hasSubagents ? min(262_144, budget) : 0
+        budget -= agentAllowance
         let loaded = ids.filter { historyCache[$0]?.cursor.loaded == true }
         let loading = ids.filter { historyCache[$0]?.cursor.loaded == false }
         var rotated = loading
@@ -780,6 +1096,7 @@ final class AgentSampler {
                 historyCache[id] = HistoryEntry(slug: target.slug, sessionId: target.sid, cursor: cursor)
             }
         }
+        budget += agentAllowance
         for id in ids {
             guard let target = eligible[id], var entry = historyCache[id] else { continue }
             if budget > 0 {
@@ -788,46 +1105,51 @@ final class AgentSampler {
             historyCache[id] = entry
         }
         readRuns(budget: &budget)
+        let step = floor(time / Self.historyStep) * Self.historyStep
         for id in ids {
             guard let target = eligible[id], var entry = historyCache[id] else { continue }
-            var runs = entry.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID }
             if entry.cursor.loaded {
-                // Derselbe 15-s-Schritt wie in `history(runs:now:)`, sonst fehlt einer Bahn bis zu 15 s ihre Listenzeile.
-                let step = floor(time / Self.historyStep) * Self.historyStep
-                let past = pastHistoryAgents(runs, chatID: id, entry: entry, now: step)
-                let models = Dictionary(past.compactMap { info in info.model.map { (info.id, $0) } },
-                                        uniquingKeysWith: { first, _ in first })
-                for index in runs.indices where !runs[index].running {
-                    if let model = models[runs[index].agentID] {
-                        runs[index].model = ModelAlias.of(display: model.model)
-                        runs[index].effort = model.effort.flatMap(Effort.init(rawValue:))
-                    }
+                // Auch ein Start genau auf der Rasterkante braucht einen positiven sichtbaren Abschnitt.
+                let hasFreshWorker = entry.agents.values.contains {
+                    guard let start = $0.run?.start else { return false }
+                    return start >= step && start < time
+                } || runLedger.entries.values.contains {
+                    $0.ownerID == id && $0.start >= step && $0.start < time
                 }
-                runs += runLedger.runs(owner: id, now: step)
+                let historyTime = hasFreshWorker ? time : step
+                let workers = workerRuns(chatID: id, entry: entry, now: historyTime)
+                let runs = workers.runs
                 let last = entry.cursor.builder.phases.last.map {
                     HistoryRefreshKey.Section(start: $0.start, state: $0.state, model: $0.model,
                         effort: $0.effort, planning: $0.planning, promptOffset: $0.promptOffset)
                 }
-                let key = HistoryRefreshKey(step: step, phaseCount: entry.cursor.builder.phases.count,
+                let key = HistoryRefreshKey(step: historyTime, phaseCount: entry.cursor.builder.phases.count,
                     last: last, loadedFrom: entry.cursor.builder.loadedFrom,
-                    lanes: runs.map { HistoryRefreshKey.Lane(agentID: $0.agentID, running: $0.running, end: $0.end, segments: $0.segments) })
+                    lanes: runs)
                 if key != entry.shownKey {
-                    entry.shown = entry.cursor.builder.history(runs: runs, now: step)
+                    entry.shown = entry.cursor.builder.history(runs: runs, now: historyTime)
                     entry.shownKey = key
                 }
                 report.chats[target.index].history = entry.shown
-                let combined = past + runLedger.agents(owner: id).past
-                let lanes = entry.shown?.lanes ?? []
-                report.chats[target.index].pastAgents = combined.enumerated().sorted {
-                    let a = $0, b = $1
-                    let left = lanes.first { $0.agentID == a.element.id }?.end ?? -.infinity
-                    let right = lanes.first { $0.agentID == b.element.id }?.end ?? -.infinity
-                    return left == right ? a.offset < b.offset : left > right
-                }.map(\.element)
+                report.chats[target.index].pastAgents = orderedPast(workers.past, lanes: entry.shown?.lanes ?? [])
             }
             historyCache[id] = entry
         }
-        let step = floor(time / Self.historyStep) * Self.historyStep
+        // Solange das Haupttranskript fehlt oder noch lädt: nur belegte Worker-Spuren, ganze Fenster-Lücke als
+        // notLoaded (loadedFrom), keine Main-Phasen. Echtzeit statt Schritt, damit frische Läufe nicht fehlen.
+        for index in report.chats.indices {
+            let chat = report.chats[index]
+            guard chat.history == nil, chat.parentID == nil, expanded.contains(chat.id),
+                  case .chat(.claude) = chat.kind else { continue }
+            let entry = eligible[chat.id] != nil ? historyCache[chat.id] : nil
+            let workers = workerRuns(chatID: chat.id, entry: entry, now: time)
+            let lanes = HistoryBuilder.workerLanes(workers.runs, now: time)
+            guard !lanes.isEmpty else { continue }
+            var partial = ChatHistory(loadedFrom: time)
+            partial.lanes = lanes
+            report.chats[index].history = partial
+            report.chats[index].pastAgents = orderedPast(workers.past, lanes: lanes)
+        }
         for index in report.chats.indices {
             let chat = report.chats[index]
             if chat.kind == .chat(.codex), chat.parentID == nil, expanded.contains(chat.id) {
@@ -837,10 +1159,39 @@ final class AgentSampler {
             for agentIndex in chat.subagents.indices where chat.subagents[agentIndex].tool != .claude {
                 if let info = running.first(where: { $0.id == chat.subagents[agentIndex].id }) {
                     report.chats[index].subagents[agentIndex].model = info.model
+                    report.chats[index].subagents[agentIndex].workerRole = info.workerRole
                 }
             }
         }
         historyBytesThisRun = Self.historyBytesPerRun - budget
+    }
+
+    /// Agentenläufe aus gelesenen Metadaten plus Läufe des RunLedger; dieselbe Quelle für geladene und ladende
+    /// Verläufe, damit beim Übergang weder Spuren doppelt erscheinen noch Modelle wechseln.
+    private func workerRuns(chatID id: String, entry: HistoryEntry?, now: TimeInterval)
+        -> (runs: [AgentRun], past: [SubagentInfo]) {
+        var runs = entry.map { $0.agents.values.compactMap(\.run).sorted { $0.agentID < $1.agentID } } ?? []
+        let past = entry.map { pastHistoryAgents(runs, chatID: id, entry: $0, now: now) } ?? []
+        let models = Dictionary(past.compactMap { info in info.model.map { (info.id, $0) } },
+                                uniquingKeysWith: { first, _ in first })
+        for index in runs.indices where !runs[index].running {
+            if let model = models[runs[index].agentID] {
+                runs[index].model = ModelAlias.of(display: model.model)
+                runs[index].modelName = model.model
+                runs[index].effort = model.effort.flatMap(Effort.init(rawValue:))
+            }
+        }
+        runs += runLedger.runs(owner: id, now: now)
+        return (runs, past + runLedger.agents(owner: id).past)
+    }
+
+    private func orderedPast(_ combined: [SubagentInfo], lanes: [AgentLane]) -> [SubagentInfo] {
+        combined.enumerated().sorted {
+            let a = $0, b = $1
+            let left = lanes.filter { $0.agentID == a.element.id }.compactMap(\.end).max() ?? -.infinity
+            let right = lanes.filter { $0.agentID == b.element.id }.compactMap(\.end).max() ?? -.infinity
+            return left == right ? a.offset < b.offset : left > right
+        }.map(\.element)
     }
 
     /// Dateikennung ohne Inhaltslesung; Ersetzen einer Datei invalidiert auch den gemerkten Kopf.
@@ -899,7 +1250,8 @@ final class AgentSampler {
             if let start {
                 if let info = running[id] {
                     run = AgentRun(agentID: id, start: start.start, end: nil, running: true,
-                        model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)))
+                        model: ModelAlias.of(display: info.model?.model), effort: info.model?.effort.flatMap(Effort.init(rawValue:)),
+                        modelName: info.model?.model, host: "local")
                     tailFailed = false
                 } else if budget > 0 && !tailFailed && (!unchanged || run == nil || run?.running == true || cached?.start != start) {
                     let available = budget
@@ -947,7 +1299,7 @@ final class AgentSampler {
         var result: [pid_t: SessionFile] = [:]
         var reads = 0
         // Feste Reihenfolge, damit die Obergrenze von Lauf zu Lauf dieselben Sitzungen zuerst nimmt.
-        for process in processes.filter({ $0.name == "claude" }).sorted(by: { $0.pid < $1.pid }) {
+        for process in processes.filter(AgentClassifier.isClaude).sorted(by: { $0.pid < $1.pid }) {
             guard let mtime = sessions.modificationDate(pid: process.pid) else { continue }
             if let cached = sessionCache[process.identity], cached.mtime == mtime {
                 if let file = cached.file { result[process.pid] = file }
@@ -975,5 +1327,63 @@ final class AgentSampler {
         }
         slugCache = (mtime, slugs)
         return slugs
+    }
+}
+
+/// The serial queue owns the live sampler and all mutations to its caches.
+final class AgentSamplingWorker: @unchecked Sendable {
+    struct Result {
+        let summary: AgentSummary
+        let report: AgentReport?
+        let remote: AgentReport?
+        let promptSources: AgentSampler.PromptSources?
+        let quitVerdict: LeftRunningQuit.Verdict?
+    }
+
+    private let queue = DispatchQueue(label: "com.headroom.agent-sampling", qos: .utility,
+                                      autoreleaseFrequency: .workItem)
+    private var sampler: AgentSampler?
+    private let generationLock = NSLock()
+    private var currentGeneration = 0
+
+    var generation: Int {
+        generationLock.withLock { currentGeneration }
+    }
+
+    func invalidate() {
+        generationLock.withLock { currentGeneration += 1 }
+    }
+
+    func sample(generation: Int, keepReport: Bool, remote: Bool, expanded: Set<String>, system: [SystemLoad],
+                quitChat: AgentChat?, completion: @escaping @MainActor (Result?) -> Void) {
+        queue.async { [self] in
+            guard generation == self.generation else {
+                Task { @MainActor in completion(nil) }
+                return
+            }
+            let sampler = self.sampler ?? AgentSampler()
+            self.sampler = sampler
+            let result: Result
+            if let quitChat {
+                let fresh = sampler.runForQuit(expanded: expanded)
+                let verdict = LeftRunningQuit.check(quitChat, fresh: fresh.report,
+                                                    processes: fresh.processes, ownUID: getuid())
+                result = Result(summary: fresh.summary, report: fresh.report, remote: nil,
+                                promptSources: sampler.promptSources, quitVerdict: verdict)
+            } else {
+                let fresh = sampler.run(keepReport: keepReport, remote: remote, expanded: expanded, system: system)
+                result = Result(summary: fresh.summary, report: fresh.report, remote: fresh.remote,
+                                promptSources: keepReport ? sampler.promptSources : nil, quitVerdict: nil)
+            }
+            Task { @MainActor in completion(result) }
+        }
+    }
+
+    func discardTranscripts() {
+        queue.async { [self] in sampler?.dropTranscripts() }
+    }
+
+    func reset() {
+        queue.async { [self] in sampler = nil }
     }
 }

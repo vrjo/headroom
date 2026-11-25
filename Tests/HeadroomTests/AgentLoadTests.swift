@@ -162,6 +162,44 @@ final class AgentLoadTests: XCTestCase {
         XCTAssertEqual(capped.rates(samples(6, [3_000_000_000]), at: 1)[6] ?? -1, 100, accuracy: 1e-9)
     }
 
+    func testRateUsesStableClientsWhenOthersAppearAndDisappear() {
+        func client(_ id: UInt64, _ nanoseconds: UInt64) -> GPUClientSample {
+            GPUClientSample(pid: 5, name: "synthetic", nanoseconds: nanoseconds, registryID: id)
+        }
+        var memory = GPURateMemory()
+        _ = memory.rates([client(1, 500_000_000), client(2, 8_000_000_000), client(3, 200_000_000)], at: 0)
+        let rates = memory.rates([client(3, 100_000_000), client(4, 10_000_000_000), client(1, 900_000_000)], at: 1)
+        XCTAssertEqual(rates[5] ?? -1, 40, accuracy: 1e-9)
+        XCTAssertNil(memory.rates([client(5, 11_000_000_000)], at: 2)[5])
+    }
+
+    func testGPUProcessActivityDistinguishesNoCountersFromWarmupAndIdle() {
+        var memory = GPURateMemory()
+        let reading = samples(5, [100_000_000])
+        XCTAssertEqual(memory.processActivity([], at: 0), .unavailable)
+        XCTAssertEqual(memory.processActivity(reading, at: 1), .warmingUp)
+        XCTAssertEqual(memory.processActivity(reading, at: 2), .idle)
+        XCTAssertEqual(memory.processActivity([], at: 3), .unavailable)
+        XCTAssertEqual(memory.processActivity(reading, at: 4), .warmingUp)
+    }
+
+    func testGPUProcessActivityKeepsOnlyTopDistinctActivePIDs() {
+        let pids = (pid_t(1)...pid_t(12)).reversed()
+        let baseline = pids.flatMap { samples($0, [0, 0]) }
+        let current = pids.flatMap { pid in
+            samples(pid, pid == 12 ? [150_000_000, 250_000_000] : [100_000_000, 0], name: "Process \(pid)")
+        }
+        var memory = GPURateMemory()
+        _ = memory.processActivity(baseline + samples(20, [0]), at: 0)
+        guard case .ranked(let rows) = memory.processActivity(current + samples(20, [0]), at: 1) else {
+            return XCTFail("Expected ranked GPU processes")
+        }
+        XCTAssertEqual(rows.count, GPUProcessRow.limit)
+        XCTAssertEqual(rows.map(\.id), [12, 1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(rows.first?.name, "Process 12")
+        XCTAssertEqual(rows.first?.percent ?? -1, 40, accuracy: 1e-9)
+    }
+
     func testParseCreator() throws {
         let parsed = try XCTUnwrap(AgentLoadRules.parseCreator("pid 123, Claude Helper"))
         XCTAssertEqual(parsed.pid, 123)

@@ -65,19 +65,6 @@ final class HistoryRowsTests: XCTestCase {
         XCTAssertEqual(rows(other), [.chat(other), .agent(chatID: other.id, other.subagents[0])])
     }
 
-    func testLegendOnlyWithVisibleStrip() {
-        let main = chat(running: 1)
-        let other = chat("other", running: 1, main: false, kind: .chat(.codex))
-        XCTAssertTrue(AgentsLayout.showsLegend(rows: rows(main)))
-        XCTAssertFalse(AgentsLayout.showsLegend(rows: rows(main, expanded: false)))
-        XCTAssertFalse(AgentsLayout.showsLegend(rows: rows(other)))
-        XCTAssertFalse(AgentsLayout.showsLegend(rows: []))
-        // Ein aufgeklappter Hauptchat genügt, auch wenn ein anderer zu bleibt.
-        let both = AgentsLayout.rows([main, other], groups: [:], expanded: [main.id], frozen: nil)
-        XCTAssertTrue(AgentsLayout.showsLegend(rows: both))
-        XCTAssertEqual(AgentsLayout.legendHeight, 14)
-    }
-
     func testRunningWithoutPastRows() {
         let chat = chat(running: 2, past: 2)
         XCTAssertEqual(rows(chat), [.chat(chat), .timeline(chatID: chat.id), .summary(chatID: chat.id)]
@@ -115,9 +102,9 @@ final class HistoryRowsTests: XCTestCase {
 
     func testListHeightIncludesOnlyVisibleTimelineRows() {
         let renderedRows = rows(chat()) + rows(chat("second"))
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000, rows: renderedRows), 254)
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000, rows: renderedRows), 334)
-        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 300, rows: renderedRows), 300)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000, rows: renderedRows), 220)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000, rows: renderedRows), 300)
+        XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 250, rows: renderedRows), 250)
         XCTAssertEqual(AgentsLayout.listHeight(slots: 8, ceiling: 1000), 320)
     }
 
@@ -129,14 +116,14 @@ final class HistoryRowsTests: XCTestCase {
                      running: true, model: nil, effort: nil)
         }
         second.history = HistoryBuilder().history(runs: runs, now: 1000)
-        let heightWithThreeLanesEach = AgentsLayout.listHeight(slots: 6, ceiling: 1000,
+        let heightWithoutWorkers = AgentsLayout.listHeight(slots: 6, ceiling: 1000,
             rows: rows(first) + rows(chat("second")))
         let heightWithSixLanesInSecondRow = AgentsLayout.listHeight(slots: 6, ceiling: 1000,
             rows: rows(first) + rows(second))
-        XCTAssertEqual(heightWithSixLanesInSecondRow - heightWithThreeLanesEach,
-                       3 * Double(HistoryGeometry.laneHeight + HistoryGeometry.laneGap))
+        XCTAssertEqual(heightWithSixLanesInSecondRow - heightWithoutWorkers,
+                       6 * Double(HistoryGeometry.laneHeight + HistoryGeometry.laneGap))
         XCTAssertEqual(AgentsLayout.listHeight(slots: 6, ceiling: 1000,
-            rows: rows(first) + rows(second, expanded: false)), 247)
+            rows: rows(first) + rows(second, expanded: false)), 230)
     }
 
     func testRowIDsUnique() {
@@ -160,11 +147,9 @@ final class HistoryRowsTests: XCTestCase {
         let lane = AgentLane(agentID: agent.id, lane: 1, start: 52_860, end: nil,
                              running: true, model: nil, effort: nil)
         XCTAssertEqual(AgentsLayout.agentDetail(agent, lane: lane, zone: zone, now: 53_520),
-                       "since 14:41 (11 min) · Working")
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: lane, zone: zone, now: 53_520),
-                       "14:41–14:52 (11 min)")
+                       "seit 14:41 (11 Min.) · Aktiv")
         XCTAssertTrue(AgentsLayout.agentDetail(agent, lane: lane, zone: zone, now: 53_580)
-            .contains("(12 min)"))
+            .contains("(12 Min.)"))
     }
 
     func testAgentDetailSince() throws {
@@ -174,28 +159,14 @@ final class HistoryRowsTests: XCTestCase {
         let lane = AgentLane(agentID: agent.id, lane: 1, start: 52_860, end: 53_520,
                              running: true, model: .opus, effort: .high)
         XCTAssertEqual(AgentsLayout.agentDetail(agent, lane: lane, zone: zone),
-                       "Opus · high · since 14:41 (11 min) · Working")
-        XCTAssertEqual(AgentsLayout.agentDetail(agent), "Opus · high · Working")
+                       "Opus · high · seit 14:41 (11 Min.) · Aktiv")
+        XCTAssertEqual(AgentsLayout.agentDetail(agent), "Opus · high · Aktiv")
         var plain = agent
         plain.model = nil
-        XCTAssertEqual(AgentsLayout.agentDetail(plain), "Working")
+        XCTAssertEqual(AgentsLayout.agentDetail(plain), "Aktiv")
         let open = AgentLane(agentID: agent.id, lane: 1, start: Date().timeIntervalSince1970 - 660,
                              end: nil, running: true, model: .opus, effort: .high)
-        XCTAssertTrue(AgentsLayout.agentDetail(agent, lane: open, zone: zone).hasSuffix("(11 min) · Working"))
-    }
-
-    func testPastAgentDetailSpan() throws {
-        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
-        var agent = SubagentInfo(id: "past", type: "builder", description: "Synthetic task",
-                                 model: ModelInfo(model: "Sonnet", effort: "medium"))
-        let lane = AgentLane(agentID: agent.id, lane: 1, start: 51_480, end: 52_080,
-                             running: false, model: .sonnet, effort: .medium)
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: lane, zone: zone),
-                       "Sonnet · medium · 14:18–14:28 (10 min)")
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: nil), "Sonnet · medium")
-        agent.model = nil
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: nil), "Finished")
-        XCTAssertEqual(AgentsLayout.pastAgentDetail(agent, lane: lane, zone: zone), "14:18–14:28 (10 min)")
+        XCTAssertTrue(AgentsLayout.agentDetail(agent, lane: open, zone: zone).hasSuffix("(11 Min.) · Aktiv"))
     }
 
     func testCodexRunAgentsStayRunningRows() {

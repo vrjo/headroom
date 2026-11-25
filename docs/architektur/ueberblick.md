@@ -88,6 +88,13 @@ von 1,29 s. Bei geschlossener Blase (Z1) lag die Änderung von 0,129 auf 0,109 s
 Der maximale Footprint der Stichproben lag in Z1 bei 47 gegen 42 MB und in Z4 bei 122 gegen 115 MB (Modus aus gegen an); die Mittel (Z1 35,0 gegen 38,5 MB, Z4 111,8 gegen 96,8 MB, nur 6 Stichproben je Teil) belegen keinen Speichereffekt
 (20 Messfenster zu 30 s je Modus, Board nicht angeheftet, [Messung des ausgelieferten Stands](messung-mlw1.md#ausgeliefert)).
 
+**AGY-Runde geprüft (2026-11-25), M-K1 „Konsolidierung“ geplant, nichts gebaut:** Über HEAD `02babe7` liegen 77 geänderte und 15 neue
+Quelldateien uncommittet (Abo-Nutzung, Solo-Aktivität, Orchestrator-Worker, Codex-Desktop, Antigravity-Verlauf, Geräte-Reiter).
+Prüfbericht und Detailkonzept: [`konsolidierung-konzept.md`](konsolidierung-konzept.md). Kern: angeheftetes Board 74–78 MB / 1,61 % CPU
+(über Budget), stetiger Zuwachs von Beobachtungs-Einträgen, Abo-Abfrage startet alle 120 s drei fremde Programme, `swift test` 1167 Tests
+mit 10 roten, Fern-Mac liefert bei dunklem Bildschirm eingefrorene Werte, App-Texte teils deutsch. Nächster Schritt: Karten K0–K9
+durch `kartenplaner` (Übergabe `docs/uebergabe/2026-11-25-konsolidierung-konzept.md`).
+
 ## Nie still zurückdrehen
 Regeln in `docs/PROJECT-STATE.md` §3 (1024er-Einheiten, „Memory Used“-Formel,
 `KERN_PROC_ALL`, `top -l 2`, kein Hover-Wachsen, kein Springen der Blase).

@@ -82,7 +82,7 @@ enum RemoteSlots {
     }
 
     static func tooltip(_ state: RemoteHostState) -> String {
-        var lines = [state.alias]
+        var lines = [AgentsLayout.deviceName(state.alias)]
         if let system = state.snapshot?.system {
             if let used = system.ramUsed, let total = system.ramTotal {
                 lines.append("RAM \(ByteFormat.compact(used)) of \(ByteFormat.compact(total))")

@@ -1,0 +1,37 @@
+{
+  "now": 1800000000,
+  "buildRates": {"codex": 30, "claude": 80, "gemini": 60},
+  "reviewRates": {"codex": 75, "claude": 25, "gemini": 75},
+  "cache": {
+    "providers": {
+      "codex": {"sampledAt": 1800000000, "windows": [
+        {"name": "5h", "remaining": 80, "resetsAt": 1800003600, "history": []},
+        {"name": "Weekly", "remaining": 90, "resetsAt": 1800259200, "history": []}
+      ]},
+      "claude": {"sampledAt": 1800000000, "windows": [
+        {"name": "5h", "remaining": 60, "resetsAt": 1800003600, "history": []},
+        {"name": "Weekly", "remaining": 65, "resetsAt": 1800259200, "history": []}
+      ]},
+      "gemini": {"sampledAt": 1800000000, "windows": [
+        {"name": "5h", "remaining": 40, "resetsAt": 1800003600, "history": []},
+        {"name": "Weekly", "remaining": 95, "resetsAt": 1800259200, "history": []}
+      ]}
+    }
+  },
+  "cards": [
+    {"profile": "normal", "needsPlan": false},
+    {"profile": "normal", "needsPlan": false},
+    {"profile": "visual", "needsPlan": false},
+    {"profile": "difficult", "needsPlan": true}
+  ],
+  "expectedBuilders": {
+    "normal": {"sol": 1},
+    "visual": {"sol": 0.3333333333333333, "sonnet": 0.6666666666666666},
+    "difficult": {"sol": 1}
+  },
+  "expectedShares": {
+    "plan": {"astraMedium": 1},
+    "build": {"sol": 0.8333333333333333, "sonnet": 0.1666666666666667},
+    "review": {"astraMedium": 0.1111111111111111, "opus": 0.2777777777777778, "neon": 0.6111111111111111}
+  }
+}

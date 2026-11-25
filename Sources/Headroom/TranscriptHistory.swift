@@ -46,6 +46,7 @@ struct HistoryCursor: Equatable {
 /// Begrenztes Lesen ohne Inhaltskopien; alle Zugriffe desselben Aufrufs teilen einen Puffer.
 enum TranscriptHistoryReader {
     static let jump = 262_144, maxBack = 25_165_824, maxHead = 1_048_576
+    private static let searchSlice = 16_384
     enum Advance: Equatable { case unchanged, advanced, rebuild }
     struct AgentStart: Equatable {
         let identity: FileIdentity
@@ -65,9 +66,9 @@ enum TranscriptHistoryReader {
 
     /// Vor jedem pread wird das gemeinsame Budget geprüft; auch kurze Lesungen werden einzeln verbucht.
     private static func read(_ descriptor: Int32, at offset: Int64, until end: Int64,
-                             buffer: inout [UInt8], budget: inout Int) throws -> Int {
+                             maxBytes: Int = jump, buffer: inout [UInt8], budget: inout Int) throws -> Int {
         guard budget > 0, offset < end else { return 0 }
-        let wanted = min(jump, budget, Int(end - offset))
+        let wanted = min(maxBytes, buffer.count, budget, Int(end - offset))
         var count: Int
         repeat {
             count = buffer.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, wanted, off_t(offset)) }
@@ -130,7 +131,7 @@ enum TranscriptHistoryReader {
             }
             guard budget > 0, let position = cursor.position, let pos = cursor.searchPos,
                   var scan = cursor.scanner else { return }
-            let count = try read(descriptor, at: position, until: end, buffer: &buffer, budget: &budget)
+            let count = try read(descriptor, at: position, until: end, maxBytes: searchSlice, buffer: &buffer, budget: &budget)
             var first = cursor.firstTime
             buffer.withUnsafeBytes { raw in
                 scan.feed(UnsafeRawBufferPointer(rebasing: raw[..<count])) { record in
@@ -140,7 +141,7 @@ enum TranscriptHistoryReader {
             cursor.firstTime = first
             cursor.scanner = scan
             cursor.position = position + Int64(count)
-            if position + Int64(count) < end { continue }
+            if first == nil && position + Int64(count) < end { continue }
             let old = first.map { $0 < now - HistoryBuilder.window } ?? false
             if old || pos == 0 || (cursor.searchSize ?? size) - pos >= Int64(maxBack) {
                 cursor.searchFrom = nil
@@ -235,6 +236,7 @@ enum TranscriptHistoryReader {
             }
         } catch { return nil }
         guard position == file.size, let end else { return nil }
-        return AgentRun(agentID: id, start: start.start, end: end, running: false, model: model, effort: effort)
+        return AgentRun(agentID: id, start: start.start, end: end, running: false, model: model, effort: effort,
+                        host: "local")
     }
 }

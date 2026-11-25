@@ -7,6 +7,17 @@ struct ModelInfo: Equatable {
 }
 
 enum ModelName {
+    /// Preserve the validated identifier for comparing rollout models that share a display name.
+    static func rolloutID(_ raw: String, display: String?) -> String? {
+        let parts = raw.split(omittingEmptySubsequences: false) { $0 == "-" || $0 == "." || $0 == "_" }
+        guard parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) } }),
+              !["auto", "none", "null", "unknown"].contains(raw) else { return nil }
+        if display != nil || raw.hasPrefix("codex-") { return raw }
+        if raw.hasPrefix("gpt-"), parts.dropFirst().first?.utf8.first.map({ (48...57).contains($0) }) == true { return raw }
+        if let first = parts.first, first.hasPrefix("o"), isDigits(String(first.dropFirst()), count: 1...2) { return raw }
+        return nil
+    }
+
     /// "claude-<family>-<a>[-<b>][-<yyyymmdd>]" → "Family a[.b]" (family [a-z]{2,20}, a/b 1–2 Ziffern);
     /// Alias [a-z]{2,20} → "Family" (erster Buchstabe groß); "inherit", "default", "<synthetic>", alles andere → nil.
     static func display(_ raw: String?) -> String? {
@@ -41,14 +52,15 @@ enum ModelName {
     static func trailingEffort(_ raw: String?) -> String? {
         guard let raw, raw.utf8.count <= 80 else { return nil }
         let parts = raw.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 4, validGemini(parts) else { return nil }
-        return effort(parts[3])
+        guard parts.count > 3, validGemini(parts) else { return nil }
+        return parts.last.flatMap { effort($0) }
     }
 
     private static func validGemini(_ parts: [String]) -> Bool {
-        guard (3...4).contains(parts.count), parts[0] == "gemini",
+        guard (3...5).contains(parts.count), parts[0] == "gemini",
               isDigits(parts[1], count: 1...2), isRunFamily(parts[2]) else { return false }
-        return parts.count == 3 || effort(parts[3]) != nil
+        if parts.count == 3 { return true }
+        return (parts.count == 4 || parts[3] == "tiered") && effort(parts[parts.count - 1]) != nil
     }
 
     private static func isRunFamily(_ text: String) -> Bool {
@@ -94,6 +106,9 @@ struct SubagentInfo: Equatable, Identifiable {
     let description: String       // AgentActivityRules.agentDescription, ≤ 40, nur Anzeige (E21)
     var model: ModelInfo? = nil
     var tool: AgentTool = .claude
+    var host: String? = nil
+    var finishedAt: TimeInterval? = nil
+    var workerRole: String? = nil
 }
 
 extension AgentActivityRules {

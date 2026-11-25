@@ -2,8 +2,8 @@ import XCTest
 @testable import Headroom
 
 final class RunNestingTests: XCTestCase {
-    private func parent(waiting: Bool = false, idle: Bool = false) -> AgentChat {
-        AgentChat(id: "parent", kind: .chat(.claude), project: nil, title: "Test chat",
+    private func parent(id: String = "parent", waiting: Bool = false, idle: Bool = false) -> AgentChat {
+        AgentChat(id: id, kind: .chat(.claude), project: nil, title: "Test chat",
                   status: waiting || idle ? .idle : .busy, rootPID: 100, rootStartMicroseconds: 1,
                   memberPIDs: [100, 110], footprint: 1000, cpuPercent: 10,
                   activity: idle ? nil : (waiting ? .waitingForUser : .testing), role: .main,
@@ -107,25 +107,85 @@ final class RunNestingTests: XCTestCase {
         XCTAssertEqual(nested.chats.map(\.id), [large.id, "parent", small.id])
     }
 
-    private func checkHead(waiting: Bool, idle: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
-        let report = AgentReport(chats: [parent(waiting: waiting, idle: idle), runRow()], apps: [])
+    private func header(_ report: AgentReport) -> AgentsCount {
+        let groups = Dictionary(uniqueKeysWithValues: report.chats.map { ($0.id, AgentsLayout.signal($0)) })
+        return AgentsCounting.header(local: report.chats, groups: groups, remote: [])
+    }
+
+    private func checkHead(idle: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let report = AgentReport(chats: [parent(idle: idle), runRow()], apps: [])
         let nested = RunNesting.nest(report)
-        func header(_ report: AgentReport) -> AgentsCount {
-            let groups = Dictionary(uniqueKeysWithValues: report.chats.map { ($0.id, AgentsLayout.signal($0)) })
-            return AgentsCounting.header(local: report.chats, groups: groups, remote: [])
-        }
         XCTAssertEqual(header(report), header(nested), file: file, line: line)
-        XCTAssertEqual(header(nested).waiting, waiting ? 1 : 0, file: file, line: line)
+        XCTAssertEqual(header(nested).waiting, 0, file: file, line: line)
         XCTAssertEqual(header(nested).agents, 1, file: file, line: line)
         XCTAssertEqual(nested.footprint, report.footprint, file: file, line: line)
         XCTAssertEqual(nested.cpuPercent, report.cpuPercent, file: file, line: line)
         XCTAssertEqual(nested.subagentCount, report.subagentCount, file: file, line: line)
     }
 
-    func testHeadUnchangedForIdleParent() { checkHead(waiting: false, idle: true) }
+    func testHeadUnchangedForIdleParent() { checkHead(idle: true) }
 
-    func testHeadUnchangedForWorkingParent() { checkHead(waiting: false) }
-    func testHeadUnchangedForWaitingParent() { checkHead(waiting: true) }
+    func testHeadUnchangedForWorkingParent() { checkHead() }
+
+    func testCollapsedMainWaitsForOneOrTwoAssignedWorkers() throws {
+        let main = parent(waiting: true)
+        XCTAssertNil(main.history)
+        for count in 1...2 {
+            var run = runRow()
+            run.runningAgents = count
+            let report = RunNesting.nest(AgentReport(chats: [main, run], apps: []))
+            let chat = try XCTUnwrap(report.chats.first)
+            XCTAssertEqual(chat.activity, .waitingForAgents)
+            XCTAssertTrue(AgentsLayout.detail(chat, cores: 10).contains("Wartet auf Agenten"))
+            XCTAssertEqual(header(report), AgentsCount(chats: 0, agents: count, waiting: 0))
+        }
+    }
+
+    func testEndedTurnWithNativeWorkerHasDelegatedHistory() throws {
+        var main = parent(idle: true)
+        main.activity = .idle
+        main.history = ChatHistory(lastEvent: 100, lastEndedTurn: true)
+        main.runningAgents = 1
+        let report = RunNesting.nest(AgentReport(chats: [main], apps: []))
+        let chat = try XCTUnwrap(report.chats.first)
+        XCTAssertEqual(chat.activity, .waitingForAgents)
+        XCTAssertEqual(HistoryRules.live(for: chat), .idle)
+        let history = try XCTUnwrap(chat.history)
+        let phases = HistoryRules.phases(history, live: HistoryRules.live(for: chat),
+                                         agentsRunning: chat.workingAgents > 0, now: 110)
+        XCTAssertEqual(phases.last?.state, .delegated)
+    }
+
+    func testFreshSampleAfterLastWorkerWaitsForUserAgain() throws {
+        let main = parent(waiting: true)
+        let active = RunNesting.nest(AgentReport(chats: [main, runRow()], apps: []))
+        XCTAssertEqual(active.chats.first?.activity, .waitingForAgents)
+
+        var finished = runRow()
+        finished.runningAgents = 0
+        finished.subagents[0].finishedAt = 100
+        let report = RunNesting.nest(AgentReport(chats: [main, finished,
+            parent(id: "other"), runRow(.agy, parentID: "other"), runRow(parentID: nil)], apps: []))
+        let chat = try XCTUnwrap(report.chats.first { $0.id == main.id })
+        XCTAssertEqual(chat.workingAgents, 0)
+        XCTAssertEqual(chat.activity, .waitingForUser)
+        XCTAssertEqual(HistoryRules.live(for: chat), .waiting)
+        XCTAssertEqual(header(report).waiting, 1)
+    }
+
+    func testExplicitQuestionAndBusyActivityTakePrecedence() throws {
+        var asking = parent(waiting: true)
+        asking.activity = .asking
+        asking.history = ChatHistory(lastEvent: 100, lastEndedTurn: true)
+        var busy = parent()
+        busy.history = asking.history
+        for main in [asking, busy] {
+            let report = RunNesting.nest(AgentReport(chats: [main, runRow()], apps: []))
+            let chat = try XCTUnwrap(report.chats.first)
+            XCTAssertEqual(chat.activity, main.activity)
+            XCTAssertEqual(HistoryRules.live(for: chat), main.status == .busy ? .working : .waiting)
+        }
+    }
 
     func testOldRunIDPruned() {
         let nested = RunNesting.nest(AgentReport(chats: [parent(), runRow()], apps: []))

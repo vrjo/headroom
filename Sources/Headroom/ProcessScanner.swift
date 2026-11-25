@@ -108,6 +108,22 @@ struct AppGroup: Identifiable {
     }
 }
 
+/// A PID can be reused between scans. Keep lookups tied to the kernel start time.
+struct ProcessPathCache {
+    private var paths: [ProcessIdentity: String] = [:]
+
+    mutating func path(for identity: ProcessIdentity, lookup: (pid_t) -> String) -> String {
+        if let path = paths[identity] { return path }
+        let path = lookup(identity.pid)
+        paths[identity] = path
+        return path
+    }
+
+    mutating func retain(_ liveIdentities: Set<ProcessIdentity>) {
+        paths = paths.filter { liveIdentities.contains($0.key) }
+    }
+}
+
 // MARK: - Scanner
 
 @MainActor
@@ -123,6 +139,7 @@ final class ProcessScanner {
     /// jedem Scan erneut Arbeit erzeugt.
     private var missingTeamIDs: Set<String> = []
     private var pendingTeamIDs: Set<String> = []
+    private var pathCache = ProcessPathCache()
     private var groupKeyCache: [ProcessIdentity: String] = [:]
     /// Eltern-Zuordnung aus der letzten Aufzählung — Grundlage für Stufe 3 der Kaskade.
     private var parentMap: [pid_t: pid_t] = [:]
@@ -332,8 +349,9 @@ final class ProcessScanner {
 
         // Beendete Prozesse aus den Zwischenspeichern werfen, sonst wachsen sie
         // über Stunden mit jeder neuen PID weiter.
-        let aliveIdentities = Set(entries.map(\.identity))
-        let alivePIDs = Set(entries.map(\.pid))
+        let aliveIdentities = Set(knownIdentities.values.filter { parentMap[$0.pid] != nil })
+        pathCache.retain(aliveIdentities)
+        let alivePIDs = Set(parentMap.keys)
         groupKeyCache = groupKeyCache.filter { aliveIdentities.contains($0.key) }
         displayNameCache = displayNameCache.filter { aliveIdentities.contains($0.key) }
         previousCPUTime = previousCPUTime.filter { aliveIdentities.contains($0.key) }
@@ -363,6 +381,14 @@ final class ProcessScanner {
     }
 
     private func executablePath(_ pid: pid_t) -> String {
+        guard let identity = knownIdentities[pid] else {
+            // The responsible process can be missing from the current snapshot.
+            return Self.readExecutablePath(pid)
+        }
+        return pathCache.path(for: identity, lookup: Self.readExecutablePath)
+    }
+
+    private static func readExecutablePath(_ pid: pid_t) -> String {
         // PROC_PIDPATHINFO_MAXSIZE (4 * MAXPATHLEN) wird von Swift nicht importiert.
         var buffer = [CChar](repeating: 0, count: 4096)
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return "" }

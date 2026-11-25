@@ -34,7 +34,7 @@ struct NebulaSurface: View {
         case .energy: return "Power"
         case .battery: return "Battery"
         case .thermal: return "Temperature"
-        case .agents: return "AI agents"
+        case .agents: return "KI-Agenten"
         case .ram, .cpu: return "Programs"
         }
     }
@@ -86,6 +86,9 @@ struct NebulaSurface: View {
             }
             .padding(.bottom, 12)
 
+            if model.metric.isLoadDetail {
+                loadOverview.padding(.bottom, 12)
+            }
             Header(model: model)
 
             if model.showDetails {
@@ -119,9 +122,32 @@ struct NebulaSurface: View {
         // Griff nicht fassen konnte und der das Fenster nur höher machte.
         .padding(.bottom, model.programsExpanded ? 6 : 18)
     }
+
+    private var loadOverview: some View {
+        let load = AgentDeviceLoad(cpu: model.sample.measuredCPUPercent, gpu: model.sample.gpuPercent)
+        return HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(load?.cpuLabel ?? AgentDeviceLoad.missingCPULabel)
+                    .font(.system(size: 18, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Nebula.ink)
+                Text(load?.gpuLabel ?? AgentDeviceLoad.missingGPULabel)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(Nebula.body)
+            }
+            .help(AgentDeviceLoad.help)
+            Spacer()
+            Picker("Load detail", selection: $model.metric) {
+                Text("CPU").tag(Metric.cpu)
+                Text("GPU").tag(Metric.gpu)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: 104)
+        }
+    }
 }
 
-/// Die Wahl zwischen den sechs Ansichten — dieselbe Kapselform wie die Segmentwahl in
+/// Die Wahl zwischen den Ressourcenansichten — dieselbe Kapselform wie die Segmentwahl in
 /// den Einstellungen, damit es ein Programm bleibt und nicht drei.
 ///
 /// ## Die Reihenfolge gehört dem Benutzer
@@ -152,10 +178,11 @@ private struct MetricSwitcher: View {
 
     private static let space = "metric-switcher"
     private static let spacing: CGFloat = 2
+    private var order: [Metric] { Metric.resourceOrder(model.metricOrder) }
 
     var body: some View {
         HStack(spacing: Self.spacing) {
-            ForEach(model.metricOrder) { metric in segment(metric) }
+            ForEach(order) { metric in segment(metric) }
         }
         .coordinateSpace(name: Self.space)
         .onPreferenceChange(SegmentWidths.self) { widths = $0 }
@@ -164,11 +191,12 @@ private struct MetricSwitcher: View {
     }
 
     private func segment(_ metric: Metric) -> some View {
-        let active = model.metric == metric
+        let active = metric.isLoadDetail ? model.metric.isLoadDetail : model.metric == metric
         let lifted = dragging == metric
+        let label = metric.isLoadDetail ? "LOAD" : metric.label
         // Neutralweiß statt Zustandsfarbe: die Wahl ist Navigation, kein Zustand —
         // Farbe bleibt den Kurven und der Ampel vorbehalten.
-        return Text(metric.label)
+        return Text(label)
             .font(.system(size: 10, weight: active ? .semibold : .regular))
             .tracking(0.6)
             .foregroundStyle(active || lifted ? Nebula.ink : Nebula.mute)
@@ -199,9 +227,13 @@ private struct MetricSwitcher: View {
             .gesture(drag(metric))
             // Die Geste allein erreicht weder VoiceOver noch die Tastatur.
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(metric.label)
+            .accessibilityLabel(label)
             .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { model.metric = metric }
+            .accessibilityAction { select(metric) }
+    }
+
+    private func select(_ metric: Metric) {
+        model.metric = metric.isLoadDetail ? model.loadDetail : metric
     }
 
     private func drag(_ metric: Metric) -> some Gesture {
@@ -213,15 +245,15 @@ private struct MetricSwitcher: View {
                     dragging = metric
                 }
                 pointerX = value.location.x
-                let target = targetIndex(for: metric, at: pointerX)
-                withAnimation(.easeOut(duration: 0.18)) { model.moveMetric(metric, to: target) }
+                guard let target = target(for: metric, at: pointerX) else { return }
+                withAnimation(.easeOut(duration: 0.18)) { model.moveResourceMetric(metric, to: target) }
             }
             .onEnded { _ in
                 guard dragging != nil else {
                     // **Ohne Animation.** Der Wechsel kann die Höhe ändern, und eine
                     // animierte Höhenänderung in einem selbstmessenden Fenster ist genau
                     // das, was §3 verbietet: der Inhalt glitt, das Fenster sprang.
-                    model.metric = metric
+                    select(metric)
                     return
                 }
                 // Absetzen, nicht fallen lassen: das Segment federt an seinen Platz.
@@ -234,12 +266,12 @@ private struct MetricSwitcher: View {
     /// Die Mitte des Segments an dieser Stelle der laufenden Reihenfolge.
     private func center(at index: Int) -> CGFloat {
         var x: CGFloat = 0
-        for metric in model.metricOrder.prefix(index) { x += (widths[metric] ?? 0) + Self.spacing }
-        return x + (widths[model.metricOrder[index]] ?? 0) / 2
+        for metric in order.prefix(index) { x += (widths[metric] ?? 0) + Self.spacing }
+        return x + (widths[order[index]] ?? 0) / 2
     }
 
     private func center(of metric: Metric) -> CGFloat {
-        guard let index = model.metricOrder.firstIndex(of: metric) else { return pointerX }
+        guard let index = order.firstIndex(of: metric) else { return pointerX }
         return center(at: index)
     }
 
@@ -251,12 +283,12 @@ private struct MetricSwitcher: View {
     /// Nachbarn, der Tausch kehrt sich um, und das im Takt der Bilder. Über die Mitte
     /// gerechnet kann das nicht eintreten — der Weg zurück ist immer länger als der
     /// gerade gegangene.
-    private func targetIndex(for metric: Metric, at x: CGFloat) -> Int {
-        guard let current = model.metricOrder.firstIndex(of: metric) else { return 0 }
+    private func target(for metric: Metric, at x: CGFloat) -> Metric? {
+        guard let current = order.firstIndex(of: metric) else { return nil }
         var target = current
         if x > center(at: current) {
             var index = current + 1
-            while index < model.metricOrder.count, x > center(at: index) {
+            while index < order.count, x > center(at: index) {
                 target = index
                 index += 1
             }
@@ -267,7 +299,7 @@ private struct MetricSwitcher: View {
                 index -= 1
             }
         }
-        return target
+        return order[target]
     }
 }
 
@@ -392,7 +424,7 @@ private struct Header: View {
                     // sofort kommt: *wer* ist es gerade? Die Lastwarteschlange stand
                     // hier zuerst — eine Zahl ohne Bezugsgröße erklärt niemandem
                     // etwas.
-                    value("\(Int(liveCPU.rounded()))", "%", "CPU", accent)
+                    value(liveCPU.map(Share.figure) ?? "—", liveCPU == nil ? "" : "%", "CPU", accent)
                     // Wer damals vorn lag, ist nicht aufgezeichnet — im Rückblick ein
                     // Strich statt des heutigen Spitzenreiters neben einer alten Zahl.
                     if index == nil, let top = model.visibleGroups.first {
@@ -404,8 +436,8 @@ private struct Header: View {
                 case .gpu, .agents:
                     // Beide Zahlen im selben Format; die absoluten Größen stehen
                     // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
-                    value(liveGPU.map { "\(Int($0.rounded()))" } ?? "—", liveGPU == nil ? "" : "%", "GPU", accent)
-                    value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
+                    value(liveGPU.map(Share.figure) ?? "—", liveGPU == nil ? "" : "%", "GPU", accent)
+                    value(memoryShare.map(Share.figure) ?? "—", memoryShare == nil ? "" : "%", "MEMORY", usedTone)
                 case .energy:
                     // Was hereinkommt und was hinausgeht — die beiden Zahlen, wegen
                     // derer man diese Ansicht aufmacht.
@@ -517,18 +549,10 @@ private struct Header: View {
         return model.history[index]
     }
 
-    /// Prozessor- und Grafikzahl im Kopf: **live** das Zwei-Tick-Mittel, damit die
-    /// Ziffern im Sekundentakt nicht zappeln; **beim Zurückblättern** der aufgezeichnete
-    /// Wert dieses Moments, denn dort wäre eine Glättung eine Fälschung. Die Kurve
-    /// darunter zeichnet in beiden Fällen ungeglättet.
-    private var liveCPU: Double {
-        index == nil ? model.displayCPU : shown.cpuPercent
-    }
-
-    private var liveGPU: Double? {
-        guard index == nil else { return shown.gpuPercent }
-        return model.displayGPUPercent
-    }
+    // Die Detailzahl verwendet dieselbe Stichprobe wie die Lastübersicht
+    // beziehungsweise beim Zurückblättern die ausgewählte historische Stichprobe.
+    private var liveCPU: Double? { shown.measuredCPUPercent }
+    private var liveGPU: Double? { shown.gpuPercent }
 
     /// Der überfahrene Punkt der feinen Aufzeichnung. Nur die Temperatur-Ansicht hat
     /// sie — dort zählt der Zeiger in ihr und nicht im Sekundenverlauf.
@@ -563,8 +587,8 @@ private struct Header: View {
     }
 
     /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.
-    private var memoryShare: Double {
-        guard model.gpu.memoryAllocated > 0 else { return 0 }
+    private var memoryShare: Double? {
+        guard index == nil, model.gpu.memoryAllocated > 0 else { return nil }
         return Double(model.gpu.memoryUsed) / Double(model.gpu.memoryAllocated) * 100
     }
 
@@ -616,7 +640,7 @@ private struct Header: View {
             let cores = model.cpu.efficiencyCores > 0
                 ? "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E"
                 : "\(model.cpu.coreCount) cores"
-            return String(format: "load %.1f · %@", model.cpu.load, cores)
+            return String(format: "load avg %.1f · %@", model.cpu.load, cores)
         case .gpu, .agents:
             guard model.gpu.available else { return "no GPU statistics" }
             return "\(ByteFormat.string(model.gpu.memoryUsed)) of \(ByteFormat.string(model.gpu.memoryAllocated))"
@@ -692,7 +716,7 @@ private struct Trace: View {
                     mainValue = { $0.pressurePercent }
                     levelOf = { $0.level }
                 case .cpu:
-                    mainValue = { $0.cpuPercent }
+                    mainValue = { $0.measuredCPUPercent }
                     levelOf = { $0.thermal }
                 case .gpu, .agents:
                     mainValue = { $0.gpuPercent }
@@ -1275,7 +1299,7 @@ private struct ProgramList: View {
 
     private var hint: String {
         switch model.metric {
-        case .cpu: return "Sorted by current CPU · since last scan"
+        case .cpu: return "Sorted by current CPU. Here 100% uses all cores. In Activity Monitor, 100% uses one core."
         case .gpu, .agents: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
         case .energy: return "As reported by the system management controller"
@@ -1499,11 +1523,9 @@ private struct Detail: View {
 
 // MARK: - GPU
 
-/// Was es über die Grafikeinheit ehrlich zu wissen gibt. Eine Liste je Programm gibt
-/// es bewusst nicht: macOS legt die Grafiklast einzelner Prozesse nur über private
-/// Schnittstellen offen, und geratene Zahlen wären schlimmer als keine.
 private struct GPUPanel: View {
     @ObservedObject var model: MonitorModel
+    @State private var activity = GPUProcessActivity.warmingUp
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1521,13 +1543,66 @@ private struct GPUPanel: View {
                     .foregroundStyle(Nebula.mute)
             }
 
-            Text("macOS does not expose per-process GPU usage through public interfaces, so there is no program list here — a guessed one would be worse than none.")
-                .font(.system(size: 10))
-                .foregroundStyle(Nebula.mute)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(1)
-                .padding(.top, 12)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("GPU time by process")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Nebula.body)
+                    .padding(.bottom, 4)
+
+                switch activity {
+                case .warmingUp:
+                    note("Waiting for two comparable samples…")
+                case .unavailable:
+                    note("This Mac’s driver did not provide readable per-process GPU counters.")
+                case .idle:
+                    note("No GPU activity in the measured processes.")
+                case .ranked(let processes):
+                    ForEach(processes) { process in
+                        HStack(spacing: 5) {
+                            Text(process.name)
+                                .foregroundStyle(Nebula.body)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Text("PID \(process.id)")
+                                .foregroundStyle(Nebula.mute)
+                                .fixedSize()
+                            Spacer()
+                            Text(Share.label(process.percent))
+                                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                                .foregroundStyle(Nebula.ink)
+                                .fixedSize()
+                        }
+                        .font(.system(size: 11))
+                        .padding(.vertical, 5)
+                        .accessibilityElement(children: .combine)
+                    }
+                    note("Rates use each PID’s GPU time over the sample interval. Overlapping work can put their sum above Device %.")
+                }
+            }
+            .padding(.top, 12)
         }
+        .task(priority: .utility) {
+            activity = .warmingUp
+            let sampler = GPUProcessSampler()
+            while !Task.isCancelled {
+                let next = await sampler.sample()
+                guard !Task.isCancelled else { return }
+                if next != activity { activity = next }
+                do {
+                    try await Task.sleep(for: .seconds(3))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    private func note(_ message: String) -> some View {
+        Text(message)
+            .font(.system(size: 10))
+            .foregroundStyle(Nebula.mute)
+            .fixedSize(horizontal: false, vertical: true)
+            .lineSpacing(1)
     }
 
     private func percent(_ value: Double) -> String { "\(Int(value.rounded())) %" }

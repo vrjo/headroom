@@ -33,6 +33,93 @@ final class AgentsLayoutTests: XCTestCase {
         AgentApp(name: "Claude", memberPIDs: [9], footprint: mib(value), cpuPercent: 0)
     }
 
+    func testRecentActivityUsesWorkAndWorkerFinishesWithinFifteenMinutes() {
+        let now: TimeInterval = 10_000
+        let boundary = now - AgentsLayout.recentWorkWindow
+        var desktop = chat("agy-desktop:parent", kind: .chat(.agy), status: .idle)
+        desktop.history = ChatHistory(phases: [
+            Phase(start: now - 3_000, end: now - 2_880, state: .working, planning: false),
+            Phase(start: now - 2_880, end: now, state: .paused, planning: false)
+        ])
+        XCTAssertFalse(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+        desktop.history?.phases[0].end = boundary
+        XCTAssertFalse(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+        desktop.history?.phases[0].end = boundary + 1
+        XCTAssertTrue(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+        desktop.history?.phases[0].end = now + 1
+        XCTAssertFalse(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+
+        desktop.history = ChatHistory()
+        desktop.history?.lanes = [AgentLane(agentID: "worker", lane: 0, start: now - 800,
+            end: now - 600, running: false, model: nil, effort: nil,
+            segments: [LaneSegment(start: now - 800, end: now - 600)])]
+        XCTAssertTrue(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+        XCTAssertEqual(AgentsLayout.visibleLanes(desktop.history, now: now, minutes: 5).count, 0)
+        XCTAssertEqual(AgentsLayout.visibleLanes(desktop.history, now: now, minutes: 60).count, 1)
+        XCTAssertFalse(AgentsLayout.isRecentlyActiveChat(desktop, at: now + 301))
+
+        desktop.history = nil
+        desktop.pastAgents = [SubagentInfo(id: "done", type: "build", description: "", finishedAt: now)]
+        XCTAssertTrue(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+        desktop.pastAgents = []
+        desktop.runningAgents = 1
+        XCTAssertTrue(AgentsLayout.isRecentlyActiveChat(desktop, at: now))
+    }
+
+    func testHistoryNowShowsFreshWorkerInProvisionalClaudeHistory() throws {
+        let now = Date(timeIntervalSince1970: 1_812)
+        var claude = chat("claude")
+        let worker = AgentRun(agentID: "worker", start: 1_804, end: 1_807,
+                              running: false, model: nil, effort: nil)
+        var history = ChatHistory(loadedFrom: 1_808)
+        history.lanes = HistoryBuilder.workerLanes([worker], now: 1_808)
+        claude.history = history
+
+        let renderTime = try XCTUnwrap(AgentsLayout.historyNow(now, chats: [claude]))
+        XCTAssertEqual(renderTime, 1_808)
+        XCTAssertEqual(AgentsLayout.visibleLanes(claude.history, now: renderTime, minutes: 5).lanes,
+                       history.lanes)
+        XCTAssertEqual(HistoryRules.phases(history, live: .working, agentsRunning: true, now: renderTime)
+            .map(\.state), [.notLoaded])
+    }
+
+    func testHistoryNowUsesFreshestBoundedProvisionalClaudeSample() {
+        let now = Date(timeIntervalSince1970: 1_812)
+        let lane = AgentLane(agentID: "worker", lane: 1, start: 1_790, running: true, model: nil, effort: nil)
+        func sampled(_ time: TimeInterval, kind: AgentChat.Kind = .chat(.claude),
+                     lastEvent: TimeInterval? = nil, lanes: [AgentLane]) -> AgentChat {
+            var sampledChat = chat("sample-\(time)", kind: kind)
+            var history = ChatHistory(lastEvent: lastEvent, loadedFrom: time)
+            history.lanes = lanes
+            sampledChat.history = history
+            return sampledChat
+        }
+        let ignored = [sampled(1_799, lanes: [lane]), sampled(1_813, lanes: [lane]),
+                       sampled(1_812, lanes: []), sampled(1_811, lastEvent: 1_810, lanes: [lane]),
+                       sampled(1_810, kind: .chat(.codex), lanes: [lane])]
+        XCTAssertEqual(AgentsLayout.historyNow(now, chats: ignored), 1_800)
+        XCTAssertEqual(AgentsLayout.historyNow(now, chats: [sampled(1_808, lanes: [lane]),
+                                                          sampled(1_806, lanes: [lane])] + ignored), 1_808)
+    }
+
+    func testHistoryNowUsesObservationTimeForRunningLaneStartingAtTick() throws {
+        let now = Date(timeIntervalSince1970: 1_812)
+        var claude = chat("claude")
+        var history = ChatHistory(lastEvent: 1_790, loadedFrom: 1_780)
+        history.lanes = [AgentLane(agentID: "future", lane: 1, start: 1_813, running: true,
+                                   model: nil, effort: nil)]
+        claude.history = history
+        XCTAssertEqual(AgentsLayout.historyNow(now, chats: [claude]), 1_800)
+
+        history.lanes.append(AgentLane(agentID: "worker", lane: 1, start: 1_800, running: true,
+                                       model: nil, effort: nil))
+        claude.history = history
+        let renderTime = try XCTUnwrap(AgentsLayout.historyNow(now, chats: [claude]))
+        XCTAssertEqual(renderTime, now.timeIntervalSince1970)
+        XCTAssertEqual(AgentsLayout.visibleLanes(claude.history, now: renderTime, minutes: 5).lanes
+            .map(\.agentID), ["worker"])
+    }
+
     func testTieBreaksByLabelThenId() {
         let b = chat("1", project: "Shooter", title: "b", mib: 200)
         let a = chat("2", project: "Shooter", title: "a", mib: 200)
@@ -116,17 +203,18 @@ final class AgentsLayoutTests: XCTestCase {
 
     func testActivityTexts() {
         let expected: [AgentActivity: String] = [
-            .waitingForUser: "Waiting for you", .asking: "Asks you", .delegating: "Delegating",
-            .testing: "Testing", .building: "Building", .git: "Git", .running: "Running command",
-            .editing: "Editing", .reading: "Reading", .researching: "Researching", .planning: "Planning",
-            .working: "Working", .idle: "Idle"
+            .waitingForUser: "Wartet auf dich", .waitingForAgents: "Wartet auf Agenten",
+            .asking: "Fragt dich", .delegating: "Delegiert",
+            .testing: "Testet", .building: "Baut", .git: "Git", .running: "Führt Befehl aus",
+            .editing: "Bearbeitet", .reading: "Liest", .researching: "Recherchiert", .planning: "Plant",
+            .working: "Aktiv", .idle: "Leerlauf"
         ]
-        XCTAssertEqual(expected.count, 13)
+        XCTAssertEqual(expected.count, 14)
         XCTAssertEqual(Set(AgentActivity.allCases), Set(expected.keys))
         for (activity, text) in expected {
             XCTAssertEqual(activity.text, text)
         }
-        XCTAssertEqual(AgentRole.main.text, "Main chat")
+        XCTAssertEqual(AgentRole.main.text, "Hauptchat")
     }
 
     func testSlots() {
@@ -210,12 +298,12 @@ final class AgentsLayoutTests: XCTestCase {
         c.model = ModelInfo(model: "Opus 5.5", effort: "high")
         c.activity = .testing
         c.runningAgents = 3
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Opus 5.5 · high · Testing · 3 agents working")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Opus 5.5 · high · Testet · 3 Agenten aktiv")
         c.runningAgents = 1
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Opus 5.5 · high · Testing · 1 agent working")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Opus 5.5 · high · Testet · 1 Agent aktiv")
         c.model = nil
         c.runningAgents = 0
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testing")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testet")
 
         var codex = chat("b", kind: .chat(.codex))
         XCTAssertEqual(AgentsLayout.detail(codex, cores: 10), "")
@@ -225,16 +313,16 @@ final class AgentsLayoutTests: XCTestCase {
         var left = chat("d", kind: .leftRunning)
         left.activity = .testing
         left.model = ModelInfo(model: "Opus 5.5", effort: "high")
-        XCTAssertEqual(AgentsLayout.detail(left, cores: 10), "Left running · no chat attached")
+        XCTAssertEqual(AgentsLayout.detail(left, cores: 10), "Läuft weiter · kein Chat verbunden")
     }
 
     func testDetailChildLoad() {
         var c = chat("a")
         c.activity = .testing
         c.childCPUPercent = 49
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testing")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testet")
         c.childCPUPercent = 50
-        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testing · 5 %")
+        XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "Testet · 5 %")
         c.activity = nil
         XCTAssertEqual(AgentsLayout.detail(c, cores: 10), "")
     }
@@ -269,9 +357,9 @@ final class AgentsLayoutTests: XCTestCase {
     func testAgentDetail() {
         let sonnet = SubagentInfo(id: "x", type: "umsetzer", description: "synthetic",
                                   model: ModelInfo(model: "Sonnet", effort: "high"))
-        XCTAssertEqual(AgentsLayout.agentDetail(sonnet), "Sonnet · high · Working")
+        XCTAssertEqual(AgentsLayout.agentDetail(sonnet), "Sonnet · high · Aktiv")
         let plain = SubagentInfo(id: "y", type: "umsetzer", description: "synthetic")
-        XCTAssertEqual(AgentsLayout.agentDetail(plain), "Working")
+        XCTAssertEqual(AgentsLayout.agentDetail(plain), "Aktiv")
     }
 
     func testPruneExpanded() {

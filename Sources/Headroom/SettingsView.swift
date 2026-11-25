@@ -114,14 +114,21 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "AI agents",
-                            note: "Shows how many Claude Code chats are working right now. Click it for the agents dashboard. Off: Headroom does not look for agents at all."
+                            note: "Shows how many agent chats are working right now. Click it for the agents dashboard. Off: Headroom does not look for agents at all."
                         ) {
                             Switch(isOn: $model.showAIItem, accent: accent)
                         }
                         if model.showAIItem {
                             SettingRow(
-                                title: "Show your prompt on hover",
-                                note: "Pointing at a stretch of a chat's last hour shows the start of the prompt that began it. Read from disk only while you point, never saved, never sent. Off: Headroom never reads it.",
+                                title: "Show offline peer as –",
+                                note: "Shows a dash (AI 1|–) in the menu bar when the other Mac is unreachable. Off: hides the other Mac's side while offline.",
+                                divider: true
+                            ) {
+                                Switch(isOn: $model.showAIPeerUnreachable, accent: accent)
+                            }
+                            SettingRow(
+                                title: "Show activity task on hover",
+                                note: "Point at an activity bar to see its task below the chart. Headroom reads prompt text from disk while you point and never saves or sends it.",
                                 divider: true
                             ) {
                                 Switch(isOn: $model.agentsPromptOnHover, accent: accent)
@@ -432,7 +439,7 @@ private struct RemoteHostSetting: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingRow(title: alias, note: statusNote, divider: true, connected: state?.status == .ok) {
+            SettingRow(title: AgentsLayout.deviceName(alias), note: statusNote, divider: true, connected: state?.status == .ok) {
                 Switch(
                     isOn: Binding(
                         get: { active },
@@ -465,7 +472,7 @@ private struct RemoteHostSetting: View {
                             pathInvalid = !model.setRemotePath(pathDraft ?? savedPath, for: alias)
                             if !pathInvalid { pathDraft = nil }
                         }
-                        .accessibilityLabel("Path on \(alias)")
+                        .accessibilityLabel("Path on \(AgentsLayout.deviceName(alias))")
                     }
                     .padding(.top, 8)
                 } label: {

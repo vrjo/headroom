@@ -35,7 +35,7 @@ final class AgentsVisibleRowsTests: XCTestCase {
                                                   remoteStates: [state(6, status: status)]), 1)
         }
         XCTAssertEqual(AgentsLayout.visibleRows(tab: .host("mbp"), report: nil,
-                                              remoteStates: [state(2, status: .stale)]), 2)
+                                              remoteStates: [state(2, status: .stale)]), 1) // Stale snapshots show one notice.
     }
 
     func testAllAndMore() {

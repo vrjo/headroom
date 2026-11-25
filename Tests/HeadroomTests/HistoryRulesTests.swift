@@ -203,25 +203,22 @@ final class HistoryRulesTests: XCTestCase {
         XCTAssertEqual(history.lanes.map(\.agentID), ["a", "b", "c", "d", "e", "f"])
         XCTAssertEqual(history.lanes.map(\.lane), Array(1...6))
         XCTAssertEqual(history.laneCount, 6)
-        XCTAssertEqual(history.hiddenAgents, 0)
     }
 
-    func testLanesPackEightAndHideTwo() {
+    func testTenSimultaneousAgentsKeepTenLanes() {
         let runs = "jihgfedcba".map { run(String($0), start: 100) }
         let history = HistoryBuilder().history(runs: runs, now: 1000)
-        XCTAssertEqual(history.lanes.map(\.agentID), "abcdefgh".map(String.init))
-        XCTAssertEqual(history.lanes.map(\.lane), Array(1...8))
-        XCTAssertEqual(history.laneCount, 8)
-        XCTAssertEqual(history.hiddenAgents, 2)
+        XCTAssertEqual(history.lanes.map(\.agentID), "abcdefghij".map(String.init))
+        XCTAssertEqual(history.lanes.map(\.lane), Array(1...10))
+        XCTAssertEqual(history.laneCount, 10)
     }
 
-    func testZeroOrTwoAgentsKeepThreeLanesAndOriginalHeight() {
+    func testTimelineHeightFollowsActualLanes() {
         for runs in [[], [run("a", start: 100), run("b", start: 100)]] {
             let history = HistoryBuilder().history(runs: runs, now: 1000)
             XCTAssertEqual(history.lanes.count, runs.count)
-            XCTAssertEqual(history.laneCount, 3)
-            XCTAssertEqual(history.hiddenAgents, 0)
-            XCTAssertEqual(HistoryGeometry.height(laneCount: history.laneCount), 47)
+            XCTAssertEqual(history.laneCount, runs.count)
+            XCTAssertEqual(HistoryGeometry.height(laneCount: history.laneCount), runs.isEmpty ? 24 : 72)
         }
     }
 
@@ -231,8 +228,109 @@ final class HistoryRulesTests: XCTestCase {
         let history = HistoryBuilder().history(runs: runs, now: 1000)
         XCTAssertEqual(history.lanes.map(\.agentID), ["a", "b"])
         XCTAssertEqual(history.lanes.map(\.lane), [1, 1])
-        XCTAssertEqual(history.laneCount, 3)
-        XCTAssertEqual(history.hiddenAgents, 0)
+        XCTAssertEqual(history.laneCount, 1)
+    }
+
+    func testSequentialModelAndReasoningChangesGetSeparateLabelledRows() {
+        let samples = [
+            LaneSegment(start: 600, end: 700, effort: .high, model: "Astra"),
+            LaneSegment(start: 700, end: 800, effort: .high, model: "Sol"),
+            LaneSegment(start: 800, end: 850, effort: .medium, model: "Sol"),
+            LaneSegment(start: 850, end: 900, effort: .high, model: "Astra"),
+            LaneSegment(start: 900, end: 950, effort: .medium, model: "Terra")
+        ]
+        let worker = AgentRun(agentID: "worker", start: 600, end: 950, running: false,
+                              model: nil, effort: nil, tool: .codex, segments: samples)
+        let gap = AgentRun(agentID: "gap", start: 720, end: 760, running: false,
+                           model: nil, effort: .high, tool: .codex, modelName: "Astra")
+        let overlap = AgentRun(agentID: "overlap", start: 860, end: 880, running: false,
+                               model: nil, effort: .high, tool: .codex,
+                               segments: [LaneSegment(start: 860, end: 880, effort: .high, model: "Astra")],
+                               modelName: "Astra")
+        let history = HistoryBuilder().history(runs: [worker, gap, overlap], now: 1000)
+        XCTAssertEqual(history.laneCount, 5)
+        XCTAssertEqual(history.lanes.first { $0.agentID == "gap" }?.lane, 1)
+        XCTAssertEqual(history.lanes.first { $0.agentID == "overlap" }?.lane, 2)
+        XCTAssertEqual(history.lanes.filter { $0.agentID == "worker" }.map(\.trackLabel),
+                       ["Astra H", "Sol H", "Sol M", "Terra M"])
+        XCTAssertEqual(history.lanes[0].segments.map(\.start), [600, 850])
+        XCTAssertEqual(HistoryGeometry.laneThickness, 6)
+        for effort in [nil] + Effort.allCases.map(Optional.some) {
+            XCTAssertGreaterThanOrEqual(HistoryGeometry.barHeight(effort), HistoryGeometry.laneThickness + 5)
+            XCTAssertLessThanOrEqual(HistoryGeometry.barHeight(effort), HistoryGeometry.band)
+        }
+        let greens = [HistoryPalette.astra, HistoryPalette.terra, HistoryPalette.sol]
+        XCTAssertEqual(HistoryPalette.color("astra", fallback: .tool(.codex)), greens[0])
+        XCTAssertEqual(HistoryPalette.color("terra", fallback: .tool(.codex)), greens[1])
+        XCTAssertEqual(HistoryPalette.color("sol", fallback: .tool(.codex)), greens[2])
+        XCTAssertEqual(Set(greens.map { "\($0)" }).count, 3)
+        XCTAssertGreaterThan(HistoryGeometry.laneHeight, HistoryGeometry.textSize)
+
+        func hit(_ time: TimeInterval, _ lane: Int) -> HistoryHover? {
+            let x = HistoryGeometry.x(time, now: 1000, width: 300, window: 300)
+            return AgentsLayout.historyHit(x: x, y: HistoryGeometry.laneTop(lane) + 1,
+                width: 300, phases: [], lanes: history.lanes, now: 1000, window: 300)
+        }
+        XCTAssertEqual(HistoryGeometry.minuteChoices, [5, 15, 30, 60])
+        XCTAssertEqual(HistoryGeometry.divisions(minutes: 5), 5)
+        XCTAssertEqual(hit(870, 1)?.agentID, "worker")
+        XCTAssertEqual(hit(870, 1)?.phase?.start, 850)
+        XCTAssertEqual(hit(870, 2)?.agentID, "overlap")
+        XCTAssertNil(hit(880, 2))
+        XCTAssertEqual(hit(800, 4)?.phase?.effort, .medium)
+        XCTAssertNil(hit(800, 3))
+    }
+
+    func testNeonAndHydrogenWorkingPhasesUseSeparateRows() throws {
+        let hydrogen = Phase(start: 0, end: 120, state: .working, model: .other, effort: .medium,
+                             planning: false, promptOffset: nil, modelName: "Hydrogen")
+        let waiting = Phase(start: 120, end: 150, state: .waiting, model: .other, effort: .medium,
+                            planning: false, promptOffset: nil, modelName: "Hydrogen")
+        let neon = Phase(start: 150, end: 330, state: .working, model: .other, effort: .medium,
+                         planning: false, promptOffset: nil, modelName: "Neon")
+        let openHydrogen = Phase(start: 330, end: 390, state: .working, model: .other, effort: .high,
+                                 planning: false, promptOffset: nil, modelName: "Hydrogen",
+                                 isOpen: true)
+        let phases = [hydrogen, waiting, neon, openHydrogen]
+        let workers = HistoryBuilder.workerLanes([run("worker", start: 100, end: 300)], now: 390)
+        let split = HistoryRules.splitGeminiExecutionRow(phases: phases, lanes: workers,
+                                                         fallbackModel: "Hydrogen", fallbackEffort: "high")
+
+        XCTAssertEqual(split.mainPhases, [waiting, neon])
+        XCTAssertEqual(split.mainModel, "Neon")
+        XCTAssertEqual(split.mainEffort, "medium")
+        XCTAssertEqual(HistoryText.trackLabel(role: "Main", model: split.mainModel, effort: split.mainEffort),
+                       "Main Neon M")
+        let hydrogenLane = try XCTUnwrap(split.lanes.first)
+        XCTAssertEqual(hydrogenLane.agentID, "agy-hydrogen")
+        XCTAssertEqual(hydrogenLane.lane, 1)
+        XCTAssertEqual(hydrogenLane.trackLabel, "Hydrogen H")
+        XCTAssertEqual(hydrogenLane.tool, .agy)
+        XCTAssertEqual(hydrogenLane.host, "local")
+        XCTAssertTrue(hydrogenLane.running)
+        XCTAssertNil(hydrogenLane.end)
+        XCTAssertEqual(hydrogenLane.segments, [
+            LaneSegment(start: 0, end: 120, effort: .medium, model: "Hydrogen"),
+            LaneSegment(start: 330, end: nil, effort: .high, model: "Hydrogen")
+        ])
+        var shifted = try XCTUnwrap(workers.first)
+        shifted.lane = 2
+        XCTAssertEqual(split.lanes, [hydrogenLane, shifted])
+        XCTAssertEqual(HistoryRules.summary(phases).models.map(\.seconds), [120, 180, 60])
+        XCTAssertEqual(HistoryText.summaryLine(HistoryRules.summary(phases)),
+                       "Hydrogen 3 Min. · Neon 3 Min. · auf dich gewartet <1 Min.")
+    }
+
+    func testHydrogenWorkingPhasesWithoutNeonKeepOriginalRows() {
+        let hydrogen = Phase(start: 0, end: 60, state: .working, model: .other, effort: .high,
+                             planning: false, promptOffset: nil, modelName: "Hydrogen")
+        let workers = HistoryBuilder.workerLanes([run("worker", start: 30, end: 60)], now: 60)
+        let split = HistoryRules.splitGeminiExecutionRow(phases: [hydrogen], lanes: workers,
+                                                         fallbackModel: "Hydrogen", fallbackEffort: "high")
+        XCTAssertEqual(split.mainPhases, [hydrogen])
+        XCTAssertEqual(split.mainModel, "Hydrogen")
+        XCTAssertEqual(split.mainEffort, "high")
+        XCTAssertEqual(split.lanes, workers)
     }
 
     func testSummaryOrderAndExclusions() {
@@ -253,32 +351,32 @@ final class HistoryRulesTests: XCTestCase {
         let summary = HistorySummary(models: [ModelMinutes(model: .opus, effort: .xhigh, seconds: 1560),
                                                ModelMinutes(model: .sonnet, effort: .medium, seconds: 720)],
                                      waited: 480, delegated: 180, paused: 300)
-        XCTAssertEqual(HistoryText.summaryLine(summary), "Opus 26 min · Sonnet 12 min · delegated 3 min · waited for you 8 min · paused 5 min")
-        XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [], waited: 0, delegated: 0, paused: 0)), "No activity in the last hour")
+        XCTAssertEqual(HistoryText.summaryLine(summary), "Opus 26 Min. · Sonnet 12 Min. · delegiert 3 Min. · auf dich gewartet 8 Min. · pausiert 5 Min.")
+        XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [], waited: 0, delegated: 0, paused: 0)), "Keine Aktivität in der letzten Stunde")
         XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [ModelMinutes(model: .other, effort: nil, seconds: 30),
                                                                      ModelMinutes(model: .opus, effort: .high, seconds: 0)],
-                                                            waited: 0, delegated: 0, paused: 0)), "Other <1 min")
+                                                            waited: 0, delegated: 0, paused: 0)), "Other <1 Min.")
         // Gleiches Modell mit zwei Stufen: ein Segment, Sekunden zusammengezählt, Platz des ersten Auftretens.
         XCTAssertEqual(HistoryText.summaryLine(HistorySummary(models: [ModelMinutes(model: .opus, effort: .xhigh, seconds: 900),
                                                                      ModelMinutes(model: .sonnet, effort: .medium, seconds: 720),
                                                                      ModelMinutes(model: .opus, effort: .high, seconds: 660)],
-                                                            waited: 0, delegated: 0, paused: 0)), "Opus 26 min · Sonnet 12 min")
+                                                            waited: 0, delegated: 0, paused: 0)), "Opus 26 Min. · Sonnet 12 Min.")
     }
 
     func testDurationTexts() {
-        for (seconds, text) in [(0.0, "<1 min"), (59, "<1 min"), (60, "1 min"), (89, "1 min"),
-                                (90, "2 min"), (1560, "26 min"), (3599, "1 h"), (3600, "1 h"), (3900, "1 h 5 min")] {
+        for (seconds, text) in [(0.0, "<1 Min."), (59, "<1 Min."), (60, "1 Min."), (89, "1 Min."),
+                                (90, "2 Min."), (1560, "26 Min."), (3599, "1 Std."), (3600, "1 Std."), (3900, "1 Std. 5 Min.")] {
             XCTAssertEqual(HistoryText.duration(seconds), text)
         }
     }
 
     func testPhaseHeaderText() {
         XCTAssertEqual(HistoryText.phaseHeader(phase(50640, 52200, .working, effort: .xhigh, planning: true), zone: utc),
-                       "Opus · xhigh · Planning · 14:04–14:30 · 26 min")
-        for (state, text) in [(PhaseState.working, "Working"), (.waiting, "Waiting for you"), (.delegated, "Delegated"),
-                              (.paused, "Paused"), (.stale, "No activity"), (.notLoaded, "No activity")] {
+                       "Opus · xH · Plant · 14:04–14:30 · 26 Min.")
+        for (state, text) in [(PhaseState.working, "Aktiv"), (.waiting, "Wartet auf dich"), (.delegated, "Delegiert"),
+                              (.paused, "Pausiert"), (.stale, "Keine Aktivität"), (.notLoaded, "Keine Aktivität")] {
             XCTAssertEqual(HistoryText.phaseHeader(phase(0, 60, state, model: nil, effort: nil), zone: utc),
-                           "\(text) · 00:00–00:01 · 1 min")
+                           "\(text) · 00:00–00:01 · 1 Min.")
         }
     }
 
@@ -286,8 +384,8 @@ final class HistoryRulesTests: XCTestCase {
         XCTAssertEqual(HistoryText.clock(50520, zone: utc), "14:02")
         XCTAssertEqual(HistoryText.clock(50520, zone: TimeZone(secondsFromGMT: 3600) ?? utc), "15:02")
         XCTAssertEqual(HistoryText.clock(50520, zone: utc), "14:02")
-        XCTAssertEqual(HistoryText.span(51480, 52080, running: false, zone: utc), "14:18–14:28 (10 min)")
-        XCTAssertEqual(HistoryText.span(52860, 53520, running: true, zone: utc), "since 14:41 (11 min)")
+        XCTAssertEqual(HistoryText.span(51480, 52080, running: false, zone: utc), "14:18–14:28 (10 Min.)")
+        XCTAssertEqual(HistoryText.span(52860, 53520, running: true, zone: utc), "seit 14:41 (11 Min.)")
     }
 
     func testSyntheticKeepsLastModel() {
@@ -349,5 +447,49 @@ final class HistoryRulesTests: XCTestCase {
         XCTAssertTrue(history.lastPlanning)
         XCTAssertEqual(builder.history(runs: [run()], now: 1000).phases.last,
                        phase(0, 60, .delegated, planning: true, prompt: 10))
+    }
+}
+
+extension HistoryRulesTests {
+    func testSelectedWindowPacksIntersectingSegmentsAgain() {
+        let now: TimeInterval = 4000
+        func run(_ id: String, _ model: String, _ segments: [LaneSegment], running: Bool = false) -> AgentRun {
+            AgentRun(agentID: id, start: segments[0].start, end: segments.last?.end, running: running,
+                     model: nil, effort: .high, tool: .codex, segments: segments, modelName: model, host: "mbp")
+        }
+        let runs = [
+            run("hour", "Old", [LaneSegment(start: 1000, end: 1100)]),
+            run("half-hour", "Old", [LaneSegment(start: 2500, end: 2600)]),
+            run("quarter-hour", "Old", [LaneSegment(start: 3100, end: 3200)]),
+            run("first", "Sol", [LaneSegment(start: 3200, end: 3500), LaneSegment(start: 3800, end: 3850)]),
+            run("gap", "Sol", [LaneSegment(start: 3450, end: 3500), LaneSegment(start: 3900, end: 3950, state: .waiting)]),
+            run("live", "Sol", [LaneSegment(start: 3920, end: nil)], running: true),
+            run("edge", "Astra", [LaneSegment(start: 3600, end: 3700), LaneSegment(start: 4000, end: nil)])
+        ]
+        let history = HistoryBuilder().history(runs: runs, now: now)
+        let windows = [5, 15, 30, 60].map { AgentsLayout.visibleLanes(history, now: now, minutes: $0) }
+        XCTAssertEqual(windows.map(\.count), [2, 4, 4, 4])
+        let lanes = windows[0].lanes
+        XCTAssertEqual(lanes.map(\.agentID), ["first", "gap", "live"])
+        XCTAssertEqual(lanes.map(\.lane), [1, 1, 2])
+        XCTAssertEqual(lanes.map(\.trackLabel), Array(repeating: "Sol H", count: 3))
+        XCTAssertTrue(lanes.allSatisfy { $0.hostLabel == "Pro" })
+        XCTAssertEqual(lanes.map(\.running), [false, false, true])
+        XCTAssertEqual(lanes.first?.segments.map(\.start), [3800])
+
+        func hit(_ time: TimeInterval, row: Int) -> HistoryHover? {
+            AgentsLayout.historyHit(x: time - 3700, y: HistoryGeometry.laneTop(row) + 1,
+                width: 300, phases: [], lanes: lanes, now: now, window: 300)
+        }
+        XCTAssertNil(hit(3870, row: 1))
+        XCTAssertEqual(hit(3930, row: 1)?.agentID, "gap")
+        let waiting = hit(3930, row: 1)?.phase
+        XCTAssertEqual(waiting?.state, .waiting)
+        XCTAssertTrue(HistoryText.runHover(lanes[1], agent: nil, now: now, phase: waiting)[0]
+            .contains("Wartet auf dich"))
+        XCTAssertEqual(hit(3930, row: 2)?.phase?.state, .working)
+        XCTAssertNil(hit(3950, row: 1))
+        XCTAssertEqual(hit(now, row: 2)?.agentID, "live")
+        XCTAssertNil(hit(3930, row: 3))
     }
 }

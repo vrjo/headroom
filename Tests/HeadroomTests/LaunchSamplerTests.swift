@@ -42,8 +42,8 @@ final class LaunchSamplerTests: XCTestCase {
         processes.append(process(300, tool: "agy"))
         let sampler = sampler()
         for open in [false, true, false] { _ = sampler.run(keepReport: open) }
-        XCTAssertEqual(sampler.launchReads, 2)
-        XCTAssertEqual(Set(reads), [200, 300])
+        XCTAssertEqual(sampler.launchReads, 3)
+        XCTAssertEqual(Set(reads), [100, 200, 300])
     }
 
     func testSamplerPassesArgvModel() throws {
@@ -54,32 +54,32 @@ final class LaunchSamplerTests: XCTestCase {
         let agent = try XCTUnwrap(report.chats.flatMap(\.subagents).first { $0.tool == .codex })
         XCTAssertEqual(agent.model, ModelInfo(model: "Sol", effort: "medium"))
         XCTAssertEqual(sampler.runFileOpens, 0)
-        XCTAssertEqual(reads, [200])
+        XCTAssertEqual(reads, [100, 200])
     }
 
-    func testNeverReadsChatGPTCodexOrClaude() {
+    func testReadsOnlyCandidateLaunches() {
         processes += [process(300, tool: "agy"),
                       process(400, path: "/Applications/ChatGPT.app/Contents/Resources/codex"),
                       process(401, tool: "node", parent: 400), process(500, tool: "Python")]
         let sampler = sampler()
         _ = sampler.run(keepReport: true)
-        XCTAssertEqual(Set(reads), [200, 300])
-        XCTAssertEqual(reads.count, 2)
+        XCTAssertEqual(Set(reads), [100, 200, 300, 400])
+        XCTAssertEqual(reads.count, 4)
     }
 
     func testFailedReadRetriesAtMostThreeTimes() {
         response = nil
         let sampler = sampler()
         for _ in 0..<20 { _ = sampler.run(keepReport: false) }
-        XCTAssertEqual(sampler.launchReads, 3)
-        XCTAssertEqual(readTicks, [1, 5, 9])
+        XCTAssertEqual(sampler.launchReads, 6)
+        XCTAssertEqual(readTicks, [1, 1, 5, 5, 9, 9])
     }
 
     func testEmptyLaunchIsNotRetried() {
         response = ClaudeLaunch(pid: nil, sessionID: nil)
         let sampler = sampler()
         for _ in 0..<10 { _ = sampler.run(keepReport: false) }
-        XCTAssertEqual(sampler.launchReads, 1)
+        XCTAssertEqual(sampler.launchReads, 2)
     }
 
     func testStopClearsLaunchCache() {
@@ -87,14 +87,14 @@ final class LaunchSamplerTests: XCTestCase {
         _ = sampler.run(keepReport: false)
         sampler.stop()
         _ = sampler.run(keepReport: false)
-        XCTAssertEqual(sampler.launchReads, 2)
+        XCTAssertEqual(sampler.launchReads, 4)
         response = nil
         sampler.stop()
         for _ in 0..<9 { _ = sampler.run(keepReport: false) }
-        XCTAssertEqual(sampler.launchReads, 5)
+        XCTAssertEqual(sampler.launchReads, 10)
         sampler.stop()
         _ = sampler.run(keepReport: false)
-        XCTAssertEqual(sampler.launchReads, 6)
+        XCTAssertEqual(sampler.launchReads, 12)
     }
 
     func testNewIdentityReadsAgain() {
@@ -102,8 +102,8 @@ final class LaunchSamplerTests: XCTestCase {
         _ = sampler.run(keepReport: false)
         processes[1] = process(200, offset: 20_000_000)
         _ = sampler.run(keepReport: false)
-        XCTAssertEqual(reads, [200, 200])
-        XCTAssertEqual(sampler.launchReads, 2)
+        XCTAssertEqual(reads, [100, 200, 200])
+        XCTAssertEqual(sampler.launchReads, 3)
     }
 
     func testStaleIdentityNeverPassedToClassify() throws {
@@ -117,7 +117,7 @@ final class LaunchSamplerTests: XCTestCase {
             XCTAssertEqual(next.chats.first { $0.rootPID == 100 }?.runCount, 0)
             XCTAssertTrue(next.chats.contains { $0.id.hasPrefix("codex-run:") && $0.parentID == nil })
         }
-        XCTAssertEqual(reads, [200, 200])
+        XCTAssertEqual(reads, [100, 200, 200])
     }
 
     private func checkNested(_ report: AgentReport, file: StaticString = #filePath, line: UInt = #line) {

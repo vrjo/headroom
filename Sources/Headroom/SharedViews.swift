@@ -201,8 +201,8 @@ struct DetailChart: View {
 enum ContentWindow {
     static var current: NSWindow? { FloatingWindow.shared.window ?? TransientPanel.shared.window }
 
-    static func combinedCeiling(_ a: Double, _ b: Double?) -> Double {
-        b.map { min(a, $0) } ?? a
+    static func agentPopoverCeiling(top: CGFloat, visible: NSRect, arrowHeight: CGFloat) -> CGFloat {
+        max(0, top - visible.minY - 8 - arrowHeight)
     }
 
     static func listCeiling(currentListHeight: Double) -> Double? {

@@ -180,7 +180,8 @@ final class LeftRunningQuitTests: XCTestCase {
                     .appendingPathComponent("LeftRunningQuitTests-none-\(UUID().uuidString)", isDirectory: true),
                 resolver: ProjectResolver(uid: 501, fileExists: { _ in false }),
                 scan: { _ in [orphan, child] },
-                currentDirectory: { _ in "/Users/test/Projects/Shooter" }
+                currentDirectory: { _ in "/Users/test/Projects/Shooter" },
+                runHome: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
             )
         }
         let quit = makeSampler().runForQuit()

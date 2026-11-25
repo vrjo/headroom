@@ -43,6 +43,19 @@ enum Metric: String, CaseIterable, Identifiable {
         }
         return order + windowMetrics.filter { !order.contains($0) }
     }
+
+    var isLoadDetail: Bool { self == .cpu || self == .gpu }
+
+    /// Das erste CPU/GPU-Segment bestimmt die Position von Load.
+    static func resourceOrder(_ order: [Metric]) -> [Metric] {
+        let load = order.first(where: \.isLoadDetail)
+        return order.filter { !$0.isLoadDetail || $0 == load }
+    }
+
+    static func loadDetail(savedMetric: Metric, preference: String?) -> Metric {
+        if savedMetric.isLoadDetail { return savedMetric }
+        return Metric(rawValue: preference ?? "") == .gpu ? .gpu : .cpu
+    }
 }
 
 /// Ein Punkt der feinen Temperatur-Aufzeichnung.
@@ -185,7 +198,9 @@ final class MonitorModel: ObservableObject {
     let menuBar = MenuBarState()
     let agentsFeed = AgentsFeed()
     private var agentsHead = AgentsHeadValues()
-    private var feedWatcher: AnyCancellable?
+    /// While > 0, `refreshAgentsFeed` only records that a publish is due; the last batch end flushes it once.
+    private var feedBatchDepth = 0
+    private var feedRefreshPending = false
     private var latestPower = PowerSampler.Reading()
     private var latestBattery = BatterySampler.Reading()
     private var smoothedCPU = 0.0
@@ -216,13 +231,17 @@ final class MonitorModel: ObservableObject {
     @Published var metric: Metric {
         didSet {
             defaults.set(metric.rawValue, forKey: "metric")
-            applyProcessScanCadence()
-            refreshProcesses()
+            if metric.isLoadDetail {
+                loadDetail = metric
+                defaults.set(metric.rawValue, forKey: "loadDetail")
+            }
+            refreshDemandedProcesses()
             updateThermalTrace()
             if oldValue != .energy, oldValue != .battery, showingEnergy { resumePowerMeasurement() }
             syncAgentsDashboard()
         }
     }
+    private(set) var loadDetail: Metric
 
     /// Prozessor- und Grafikwerte der letzten Messung.
     @Published private(set) var cpu = CPUSampler.Reading()
@@ -255,19 +274,26 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var agentReport: AgentReport? {
         didSet {
             refreshAgentVisibleRows()
+            refreshAgentsFeed()
         }
     }
-    /// Reservierte Höhe: Blase wächst nur, das Board schrumpft verzögert.
-    @Published private(set) var agentReserve = AgentsSurfaceReserves()
+    @Published private(set) var agentReserve = AgentsReserve() {
+        didSet { refreshAgentsFeed() }
+    }
     /// Gruppe je Chat (mit Hysterese), nur bei offenem Dashboard.
-    @Published private(set) var agentGroups: [String: AgentGroup] = [:]
-    @Published private(set) var agentSinceMinutes: [String: Int] = [:]
+    @Published private(set) var agentGroups: [String: AgentGroup] = [:] {
+        didSet { refreshAgentsFeed() }
+    }
+    @Published private(set) var agentSinceMinutes: [String: Int] = [:] {
+        didSet { refreshAgentsFeed() }
+    }
     private(set) var agentHistoryNow: TimeInterval?
     private var agentGroupMemory = AgentGroupMemory()
     private var agentReportHeld = false
     private var collapsedAgentChats: [String: AgentGroup] = [:]
     private var openedAgentChats: Set<String> = []
     private var agentCollapsePending: [String: Date] = [:]
+    private var agentLastWorkByChat: [String: TimeInterval] = [:]
     private var reserveLowSince: Date?
     private var reserveUserActionPending = false
     private var agentActionSurface: AgentsSurface = .board
@@ -275,14 +301,20 @@ final class MonitorModel: ObservableObject {
     // Ein regulärer Agentenlauf oder die nächste Boardaktion gibt das Schrumpfen wieder frei.
     private var reserveActionFromBubble = false
     /// Aufgeklappte Hauptchats (ids). Nur im Speicher, nie auf der Platte; leer beim Schließen (R12).
-    @Published private(set) var expandedAgentChats: Set<String> = []
-    /// Höchsthöhe der Chat-Liste, damit das Fenster nicht über den unteren Bildschirmrand wächst.
-    /// Eigener Wert statt `screenListCeiling`: jener rechnet aus der Höhe der Programmliste und wird
-    /// nur bei `programsExpanded` nachgeführt. Bleibt über Öffnen/Schließen stehen, damit beim
-    /// Öffnen nichts springt.
-    @Published private(set) var agentListCeiling: Double = .greatestFiniteMagnitude
+    @Published private(set) var expandedAgentChats: Set<String> = [] {
+        didSet { refreshAgentsFeed() }
+    }
+    private var agentHistorySelections: [AgentsSurface: String] = [:]
+    /// Bildschirmdeckel für die Chat-Liste im angepinnten Board.
+    @Published private(set) var agentListCeiling: Double = .greatestFiniteMagnitude {
+        didSet { refreshAgentsFeed() }
+    }
+    private var agentPopoverHeightCeiling: CGFloat = .greatestFiniteMagnitude
+    let agentPopoverSizeChanged = PassthroughSubject<Void, Never>()
     /// AgentChat.id der „left running“-Zeile, die auf den zweiten Klick wartet (Quit).
-    @Published private(set) var armedLeftRunning: String?
+    @Published private(set) var armedLeftRunning: String? {
+        didSet { refreshAgentsFeed() }
+    }
     private var leftRunningArming = LeftRunningQuit.Arming()
     private var highSince: [String: Date] = [:]
 
@@ -297,6 +329,9 @@ final class MonitorModel: ObservableObject {
     @Published var notifyOnPressure: Bool {
         didSet {
             defaults.set(notifyOnPressure, forKey: "notifyOnPressure")
+            let startingScans = processTimer == nil
+            applyProcessScanCadence()
+            if startingScans, processTimer != nil { refreshProcesses() }
             // Erst fragen, wenn jemand die Mitteilungen will — vorher kam die
             // Systemabfrage bei jedem Start, für eine Funktion, die aus war.
             if notifyOnPressure { notifier.requestAuthorization() } else { notificationProblem = nil }
@@ -357,12 +392,14 @@ final class MonitorModel: ObservableObject {
     /// Verschiebt eine Ansicht an eine Stelle. Herausnehmen und neu einsetzen, nicht
     /// tauschen: beim Tausch überspränge das Segment dazwischenliegende, sobald man
     /// über mehrere zieht.
-    func moveMetric(_ metric: Metric, to index: Int) {
-        guard let from = metricOrder.firstIndex(of: metric),
-              from != index, metricOrder.indices.contains(index) else { return }
+    func moveResourceMetric(_ metric: Metric, to target: Metric) {
+        guard metric != target, let from = metricOrder.firstIndex(of: metric),
+              let to = metricOrder.firstIndex(of: target) else { return }
         var order = metricOrder
-        order.remove(at: from)
-        order.insert(metric, at: index)
+        let moved = metric.isLoadDetail ? order.filter(\.isLoadDetail) : [metric]
+        order.removeAll { moved.contains($0) }
+        guard let index = order.firstIndex(of: target) else { return }
+        order.insert(contentsOf: moved, at: index + (from < to ? 1 : 0))
         metricOrder = order
     }
 
@@ -407,7 +444,7 @@ final class MonitorModel: ObservableObject {
             defaults.set(showTemperature, forKey: "showTemperature")
             // Gleich einmal messen, sonst erschiene das Item erst mit dem nächsten
             // Temperatur-Tick.
-            if showTemperature, thermalTimer == nil { thermalReading = thermalSampler.sample() }
+            if samplingActive, showTemperature, thermalTimer == nil { thermalReading = thermalSampler.sample() }
             updateTemperatureReadout()
         }
     }
@@ -428,6 +465,12 @@ final class MonitorModel: ObservableObject {
             defaults.set(showAIItem, forKey: "showAIItem")
             if !showAIItem { FloatingWindow.unpinAgentsBoard() }
             updateAgentCadence()
+        }
+    }
+    @Published var showAIPeerUnreachable: Bool {
+        didSet {
+            defaults.set(showAIPeerUnreachable, forKey: "showAIPeerUnreachable")
+            updateDeviceCount()
         }
     }
     /// Gespeicherter Lightweight-Modus (Konzept §3.1), voreingestellt aus.
@@ -509,11 +552,14 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var remoteStates: [RemoteHostState] = [] {
         didSet {
             refreshAgentVisibleRows()
+            updateDeviceCount()
+            refreshAgentsFeed()
         }
     }
     @Published private(set) var remoteHosts: [String] {
         didSet {
             if remoteHosts != oldValue { refreshAgentVisibleRows() }
+            refreshAgentsFeed()
         }
     }
     @Published private(set) var remoteHostPaths: [String: String]
@@ -524,6 +570,7 @@ final class MonitorModel: ObservableObject {
             if agentActionSurface == .board { reserveUserActionPending = true }
             reserveActionFromBubble = agentActionSurface == .bubble
             refreshAgentVisibleRows()
+            refreshAgentsFeed()
         }
     }
     @Published var agentsKeepExpanded: Bool {
@@ -531,8 +578,8 @@ final class MonitorModel: ObservableObject {
             Self.saveKeepExpanded(agentsKeepExpanded, defaults: defaults)
             if agentActionSurface == .board { reserveUserActionPending = true }
             reserveActionFromBubble = agentActionSurface == .bubble
-            if !agentsKeepExpanded { collapsedAgentChats.removeAll() }
             updateAgentExpansion(actionSurface: agentActionSurface)
+            refreshAgentsFeed()
         }
     }
 
@@ -564,18 +611,26 @@ final class MonitorModel: ObservableObject {
             if remoteItemsYielded != oldValue { updateRemoteDemand() }
         }
     }
-    private var agentVisibleRows = (bubble: 0, board: 0)
+    private var agentBoardVisibleRows = 0
 
     private var pressureTimer: Timer?
     private var processTimer: Timer?
-    private var agentSampler: AgentSampler?
+    private var activityObservers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var displayVisibility = BoardVisibility()
+    private var monitoringStopped = false
+    private var samplingActive: Bool { !monitoringStopped && displayVisibility.isVisible }
+
+    private let agentWorker = AgentSamplingWorker()
     private var agentTimer: Timer?
+    private var agentScanInFlight = false
+    private var agentScanPending = false
+    private var pendingAgentQuit: AgentChat?
+    private var agentPromptSources: AgentSampler.PromptSources?
     /// Systemprozesse aus dem letzten `top`-Scan mit Systemwerten (K4c); das Dashboard braucht sie nur für „Other“.
     private var systemLoads: [SystemLoad] = []
     private var systemLoadsAt: TimeInterval?
     private var agentCadence = AgentCadence.off
     private var agentCadenceLightweight = false
-    private var agentsBubbleVisible = false
     private var agentsDashboardOpen = false
     private var isPopoverOpen = false
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
@@ -603,9 +658,7 @@ final class MonitorModel: ObservableObject {
         max(pressureInterval, historySpan.seconds / Double(Self.historyLength))
     }
     private let foregroundScanInterval: TimeInterval = 3
-    /// Bei geschlossenem Fenster seltener, aber nicht zu selten: die Zeitreise kann nur
-    /// zeigen, was auch aufgezeichnet wurde. Ein Scan kostet 4 ms, alle 30 Sekunden ist
-    /// das nicht messbar.
+    /// Bei Hintergrundbedarf seltener messen als in der offenen Programmliste.
     private let backgroundScanInterval: TimeInterval = 30
     /// So viele Punkte hat die Verlaufskurve in der Liste. Ein Punkt je Minute —
     /// die kleine Kurve zeigt also die letzten 40 Minuten, das große Diagramm beim
@@ -642,7 +695,7 @@ final class MonitorModel: ObservableObject {
         availableRemoteHosts = available
         remote = RemoteMonitor(transport: SSHRunner(), sshDirectorySafe: {
             RemoteHostList.sshDirectoryIsSafe(sshDirectory)
-        })
+        }, observesDisplayState: false)
         remoteHosts = RemoteHostList.enabled(stored: UserDefaults.standard.object(forKey: "remoteHosts"), available: available)
         remoteHostPaths = RemoteHostList.paths(stored: UserDefaults.standard.object(forKey: "remoteHostPaths"))
         agentsTab = UserDefaults.standard.string(forKey: "agentsTab") ?? "all"
@@ -688,6 +741,7 @@ final class MonitorModel: ObservableObject {
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
         showAIItem = defaults.object(forKey: "showAIItem") as? Bool ?? true
+        showAIPeerUnreachable = defaults.object(forKey: "showAIPeerUnreachable") as? Bool ?? true
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? false
         lightweightMode = Lightweight.setting(defaults: defaults)
         dotStyle = DotStyle(rawValue: defaults.string(forKey: "dotStyle") ?? "") ?? .two
@@ -697,14 +751,16 @@ final class MonitorModel: ObservableObject {
         showDetails = defaults.bool(forKey: "showDetails")
         programsExpanded = defaults.object(forKey: "programsExpanded") as? Bool ?? true
         listHeight = defaults.object(forKey: "listHeight") as? Double ?? 280
-        metric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
+        let savedMetric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
+        loadDetail = Metric.loadDetail(savedMetric: savedMetric, preference: defaults.string(forKey: "loadDetail"))
+        metric = savedMetric
 
         sample = sampler.sample()
         history = Self.loadHistory()
         notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
         if notifyOnPressure { notifier.requestAuthorization() }
-        scanner.onTeamIDsResolved = { [weak self] in self?.refreshProcesses() }
+        scanner.onTeamIDsResolved = { [weak self] in self?.refreshDemandedProcesses() }
         applyHistorySpan()
         // Den gespeicherten Autostart-Wunsch durchsetzen. Ein Programm, das nach einem
         // gescheiterten Versuch nie wieder fragt, wirkt wie eines, das nicht kann.
@@ -724,16 +780,12 @@ final class MonitorModel: ObservableObject {
             guard let self else { return }
             Task { @MainActor in self.remoteAgentsDemanded() }
         }
-        pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
-            // Erst binden, dann übergeben: `self?` direkt im nebenläufigen Task ist
-            // ein Zugriff auf eine veränderliche Größe und unter Swift 5.9 ein Fehler.
-            guard let self else { return }
-            Task { @MainActor in self.tickPressure() }
-        }
-        // Der Sekundentakt braucht keine Sekundengenauigkeit. Mit der Toleranz darf
-        // macOS den Wakeup an einen ohnehin fälligen anhängen, was den Großteil der
-        // Energiekosten des kürzeren Takts wieder einspart.
-        pressureTimer?.tolerance = Tuning.tickTolerance
+        observeDisplayActivity(NSWorkspace.shared.notificationCenter,
+                               NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+                               reason: "screen")
+        observeDisplayActivity(DistributedNotificationCenter.default(),
+                               Notification.Name("com.apple.screenIsLocked"),
+                               Notification.Name("com.apple.screenIsUnlocked"), reason: "lock")
         // Der Akku meldet sich von selbst; abgefragt wird er nur bei offener Ansicht.
         batterySampler.start { [weak self] in
             guard let self else { return }
@@ -749,13 +801,76 @@ final class MonitorModel: ObservableObject {
         latestBattery = batterySampler.reading
         battery = latestBattery
         updateBatteryReadout()
-        // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
-        // keinen Verlauf und könnte gar nichts erkennen.
-        scheduleProcessTimer(interval: backgroundScanInterval)
-        tickPressure()
-        refreshProcesses()
-        // Ab Programmstart messen, solange das AI-Item an ist (sonst bliebe die Zahl leer).
-        updateAgentCadence()
+        resumeSampling()
+    }
+
+    private func observeDisplayActivity(_ center: NotificationCenter, _ pause: Notification.Name,
+                                        _ resume: Notification.Name, reason: String) {
+        for (name, hidden) in [(pause, true), (resume, false)] {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.setDisplayInactive(hidden, reason: reason)
+                }
+            }
+            activityObservers.append((center, token))
+        }
+    }
+
+    private func setDisplayInactive(_ inactive: Bool, reason: String) {
+        let wasActive = samplingActive
+        displayVisibility.set(reason, hidden: inactive)
+        guard wasActive != samplingActive else { return }
+
+        if samplingActive {
+            agentsFeed.setVisible(agentsDashboardIsVisible)
+            resumeSampling()
+            remote.setDisplayPaused(false)
+        } else {
+            remote.setDisplayPaused(true)
+            pauseSampling()
+            agentsFeed.setVisible(false)
+        }
+    }
+
+    private func pauseSampling() {
+        pressureTimer?.invalidate()
+        pressureTimer = nil
+        processTimer?.invalidate()
+        processTimer = nil
+        thermalTimer?.invalidate()
+        thermalTimer = nil
+        agentTimer?.invalidate()
+        agentTimer = nil
+        highSince.removeAll()
+        invalidateAgentMeasurement()
+        agentWorker.discardTranscripts()
+    }
+
+    private func resumeSampling() {
+        pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickPressure() }
+        }
+        pressureTimer?.tolerance = Tuning.tickTolerance
+        refreshDemandedProcesses()
+        updateThermalTrace()
+        tickPressure(forcePublish: true)
+        tickAgents()
+    }
+
+    func stop() {
+        guard !monitoringStopped else { return }
+        monitoringStopped = true
+        pauseSampling()
+        agentWorker.reset()
+        for (center, token) in activityObservers { center.removeObserver(token) }
+        activityObservers.removeAll()
+        queryState.setDemandHandler(nil)
+        remote.shutdown()
+    }
+
+    deinit {
+        for (center, token) in activityObservers { center.removeObserver(token) }
+        for timer in [pressureTimer, processTimer, thermalTimer, agentTimer] { timer?.invalidate() }
     }
 
     private func applyLightweight() {
@@ -767,27 +882,31 @@ final class MonitorModel: ObservableObject {
 
     /// M-Ü0: Der schnelle Scan lohnt nur, wo die Programmliste zu sehen ist (RAM, CPU). Das Agenten-Dashboard
     /// misst selbst (`AgentSampler`); dort kostete der Scan ~66 ms je 10 s (sample 2026-11-16) ohne Gegenwert.
-    /// Der Leak-Radar läuft weiter im Hintergrundtakt.
     static func wantsFastProcessScan(popoverOpen: Bool, metric: Metric) -> Bool {
         popoverOpen && (metric == .ram || metric == .cpu)
     }
 
     private func applyProcessScanCadence() {
-        let wanted = Self.wantsFastProcessScan(popoverOpen: isPopoverOpen, metric: metric)
-            ? foregroundScanInterval : backgroundScanInterval
-        guard processTimer == nil || processTimerInterval != wanted else { return }
-        scheduleProcessTimer(interval: wanted)
-    }
-
-    private var processTimerInterval: TimeInterval = 0
-
-    private func scheduleProcessTimer(interval: TimeInterval) {
-        processTimerInterval = interval
+        let foreground = Self.wantsFastProcessScan(popoverOpen: isPopoverOpen, metric: metric)
+        // The RAM and CPU lists are the consumers of the leak radar and runaway history.
+        let background = notifyOnPressure || queryState.agentsDemanded(now: Date())
+        guard samplingActive, foreground || background else {
+            processTimer?.invalidate()
+            processTimer = nil
+            highSince.removeAll()
+            return
+        }
+        let interval = foreground ? foregroundScanInterval : backgroundScanInterval
+        guard processTimer?.timeInterval != interval else { return }
         processTimer?.invalidate()
         processTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.refreshProcesses() }
+            MainActor.assumeIsolated { self?.refreshDemandedProcesses() }
         }
+    }
+
+    private func refreshDemandedProcesses() {
+        applyProcessScanCadence()
+        if processTimer != nil { refreshProcesses() }
     }
 
     // Nur der sichtbare Energiereiter zählt für die Detailwerte.
@@ -808,7 +927,7 @@ final class MonitorModel: ObservableObject {
 
     /// Beim Öffnen der Energieansicht oder Einschalten des ersten Items gleich messen.
     private func resumePowerMeasurement() {
-        guard lightweightMode else { return }
+        guard samplingActive, lightweightMode else { return }
         measurePower(detailed: showingEnergy)
         power = latestPower
         updateWatts()
@@ -816,12 +935,13 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickPressure(computeOverride: (cpu: CPUSampler.Reading, gpu: GPUSampler.Reading)? = nil,
-                              temperatureOverride: ThermalSampler.Reading? = nil) {
+                              temperatureOverride: ThermalSampler.Reading? = nil, forcePublish: Bool = false) {
+        guard samplingActive else { return }
         tickCount += 1
         // Die Menüleiste bleibt im 1-s-Takt (Owner-Entscheidung). Nur die offene Blase
         // wird im Lightweight-Modus alle 2 s neu berechnet. Die TEMP-Spur hat als
         // ausgewiesene Ausnahme ihren eigenen Takt.
-        let publish = Lightweight.publishesBubble(tick: tickCount, lightweight: lightweightMode,
+        let publish = forcePublish || Lightweight.publishesBubble(tick: tickCount, lightweight: lightweightMode,
                                                   popoverOpen: isPopoverOpen)
         let lightweightOpen = lightweightMode && isPopoverOpen
         var fresh = sampler.sample()
@@ -831,7 +951,7 @@ final class MonitorModel: ObservableObject {
         // Messwert, egal welche Ansicht gerade gewählt ist.
         let cpuReading = computeOverride?.cpu ?? cpuSampler.sample()
         let gpuReading = computeOverride?.gpu ?? gpuSampler.sample()
-        fresh.cpuPercent = cpuReading.usagePercent
+        fresh.measuredCPUPercent = cpuReading.measured ? cpuReading.usagePercent : nil
         fresh.gpuPercent = gpuReading.utilizationMeasured ? gpuReading.utilization : nil
         let thermalNow = PressureLevel.fromThermal(ProcessInfo.processInfo.thermalState)
 
@@ -928,6 +1048,7 @@ final class MonitorModel: ObservableObject {
             quittable: top.map { canTerminate($0) && (showEverything || !$0.isSystem) } ?? false,
             enabled: notifyOnPressure
         )
+        persistIfDue()
     }
 
     // MARK: Die feine Aufzeichnung der Temperatur-Ansicht
@@ -939,7 +1060,7 @@ final class MonitorModel: ObservableObject {
     /// Bild: was zwischen zwei Sitzungen geschah, hat niemand gemessen, und eine Kurve,
     /// die über die Lücke hinwegzeichnet, behauptete es trotzdem.
     private func updateThermalTrace() {
-        let wanted = isPopoverOpen && metric == .thermal
+        let wanted = samplingActive && isPopoverOpen && metric == .thermal
         let interval = Lightweight.thermalTraceInterval(lightweight: lightweightMode)
         let previousTimer = thermalTimer
         guard wanted != (previousTimer != nil) || (wanted && interval != thermalTimerInterval) else { return }
@@ -962,8 +1083,7 @@ final class MonitorModel: ObservableObject {
             frequencySampler.reset()
         }
         let timer = Timer(fire: nextFire, interval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.tickThermal() }
+            MainActor.assumeIsolated { self?.tickThermal() }
         }
         // Ohne `.common` steht die Aufzeichnung still, solange jemand die Liste scrollt.
         RunLoop.main.add(timer, forMode: .common)
@@ -973,6 +1093,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickThermal() {
+        guard samplingActive else { return }
         thermalReading = thermalSampler.sample(detailed: true)
         frequency = frequencySampler.sample()
         updateTemperatureReadout()
@@ -1134,7 +1255,16 @@ final class MonitorModel: ObservableObject {
             dcIn: dcIn.map { Watts.settle($0, shown: current?.dcIn) },
             systemTotal: Watts.settle(system, shown: current?.systemTotal)
         )
-        if current != next { menuBar.watts = next }
+        if current != next {
+            menuBar.watts = next
+            if agentsDashboardOpen {
+                let head = currentAgentsHead()
+                if agentsHead != head {
+                    agentsHead = head
+                    refreshAgentsFeed()
+                }
+            }
+        }
     }
 
     private var radarContext: String { "team:\(mergeByTeamID)" }
@@ -1153,6 +1283,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func refreshProcesses() {
+        guard samplingActive else { return }
         // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
         // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
         // immer, sobald das Fenster offen ist.
@@ -1208,7 +1339,6 @@ final class MonitorModel: ObservableObject {
         sparklines = freshLines
         detailSeries = freshDetails
         updateRunaways(scanned)
-        persistIfDue()
     }
 
     /// Dauerhaft hohe CPU ist das Gegenstück zum Speicherleck: nicht „wer ist gerade
@@ -1263,24 +1393,17 @@ final class MonitorModel: ObservableObject {
     private(set) var agentsBoardOpen = false
     private var boardVisibility = BoardVisibility()
     private var boardTouchedAt: Date?
-    private var boardObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
     func agentsBoardOpened(visible: Bool) {
         guard !agentsBoardOpen else { return }
         boardVisibility.set("occluded", hidden: !visible)
         agentsBoardOpen = true
-        observeBoardVisibility(NSWorkspace.shared.notificationCenter,
-            NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, reason: "screen")
-        observeBoardVisibility(DistributedNotificationCenter.default(),
-            Notification.Name("com.apple.screenIsLocked"), Notification.Name("com.apple.screenIsUnlocked"), reason: "lock")
         syncAgentsDashboard()
         agentsBoardVisibilityChanged()
     }
 
     func agentsBoardClosed() {
         guard agentsBoardOpen else { return }
-        for (center, token) in boardObservers { center.removeObserver(token) }
-        boardObservers.removeAll()
         boardVisibility = BoardVisibility()
         boardTouchedAt = nil
         agentsBoardOpen = false
@@ -1288,25 +1411,10 @@ final class MonitorModel: ObservableObject {
         agentsBoardVisibilityChanged()
     }
 
-    private func observeBoardVisibility(_ center: NotificationCenter, _ pause: Notification.Name,
-                                        _ resume: Notification.Name, reason: String) {
-        for (name, hidden) in [(pause, true), (resume, false)] {
-            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                // Der Beobachter wird synchron auf der Hauptwarteschlange ausgeführt.
-                MainActor.assumeIsolated {
-                    guard let self, self.agentsBoardOpen else { return }
-                    self.boardVisibility.set(reason, hidden: hidden)
-                    self.agentsBoardVisibilityChanged()
-                }
-            }
-            boardObservers.append((center, token))
-        }
-    }
-
-    func agentsBoardOcclusionChanged(visible: Bool) {
+    func agentsBoardOcclusionChanged(visible: Bool, refreshImmediately: Bool = true) {
         guard agentsBoardOpen else { return }
         boardVisibility.set("occluded", hidden: !visible)
-        agentsBoardVisibilityChanged()
+        agentsBoardVisibilityChanged(refreshImmediately: refreshImmediately)
     }
 
     func agentsBoardTouched() {
@@ -1317,10 +1425,11 @@ final class MonitorModel: ObservableObject {
         if agentCadence == .pinned { updateAgentCadence() }
     }
 
-    private func agentsBoardVisibilityChanged() {
+    private func agentsBoardVisibilityChanged(refreshImmediately: Bool = true) {
+        agentsFeed.setVisible(agentsDashboardIsVisible)
         let before = agentCadence
         updateAgentCadence()
-        if before == .background && agentCadence.readsTranscripts { tickAgents() }
+        if refreshImmediately && before == .background && agentCadence.readsTranscripts { tickAgents() }
     }
 
     static func heldReport(readsTranscripts: Bool, dashboardOpen: Bool,
@@ -1334,11 +1443,13 @@ final class MonitorModel: ObservableObject {
     }
 
     func agentsDashboardOpened() {
+        beginFeedBatch()
+        defer { endFeedBatch() }
         agentsDashboardOpen = true
+        agentsFeed.setVisible(agentsDashboardIsVisible)
         agentsHead = currentAgentsHead()
         refreshAgentVisibleRows()
-        // Jedes Öffnen beginnt mit leerer Reserve; sonst bliebe die Höhe vom letzten Mal stehen.
-        agentReserve = AgentsSurfaceReserves()
+        agentReserve = AgentsReserve()
         reserveLowSince = nil
         reserveUserActionPending = false
         reserveActionFromBubble = false
@@ -1347,130 +1458,134 @@ final class MonitorModel: ObservableObject {
         updateAgentCadence()
         if !measuredByUpdate { tickAgents() }
         refreshAgentsFeed()
-        feedWatcher = objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.refreshAgentsFeed()
-        }
     }
 
-    /// Die Fenster beobachten den Deckel auch dann, wenn nur die Zahl der Streifen
-    /// wechselt und die reservierten Zeilenplätze gleich bleiben.
-    func agentTimelineHeightChanged() {
-        let ceiling = agentListCeiling
-        agentListCeiling = ceiling
-    }
-
-    /// Von beiden Fenstern nach jedem Anpassen gerufen. Ansicht und Deckel rechnen
-    /// mit denselben Zeilenplätzen und derselben Zusatzhöhe je Verlauf-Streifen.
-    func fitAgentListToScreen() {
-        fitAgentListToScreen(window: ContentWindow.current, board: false)
-    }
-
-    func fitAgentListToScreen(window: NSWindow?, board: Bool) {
-        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
-        guard agentsDashboardOpen, board ? agentsBoardOpen : bubble else { return }
-        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
-        let states = remoteHosts.map { alias in
-            remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias)
-        }
-        func listHeight(board: Bool) -> Double {
-            let rows = AgentsLayout.dashboardRows(tab: tab, report: agentReport, remoteStates: states,
-                groups: agentGroups, expanded: expandedAgentChats,
-                limit: board ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows)
-            let slots = AgentsLayout.slots(reserve: agentReserve[board ? .board : .bubble],
-                used: board ? agentVisibleRows.board : agentVisibleRows.bubble)
-            return AgentsLayout.listHeight(slots: slots, ceiling: agentListCeiling, rows: rows)
-        }
-        guard let ownCeiling = ContentWindow.listCeiling(currentListHeight: listHeight(board: board), window: window)
-        else { return }
-        let otherWindow = board ? (bubble ? ContentWindow.current : nil)
-            : (agentsBoardOpen ? FloatingWindow.agentsBoard.window : nil)
-        let otherCeiling = otherWindow.flatMap {
-            ContentWindow.listCeiling(currentListHeight: listHeight(board: !board), window: $0)
-        }
-        let ceiling = ContentWindow.combinedCeiling(ownCeiling, otherCeiling)
-        if abs(ceiling - agentListCeiling) > 1 { agentListCeiling = ceiling }
+    func fitAgentPopoverToScreen(top: CGFloat, screen: NSScreen?, arrowHeight: CGFloat = 0) {
+        guard let screen else { return }
+        let ceiling = ContentWindow.agentPopoverCeiling(top: top, visible: screen.visibleFrame, arrowHeight: arrowHeight)
+        guard abs(ceiling - agentPopoverHeightCeiling) > 0.5 else { return }
+        agentPopoverHeightCeiling = ceiling
+        refreshAgentsFeed()
     }
 
     func agentsDashboardClosed() {
-        feedWatcher = nil
-        agentVisibleRows = (bubble: 0, board: 0)
+        agentBoardVisibleRows = 0
         agentsDashboardOpen = false
-        agentSampler?.dropTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
+        agentsFeed.setVisible(false)
+        invalidateAgentMeasurement()
+        agentWorker.discardTranscripts()  // E15: Transkript-Cache nur bei offenem Dashboard
         applyAgents(summary: agentSummary, report: nil)
-        agentReserve = AgentsSurfaceReserves()
+        agentReserve = AgentsReserve()
         reserveLowSince = nil
         reserveUserActionPending = false
         collapsedAgentChats.removeAll()
+        openedAgentChats.removeAll()
+        agentCollapsePending.removeAll()
         if !expandedAgentChats.isEmpty { expandedAgentChats = [] }
+        agentHistorySelections.removeAll()
         // Eine Scharfschaltung überlebt das Schließen nicht: Beim nächsten Öffnen kann die Zeile eine andere sein.
         leftRunningArming.reset()
         armedLeftRunning = nil
         updateAgentCadence()
     }
 
-    private func updateAgentCadence() {
+    private func invalidateAgentMeasurement() {
+        agentWorker.invalidate()
+        agentScanPending = false
+        pendingAgentQuit = nil
+        agentPromptSources = nil
+    }
+
+    private func updateAgentCadence(refreshOnStart: Bool = true) {
         updateRemoteDemand()
+        guard samplingActive else { return }
+        let now = Date()
         let board = BoardDemand.of(open: agentsBoardOpen, visible: boardVisibility.isVisible,
-                                   touchedAt: boardTouchedAt, now: Date())
+                                   touchedAt: boardTouchedAt, now: now)
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
         let mode = AgentCadence.mode(itemShown: showAIItem, bubbleShowsAgents: bubble, board: board,
-                                     remoteDemand: queryState.agentsDemanded(now: Date()))
-        guard mode != agentCadence || lightweightMode != agentCadenceLightweight else { return }
+                                     remoteDemand: queryState.agentsDemanded(now: now))
+        guard mode != agentCadence || lightweightMode != agentCadenceLightweight
+                || (agentTimer == nil && mode != .off) else { return }
         let previous = agentCadence
         agentCadence = mode
         agentCadenceLightweight = lightweightMode
+        agentTimer?.invalidate()
 
         guard let interval = mode.interval(lightweight: lightweightMode) else {
-            agentTimer?.invalidate()
             agentTimer = nil
-            agentSampler?.stop()
-            agentSampler = nil
+            invalidateAgentMeasurement()
+            agentWorker.reset()
             applyAgents(summary: nil, report: nil)
             queryState.update(agents: nil, apps: nil)
             return
         }
-        if agentSampler == nil { agentSampler = AgentSampler() }
-        agentTimer?.invalidate()
+        if previous.readsTranscripts != mode.readsTranscripts {
+            invalidateAgentMeasurement()
+            if !mode.readsTranscripts { agentWorker.discardTranscripts() }
+        }
+
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.tickAgents() }
+            MainActor.assumeIsolated { self?.tickAgents() }
         }
         timer.tolerance = mode.tolerance
         // Ohne `.common` steht der Takt still, solange jemand die Liste scrollt.
         RunLoop.main.add(timer, forMode: .common)
         agentTimer = timer
-        if previous == .off { tickAgents() }
+        if refreshOnStart && previous == .off { tickAgents() }
     }
 
     private func tickAgents() {
-        // War der Takt aus, hat `updateAgentCadence` beim Anschalten schon gemessen – oder er bleibt aus
-        // (Fernbedarf abgelaufen): kein Doppellauf.
-        let wasOff = agentCadence == .off
-        updateAgentCadence()
-        if wasOff { return }
-        guard let agentSampler else { return }
-        // Abgelaufene Scharfschaltung nicht mehr anzeigen (der nächste Klick wäre ohnehin wieder der erste).
+        guard samplingActive else { return }
+        updateAgentCadence(refreshOnStart: false)
+        guard agentCadence != .off else { return }
+        guard !agentScanInFlight else {
+            agentScanPending = true
+            return
+        }
+
         if armedLeftRunning != nil,
            let armedAt = leftRunningArming.at,
            Date().timeIntervalSince(armedAt) >= Tuning.forceArmWindow {
             leftRunningArming.reset()
             armedLeftRunning = nil
         }
-        // Systemwerte nur, solange sie frisch sind (≤ 30 s); sonst rechnet „Other“ ohne sie.
-        var system: [SystemLoad] = []
-        if let at = systemLoadsAt, ProcessInfo.processInfo.systemUptime - at <= 30 { system = systemLoads }
-        // M-C1: Fernbedarf misst Agenten auch ohne AI-Item, aber nie Transkripte (E15): `keepReport` nur im
-        // lesenden Takt, sonst bliebe ein verdecktes Board oder ein Dashboard ohne Item eine Transkript-Lesung.
-        let remote = queryState.agentsDemanded(now: Date())
+        let system: [SystemLoad]
+        if let at = systemLoadsAt, ProcessInfo.processInfo.systemUptime - at <= 30 {
+            system = systemLoads
+        } else {
+            system = []
+        }
+
         let readsTranscripts = agentCadence.readsTranscripts && showAIItem
-        let result = agentSampler.run(keepReport: readsTranscripts, remote: remote,
-                                      expanded: expandedAgentChats, system: system)
+        let quitChat = readsTranscripts ? pendingAgentQuit : nil
+        pendingAgentQuit = nil
+        agentScanPending = false
+        agentScanInFlight = true
+        let generation = agentWorker.generation
+        agentWorker.sample(generation: generation, keepReport: readsTranscripts,
+                           remote: queryState.agentsDemanded(now: Date()), expanded: expandedAgentChats.union(agentHistorySelections.values),
+                           system: system, quitChat: quitChat) { [weak self] result in
+            guard let self else { return }
+            // Keep the slot occupied through publication, which can trigger UI callbacks.
+            if let result, self.samplingActive, self.agentWorker.generation == generation {
+                self.publishAgentMeasurement(result, readsTranscripts: readsTranscripts)
+            }
+            self.agentScanInFlight = false
+            if self.agentScanPending { self.tickAgents() }
+        }
+    }
+
+    private func publishAgentMeasurement(_ result: AgentSamplingWorker.Result, readsTranscripts: Bool) {
+        agentPromptSources = result.promptSources
         applyAgents(summary: result.summary,
                     report: Self.heldReport(readsTranscripts: readsTranscripts,
                                             dashboardOpen: agentsDashboardOpen,
                                             fresh: result.report, held: agentReport),
                     held: !readsTranscripts && agentsDashboardOpen)
-        if let fresh = result.remote {
+        if let verdict = result.quitVerdict {
+            finishAgentQuit(verdict)
+        } else if let fresh = result.remote, queryState.agentsDemanded(now: Date()) {
             let mapped = QueryState.agents(report: fresh)
             queryState.update(agents: mapped.agents, apps: mapped.apps)
         } else {
@@ -1478,12 +1593,11 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    /// Ein Fernrechner hat die Agenten verlangt (Handler von `QueryState`, Hauptfaden). War der Takt aus, schaltet
-    /// `updateAgentCadence` ihn an und misst sofort; lief er schon, aber ohne Liste, misst ein Lauf nach.
+    /// An incoming agent request keeps the local sampling cadence active for its demand window.
     func remoteAgentsDemanded() {
-        let wasOff = agentCadence == .off
-        updateAgentCadence()
-        if !wasOff && !queryState.hasAgents { tickAgents() }
+        guard samplingActive else { return }
+        if processTimer == nil { refreshDemandedProcesses() }
+        if !queryState.hasAgents { tickAgents() }
     }
 
     /// Der Ursprung einer Aktion entscheidet, ob das Board sofort schrumpfen darf.
@@ -1499,7 +1613,7 @@ final class MonitorModel: ObservableObject {
         agentActionSurface = .board
     }
 
-    /// Klappt einen Hauptchat auf oder zu; merkt manuelles Zuklappen bis zum Gruppenwechsel.
+    /// Merkt manuelles Zuklappen für die aktuelle Aktivitätsphase.
     /// Danach misst ein Lauf die Modelle der Agenten (R4: nur für aufgeklappte Chats).
     func toggleAgentChat(_ id: String, surface: AgentsSurface = .board) {
         guard agentsDashboardOpen else { return }
@@ -1511,7 +1625,7 @@ final class MonitorModel: ObservableObject {
         if expanded.contains(id) {
             expanded.remove(id)
             openedAgentChats.remove(id)
-            if agentsKeepExpanded { collapsedAgentChats[id] = agentGroups[id] }
+            collapsedAgentChats[id] = agentGroups[id] ?? .idle
         } else {
             expanded.insert(id)
             openedAgentChats.insert(id)
@@ -1521,6 +1635,12 @@ final class MonitorModel: ObservableObject {
         tickAgents()
     }
 
+    func selectAgentHistory(_ id: String?, surface: AgentsSurface) {
+        guard agentsDashboardOpen, agentHistorySelections[surface] != id else { return }
+        agentHistorySelections[surface] = id
+        if id != nil { tickAgents() }
+    }
+
     static func promptPreviewAllowed(setting: Bool, dashboardOpen: Bool, readsTranscripts: Bool, showAIItem: Bool) -> Bool {
         setting && dashboardOpen && readsTranscripts && showAIItem
     }
@@ -1528,21 +1648,30 @@ final class MonitorModel: ObservableObject {
     func agentPromptPreview(chatID: String, offset: Int64) -> String? {
         guard Self.promptPreviewAllowed(setting: agentsPromptOnHover, dashboardOpen: agentsDashboardOpen,
             readsTranscripts: agentCadence.readsTranscripts, showAIItem: showAIItem) else { return nil }
-        return agentSampler?.promptPreview(chatID: chatID, offset: offset)
+        guard let location = agentPromptSources?.transcriptLocation(chatID: chatID, offset: offset) else { return nil }
+        return PromptPeek.read(path: location.path, offset: offset, identity: location.identity)
+    }
+
+    func agentRolloutPromptPreview(chatID: String, prompt: RolloutPrompt) -> String? {
+        guard Self.promptPreviewAllowed(setting: agentsPromptOnHover, dashboardOpen: agentsDashboardOpen,
+            readsTranscripts: agentCadence.readsTranscripts, showAIItem: showAIItem) else { return nil }
+        return agentPromptSources?.rolloutPreview(chatID: chatID, prompt: prompt)
     }
 
     /// Quit an einer „left running“-Zeile (DASH §2.2): zwei Klicks, dann frisch messen, prüfen, SIGTERM
     /// nur an die Waisen-PID. Kinder und Chats sind nie Ziel; im Zweifel passiert nichts.
     func quitLeftRunning(_ chat: AgentChat) {
-        guard chat.kind == .leftRunning, let agentSampler else { return }
+        guard samplingActive, agentCadence.readsTranscripts, chat.kind == .leftRunning else { return }
         guard leftRunningArming.press(id: chat.id, now: Date()) else {
             armedLeftRunning = chat.id
             return
         }
         armedLeftRunning = nil
-        let fresh = agentSampler.runForQuit(expanded: expandedAgentChats)
-        applyAgents(summary: fresh.summary, report: fresh.report)
-        let verdict = LeftRunningQuit.check(chat, fresh: fresh.report, processes: fresh.processes, ownUID: getuid())
+        pendingAgentQuit = chat
+        tickAgents()
+    }
+
+    private func finishAgentQuit(_ verdict: LeftRunningQuit.Verdict) {
         guard case .quit(let entry) = verdict else { return }
         _ = scanner.terminate(entry, style: .graceful)
         // Nachschau: die Zeile verschwindet, sobald die Waise weg ist.
@@ -1562,12 +1691,6 @@ final class MonitorModel: ObservableObject {
 
     private func syncAgentsDashboard() {
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
-        if bubble && !agentsBubbleVisible {
-            // Auch bei offenem Board beginnt jede neu sichtbare Blase ohne alte Höhenreserve.
-            agentReserve.bubble = AgentsReserve()
-            agentVisibleRows.bubble = 0
-        }
-        agentsBubbleVisible = bubble
         let visible = Self.agentsShown(bubble: bubble, boardOpen: agentsBoardOpen)
         guard visible != agentsDashboardOpen else {
             agentsBoardVisibilityChanged()
@@ -1579,6 +1702,8 @@ final class MonitorModel: ObservableObject {
     /// Einzige Stelle, die Summe, Bericht und die Zahl im Item setzt — und nur bei
     /// Änderung, damit gleiche Messungen keine Ansicht neu zeichnen.
     private func applyAgents(summary: AgentSummary?, report: AgentReport?, held: Bool = false, now: Date = Date()) {
+        beginFeedBatch()
+        defer { endFeedBatch() }
         agentsHead = currentAgentsHead()
         if agentActionSurface == .board { reserveActionFromBubble = false }
         if agentSummary != summary { agentSummary = summary }
@@ -1587,6 +1712,7 @@ final class MonitorModel: ObservableObject {
         if held {
             agentReportHeld = true
         } else {
+            agentLastWorkByChat = report?.lastWorkByChat ?? [:]
             let groups = report.map {
                 agentGroupMemory.groups(for: $0.chats, now: now, resumed: agentReportHeld)
             } ?? [:]
@@ -1598,54 +1724,97 @@ final class MonitorModel: ObservableObject {
         if agentHistoryNow != historyNow { agentHistoryNow = historyNow }
         let minutes = AgentsLayout.sinceMinutes(since: agentGroupMemory.since, groups: agentGroups, now: now)
         if agentSinceMinutes != minutes { agentSinceMinutes = minutes }
-        updateAgentExpansion()
-        let working = summary.map { AIWorking(chats: $0.workingChats, subagents: $0.subagentCount) }
-        if menuBar.aiWorking != working { menuBar.aiWorking = working }
+        updateAgentExpansion(now: now)
+        updateDeviceCount()
         refreshAgentsFeed()
     }
 
+    private func updateDeviceCount() {
+        guard let summary = agentSummary else { menuBar.aiWorking = nil; return }
+        let peerState = remoteStates.first { $0.alias == AgentsLayout.peerAlias() }
+        let remoteCount: Int?
+        let peerUnreachable: Bool
+        switch peerState?.status {
+        case .ok:
+            let native = peerState?.snapshot?.agents?.reduce(0) { count, row in
+                count + (row.status == "busy" || row.status == nil ? 1 : 0) + (row.subagents ?? 0)
+            }
+            remoteCount = (native ?? 0) + summary.peerWork
+            peerUnreachable = false
+        case .offline:
+            remoteCount = nil
+            peerUnreachable = true
+        default:
+            remoteCount = summary.peerWork > 0 ? summary.peerWork : nil
+            peerUnreachable = peerState != nil
+        }
+        let working = AIWorking(chats: summary.localWork, subagents: 0, remote: remoteCount,
+                                localIsPro: LocalDeviceIdentity.label == "Pro",
+                                showPeerWhenUnavailable: showAIPeerUnreachable, peerUnreachable: peerUnreachable)
+        if menuBar.aiWorking != working { menuBar.aiWorking = working }
+    }
+
     private func currentAgentsHead() -> AgentsHeadValues {
-        let measured = menuBar.steps.compute != nil
-        let compute = displayGPUPercent.map { max(displayCPU, $0) } ?? displayCPU
-        return AgentsHeadValues(ramStep: menuBar.steps.ram, computeStep: menuBar.steps.compute,
-            computePercent: measured ? compute : nil,
+        AgentsHeadValues(ramStep: menuBar.steps.ram, cpuStep: menuBar.steps.cpu,
+            cpuPercent: sample.measuredCPUPercent, gpuPercent: sample.gpuPercent,
             usedBytes: sample.used, totalBytes: sample.total,
             watts: menuBar.watts?.systemTotal, cores: cpu.coreCount)
     }
 
-    private func refreshAgentsFeed() {
+    private var agentsDashboardIsVisible: Bool {
+        guard samplingActive, agentsDashboardOpen else { return false }
+        let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        return bubble || !agentsBoardOpen || boardVisibility.isVisible
+    }
+
+    private func beginFeedBatch() { feedBatchDepth += 1 }
+
+    private func endFeedBatch() {
+        feedBatchDepth -= 1
+        if feedBatchDepth == 0, feedRefreshPending {
+            feedRefreshPending = false
+            refreshAgentsFeed()
+        }
+    }
+
+    /// Publishes the board's display state. Called explicitly wherever agent or board state mutates
+    /// (there is no blanket `objectWillChange` observer any more); `AgentsFeed.publish` drops equal states.
+    func refreshAgentsFeed() {
+        guard feedBatchDepth == 0 else {
+            feedRefreshPending = true
+            return
+        }
+        agentsFeed.setVisible(agentsDashboardIsVisible)
         guard agentsDashboardOpen else { return }
         agentsFeed.publish(AgentsFeedState(head: agentsHead, report: agentReport, reserve: agentReserve,
             groups: agentGroups, expanded: expandedAgentChats, armedID: armedLeftRunning,
-            listCeiling: agentListCeiling, agentsTab: agentsTab, remoteHosts: remoteHosts,
+            listCeiling: agentListCeiling, popoverHeightCeiling: agentPopoverHeightCeiling,
+            agentsTab: agentsTab, remoteHosts: remoteHosts,
             remoteStates: remoteStates, keepExpanded: agentsKeepExpanded, sinceMinutes: agentSinceMinutes,
             historyNow: agentHistoryNow, promptOnHover: agentsPromptOnHover))
     }
 
-    private func updateAgentExpansion(current: Set<String>? = nil, actionSurface: AgentsSurface? = nil) {
+    private func updateAgentExpansion(current: Set<String>? = nil, actionSurface: AgentsSurface? = nil,
+                                      now: Date = Date()) {
         guard agentsDashboardOpen else { return }
         let next = AgentsLayout.expansionState(current: current ?? expandedAgentChats,
             chats: agentReport?.chats ?? [], groups: agentGroups, collapsed: collapsedAgentChats,
             keepExpanded: agentsKeepExpanded,
-            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts),
-            report: agentReport, remoteStates: remoteStates, reserve: agentReserve.bubble,
-            limit: AgentsLayout.maxAllRows, openedByUser: openedAgentChats, since: agentGroupMemory.since,
-            pending: agentCollapsePending, now: Date())
+            tab: AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: agentDashboardHosts),
+            report: agentReport, remoteStates: remoteStates, reserve: agentReserve,
+            limit: AgentsLayout.maxAllRowsBoard, openedByUser: openedAgentChats, since: agentGroupMemory.since,
+            pending: agentCollapsePending, now: now, lastWorkByChat: agentLastWorkByChat)
         collapsedAgentChats = next.collapsed
         if agentReport != nil {
             openedAgentChats = next.openedByUser
             agentCollapsePending = next.pending
         }
-        // Beide Reserven entstehen vor der Veröffentlichung des Aufklappzustands.
-        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
-        let appsLine = agentReport?.apps.contains { $0.footprint > 0 } == true
-        growAgentReserve(visibleRows: next.visibleRows, appsLine: appsLine, surface: .bubble)
+        // Die Board-Reserve steht vor der Veröffentlichung des Aufklappzustands fest.
         if agentsBoardOpen {
-            let count = AgentsLayout.visibleRows(tab: tab, report: agentReport, remoteStates: remoteStates,
-                groups: agentGroups, expanded: next.expanded, limit: AgentsLayout.maxAllRowsBoard)
             // Blasenaktionen dürfen die ausstehende Boardaktion nicht verbrauchen.
-            growAgentReserve(visibleRows: count, appsLine: appsLine, surface: .board,
-                             consumeUserAction: actionSurface != .bubble)
+            let appsLine = agentReport?.apps.contains { $0.footprint > 0 } == true
+            updateAgentBoardReserve(visibleRows: next.visibleRows, appsLine: appsLine,
+                                    consumeUserAction: actionSurface != .bubble)
         }
         if next.expanded != expandedAgentChats { expandedAgentChats = next.expanded }
     }
@@ -1661,8 +1830,7 @@ final class MonitorModel: ObservableObject {
         case .collapsed: programsExpanded = false
         case .expanded: programsExpanded = true
         }
-        applyProcessScanCadence()
-        refreshProcesses()
+        refreshDemandedProcesses()
         updateThermalTrace()
         if showingEnergy { resumePowerMeasurement() }
         syncAgentsDashboard()
@@ -1724,9 +1892,6 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         radar.flush()
         syncAgentsDashboard()
-        if agentsBoardOpen {
-            fitAgentListToScreen(window: FloatingWindow.agentsBoard.window, board: true)
-        }
     }
 
     // MARK: Liste
@@ -2033,14 +2198,16 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Fernrechner (M-N1)
 
+    private var agentDashboardHosts: [String] {
+        AgentsLayout.dashboardHosts(remoteHosts, workers: agentReport?.soloWorkers ?? [],
+                                    knownHosts: agentReport?.soloHosts ?? [])
+    }
+
     private func refreshAgentVisibleRows() {
-        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: remoteHosts)
-        agentVisibleRows.bubble = agentsDashboardOpen ? AgentsLayout.visibleRows(
+        let tab = AgentsLayout.selectedTab(stored: agentsTab, enabledHosts: agentDashboardHosts)
+        agentBoardVisibleRows = agentsDashboardOpen ? AgentsLayout.visibleRows(
             tab: tab, report: agentReport, remoteStates: remoteStates, groups: agentGroups,
-            expanded: expandedAgentChats, limit: AgentsLayout.maxAllRows) : 0
-        agentVisibleRows.board = agentsDashboardOpen ? AgentsLayout.visibleRows(
-            tab: tab, report: agentReport, remoteStates: remoteStates, groups: agentGroups,
-            expanded: expandedAgentChats, limit: AgentsLayout.maxAllRowsBoard) : 0
+            expanded: expandedAgentChats, limit: AgentsLayout.maxAllRowsBoard, includeSoloWorkers: false) : 0
     }
 
     static func boardRemoteActive(board: BoardDemand, itemShown: Bool, cadence: AgentCadence) -> Bool {
@@ -2051,6 +2218,7 @@ final class MonitorModel: ObservableObject {
         let board = BoardDemand.of(open: agentsBoardOpen, visible: boardVisibility.isVisible,
                                    touchedAt: boardTouchedAt, now: Date())
         let bubble = Self.agentsDashboardVisible(surfaceOpen: isPopoverOpen, metric: metric, page: page)
+        remote.countRequested = showAIItem && remoteHosts.contains(AgentsLayout.peerAlias())
         remote.setDemand(itemsShown: !remoteHosts.isEmpty && !remoteItemsYielded,
                          dashboardOpen: bubble || Self.boardRemoteActive(board: board, itemShown: showAIItem, cadence: agentCadence),
                          pinned: board == .shown)
@@ -2085,30 +2253,29 @@ final class MonitorModel: ObservableObject {
         return true
     }
 
-    func growAgentReserve(visibleRows: Int, appsLine: Bool, surface: AgentsSurface) {
-        growAgentReserve(visibleRows: visibleRows, appsLine: appsLine, surface: surface, consumeUserAction: true)
+    func growAgentBoardReserve(visibleRows: Int, appsLine: Bool) {
+        updateAgentBoardReserve(visibleRows: visibleRows, appsLine: appsLine, consumeUserAction: true)
     }
 
-    private func growAgentReserve(visibleRows: Int, appsLine: Bool, surface: AgentsSurface,
-                                  consumeUserAction: Bool) {
-        if surface == .board { agentVisibleRows.board = visibleRows }
-        else { agentVisibleRows.bubble = visibleRows }
+    private func updateAgentBoardReserve(visibleRows: Int, appsLine: Bool,
+                                         consumeUserAction: Bool) {
+        agentBoardVisibleRows = visibleRows
         let needed = AgentsLayout.needed(visibleRows: visibleRows, appsLine: appsLine)
         let next: AgentsReserve
-        if surface == .board && (reserveActionFromBubble || !consumeUserAction) {
-            next = agentReserve.board.grown(to: needed)
-        } else if surface == .board {
-            let pointerInside = FloatingWindow.agentsBoard.window?.frame.contains(NSEvent.mouseLocation) ?? false
-            let settled = AgentsReserve.settled(current: agentReserve.board, needed: needed,
+        if reserveActionFromBubble || !consumeUserAction {
+            next = agentReserve.grown(to: needed)
+        } else {
+            let boardWindow = FloatingWindow.agentsBoard.window
+            let pointerInside = boardWindow?.isVisible == true
+                && boardWindow?.frame.contains(NSEvent.mouseLocation) == true
+            let settled = AgentsReserve.settled(current: agentReserve, needed: needed,
                 lowSince: reserveLowSince, now: Date(), userAction: reserveUserActionPending,
                 pointerInside: pointerInside)
             next = settled.reserve
             reserveLowSince = settled.lowSince
             reserveUserActionPending = false
-        } else {
-            next = agentReserve.bubble.grown(to: needed)
         }
-        if next != agentReserve[surface] { agentReserve[surface] = next }
+        if next != agentReserve { agentReserve = next }
     }
 
 }
@@ -2139,6 +2306,12 @@ extension MonitorModel {
     // nur für Tests
     func testPressureTickCount() -> Int { tickCount }
 
+    func testPressureTimerInterval() -> TimeInterval? { pressureTimer?.timeInterval }
+
+    func testProcessTimerInterval() -> TimeInterval? { processTimer?.timeInterval }
+
+    func testSetScreenLocked(_ locked: Bool) { setDisplayInactive(locked, reason: "lock") }
+
     // nur für Tests
     func testSystemStatsMaxAge() -> TimeInterval? {
         defer { lastScanSystemStatsMaxAge = nil }
@@ -2159,6 +2332,7 @@ extension MonitorModel {
         displayCPU = cpu
         displayGPU = gpu
         self.sample = sample
+        self.sample.measuredCPUPercent = steps.cpu == nil ? nil : cpu
         menuBar.steps = steps
     }
 
@@ -2176,11 +2350,6 @@ extension MonitorModel {
     func testSetDashboardOpen(_ open: Bool, board: Bool) {
         agentsDashboardOpen = open
         agentsBoardOpen = board
-    }
-
-    // nur für Tests
-    func testAgentVisibleRows(surface: AgentsSurface) -> Int {
-        surface == .board ? agentVisibleRows.board : agentVisibleRows.bubble
     }
 
     // nur für Tests

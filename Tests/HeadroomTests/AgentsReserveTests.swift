@@ -79,56 +79,6 @@ final class AgentsReserveTests: XCTestCase {
     }
 
     @MainActor
-    func testBubbleNeverShrinksWhileBoardOpen() {
-        let model = MonitorModel.shared
-        let shown = model.showAIItem
-        model.showAIItem = false
-        defer { model.showAIItem = shown }
-        model.testSetDashboardOpen(true, board: true)
-        defer { model.agentsDashboardClosed(); model.testSetDashboardOpen(false, board: false) }
-        model.growAgentReserve(visibleRows: 40, appsLine: true, surface: .board)
-        model.growAgentReserve(visibleRows: 8, appsLine: true, surface: .bubble)
-        model.testSetReserveUserActionPending(true)
-        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .bubble)
-        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve(rows: 8, appsLine: true))
-        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
-    }
-
-    @MainActor
-    func testReopeningBubbleResetsOnlyBubbleReserve() {
-        let model = MonitorModel.shared
-        let shown = model.showAIItem
-        let metric = model.metric
-        let page = model.page
-        model.showAIItem = false
-        model.metric = .agents
-        model.page = .main
-        model.testSetDashboardOpen(true, board: true)
-        model.popoverOpened()
-        defer {
-            model.popoverClosed()
-            model.agentsDashboardClosed()
-            model.testSetDashboardOpen(false, board: false)
-            model.metric = metric
-            model.page = page
-            model.showAIItem = shown
-        }
-        model.growAgentReserve(visibleRows: 40, appsLine: true, surface: .board)
-        model.growAgentReserve(visibleRows: 8, appsLine: true, surface: .bubble)
-        model.popoverClosed()
-        // Ohne erneutes Öffnen bleibt die gewachsene Reserve erhalten.
-        XCTAssertEqual(model.testAgentVisibleRows(surface: .bubble), 8)
-        XCTAssertEqual(model.testAgentVisibleRows(surface: .board), 40)
-        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve(rows: 8, appsLine: true))
-        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
-        model.popoverOpened()
-        XCTAssertEqual(model.agentReserve.bubble, AgentsReserve())
-        XCTAssertEqual(model.testAgentVisibleRows(surface: .bubble), 0)
-        XCTAssertEqual(model.testAgentVisibleRows(surface: .board), 40)
-        XCTAssertEqual(model.agentReserve.board, AgentsReserve(rows: 40, appsLine: true))
-    }
-
-    @MainActor
     func testBubbleTabChangeDoesNotConsumeBoardUserAction() {
         let model = MonitorModel.shared
         let shown = model.showAIItem
@@ -141,20 +91,18 @@ final class AgentsReserveTests: XCTestCase {
             model.testSetDashboardOpen(false, board: false)
             model.agentsTab = tab
         }
-        model.growAgentReserve(visibleRows: 40, appsLine: false, surface: .board)
+        model.growAgentBoardReserve(visibleRows: 40, appsLine: false)
         model.testSetReserveUserActionPending(true)
         model.selectAgentsTab("local", surface: .bubble)
-        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .bubble)
-        model.growAgentReserve(visibleRows: 2, appsLine: false, surface: .board)
-        XCTAssertEqual(model.agentReserve.board.rows, 40)
+        model.growAgentBoardReserve(visibleRows: 2, appsLine: false)
+        XCTAssertEqual(model.agentReserve.rows, 40)
         // Der nächste reguläre Agentenlauf kann die unverbrauchte Boardaktion noch anwenden.
         model.testApplyAgents(summary: nil, report: AgentReport(chats: [], apps: []))
-        XCTAssertEqual(model.agentReserve.board.rows, 1)
-        model.growAgentReserve(visibleRows: 40, appsLine: false, surface: .board)
+        XCTAssertEqual(model.agentReserve.rows, 1)
+        model.growAgentBoardReserve(visibleRows: 40, appsLine: false)
         model.testSetReserveUserActionPending(true)
-        model.growAgentReserve(visibleRows: 1, appsLine: false, surface: .bubble)
-        model.growAgentReserve(visibleRows: 1, appsLine: false, surface: .board)
-        XCTAssertEqual(model.agentReserve.board.rows, 1)
+        model.growAgentBoardReserve(visibleRows: 1, appsLine: false)
+        XCTAssertEqual(model.agentReserve.rows, 1)
     }
 
     @MainActor
@@ -173,7 +121,7 @@ final class AgentsReserveTests: XCTestCase {
         model.testApplyAgents(summary: nil, report: AgentReport(chats: [chat], apps: []))
         var reserves: [Int] = []
         let subscription = model.$expandedAgentChats.dropFirst().sink { expanded in
-            if expanded.contains(chat.id) { reserves.append(model.agentReserve.board.rows) }
+            if expanded.contains(chat.id) { reserves.append(model.agentReserve.rows) }
         }
         model.toggleAgentChat(chat.id, surface: .bubble)
         XCTAssertEqual(reserves.first, 3)

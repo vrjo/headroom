@@ -48,12 +48,12 @@ final class AgentSinceTests: XCTestCase {
 
     func testTextFormats() {
         XCTAssertNil(AgentsLayout.sinceText(minutes: nil))
-        XCTAssertEqual(AgentsLayout.sinceText(minutes: 0), "for <1 min")
-        XCTAssertEqual(AgentsLayout.sinceText(minutes: 6), "for 6 min")
-        XCTAssertEqual(AgentsLayout.sinceText(minutes: 60), "for 1 h")
-        XCTAssertEqual(AgentsLayout.sinceText(minutes: 65), "for 1 h 5 min")
+        XCTAssertEqual(AgentsLayout.sinceText(minutes: 0), "seit <1 Min.")
+        XCTAssertEqual(AgentsLayout.sinceText(minutes: 6), "seit 6 Min.")
+        XCTAssertEqual(AgentsLayout.sinceText(minutes: 60), "seit 1 Std.")
+        XCTAssertEqual(AgentsLayout.sinceText(minutes: 65), "seit 1 Std. 5 Min.")
         XCTAssertEqual(AgentsLayout.detail(chat(.busy, activity: .testing), cores: 8, sinceMinutes: 6),
-                       "Testing · for 6 min")
+                       "Testet · seit 6 Min.")
     }
 
     func testIdleShowsNothing() {
@@ -63,7 +63,7 @@ final class AgentSinceTests: XCTestCase {
         XCTAssertTrue(AgentsLayout.sinceMinutes(since: memory.since, groups: groups,
                                               now: now.addingTimeInterval(420)).isEmpty)
         XCTAssertEqual(AgentsLayout.detail(chat(kind: .leftRunning), cores: 8, sinceMinutes: 6),
-                       "Left running · no chat attached")
+                       "Läuft weiter · kein Chat verbunden")
     }
 
     func testChangeAfterHeldReportHasNoSince() {

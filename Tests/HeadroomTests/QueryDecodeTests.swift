@@ -427,7 +427,7 @@ final class QueryDecodeTests: XCTestCase {
 
     func testModelEffortWhitelist() throws {
         _ = try snapshot(valid())
-        for model in ["opus", "sonnet", "haiku", "fable"] {
+        for model in ["opus", "sonnet", "haiku", "fable", "sol", "astra"] {
             XCTAssertTrue(try firstAgent(agent(["model": model])).model == model)
         }
         for effort in ["low", "medium", "high", "xhigh", "max"] {

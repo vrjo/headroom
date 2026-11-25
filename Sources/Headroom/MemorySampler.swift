@@ -29,7 +29,8 @@ struct MemorySample: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
-        case cpuPercent, gpuPercent, thermal
+        case measuredCPUPercent = "cpuPercent"
+        case gpuPercent, thermal
         case watts, dcInWatts, batteryPercent, cpuTemperature, gpuTemperature
     }
 
@@ -54,7 +55,11 @@ struct MemorySample: Identifiable, Codable {
 
     /// Vom Modell nach der Speichermessung eingetragen — Prozessor und Grafik teilen
     /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
-    var cpuPercent: Double = 0
+    var measuredCPUPercent: Double?
+    var cpuPercent: Double {
+        get { measuredCPUPercent ?? 0 }
+        set { measuredCPUPercent = newValue }
+    }
     /// Fehlt der Wert, wurde nicht gemessen (Lightweight, keine GPU-Lesung oder
     /// alte Datei). Die Kurve bricht an diesem Punkt ab.
     var gpuPercent: Double?
@@ -74,7 +79,7 @@ struct MemorySample: Identifiable, Codable {
     var thermal: PressureLevel = .normal
 
     /// Von Hand, damit `pressure.json` aus der Zeit vor der CPU/GPU-Erweiterung
-    /// lesbar bleibt. Fehlt die CPU-Auslastung, gilt weiterhin 0.
+    /// lesbar bleibt. Fehlt die CPU-Auslastung, bleibt die Messung leer.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         time = try c.decode(Date.self, forKey: .time)
@@ -89,7 +94,7 @@ struct MemorySample: Identifiable, Codable {
         swapUsed = try c.decode(UInt64.self, forKey: .swapUsed)
         swapRate = try c.decode(Double.self, forKey: .swapRate)
         level = try c.decode(PressureLevel.self, forKey: .level)
-        cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
+        measuredCPUPercent = try c.decodeIfPresent(Double.self, forKey: .measuredCPUPercent)
         gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent)
         thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
         // Diese fünf standen zwar in der Datei, wurden aber nie zurückgelesen — der

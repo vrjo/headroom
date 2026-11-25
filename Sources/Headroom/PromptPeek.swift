@@ -38,7 +38,7 @@ enum SecretRedaction {
 enum PromptPeek {
     static let maxBytes = 4096, maxCharacters = 80
 
-    static func read(path: String, offset: Int64, identity: FileIdentity) -> String? {
+    static func read(path: String, offset: Int64, identity: FileIdentity, rollout: Bool = false) -> String? {
         guard offset >= 0 else { return nil }
         let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
@@ -52,11 +52,11 @@ enum PromptPeek {
         var buffer = [UInt8](repeating: 0, count: maxBytes)
         let count = buffer.withUnsafeMutableBytes { pread(descriptor, $0.baseAddress, $0.count, offset) }
         guard count > 0 else { return nil }
-        return text(line: Data(buffer.prefix(count)))
+        return text(line: Data(buffer.prefix(count)), rollout: rollout)
     }
 
     /// Sämtliche Inhaltsbytes und dekodierten Texte bleiben lokal in diesem Aufruf.
-    static func text(line bytes: Data) -> String? {
+    static func text(line bytes: Data, rollout: Bool = false) -> String? {
         let bytes = Array(bytes.prefix(maxBytes).prefix { $0 != 10 })
         var position = 0
         var selected: String?
@@ -169,8 +169,8 @@ enum PromptPeek {
                         space()
                         guard key.closed, position < bytes.count, bytes[position] == 58 else { valid = false; return }
                         position += 1
-                        if context == 1 && key.text == "message" { next = 2 }
-                        if context == 2 && key.text == "content" { next = 5 }
+                        if context == 1 && key.text == (rollout ? "payload" : "message") { next = 2 }
+                        if context == 2 && key.text == (rollout ? "message" : "content") { next = rollout ? 6 : 5 }
                         if context == 4 && key.text == "text" { next = 6 }
                     }
                     value(next, depth + 1)
@@ -198,9 +198,37 @@ enum PromptPeek {
         }
         scan()
         guard let decoded = selected else { return nil }
-        let clean = QueryText.clean(decoded, maxLength: Int.max)
+        let unwrapped = unwrapStructuredPrompt(decoded)
+        let clean = QueryText.clean(unwrapped, maxLength: Int.max)
         let redacted = SecretRedaction.redact(clean)
         let result = QueryText.clean(redacted, maxLength: maxCharacters)
         return result.isEmpty ? nil : result
+    }
+
+    /// Entpackt bekannte Claude-XML-Umschläge (`<task-notification>`, `<command-name>`) vor dem 80-Zeichen-Schnitt,
+    /// damit im Hover die echte Zusammenfassung statt technischer IDs ankommt.
+    private static func unwrapStructuredPrompt(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<task-notification>"),
+           let summary = tagContent("summary", in: trimmed) {
+            return summary
+        }
+        if trimmed.hasPrefix("<command-") {
+            let name = tagContent("command-name", in: trimmed)
+            let args = tagContent("command-args", in: trimmed)
+            let parts = [name, args].compactMap { $0 }.filter { !$0.isEmpty }
+            if !parts.isEmpty { return parts.joined(separator: " ") }
+            if let message = tagContent("command-message", in: trimmed) { return message }
+        }
+        return raw
+    }
+
+    private static func tagContent(_ name: String, in text: String) -> String? {
+        let open = "<\(name)>"
+        let close = "</\(name)>"
+        guard let start = text.range(of: open)?.upperBound,
+              let end = text.range(of: close, range: start..<text.endIndex)?.lowerBound else { return nil }
+        let inner = text[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        return inner.isEmpty ? nil : inner
     }
 }

@@ -276,7 +276,7 @@ public enum QueryDecode {
             status: allowed(object["status"], values: ["busy", "waiting", "idle"]),
             ram: bytes(object["ram"]), cpuPct: number(object["cpuPct"], maximum: cpuLimit),
             procs: integer(object["procs"], maximum: 100_000),
-            model: allowed(object["model"], values: ["opus", "sonnet", "haiku", "fable"]),
+            model: allowed(object["model"], values: ["opus", "sonnet", "haiku", "fable", "sol", "astra"]),
             effort: allowed(object["effort"], values: ["low", "medium", "high", "xhigh", "max"]),
             subagents: integer(object["subagents"], maximum: 10_000)
         )

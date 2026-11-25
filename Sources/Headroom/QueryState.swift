@@ -35,7 +35,7 @@ final class QueryState {
         return cleaned.isEmpty ? "mac" : cleaned
     }
 
-    func setDemandHandler(_ handler: @escaping () -> Void) {
+    func setDemandHandler(_ handler: (() -> Void)?) {
         lock.lock()
         demandHandler = handler
         lock.unlock()
@@ -98,13 +98,25 @@ final class QueryState {
     static func modelAlias(_ display: String?) -> String? {
         guard let first = display?.split(whereSeparator: { $0.isWhitespace }).first else { return nil }
         let alias = first.lowercased()
-        return ["opus", "sonnet", "haiku", "fable"].contains(alias) ? alias : nil
+        return ["opus", "sonnet", "haiku", "fable", "sol", "astra"].contains(alias) ? alias : nil
     }
 
     /// Nur die vereinbarten Stufen gelangen ins Format V1.
     static func effortValue(_ raw: String?) -> String? {
         guard let raw = raw else { return nil }
         return ["low", "medium", "high", "xhigh", "max"].contains(raw) ? raw : nil
+    }
+
+    private static func remoteStatus(for chat: AgentChat) -> String? {
+        if chat.status == .idle && (chat.activity == .waitingForUser || chat.activity == .asking) {
+            return "waiting"
+        }
+        if chat.status == nil && (chat.kind == .chat(.codex) || chat.kind == .chat(.agy))
+            && (chat.activity != nil || chat.runCount > 0
+                || chat.id.hasPrefix("codex-run:") || chat.id.hasPrefix("agy-run:")) {
+            return "busy"
+        }
+        return chat.status?.rawValue
     }
 
     /// E7/E21: `model`/`effort` nur als Alias aus Whitelists, `subagents` nur als Zahl; nie
@@ -119,7 +131,7 @@ final class QueryState {
                 tool: tool.rawValue,
                 project: chat.project.map { AgentText.clean($0.name) },
                 chat: AgentText.clean(chat.title),
-                status: chat.status?.rawValue,
+                status: remoteStatus(for: chat),
                 ram: chat.footprint,
                 cpuPct: report.cpuMeasured ? chat.cpuPercent : nil,
                 procs: chat.memberPIDs.count,

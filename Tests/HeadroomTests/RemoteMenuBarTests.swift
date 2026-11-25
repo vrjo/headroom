@@ -33,7 +33,8 @@ import HeadroomQueryCore
         let ram = LoadStep.step(for: Load.ram(usedFraction: 0.5, pressure: .critical))
         let cpu = Load.cpu(percent: 100).map { LoadStep.step(for: $0) }
         let gpu = Load.gpu(percent: 50, available: true).map { LoadStep.step(for: $0) }
-        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: two, system: system(), status: .ok), [ram, cpu])
+        let compute = LoadStep.step(for: 0.875)
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: two, system: system(), status: .ok), [ram, compute])
         XCTAssertEqual(RemoteMenuBar.cellSteps(cells: three, system: system(), status: .ok), [gpu, ram, cpu])
         let hidden = DotLayout.cells(style: .three, order: order, visible: [.ram, .gpu])
         XCTAssertEqual(hidden, [[.gpu], [.ram]])
@@ -45,21 +46,37 @@ import HeadroomQueryCore
         let full: [[Metric]] = [[.ram], [.cpu], [.gpu], [.cpu, .gpu]]
         let cpu = Load.cpu(percent: 800 / 8).map { LoadStep.step(for: $0) }
         let gpu = Load.gpu(percent: 50, available: true).map { LoadStep.step(for: $0) }
+        let compute = LoadStep.step(for: 0.875)
         XCTAssertEqual(Load.cpu(percent: 800 / 8), 1)
         for (raw, pressure) in [(4, PressureLevel.critical), (1, .normal)] {
             value.pressure = raw
             let ram = LoadStep.step(for: Load.ram(usedFraction: 0.5, pressure: pressure))
-            XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .ok), [ram, cpu, gpu, cpu])
-            XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .stale), [ram, cpu, gpu, cpu])
+            XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .ok), [ram, cpu, gpu, compute])
+            XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .stale), [ram, cpu, gpu, compute])
         }
         value.pressure = nil
-        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .ok), [nil, cpu, gpu, cpu])
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .ok), [nil, cpu, gpu, compute])
         for status in [RemoteStatus.offline, .unknown] {
             XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: status), Array(repeating: nil, count: 4))
         }
         XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: nil, status: .ok), Array(repeating: nil, count: 4))
+    }
+
+    func testCombinedStepWithGPUDominanceAndMissingValues() {
+        var value = system()
+        value.cpuPct = 400
+        value.gpuPct = 100
+        let computeCells: [[Metric]] = [[.cpu], [.gpu], [.cpu, .gpu]]
+        let cpu = LoadStep.step(for: 0.5)
+        let gpu = LoadStep.step(for: 1)
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: computeCells, system: value, status: .ok),
+                       [cpu, gpu, LoadStep.step(for: 0.625)])
+        value.gpuPct = nil
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: computeCells, system: value, status: .ok), [cpu, nil, cpu])
         value.cpuPct = nil
-        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: full, system: value, status: .ok), [nil, nil, gpu, gpu])
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: computeCells, system: value, status: .ok), [nil, nil, nil])
+        value.gpuPct = 100
+        XCTAssertEqual(RemoteMenuBar.cellSteps(cells: computeCells, system: value, status: .ok), [nil, gpu, gpu])
     }
 
     func testImageSizes() throws {
@@ -106,11 +123,11 @@ import HeadroomQueryCore
         var value = state()
         let text = RemoteMenuBar.tooltip(value)
         let first = try XCTUnwrap(text.split(separator: "\n").first)
-        XCTAssertEqual(String(first), "mbp")
+        XCTAssertEqual(String(first), "Pro")
         XCTAssertFalse(text.contains("synthetic"))
         value.status = .offline
         value.failure = .timeout
-        XCTAssertTrue(RemoteMenuBar.tooltip(value).contains("mbp did not answer in time"))
+        XCTAssertTrue(RemoteMenuBar.tooltip(value).contains("Pro hat nicht rechtzeitig geantwortet"))
         value.status = .ok
         value.snapshot?.clockDiffers = true
         XCTAssertTrue(RemoteMenuBar.tooltip(value).contains("clock differs"))

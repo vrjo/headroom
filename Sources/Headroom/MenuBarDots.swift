@@ -46,7 +46,7 @@ enum DotTooltip {
             guard let value, value.isFinite else { return "—" }
             return "\(Int(value.rounded())) %"
         }
-        return "This Mac\nCPU \(percent(cpuPercent)) · GPU \(percent(gpuPercent)) · "
+        return "Air\nCPU \(percent(cpuPercent)) · GPU \(percent(gpuPercent)) · "
             + "Memory \(percent(memoryPercent)) (\(pressure.label.lowercased()))"
     }
 }

@@ -79,6 +79,14 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     func open(model: MonitorModel, from button: NSStatusBarButton?, anchorScreenX: CGFloat?) {
         guard !isOpen else { return }
 
+        let buttonFrame = button?.window.map { $0.convertToScreen(button!.convert(button!.bounds, to: nil)) }
+        let screen = button?.window?.screen ?? NSScreen.main
+        // Zwei Punkte Abstand zwischen Menüleiste und Pfeilspitze.
+        let top = buttonFrame.map { $0.minY - 2 } ?? (screen?.visibleFrame.maxY ?? 0)
+        if model.metric == .agents {
+            model.fitAgentPopoverToScreen(top: top, screen: screen, arrowHeight: BubbleShape.arrowHeight)
+            registerSurface(model)
+        }
         let controller = NSHostingController(rootView: BubbleRoot(model: model, arrow: arrow))
         // **Bewusst leer.** Mit `.preferredContentSize` verändert SwiftUI die
         // Fenstergröße selbst — aus `NSHostingView.windowDidLayout` heraus, mitten im
@@ -113,6 +121,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         // Den Schatten rechnet AppKit aus der gezeichneten Form — inklusive Pfeil.
         panel.hasShadow = true
         panel.level = .statusBar
+        panel.acceptsMouseMovedEvents = true
         // Anders als das angeheftete Fenster begleitet dieses nicht alle Schreibtische:
         // es ist transient und gehört auf den, auf dem es geöffnet wurde.
         panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
@@ -121,9 +130,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         panel.delegate = self
         // Bewusst **nicht** verschiebbar — Fenster bewegen ist Sache des angehefteten.
 
-        let buttonFrame = button?.window.map { $0.convertToScreen(button!.convert(button!.bounds, to: nil)) }
-        let screen = button?.window?.screen ?? NSScreen.main
-        place(panel, size: size, anchorScreenX: anchorScreenX, buttonFrame: buttonFrame, screen: screen)
+        place(panel, size: size, anchorScreenX: anchorScreenX, buttonFrame: buttonFrame, screen: screen, top: top)
 
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -137,15 +144,12 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         // selbst misst, lieferte `fittingSize` davor eine ganz andere Breite. Die
         // Blase erschien dadurch um eine halbe Fensterbreite neben ihrem Item.
         place(panel, size: panel.frame.size, anchorScreenX: anchorScreenX,
-              buttonFrame: buttonFrame, screen: screen)
+              buttonFrame: buttonFrame, screen: screen, top: top)
 
         self.panel = panel
         lastSize = panel.frame.size
         isOpen = true
-        if !counted {
-            counted = true
-            model.popoverOpened()
-        }
+        registerSurface(model)
 
         watchContentSize(of: model)
         updateArrow(anchorScreenX: anchorScreenX, animated: false)
@@ -170,6 +174,12 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         lastSize = .zero
         isOpen = false
         releaseSurface()
+    }
+
+    private func registerSurface(_ model: MonitorModel) {
+        guard !counted else { return }
+        counted = true
+        model.popoverOpened()
     }
 
     private func releaseSurface() {
@@ -210,9 +220,9 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
             // die natürliche Höhe und damit womöglich die gezeigte.
             model.$groups.map { _ in () }.eraseToAnyPublisher(),
-            model.$agentsKeepExpanded.map { _ in () }.eraseToAnyPublisher(),
-            model.$agentReserve.map { _ in () }.eraseToAnyPublisher(),
-            model.$agentListCeiling.map { _ in () }.eraseToAnyPublisher()
+            model.agentPopoverSizeChanged.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+                .map { _ in () }.eraseToAnyPublisher()
         )
         // Erst nach dem Durchlauf: `@Published` meldet **vor** der Zuweisung, und die
         // neue Größe entsteht erst, wenn SwiftUI den neuen Zustand gezeichnet hat.
@@ -239,13 +249,17 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func fitToContent(remaining: Int = 4) {
         fitScheduled = false
         guard let panel, let controller, let anchor else { return }
+        if MonitorModel.shared.metric == .agents {
+            MonitorModel.shared.fitAgentPopoverToScreen(top: anchor.y, screen: panel.screen,
+                                                         arrowHeight: BubbleShape.arrowHeight)
+        }
         controller.view.layoutSubtreeIfNeeded()
         let size = controller.view.intrinsicContentSize
 
         if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
             repositioning = true
-            panel.setContentSize(size)
-            panel.setFrameTopLeftPoint(anchor)
+            panel.setFrame(NSRect(x: anchor.x, y: anchor.y - size.height, width: size.width, height: size.height),
+                           display: true, animate: false)
             repositioning = false
             lastSize = panel.frame.size
         } else if remaining <= 0 {
@@ -253,7 +267,6 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
         // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
         MonitorModel.shared.fitListToScreen()
-        MonitorModel.shared.fitAgentListToScreen()
         guard remaining > 0, !fitScheduled else { return }
         fitScheduled = true
         DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
@@ -266,10 +279,9 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         size: NSSize,
         anchorScreenX: CGFloat?,
         buttonFrame: NSRect?,
-        screen: NSScreen?
+        screen: NSScreen?,
+        top: CGFloat
     ) {
-        // Oberkante so, dass die Pfeilspitze zwei Punkte unter der Menüleiste endet.
-        let top = buttonFrame.map { $0.minY - 2 } ?? (screen?.visibleFrame.maxY ?? 0)
         let centre = anchorScreenX ?? buttonFrame?.midX ?? (screen?.frame.midX ?? 0)
 
         var left = centre - size.width / 2
@@ -324,8 +336,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53 else { return event }   // Esc
-            guard let self else { return event }
-            Task { @MainActor in self.close() }
+            guard let self, let panel = self.panel,
+                  event.window === panel || event.window?.parent === panel else { return event }
+            if AgentHistoryDetailWindow.dismiss(in: panel) { return nil }
+            Task { @MainActor in if self.panel === panel { self.close() } }
             return nil
         }
 

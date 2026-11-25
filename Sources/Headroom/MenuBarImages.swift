@@ -278,47 +278,53 @@ enum BatteryImage {
 struct AIWorking: Equatable {
     let chats: Int
     let subagents: Int
+    var remote: Int? = nil
+    var localIsPro = false
+    var showPeerWhenUnavailable = true
+    var peerUnreachable = false
     var total: Int { chats + subagents }
+    var air: Int? { localIsPro ? remote : total }
+    var pro: Int? { localIsPro ? total : remote }
 }
 
-/// „AI" im Ruhezustand, sonst „n agents": arbeitende Chats plus laufende Subagenten.
-///
-/// Neutral, nicht farbig: die Zahl ist eine Menge, und ob viele Agenten arbeiten, ist
-/// weder gut noch schlecht. Als Vorlage gezeichnet färbt AppKit sie wie die Uhr.
-/// Feste Breite für „99 agents", linksbündig — so wandert nichts links davon, wenn
-/// die Zahl von 9 auf 10 springt.
+/// Template image sized to the current counter text.
 @MainActor
 enum AIItemImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
 
-    /// „AI" bei nil und 0; über 99 bleibt es bei 99, mehr passt nicht in die Breite.
+    /// Above 99 the compact counter shows 99 and the tooltip shows the exact count.
     nonisolated static func text(_ working: AIWorking?) -> String {
-        guard let working, working.total > 0 else { return "AI" }
-        return working.total == 1 ? "1 agent" : "\(min(working.total, 99)) agents"
+        if let working, working.remote == nil, !working.showPeerWhenUnavailable {
+            return "AI \(min(working.total, 99))"
+        }
+        let left = working?.air.map { String(min($0, 99)) } ?? "–"
+        let right = working?.pro.map { String(min($0, 99)) } ?? "–"
+        return "AI " + left + "|" + right
     }
 
     nonisolated static func tooltip(_ working: AIWorking?) -> String {
-        guard let working, working.total > 0 else { return "AI agents" }
-        let chats = "\(working.chats) chat" + (working.chats == 1 ? "" : "s")
-        let subagents = "\(working.subagents) subagent" + (working.subagents == 1 ? "" : "s")
-        return "\(chats) · \(subagents) working"
+        let unavailable = working?.peerUnreachable == true ? "nicht erreichbar" : "unbekannt"
+        return "AI agents · Air " + (working?.air.map(String.init) ?? unavailable)
+            + " · Pro " + (working?.pro.map(String.init) ?? unavailable)
     }
 
-    static let width: CGFloat = ceil(
-        MenuBarImages.width(of: "99 agents", attributes: [.font: font])
-    ) + 2
+    static func apply(_ working: AIWorking?, to item: NSStatusItem) {
+        let image = image(working)
+        item.button?.image = image
+        if item.length != image.size.width { item.length = image.size.width }
+    }
 
-    /// Ohne Bildspeicher — siehe `WattsImage`.
     static func image(_ working: AIWorking?) -> NSImage {
         let text = text(working)
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font, .foregroundColor: NSColor.black
         ]
+        let width = ceil(MenuBarImages.width(of: text, attributes: attributes)) + 2
         let image = NSImage(
             size: NSSize(width: width, height: MenuBarImages.height), flipped: false
         ) { rect in
             let baseline = (rect.height - font.capHeight) / 2
-            MenuBarImages.draw(text, at: NSPoint(x: 0, y: baseline), attributes: attributes)
+            MenuBarImages.draw(text, at: NSPoint(x: 1, y: baseline), attributes: attributes)
             return true
         }
         image.isTemplate = true

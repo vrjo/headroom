@@ -9,16 +9,15 @@ struct AgentHostSection: Identifiable, Equatable {
     let isLocal: Bool
     /// LoadStep; nil → grauer Punkt.
     let ramStep: Int?
-    let computeStep: Int?
-    /// max(CPU, GPU) 0–100; nil → „—“.
-    let computePercent: Double?
+    let cpuStep: Int?
+    let deviceLoad: AgentDeviceLoad?
     let usedBytes: UInt64?
     let totalBytes: UInt64?
     /// System gesamt; nil → kein Wert.
     let watts: Int?
     let cores: Int
     /// nil → die erste Antwort steht aus.
-    let report: AgentReport?
+    var report: AgentReport?
     var remoteRows: [RemoteAgentRow]? = nil
     var notice: String? = nil
 }
@@ -183,6 +182,10 @@ extension AgentStatusDot.State {
 
 /// Rein, ohne Modell – für Snapshots und den Höhentest.
 struct AgentsDashboard: View {
+    @State private var showSavedChats = false
+    @State var showProcesses = false
+    @State private var detailID: String?
+    @AppStorage("agentsHistoryMinutes") private var minutes = 60
     let sections: [AgentHostSection]
     let reserve: AgentsReserve
     /// Gruppe je Chat-id mit Hysterese (R6), vom Modell geführt; fehlt ein Eintrag, gilt idle.
@@ -190,13 +193,15 @@ struct AgentsDashboard: View {
     var sinceMinutes: [String: Int] = [:]
     var historyNow: TimeInterval? = nil
     var promptPreview: (String, Int64) -> String? = { _, _ in nil }
+    var rolloutPreview: (String, RolloutPrompt) -> String? = { _, _ in nil }
     var promptOnHover = false
     /// Aufgeklappte Hauptchats (ids); ihre laufenden Agenten stehen als eingerückte Zeilen darunter.
     var expanded: Set<String> = []
     var onToggle: (String) -> Void = { _ in }
     var armedID: String? = nil
     /// Höhe, ab der die Chat-Liste scrollt (K4b setzt sie aus dem Bildschirm).
-    var listCeiling: Double = .greatestFiniteMagnitude
+    var boardHeightCeiling: CGFloat = .greatestFiniteMagnitude
+    var popoverHeightCeiling: CGFloat = .greatestFiniteMagnitude
     /// nil → kein Quit-Knopf.
     var onQuit: ((AgentChat) -> Void)? = nil
     var onSettings: () -> Void = {}
@@ -205,74 +210,209 @@ struct AgentsDashboard: View {
     var onSelectTab: (AgentsTab) -> Void = { _ in }
     var surface: AgentsSurface = .bubble
     var onPin: () -> Void = {}
+    var alwaysOnTop: Binding<Bool> = .constant(false)
     var keepExpanded = false
     var onKeepExpanded: () -> Void = {}
     var allRowsLimit: Int = AgentsLayout.maxAllRows
     var boardWidth: CGFloat = BoardWidth.defaultWidth
-    var onTimelineHeightChanged: () -> Void = {}
+    var onBoardHeadingHeightChanged: (CGFloat) -> Void = { _ in }
+    var onBoardContentWidthChanged: (CGFloat) -> Void = { _ in }
+    var onPopoverHeightChanged: () -> Void = {}
+    var onHistorySelection: (String?) -> Void = { _ in }
+    var subscriptionUsage: SubscriptionUsageView? = nil
+    var isVisible = true
 
-    private var hosts: [String] { sections.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
+    private var displayed: [AgentHostSection] {
+        guard !showProcesses else { return sections }
+        let now = Date().timeIntervalSince1970
+        return sections.map { section in
+            var copy = section
+            if var report = section.report {
+                let recentWork = report.recentWorkChatIDs
+                report.chats = report.chats.filter {
+                    AgentsLayout.isRecentlyActiveChat($0, at: now) || recentWork.contains($0.id)
+                }
+                copy.report = report
+            }
+            copy.remoteRows = copy.remoteRows?.filter {
+                $0.agent.status == "busy" || $0.agent.status == "waiting"
+                    || ($0.agent.subagents ?? 0) > 0
+                    || $0.agent.status == nil
+            }
+            return copy
+        }
+    }
+
+    private var localReport: AgentReport? { sections.first(where: \.isLocal)?.report }
+    private var workers: [SoloWorker] { localReport?.soloWorkers ?? [] }
+    private var finishedWorkers: [SoloWorker] { localReport?.soloFinishedWorkers ?? [] }
+    private var hosts: [String] { displayed.filter { !$0.isLocal && $0.remoteRows != nil }.map(\.id) }
     private var activeSections: [AgentHostSection] {
-        guard !hosts.isEmpty else { return sections }
+        guard !hosts.isEmpty else { return displayed }
         switch selectedTab {
-        case .all: return Array(sections.filter(\.isLocal).prefix(1))
-        case .local: return sections.filter(\.isLocal)
-        case .host(let alias): return sections.filter { $0.id == alias }
+        case .all: return Array(displayed.filter(\.isLocal).prefix(1))
+        case .local: return displayed.filter(\.isLocal)
+        case .host(let alias): return displayed.filter { $0.id == alias }
         }
     }
     private var combined: (rows: [AgentRow], more: Int)? {
         guard !hosts.isEmpty, selectedTab == .all else { return nil }
-        return AgentsLayout.allRows(local: sections.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
-                                    remote: sections.flatMap { $0.remoteRows ?? [] }, hosts: hosts, frozen: frozenOrder, expanded: expanded, limit: allRowsLimit)
-    }
-
-    /// Sichtbare Streifen bestimmen die Zusatzhöhe der Liste und ob die Legende erscheint.
-    private var timelineExtraHeight: Double {
-        if let combined { return AgentsLayout.timelineExtraHeight(in: combined.rows) }
-        return activeSections.filter { $0.remoteRows == nil }.reduce(0) { height, section in
-            height + AgentsLayout.timelineExtraHeight(in: AgentsLayout.rows(
-                section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil))
-        }
-    }
-
-    /// Töne der Legende ([D4]): nur Modelle und Werkzeuge, die in den sichtbaren Zeilen und Streifen vorkommen.
-    private var legendTones: [DotTone] {
-        let chats = activeSections.flatMap { $0.report?.chats ?? [] }
-        if let combined { return AgentsLayout.legendEntries(rows: combined.rows, chats: chats, now: historyNow) }
-        let rows = activeSections.filter { $0.remoteRows == nil }.flatMap {
-            AgentsLayout.rows($0.report?.chats ?? [], groups: groups, expanded: expanded, frozen: nil)
-        }
-        return AgentsLayout.legendEntries(rows: rows, chats: chats, now: historyNow)
+        return AgentsLayout.allRows(local: displayed.first(where: \.isLocal)?.report?.chats ?? [], groups: groups,
+                                    remote: displayed.flatMap { $0.remoteRows ?? [] }, hosts: hosts, frozen: frozenOrder,
+                                    expanded: expanded, limit: allRowsLimit, workers: workers)
     }
 
     /// **Solange der Zeiger auf den Zeilen steht, steht die Reihenfolge** – wie bei `ProgramList`:
     /// Werte laufen weiter, nur die Plätze bleiben, Neues kommt ans Ende. Eigener Zustand,
     /// nicht der der Programmliste.
     @State private var frozenOrder: [String]?
+    @StateObject private var hoverModel = TimelineHoverModel()
 
     var body: some View {
-        let timelineExtraHeight = timelineExtraHeight
+        let topPadding: CGFloat = 18
+        let bottomPadding: CGFloat = 10
+        let board = surface == .board
+        let ceiling = board ? boardHeightCeiling : popoverHeightCeiling
+        let sectionRows = activeSections.map(sectionView)
+        let reserveHeight = board ? sectionRows.reduce(CGFloat.zero) { $0 + $1.unusedReserveHeight } : 0
+        AgentsPanelLayout(ceiling: max(0, ceiling - topPadding - bottomPadding), fillsHeight: board,
+                          reserveHeight: reserveHeight) {
+            heading.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                if board { onBoardHeadingHeightChanged(height) }
+            }
+            if board {
+                ScrollView(.vertical) {
+                    sectionViews(sectionRows)
+                        .frame(width: max(0, boardWidth - 2 * BoardWidth.inset))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BoardScrollIndicator())
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                // Extend the viewport into the trailing gutter while keeping the cards at their normal inset.
+                .padding(.trailing, -BoardWidth.inset)
+                .onPreferenceChange(BoardRowWidth.self, perform: onBoardContentWidthChanged)
+            } else {
+                ScrollView(.vertical) { sectionViews(sectionRows) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.never)
+            }
+            VStack(spacing: 0) {
+                if board, let local = activeSections.first(where: \.isLocal) {
+                    AgentAppsLine(apps: local.report?.apps ?? [])
+                }
+                footer
+            }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _ in
+                if board { onPopoverHeightChanged() }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _ in
+            if !board { onPopoverHeightChanged() }
+        }
+        .padding(.horizontal, BoardWidth.inset)
+        .padding(.top, topPadding)
+        .padding(.bottom, bottomPadding)
+        .frame(width: surface == .board ? boardWidth : BoardWidth.defaultWidth)
+        .coordinateSpace(name: TimelineHoverCallout.coordinateSpace)
+        .overlay {
+            TimelineHoverOverlayHost(model: hoverModel)
+        }
+        .background(AgentHistoryDetailWindow(detail: detail, baseWidth: surface == .board ? boardWidth : BoardWidth.defaultWidth)
+            .allowsHitTesting(false))
+        .onChange(of: detail?.sourceID) { _, id in if id == nil { selectHistory(nil) } }
+        .onChange(of: selectedTab) { _, _ in hoverModel.clear() }
+        .onChange(of: showProcesses) { _, _ in hoverModel.clear() }
+        .onDisappear {
+            hoverModel.clear()
+            selectHistory(nil)
+        }
+    }
+
+    private var detail: AgentHistoryDetail? {
+        guard let detailID else { return nil }
+        let chat = activeSections.lazy.compactMap { section in
+            section.report?.chats.first { $0.id == detailID }
+        }.first
+        let visibleHostIDs = Set(tabContents(selectedTab).map(\.id))
+        let worker = (workers + finishedWorkers).first {
+            $0.id == detailID && visibleHostIDs.contains(AgentsLayout.soloHost($0))
+        }
+        guard chat != nil || worker != nil else { return nil }
+        return AgentHistoryDetail(chat: chat, now: historyNow, minutes: $minutes,
+            promptOnHover: promptOnHover, promptPreview: promptPreview, dismiss: { selectHistory(nil) },
+            worker: worker, rolloutPreview: rolloutPreview)
+    }
+
+    private func selectHistory(_ id: String?) {
+        guard id != detailID else { return }
+        detailID = id
+        onHistorySelection(id.flatMap { $0.hasPrefix("solo:") ? nil : $0 })
+    }
+
+    private var heading: some View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Nebula.hair).frame(height: 1)
             if !hosts.isEmpty { tabBar }
-            ForEach(Array(activeSections.enumerated()), id: \.element.id) { index, section in
-                if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
-                AgentHostSectionView(
-                    section: section, groups: groups, sinceMinutes: sinceMinutes, historyNow: historyNow, promptPreview: promptPreview, promptOnHover: promptOnHover, expanded: expanded, reserve: reserve, frozen: frozenOrder,
-                    armedID: armedID, listCeiling: listCeiling, onQuit: onQuit, onToggle: onToggle,
-                    onFreeze: { frozenOrder = $0 },
-                    allRows: combined, allSections: sections, fixedChrome: !hosts.isEmpty
-                )
-            }
-            if timelineExtraHeight > 0 { AgentsLegend(tones: legendTones) }
-            footer
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 18)
-        .padding(.bottom, 10)
-        .frame(width: surface == .board ? boardWidth : BoardWidth.defaultWidth)
-        .onChange(of: timelineExtraHeight) { _, _ in onTimelineHeightChanged() }
+    }
+
+    private func sectionView(_ section: AgentHostSection) -> AgentHostSectionView {
+        AgentHostSectionView(
+            section: section, groups: groups, sinceMinutes: sinceMinutes, historyNow: historyNow,
+            promptPreview: promptPreview, rolloutPreview: rolloutPreview, promptOnHover: promptOnHover,
+            expanded: expanded, reserve: reserve, frozen: frozenOrder, armedID: armedID, onQuit: onQuit,
+            onToggle: onToggle, onFreeze: { frozenOrder = $0 }, allRows: combined, allSections: displayed,
+            hasHostTabs: !hosts.isEmpty, compact: surface == .bubble, workers: workers,
+            onHistory: { selectHistory($0) },
+            onContentHeightChanged: { if surface == .board { onPopoverHeightChanged() } },
+            hoverModel: hoverModel,
+            board: surface == .board,
+            isVisible: isVisible
+        )
+    }
+
+    private func sectionViews(_ sections: [AgentHostSectionView]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(sections.enumerated()), id: \.element.section.id) { index, section in
+                if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
+                section
+            }
+            if let report = localReport {
+                let rows = sections.filter { $0.section.isLocal }.flatMap(\.rows)
+                OrchestratorWorkerActivity(workers: OrchestratorWorkerActivity.standaloneWorkers(
+                    tabOrchestratorWorkers(selectedTab), chatIDs: report.orchestratorChatIDs,
+                    rows: rows, expanded: expanded), isVisible: isVisible)
+            }
+            if let host = AgentsLayout.proHistoryHost(tab: selectedTab, hasHostTabs: !hosts.isEmpty),
+               finishedWorkers.contains(where: { AgentsLayout.soloHost($0) == host }) {
+                if isVisible {
+                    TimelineView(.periodic(from: .now, by: 15)) { timeline in
+                        soloHistory(host: host, now: timeline.date.timeIntervalSince1970)
+                    }
+                } else {
+                    soloHistory(host: host, now: Date().timeIntervalSince1970)
+                }
+            }
+        }
+    }
+
+    private func soloHistory(host: String, now: TimeInterval) -> some View {
+        let finished = AgentsLayout.soloHistory(finishedWorkers, host: host, now: now, minutes: minutes)
+        return VStack(alignment: .leading, spacing: 4) {
+            Rectangle().fill(Nebula.hair).frame(height: 1)
+            Text("Solo-Verlauf").font(.system(size: 11, weight: .semibold))
+            if finished.isEmpty {
+                Text("Keine abgeschlossenen Solo-Läufe in diesem Zeitraum.")
+                    .font(.system(size: 11))
+            }
+            ForEach(finished) { worker in
+                SoloWorkerRow(worker: worker, onHistory: { selectHistory(worker.id) })
+                    .measureBoardRow(surface == .board)
+            }
+        }
+        .foregroundStyle(Nebula.body)
+        .padding(.vertical, 6)
     }
 
     private var tabBar: some View {
@@ -280,7 +420,9 @@ struct AgentsDashboard: View {
             ForEach(AgentsLayout.tabs(enabledHosts: hosts), id: \.storageID) { tab in
                 let contents = tabContents(tab)
                 let counts = AgentsLayout.toolCounts(local: contents.flatMap { $0.report?.chats ?? [] },
-                                                     remote: contents.flatMap { $0.remoteRows ?? [] })
+                                                     remote: contents.flatMap { $0.remoteRows ?? [] },
+                                                     workers: tabWorkers(contents),
+                                                     orchestratorWorkers: tabOrchestratorWorkers(tab))
                 Button { onSelectTab(tab) } label: {
                     Text(tab.title)
                         .font(.system(size: 11, weight: .medium))
@@ -316,22 +458,49 @@ struct AgentsDashboard: View {
 
     private func tabContents(_ tab: AgentsTab) -> [AgentHostSection] {
         switch tab {
-        case .all: return sections
-        case .local: return sections.filter(\.isLocal)
-        case .host(let alias): return sections.filter { $0.id == alias }
+        case .all: return displayed
+        case .local: return displayed.filter(\.isLocal)
+        case .host(let alias): return displayed.filter { $0.id == alias }
         }
+    }
+
+    private func tabWorkers(_ contents: [AgentHostSection]) -> [SoloWorker] {
+        let hostIDs = Set(contents.map(\.id))
+        return workers.filter { hostIDs.contains(AgentsLayout.soloHost($0)) }
+    }
+
+    private func tabOrchestratorWorkers(_ tab: AgentsTab) -> [OrchestratorWorkerStatus] {
+        OrchestratorWorkerActivity.liveWorkers(localReport?.orchestratorWorkers ?? [], tab: tab,
+                                               localDevice: LocalDeviceIdentity.label)
     }
 
     private var header: some View {
         let contents = tabContents(selectedTab)
         let count = AgentsCounting.header(local: contents.flatMap { $0.report?.chats ?? [] },
-                                          groups: groups, remote: contents.flatMap { $0.remoteRows ?? [] })
+                                          groups: groups, remote: contents.flatMap { $0.remoteRows ?? [] },
+                                          workers: tabWorkers(contents),
+                                          orchestratorWorkers: tabOrchestratorWorkers(selectedTab))
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 0) {
-                Text("AI agents")
+                Text("KI-Agenten")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Nebula.ink)
-                Spacer(minLength: 0)
+                    .fixedSize()
+                if surface == .board {
+                    BoardDragZone()
+                        .overlay {
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.mute)
+                                .allowsHitTesting(false)
+                        }
+                        .frame(minWidth: 16)
+                        .accessibilityHidden(true)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                AgentHistoryRangePicker(minutes: $minutes)
+                Spacer(minLength: 2)
                 Button(action: onKeepExpanded) {
                     Image(systemName: "rectangle.expand.vertical")
                         .font(.system(size: 12))
@@ -340,14 +509,32 @@ struct AgentsDashboard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Keep chats expanded")
-                .accessibilityLabel("Keep chats expanded")
-                .padding(.trailing, 8)
-                icon(surface == .board ? "xmark" : "pin", action: onPin)
-                    .help(surface == .board ? "Close board" : "Keep on screen")
-                    .accessibilityLabel(surface == .board ? "Close board" : "Keep on screen")
+                .help(AgentsLayout.keepExpandedHelp(enabled: keepExpanded))
+                .accessibilityLabel("Chats aufgeklappt halten")
+                .accessibilityValue(keepExpanded ? "An" : "Aus")
+                .padding(.trailing, 4)
+                if surface == .board {
+                    Button(action: onPin) {
+                        Label("Kompakt", systemImage: "menubar.arrow.up.rectangle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Nebula.body)
+                            .fixedSize()
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Zurück zur kompakten Ansicht in der Menüleiste")
+                    .accessibilityLabel("Zurück zur kompakten Ansicht")
+                } else {
+                    icon("arrow.up.right.square", action: onPin)
+                        .help("KI-Board als Fenster öffnen")
+                        .accessibilityLabel("KI-Board als Fenster öffnen")
+                }
             }
-            .frame(height: 22)
+            .frame(height: 26)
+            subscriptionUsageView
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
             HStack(spacing: 0) {
                 Text(count.text)
                     .font(.system(size: 11))
@@ -355,7 +542,7 @@ struct AgentsDashboard: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
-                Text("Memory")
+                Text("Speicher")
                     .font(.system(size: 11))
                     .foregroundStyle(Nebula.mute)
                     .lineLimit(1)
@@ -365,24 +552,41 @@ struct AgentsDashboard: View {
         }
         // Rechter Rand wie in den Zeilen (6 pt Innenabstand), damit die Köpfe über den Zahlen stehen.
         .padding(.trailing, 6)
-        .frame(height: 44)
+        .padding(.bottom, 4)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var subscriptionUsageView: SubscriptionUsageView {
+        var view = subscriptionUsage ?? SubscriptionUsageView()
+        // Keep the agent list reachable when the usage section is expanded.
+        let budget = surface == .board ? boardHeightCeiling - 250 : popoverHeightCeiling - 160
+        view.heightLimit = min(view.heightLimit, max(0, budget))
+        return view
     }
 
     private var footer: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Nebula.hair).frame(height: 1)
-            HStack(spacing: 14) {
-                // Bis M-R1 gibt es keinen Fernrechner.
-                Text("Routing: not set up")
+            HStack(spacing: surface == .board ? 8 : 14) {
+                Button(showProcesses ? "Aktive Chats" : "Prozesse") { showProcesses.toggle() }.buttonStyle(.plain).font(.caption)
+                Button("Codex-Hauptchats") { showSavedChats.toggle() }
+                    .buttonStyle(.plain)
                     .font(.system(size: 11))
-                    .foregroundStyle(Nebula.mute)
+                    .popover(isPresented: $showSavedChats) { CodexThreads(project: nil) }
                 Spacer(minLength: 0)
+                if surface == .board {
+                    Toggle("Immer oben", isOn: alwaysOnTop)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 11))
+                        .controlSize(.small)
+                        .fixedSize()
+                }
                 icon("gearshape", action: onSettings)
                 icon("questionmark.circle", action: onExplain)
             }
             .frame(maxHeight: .infinity)
         }
-        .frame(height: 40)
+        .frame(height: surface == .board ? 40 : 28)
     }
 
     private func icon(_ name: String, action: @escaping () -> Void) -> some View {
@@ -397,77 +601,179 @@ struct AgentsDashboard: View {
     }
 }
 
-/// Eine kleine Legende für alle Verlauf-Streifen: Modellfarben (nur die zu sehenden), die Treppe „effort“,
-/// wenn Platz ist auch Hauptchat und Agenten. Steht über der Fußzeile; passt nicht alles, entfällt zuerst der
-/// rechte Teil, dann die Treppe (`ViewThatFits`).
-struct AgentsLegend: View {
-    let tones: [DotTone]
+/// Misst Kopf und Fuß zuerst und gibt dem Mittelteil den Platz bis zum Bildschirmrand.
+struct AgentsPanelLayout: Layout {
+    let ceiling: CGFloat
+    let fillsHeight: Bool
+    var reserveHeight: CGFloat = 0
 
-    private func name(_ tone: DotTone) -> String {
-        switch tone {
-        case .model(let model): return model.display
-        case .tool(.codex): return "Codex"
-        case .tool(let tool): return tool.rawValue
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let height = fillsHeight ? proposal.height.flatMap { $0.isFinite ? $0 : nil } : nil
+        let (heading, body, footer) = sizes(width: proposal.width, height: height, subviews: subviews)
+        let chromeHeight = heading.height + footer.height
+        let naturalHeight = chromeHeight + min(max(0, ceiling - chromeHeight), body.height + reserveHeight)
+        return CGSize(width: max(heading.width, body.width, footer.width),
+                      height: height.map { max($0, chromeHeight) } ?? naturalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (heading, body, footer) = sizes(width: bounds.width, height: bounds.height, subviews: subviews)
+        let origins = [bounds.minY, bounds.minY + heading.height, bounds.maxY - footer.height]
+        for (index, size) in [heading, body, footer].enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: origins[index]), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: bounds.width, height: size.height))
         }
     }
 
-    private func text(_ value: String) -> some View {
-        Text(value).font(.system(size: 9)).foregroundStyle(Nebula.mute).lineLimit(1).fixedSize()
+    private func sizes(width: CGFloat?, height: CGFloat?, subviews: Subviews) -> (CGSize, CGSize, CGSize) {
+        let intrinsic = ProposedViewSize(width: width, height: nil)
+        let heading = subviews[0].sizeThatFits(intrinsic)
+        let footer = subviews[2].sizeThatFits(intrinsic)
+        if fillsHeight, let height, let width {
+            // The body takes exactly the remaining height: no need to measure the scroll view again.
+            return (heading, CGSize(width: width, height: Self.bodyHeight(total: height, heading: heading.height,
+                                                                           footer: footer.height)), footer)
+        }
+        let available = max(0, (height ?? ceiling) - heading.height - footer.height)
+        // The scroll view reports its document height when measured without a height proposal.
+        // Keep the same scroll view in the hierarchy when the document starts or stops fitting.
+        let idealBody = subviews[1].sizeThatFits(intrinsic)
+        let bodyHeight = fillsHeight && height != nil ? available : min(available, idealBody.height)
+        let body = CGSize(width: idealBody.width, height: bodyHeight)
+        return (heading, body, footer)
     }
 
-    private var toneItems: some View {
-        HStack(spacing: 7) {
-            ForEach(Array(tones.enumerated()), id: \.offset) { _, tone in
-                HStack(spacing: 3) {
-                    Circle().fill(HistoryPalette.color(tone)).frame(width: 6, height: 6)
-                    text(name(tone))
-                }
-            }
-        }
-    }
-
-    /// Vier Stufen 2/4/6/8 pt hoch: die Balkenhöhe im Streifen ist die Stufe.
-    private var effortItems: some View {
-        HStack(spacing: 3) {
-            HStack(alignment: .bottom, spacing: 1) {
-                ForEach([2, 4, 6, 8], id: \.self) { height in
-                    RoundedRectangle(cornerRadius: 0.5).fill(Nebula.mute).frame(width: 3, height: CGFloat(height))
-                }
-            }
-            text("effort")
-        }
-    }
-
-    private var shapeItems: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 3) {
-                RoundedRectangle(cornerRadius: 1).fill(Nebula.mute).frame(width: 10, height: 4)
-                text("main chat")
-            }
-            HStack(spacing: 3) {
-                VStack(spacing: 1.5) {
-                    Rectangle().fill(Nebula.mute).frame(width: 10, height: 1)
-                    Rectangle().fill(Nebula.mute).frame(width: 10, height: 1)
-                }
-                text("agents")
-            }
-        }
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) { toneItems; Spacer(minLength: 8); effortItems; Spacer().frame(width: 8); shapeItems }
-            HStack(spacing: 0) { toneItems; Spacer(minLength: 8); effortItems }
-            HStack(spacing: 0) { toneItems; Spacer(minLength: 0) }
-        }
-        .padding(.horizontal, 6)
-        .frame(height: CGFloat(AgentsLayout.legendHeight))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Colour is the model. Bar height is the effort. Wide bar main chat, thin lines agents.")
+    static func bodyHeight(total: CGFloat, heading: CGFloat, footer: CGFloat) -> CGFloat {
+        max(0, total - heading - footer)
     }
 }
 
-/// Spaltenbreiten der Zeilen und der Spaltenköpfe (auch von `AgentPastRow` genutzt).
+private struct BoardRowWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Measure the same row with an unconstrained width while drawing it at the current width.
+private struct BoardRowMeasurement: Layout {
+    /// The unconstrained size is only measured again after the row's content changed:
+    /// SwiftUI calls `updateCache` when the subviews change, not on every layout pass.
+    struct Cache { var ideal: CGSize? }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache.ideal = nil }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        subviews[0].sizeThatFits(proposal)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+        let ideal = cache.ideal ?? subviews[0].sizeThatFits(.unspecified)
+        cache.ideal = ideal
+        subviews[1].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: ProposedViewSize(width: ceil(ideal.width), height: 0))
+    }
+}
+
+private struct BoardMeasuresRowsKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False once the board width is user-fixed or already at its maximum; rows then skip measuring.
+    var boardMeasuresRows: Bool {
+        get { self[BoardMeasuresRowsKey.self] }
+        set { self[BoardMeasuresRowsKey.self] = newValue }
+    }
+}
+
+private struct BoardRowMeasurementModifier: ViewModifier {
+    let enabled: Bool
+    @Environment(\.boardMeasuresRows) private var measures
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled && measures {
+            BoardRowMeasurement {
+                content
+                GeometryReader { geometry in
+                    Color.clear.preference(key: BoardRowWidth.self, value: geometry.size.width)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private extension View {
+    func measureBoardRow(_ enabled: Bool) -> some View {
+        modifier(BoardRowMeasurementModifier(enabled: enabled))
+    }
+}
+
+private struct BoardScrollIndicator: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.scheduleUpdate() }
+
+    final class Probe: NSView {
+        private weak var observedDocument: NSView?
+        private weak var observedClip: NSClipView?
+        private var updatePending = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleUpdate()
+        }
+
+        @objc private func geometryChanged(_ notification: Notification) { scheduleUpdate() }
+
+        func scheduleUpdate() {
+            guard !updatePending else { return }
+            updatePending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.updatePending = false
+                self.updateScrollView()
+            }
+        }
+
+        private func updateScrollView() {
+            guard let scroll = enclosingScrollView, let document = scroll.documentView else { return }
+            let clip = scroll.contentView
+            if observedDocument !== document || observedClip !== clip {
+                let notifications = NotificationCenter.default
+                notifications.removeObserver(self)
+                for view in [document, clip] {
+                    view.postsFrameChangedNotifications = true
+                    notifications.addObserver(self, selector: #selector(geometryChanged),
+                                              name: NSView.frameDidChangeNotification, object: view)
+                }
+                observedDocument = document
+                observedClip = clip
+            }
+            if scroll.scrollerStyle != .legacy { scroll.scrollerStyle = .legacy }
+            if !scroll.autohidesScrollers { scroll.autohidesScrollers = true }
+            if scroll.verticalScrollElasticity != .none { scroll.verticalScrollElasticity = .none }
+
+            if document.frame.height <= clip.bounds.height + 0.5 {
+                let top = clip.isFlipped ? document.frame.minY : document.frame.maxY - clip.bounds.height
+                if abs(clip.bounds.minY - top) > 0.5 {
+                    clip.scroll(to: NSPoint(x: clip.bounds.minX, y: top))
+                    scroll.reflectScrolledClipView(clip)
+                }
+            }
+        }
+    }
+}
+
+/// Spaltenbreiten der Zeilen und der Spaltenköpfe.
 enum AgentColumns {
     static let tool: CGFloat = 46
     static let memory: CGFloat = 56
@@ -528,85 +834,88 @@ private struct MetricColumn: View {
     }
 }
 
-/// Kopf, Zeilenblock und Apps-Zeile eines Rechners. Die Höhe kommt allein aus der Reserve.
+/// Kopf, Zeilenblock und Apps-Zeile eines Rechners.
 struct AgentHostSectionView: View {
+    @AppStorage("agentsHistoryMinutes") private var minutes = 60
+    let workers: [SoloWorker]
     let section: AgentHostSection
     let groups: [String: AgentGroup]
     let sinceMinutes: [String: Int]
     let historyNow: TimeInterval?
     let promptPreview: (String, Int64) -> String?
+    let rolloutPreview: (String, RolloutPrompt) -> String?
     let promptOnHover: Bool
-    @State private var historyHover: HistoryHover?
-    @State private var hoverPrompt: String?
+    private let historyHover: HistoryHover?
+    private let hoverPrompt: String?
     let expanded: Set<String>
     let reserve: AgentsReserve
     let frozen: [String]?
     let armedID: String?
-    let listCeiling: Double
     let onQuit: ((AgentChat) -> Void)?
     let onToggle: (String) -> Void
     let onFreeze: ([String]?) -> Void
+    let onHistory: (String) -> Void
+    let onContentHeightChanged: () -> Void
+    let hoverModel: TimelineHoverModel?
 
     var allRows: (rows: [AgentRow], more: Int)? = nil
     var allSections: [AgentHostSection] = []
-    var fixedChrome = false
+    let hasHostTabs: Bool
+    let compact: Bool
+    let board: Bool
+    let isVisible: Bool
 
     /// Der Testeinstieg setzt nur View-Zustand, niemals Modell- oder Feed-Felder.
     init(section: AgentHostSection, groups: [String: AgentGroup], sinceMinutes: [String: Int] = [:],
          historyNow: TimeInterval?, promptPreview: @escaping (String, Int64) -> String? = { _, _ in nil },
+         rolloutPreview: @escaping (String, RolloutPrompt) -> String? = { _, _ in nil },
          promptOnHover: Bool = false, expanded: Set<String>, reserve: AgentsReserve, frozen: [String]? = nil,
-         armedID: String? = nil, listCeiling: Double = .greatestFiniteMagnitude,
+         armedID: String? = nil,
          onQuit: ((AgentChat) -> Void)? = nil, onToggle: @escaping (String) -> Void = { _ in },
          onFreeze: @escaping ([String]?) -> Void = { _ in },
          allRows: (rows: [AgentRow], more: Int)? = nil, allSections: [AgentHostSection] = [],
-         fixedChrome: Bool = false, historyHover: HistoryHover? = nil, hoverPrompt: String? = nil) {
+         hasHostTabs: Bool = false, compact: Bool = false,
+         workers: [SoloWorker] = [],
+         historyHover: HistoryHover? = nil, hoverPrompt: String? = nil,
+         onHistory: @escaping (String) -> Void = { _ in },
+         onContentHeightChanged: @escaping () -> Void = {},
+         hoverModel: TimelineHoverModel? = nil,
+         board: Bool = false, isVisible: Bool = true) {
         self.section = section
         self.groups = groups
         self.sinceMinutes = sinceMinutes
         self.historyNow = historyNow
         self.promptPreview = promptPreview
+        self.rolloutPreview = rolloutPreview
         self.promptOnHover = promptOnHover
         self.expanded = expanded
         self.reserve = reserve
         self.frozen = frozen
         self.armedID = armedID
-        self.listCeiling = listCeiling
         self.onQuit = onQuit
         self.onToggle = onToggle
         self.onFreeze = onFreeze
+        self.onHistory = onHistory
+        self.onContentHeightChanged = onContentHeightChanged
+        self.hoverModel = hoverModel
         self.allRows = allRows
         self.allSections = allSections
-        self.fixedChrome = fixedChrome
-        _historyHover = State(initialValue: historyHover)
-        _hoverPrompt = State(initialValue: hoverPrompt)
-    }
-
-    private func clearHistoryHover() {
-        historyHover = nil
-        hoverPrompt = nil
-    }
-
-    private func updateHistoryHover(_ hit: HistoryHover?, chatID: String) {
-        let next = hit.map { HistoryHover(chatID: chatID, phase: $0.phase, agentID: $0.agentID) }
-        guard next != historyHover else { return }
-        historyHover = next
-        hoverPrompt = nil
-        if let next, next.agentID == nil, let offset = next.phase?.promptOffset, promptOnHover {
-            hoverPrompt = promptPreview(chatID, offset)
-        }
-    }
-
-    private func hoveredAgent(in chat: AgentChat?) -> SubagentInfo? {
-        guard let id = historyHover?.agentID else { return nil }
-        return ((chat?.subagents ?? []) + (chat?.pastAgents ?? [])).first { $0.id == id }
+        self.hasHostTabs = hasHostTabs
+        self.compact = compact
+        self.board = board
+        self.isVisible = isVisible
+        self.workers = workers
+        self.historyHover = historyHover
+        self.hoverPrompt = hoverPrompt
     }
 
     private static let rowHeight = CGFloat(AgentsLayout.rowHeight)
 
-    private var rows: [AgentRow] {
+    fileprivate var rows: [AgentRow] {
         if let allRows { return allRows.rows }
-        if let remote = section.remoteRows { return remote.map { .remote($0) } }
-        return AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
+        let native = section.remoteRows?.map { AgentRow.remote($0) }
+            ?? AgentsLayout.rows(section.report?.chats ?? [], groups: groups, expanded: expanded, frozen: frozen)
+        return native + AgentsLayout.soloRows(workers, host: section.id)
     }
 
     /// Chat zu einer Zeile des Verlaufs: im Reiter „All“ stehen die Chats in allen Rechnerabschnitten.
@@ -619,116 +928,111 @@ struct AgentHostSectionView: View {
     }
 
     private func lane(of agent: SubagentInfo, in chatID: String) -> AgentLane? {
-        chat(chatID)?.history?.lanes.first { $0.agentID == agent.id }
+        chat(chatID)?.history?.lanes.filter { $0.agentID == agent.id }.max { $0.start < $1.start }
     }
+
+    private var notice: String? { allRows == nil ? section.notice : nil }
+
+    private func unusedSlots(rowCount: Int) -> Int {
+        let used = max(1, rowCount + (notice != nil ? 1 : 0))
+        return AgentsLayout.slots(reserve: reserve, used: used) - used
+    }
+
+    var unusedReserveHeight: CGFloat { CGFloat(unusedSlots(rowCount: rows.count)) * Self.rowHeight }
 
     var body: some View {
         let rows = rows
         let blocks = AgentsLayout.blockParts(rows)
-        let notice = allRows == nil ? section.notice : nil
         let empty = rows.isEmpty && (allRows != nil || section.remoteRows != nil || section.report?.chats.isEmpty == true)
-        let used = max(1, rows.count + (notice != nil ? 1 : 0))
-        let slots = AgentsLayout.slots(reserve: reserve, used: used)
+        let placeholder = notice ?? (empty ? "Keine aktiven Agenten" : nil)
         VStack(spacing: 0) {
-            if fixedChrome {
-                // Gleicher Rand in allen Reitern; Fernrechner bekommen keinen lokalen Last-Block.
-                // Im Reiter „All“ beginnt die Liste direkt unter der Reiterleiste, der Platz steht unten.
-                if allRows == nil {
-                    VStack(spacing: 0) {
-                        hostHeader(for: section, working: 0)
-                        if section.isLocal { loadBlock }
-                        else { Color.clear.frame(height: AgentsLayout.loadBlockHeight) }
-                    }
-                    .frame(height: 34 + AgentsLayout.loadBlockHeight)
-                }
-            } else {
-                hostHeader(for: section, working: 0)
+            if allRows == nil {
+                hostHeader(for: section, working: working(in: section))
                 if section.isLocal { loadBlock }
+                else if !compact && hasHostTabs { Color.clear.frame(height: AgentsLayout.loadBlockHeight) }
             }
-            // Wie die Programmliste: feste Höhe, ab dem Deckel scrollt sie; keine Rollbalken.
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        Group {
-                        switch row {
-                        case .host(let id):
-                            overviewHeader(id: id, first: index == 0)
-                        case .remote(let remote):
-                            RemoteAgentChatRow(row: remote,
-                                section: allSections.first { $0.id == remote.host } ?? section)
-                        case .chat(let chat):
-                            AgentChatRow(chat: chat, section: section, armedID: armedID,
-                                         expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
-                                         allowsExpansion: true,
-                                         sinceMinutes: sinceMinutes[chat.id])
-                        case .agent(let chatID, let agent):
-                            AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow,
-                                        highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
-                        case .more(_, let count):
-                            AgentMoreRow(count: count)
-                        case .timeline(let chatID):
-                            let chat = chat(chatID)
-                            AgentsTimelineRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
-                                              agentsRunning: (chat?.workingAgents ?? 0) > 0,
-                                              now: historyNow, indent: AgentColumns.indent,
-                                              tool: chat.flatMap { AgentsLayout.isStandaloneRun($0) ? AgentTool.codex : nil } ?? .claude,
-                                              hover: historyHover?.chatID == chatID ? historyHover : nil,
-                                              onHover: { updateHistoryHover($0, chatID: chatID) })
-                                .equatable()
-                        case .summary(let chatID):
-                            let chat = chat(chatID)
-                            AgentsSummaryRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
-                                             agentsRunning: (chat?.workingAgents ?? 0) > 0,
-                                             now: historyNow, indent: AgentColumns.indent,
-                                             hover: historyHover?.chatID == chatID ? historyHover : nil,
-                                             agent: hoveredAgent(in: chat), hoverPrompt: hoverPrompt)
-                                .equatable()
-                        case .pastAgent(let chatID, let agent):
-                            AgentPastRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow,
-                                         highlighted: historyHover?.chatID == chatID && historyHover?.agentID == agent.id)
-                        case .earlier(_, let count):
-                            AgentMoreRow(count: count, word: "earlier")
-                        }
-                        }
-                        // [D9] Jede Zeile zeichnet ihr Stück von Fläche und Rahmen des Chat-Blocks selbst.
-                        .background(ChatBlockBackground(block: blocks[index]))
+            let list = VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    Group {
+                    switch row {
+                    case .host(let id):
+                        overviewHeader(id: id, first: index == 0)
+                    case .remote(let remote):
+                        RemoteAgentChatRow(row: remote,
+                            section: allSections.first { $0.id == remote.host } ?? section)
+                            .measureBoardRow(board)
+                    case .solo(let worker):
+                        SoloWorkerRow(worker: worker, onHistory: { onHistory(worker.id) })
+                            .measureBoardRow(board)
+                    case .chat(let chat):
+                        AgentChatRow(chat: chat, section: section, armedID: armedID,
+                                     expanded: expanded.contains(chat.id), onQuit: onQuit, onToggle: onToggle,
+                                     sinceMinutes: sinceMinutes[chat.id], onHistory: { onHistory(chat.id) })
+                            .measureBoardRow(board)
+                    case .agent(let chatID, let agent):
+                        AgentSubRow(agent: agent, lane: lane(of: agent, in: chatID), now: historyNow)
+                            .measureBoardRow(board)
+                    case .more(_, let count):
+                        AgentMoreRow(count: count)
+                    case .timeline(let chatID):
+                        let chat = chat(chatID)
+                        AgentsTimelineRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
+                                          agentsRunning: (chat?.workingAgents ?? 0) > 0,
+                                          now: historyNow, indent: 6,
+                                          tool: chat.map(AgentsLayout.chatTool) ?? .claude, mainModel: chat?.model,
+                                          mainHost: AgentsLayout.deviceName("local"),
+                                          mainRole: chat?.desktopIsInteractive == false ? "Thread" : "Main",
+                                          minutes: minutes, hover: historyHover?.chatID == chatID ? historyHover : nil,
+                                          hoverPrompt: historyHover?.chatID == chatID ? hoverPrompt : nil,
+                                          promptOnHover: promptOnHover, promptPreview: { promptPreview(chatID, $0) },
+                                          rolloutPreview: { rolloutPreview(chatID, $0) },
+                                          workerTasks: chat.map(AgentsLayout.workerTasks) ?? [:],
+                                          workerBadges: chat?.soloTaskBadges ?? [],
+                                          hoverModel: hoverModel,
+                                          hoverOwner: chatID, isVisible: isVisible)
+                            .equatable()
+                    case .summary(let chatID):
+                        let chat = chat(chatID)
+                        AgentsSummaryRow(history: chat?.history, live: chat.map(HistoryRules.live(for:)) ?? .idle,
+                                         agentsRunning: (chat?.workingAgents ?? 0) > 0,
+                                         now: historyNow, indent: 6,
+                                         minutes: minutes)
+                            .equatable()
                     }
-                    if notice != nil || empty {
-                        Text(notice ?? "No agents running")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Nebula.mute)
-                            .padding(.horizontal, 6)
-                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
                     }
-                    if rows.isEmpty && !empty && notice == nil { Color.clear.frame(height: Self.rowHeight) }
-                    ForEach(0..<(slots - used), id: \.self) { _ in
-                        Color.clear.frame(height: Self.rowHeight)
+                    // [D9] Jede Zeile zeichnet ihr Stück von Fläche und Rahmen des Chat-Blocks selbst.
+                    .background(ChatBlockBackground(block: blocks[index]))
+                }
+                if let placeholder {
+                    Text(placeholder)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Nebula.mute)
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
+                }
+                if !compact {
+                    if rows.isEmpty && placeholder == nil { Color.clear.frame(height: Self.rowHeight) }
+                    if !board {
+                        ForEach(0..<unusedSlots(rowCount: rows.count), id: \.self) { _ in
+                            Color.clear.frame(height: Self.rowHeight)
+                        }
                     }
                 }
             }
-            .scrollIndicators(.never)
-            .frame(height: CGFloat(AgentsLayout.listHeight(slots: slots, ceiling: listCeiling, rows: rows)))
-            .onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
-            if reserve.appsLine {
-                if section.isLocal { appsLine } else { Color.clear.frame(height: 22) }
-            }
-            // Reiter „All“: der Platz von Rechnerzeile und Last-Block (gleiche Gesamthöhe wie die Einzelreiter) steht unten.
-            if fixedChrome && allRows != nil {
-                Color.clear.frame(height: 34 + AgentsLayout.loadBlockHeight)
+            list.onHover { inside in onFreeze(inside ? rows.map(\.id) : nil) }
+            if compact && section.isLocal {
+                AgentAppsLine(apps: section.report?.apps ?? [], leadingInset: 16)
             }
         }
-        .onChange(of: historyNow) { _, _ in clearHistoryHover() }
-        .onChange(of: promptOnHover) { _, _ in clearHistoryHover() }
-        .onChange(of: expanded) { _, value in
-            if let historyHover,
-               !AgentsLayout.hoverStillValid(historyHover, expanded: value, promptOnHover: promptOnHover) {
-                clearHistoryHover()
-            }
-        }
-        .onDisappear { clearHistoryHover() }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { _ in onContentHeightChanged() }
     }
 
     // MARK: Kopf
+
+    private func working(in section: AgentHostSection) -> Int {
+        AgentsLayout.hostWorking(local: section.report?.chats ?? [], remote: section.remoteRows ?? [],
+            workers: workers.filter { AgentsLayout.soloHost($0) == section.id })
+    }
 
     private func dot(_ step: Int?) -> some View {
         let color: Color
@@ -745,12 +1049,9 @@ struct AgentHostSectionView: View {
     @ViewBuilder
     private func overviewHeader(id: String, first: Bool) -> some View {
         if let target = allSections.first(where: { $0.id == id }) {
-            let working = target.notice != nil ? 0
-                : AgentsLayout.hostWorking(local: target.isLocal ? (target.report?.chats ?? []) : [],
-                                           remote: target.isLocal ? [] : (target.remoteRows ?? []))
             VStack(spacing: 0) {
                 Color.clear.frame(height: 6)
-                hostHeader(for: target, working: working, showsNotice: true)
+                hostHeader(for: target, working: working(in: target), showsNotice: true)
             }
             .frame(height: Self.rowHeight)
             .overlay(alignment: .top) {
@@ -765,49 +1066,65 @@ struct AgentHostSectionView: View {
     /// `showsNotice`: Rechner ohne Daten mit gedimmtem Namen und Hinweistext statt Punkten und Werten.
     private func hostHeader(for section: AgentHostSection, working: Int, showsNotice: Bool = false) -> some View {
         let answered = section.report != nil || (section.remoteRows != nil && section.notice == nil)
-        let compute = section.computePercent.map { Share.label(min(max($0, 0), 100)) }
+        let compute = section.notice == nil ? section.deviceLoad : nil
         var memory: String?
         if answered, let used = section.usedBytes, let total = section.totalBytes {
             memory = AgentsLayout.memoryHeader(used: used, total: total)
         }
         let watts = section.watts.map { "\($0) W" }
         let notice = showsNotice ? section.notice : nil
-        return HStack(spacing: 8) {
-            Text(AgentText.clean(section.name))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(notice != nil ? Nebula.mute : Nebula.ink)
-                .lineLimit(1)
-                .frame(width: 92, alignment: .leading)
-            if let notice {
-                Text(notice)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Nebula.mute)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Text(AgentText.clean(section.name))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(notice != nil ? Nebula.mute : Nebula.ink)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-            } else {
-                HStack(spacing: 3) {
-                    dot(answered ? section.ramStep : nil)
-                    dot(answered ? section.computeStep : nil)
-                }
-                Text(answered ? (compute ?? "—") : "—")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Nebula.body)
-                    .frame(width: 40, alignment: .trailing)
-                Text(memory ?? "—")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(Nebula.body)
-                Spacer(minLength: 0)
-                if working > 0 {
-                    Text("\(working) working")
+                    .frame(width: 80, alignment: .leading)
+                if let notice {
+                    Text(notice)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                    Spacer(minLength: 0)
+                    if working > 0 {
+                        Text("\(working) aktiv").font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Nebula.body)
+                    }
+                } else {
+                    HStack(spacing: 3) {
+                        dot(answered ? section.ramStep : nil)
+                        dot(answered ? section.cpuStep : nil)
+                    }
+                    Text(compute?.cpuLabel ?? AgentDeviceLoad.missingCPULabel)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Nebula.ink)
+                        .fixedSize()
+                        .help(AgentDeviceLoad.help)
+                    Text(memory ?? "—")
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Nebula.body)
+                    Spacer(minLength: 0)
+                    if working > 0 {
+                        Text("\(working) aktiv")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(Nebula.body)
+                    } else if showsNotice && !section.isLocal && answered {
+                        Text("Leerlauf")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Nebula.mute)
+                    }
+                    Text(answered ? (watts ?? "—") : "—")
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Nebula.body)
                 }
-                Text(answered ? (watts ?? "—") : "—")
+            }
+            if notice == nil {
+                Text(compute?.gpuLabel ?? AgentDeviceLoad.missingGPULabel)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(Nebula.body)
+                    .padding(.leading, 113)
             }
         }
+        .lineLimit(1)
         .frame(height: 34)
     }
 
@@ -831,7 +1148,7 @@ struct AgentHostSectionView: View {
         return VStack(spacing: 0) {
             loadLine("Claude", value: load == nil ? "—" : claudeValue, parts: claudeParts)
             loadLine("Chats", value: load.map { Share.label($0.chatsCPU) } ?? "—", parts: chatParts)
-            loadLine("Other", value: nil, parts: load == nil ? "—" : (other.isEmpty ? "—" : other.joined(separator: " · ")))
+            loadLine("Sonstige", value: nil, parts: load == nil ? "—" : (other.isEmpty ? "—" : other.joined(separator: " · ")))
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 6)
@@ -860,32 +1177,109 @@ struct AgentHostSectionView: View {
         }
         .frame(height: 16)
     }
+}
 
-    // MARK: Zeilen
+private struct AgentAppsLine: View {
+    let apps: [AgentApp]
+    var leadingInset: CGFloat = 0
 
-    private var appsLine: some View {
-        let apps = (section.report?.apps ?? []).filter { $0.footprint > 0 }
-        let text = apps.isEmpty ? "" : "Apps: " + apps
-            .map { "\(AgentText.clean($0.name)) \(ByteFormat.compact($0.footprint))" }
-            .joined(separator: " · ")
-        return Text(text)
-            .font(.system(size: 10))
-            .foregroundStyle(Nebula.mute)
+    var body: some View {
+        let measuredApps = apps.filter { $0.footprint > 0 }
+        if !measuredApps.isEmpty {
+            let text = measuredApps
+                .map { "\(AgentText.clean($0.name)) \(ByteFormat.compact($0.footprint))" }
+                .joined(separator: " · ")
+            Text("Apps: " + text)
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .lineLimit(1)
+                .padding(.leading, leadingInset)
+                .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+                .help("Apps: " + text)
+        }
+    }
+}
+
+private struct SoloWorkerRow: View {
+    let worker: SoloWorker
+    let onHistory: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentHistoryZoomButton(action: onHistory)
+            AgentStatusDot(state: worker.job.ended == nil
+                ? .working(HistoryPalette.color(worker.model.model, fallback: .tool(worker.tool))) : .idle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(worker.title).font(.system(size: 12)).foregroundStyle(Nebula.ink)
+                let status = worker.job.ended.map {
+                    "Fertig " + Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened)
+                } ?? worker.status
+                let model = ModelName.text(worker.model)
+                HStack(spacing: 4) {
+                    let full = Text([worker.projectLabel, model, status].compactMap { $0 }.joined(separator: " · "))
+                    if let badge = worker.taskBadge {
+                        SoloPhaseMark(badge: badge)
+                        ViewThatFits(in: .horizontal) {
+                            full
+                            Text([model, status].compactMap { $0 }.joined(separator: " · "))
+                            Text(model ?? status)
+                            Text(HistoryText.trackLabel(role: worker.job.workerName,
+                                                        model: worker.model.model, effort: worker.model.effort))
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    } else {
+                        full
+                    }
+                }
+                .font(.system(size: 10)).foregroundStyle(Nebula.body)
+            }
             .lineLimit(1)
-            .padding(.leading, 16)
-            .frame(maxWidth: .infinity, minHeight: 22, maxHeight: 22, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: CGFloat(AgentsLayout.rowHeight))
+            Group {
+                if let url = worker.parentURL {
+                    Link(worker.parentContext, destination: url)
+                } else {
+                    Text(worker.parentContext)
+                }
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(Nebula.body)
+            .lineLimit(1)
+            .frame(maxWidth: 124, alignment: .leading)
+            .help(worker.parentHelp)
+        }
+        .padding(.horizontal, 8)
+    }
+}
+
+private struct AgentHistoryZoomButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 9))
+                .foregroundStyle(Nebula.body)
+                .frame(width: 16, height: CGFloat(AgentsLayout.rowHeight))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Verlauf im großen Fenster öffnen")
+        .accessibilityLabel("Verlauf vergrößern")
     }
 }
 
 private struct AgentChatRow: View {
+    @State private var showCodexThreads = false
     let chat: AgentChat
     let section: AgentHostSection
     let armedID: String?
     let expanded: Bool
     let onQuit: ((AgentChat) -> Void)?
     let onToggle: (String) -> Void
-    var allowsExpansion = true
     var sinceMinutes: Int? = nil
+    var onHistory: () -> Void = {}
 
     private var memoryShare: Double {
         guard let total = section.totalBytes, total > 0 else { return 0 }
@@ -899,13 +1293,18 @@ private struct AgentChatRow: View {
 
     private var toolColor: Color? { AgentToolColor.color(for: chat.kind) }
 
-    /// Unterzeile ([D2], [D6]): die erste der drei Fassungen, die passt; `emphasized` in `Nebula.ink`, Rest `Nebula.mute`.
+    /// Unterzeile ([D2], [D6]): die erste passende Fassung, mit kompaktem Modell neben Phasenmarken.
     private var detailLine: some View {
         let versions = AgentsLayout.details(chat, cores: section.cores, sinceMinutes: sinceMinutes, expanded: expanded)
         return ViewThatFits(in: .horizontal) {
             // `.tail` gilt für alle; nur die letzte Fassung wird je abgeschnitten (Rückfall).
             ForEach(Array(versions.enumerated()), id: \.offset) { _, parts in
                 detailText(parts).truncationMode(.tail)
+            }
+            if !chat.soloTaskBadges.isEmpty, let model = chat.model?.model {
+                let label = HistoryText.trackLabel(role: model, model: model, effort: chat.model?.effort)
+                detailText([DetailPart(text: label)])
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
     }
@@ -924,13 +1323,15 @@ private struct AgentChatRow: View {
     private var toolPill: some View {
         HStack(spacing: 0) {
             if let name = AgentsLayout.label(chat).tool, let color = toolColor {
-                Text(name)
+                ToolWordmark(name: name, color: color, working: {
+                    if case .working = dotState { return true }
+                    return chat.workingAgents > 0
+                }())
+                    .fixedSize()
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(color)
                     .lineLimit(1)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(color.opacity(0.18)))
+
             }
             Spacer(minLength: 0)
         }
@@ -978,7 +1379,7 @@ private struct AgentChatRow: View {
     /// Pfeil für aufklappbare Chats; sonst bleibt die Spalte leer. Keine Animation beim Umschalten.
     @ViewBuilder
     private var chevron: some View {
-        if allowsExpansion && AgentsLayout.canExpand(chat) {
+        if AgentsLayout.canExpand(chat) {
             Button { onToggle(chat.id) } label: {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8))
@@ -988,42 +1389,99 @@ private struct AgentChatRow: View {
             }
             .buttonStyle(.plain)
             .transaction { $0.animation = nil }
-            .accessibilityLabel(expanded ? "Hide agents" : "Show agents")
+            .accessibilityLabel(expanded ? "Chat zuklappen" : "Chat aufklappen")
         } else {
             Color.clear.frame(width: AgentColumns.chevron, height: CGFloat(AgentsLayout.rowHeight))
         }
     }
 
-    var body: some View {
-        let row = HStack(spacing: AgentColumns.gap) {
-            chevron
-            AgentStatusDot(state: dotState)
-                .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
-            // „left running“ hat kein Werkzeug: der Platz geht an den Titel (dort steht der Quit-Hinweis).
+    private var chatTitle: some View {
+        Group {
+            if showsQuit && armed {
+                Text("Erneut klicken zum Beenden: \(AgentText.clean(processName))").foregroundStyle(Nebula.ink)
+            } else if chat.desktopURL != nil {
+                Text(AgentText.clean(chat.title)).foregroundStyle(Nebula.ink)
+            } else {
+                title
+            }
+        }
+        .font(.system(size: 12))
+    }
+
+    private var chatBody: some View {
+        HStack(spacing: AgentColumns.gap) {
+            if toolColor == nil {
+                AgentStatusDot(state: dotState)
+                    .frame(width: AgentColumns.status, height: CGFloat(AgentsLayout.rowHeight))
+            }
             if toolColor != nil { toolPill }
             VStack(alignment: .leading, spacing: 2) {
-                Group {
-                    if showsQuit && armed {
-                        Text("Click again to quit \(AgentText.clean(processName))")
-                            .foregroundStyle(Nebula.ink)
+                if chat.soloTaskBadges.isEmpty {
+                    chatTitle
+                    detailLine
+                } else {
+                    if let path = chat.project?.path {
+                        chatTitle.help(AgentText.clean(path))
                     } else {
-                        title
+                        chatTitle
                     }
+                    HStack(spacing: 5) {
+                        detailLine
+                        SoloPhaseMarks(badges: chat.soloTaskBadges)
+                    }
+                    .accessibilityElement(children: .contain)
                 }
-                .font(.system(size: 12))
-                detailLine
             }
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
+            if !AgentsLayout.showsChatMemory(chat, sinceMinutes: sinceMinutes) {
+                if let minutes = chat.waitingSince.map({ max(0, Int(Date().timeIntervalSince1970 - $0) / 60) }) ?? sinceMinutes,
+                   chat.activity == .waitingForUser {
+                    Text(minutes < 1 ? "wartet <1 Min." : "wartet \(minutes) Min.")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                MetricColumn(text: ByteFormat.compact(chat.footprint), share: memoryShare,
+                             width: AgentColumns.memory, tint: toolColor)
+            }
+        }
+        .frame(height: CGFloat(AgentsLayout.rowHeight))
+        .contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let row = HStack(spacing: AgentColumns.gap) {
+            chevron
+            if chat.role == .main || AgentsLayout.isStandaloneRun(chat) || chat.history != nil {
+                AgentHistoryZoomButton(action: onHistory)
+            }
+            if AgentsLayout.canExpand(chat) {
+                Button { onToggle(chat.id) } label: { chatBody }
+                    .buttonStyle(.plain)
+                    .transaction { $0.animation = nil }
+                    .accessibilityHint(expanded ? "Chat zuklappen" : "Chat aufklappen")
+            } else {
+                chatBody
+            }
+            if chat.desktopURL == nil, chat.kind == .chat(.codex), section.isLocal, let path = chat.project?.path {
+                Button { showCodexThreads.toggle() } label: { Image(systemName: "text.bubble") }
+                    .buttonStyle(.plain).help("Codex-Hauptchats anzeigen")
+                    .accessibilityLabel("Codex-Hauptchats anzeigen")
+                    .popover(isPresented: $showCodexThreads) { CodexThreads(project: path) }
+            }
             if showsQuit { quitButton }
-            MetricColumn(text: ByteFormat.compact(chat.footprint), share: memoryShare,
-                         width: AgentColumns.memory, tint: toolColor)
+            if let url = chat.desktopURL {
+                Link(destination: url) { Image(systemName: "arrow.up.forward") }
+                    .buttonStyle(.plain).help("Hauptchat in Codex öffnen")
+            }
+
         }
         .padding(.horizontal, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
         // Fläche und gestrichelter Rahmen des Chats liefert `ChatBlockBackground` ([D9]).
-        if let path = chat.project?.path {
+        if chat.soloTaskBadges.isEmpty, let path = chat.project?.path {
             row.help(AgentText.clean(path))
         } else {
             row
@@ -1036,7 +1494,6 @@ private struct AgentSubRow: View {
     let agent: SubagentInfo
     var lane: AgentLane? = nil
     var now: TimeInterval? = nil
-    var highlighted = false
 
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
@@ -1058,7 +1515,6 @@ private struct AgentSubRow: View {
         .padding(.leading, AgentColumns.indent)
         .padding(.trailing, 6)
         .frame(height: CGFloat(AgentsLayout.rowHeight))
-        .background(Rectangle().fill(Color.white.opacity(highlighted ? 0.04 : 0)))
     }
 }
 
@@ -1132,13 +1588,12 @@ private struct ChatBlockEdge: Shape {
     }
 }
 
-/// Überlauf der Agentenliste: „+ n more“ oder „+ n earlier“.
+/// Überlauf der Agentenliste.
 private struct AgentMoreRow: View {
     let count: Int
-    var word = "more"
 
     var body: some View {
-        Text("+ \(count) \(word)")
+        Text("+ \(count) weitere")
             .font(.system(size: 11))
             .foregroundStyle(Nebula.mute)
             .padding(.leading, AgentColumns.indent)
@@ -1150,31 +1605,46 @@ private struct AgentMoreRow: View {
 /// Hängt `AgentsDashboard` ans Modell.
 struct AgentsView: View {
     @Environment(\.agentsSurface) private var surface
+    @State private var isWindowVisible = false
     let model: MonitorModel
     @ObservedObject var feed: AgentsFeed
     let explain: () -> Void
     let boardWidth: CGFloat
+    let alwaysOnTop: Binding<Bool>
+    let boardHeightCeiling: CGFloat
+    let onBoardHeadingHeightChanged: (CGFloat) -> Void
+    let onBoardContentWidthChanged: (CGFloat) -> Void
 
-    init(model: MonitorModel, boardWidth: CGFloat = BoardWidth.defaultWidth, explain: @escaping () -> Void) {
+    init(model: MonitorModel, boardWidth: CGFloat = BoardWidth.defaultWidth,
+         alwaysOnTop: Binding<Bool> = .constant(false),
+         boardHeightCeiling: CGFloat = .greatestFiniteMagnitude,
+         onBoardHeadingHeightChanged: @escaping (CGFloat) -> Void = { _ in },
+         onBoardContentWidthChanged: @escaping (CGFloat) -> Void = { _ in }, explain: @escaping () -> Void) {
         self.model = model
         self.feed = model.agentsFeed
         self.boardWidth = boardWidth
+        self.alwaysOnTop = alwaysOnTop
+        self.boardHeightCeiling = boardHeightCeiling
+        self.onBoardHeadingHeightChanged = onBoardHeadingHeightChanged
+        self.onBoardContentWidthChanged = onBoardContentWidthChanged
         self.explain = explain
     }
 
     var body: some View {
         AgentsDashboard(
             sections: [localSection] + remoteSections,
-            reserve: feed.state.reserve[surface],
+            reserve: feed.state.reserve,
             groups: feed.state.groups,
             sinceMinutes: feed.state.sinceMinutes,
             historyNow: feed.state.historyNow,
             promptPreview: { model.agentPromptPreview(chatID: $0, offset: $1) },
+            rolloutPreview: { model.agentRolloutPromptPreview(chatID: $0, prompt: $1) },
             promptOnHover: feed.state.promptOnHover,
             expanded: feed.state.expanded,
             onToggle: { model.toggleAgentChat($0, surface: surface) },
             armedID: feed.state.armedID,
-            listCeiling: feed.state.listCeiling,
+            boardHeightCeiling: boardHeightCeiling,
+            popoverHeightCeiling: feed.state.popoverHeightCeiling,
             onQuit: { model.quitLeftRunning($0) },
             onSettings: {
                 if surface == .board { AppDelegate.menuBar?.openBubbleFromBoard(page: .settings) }
@@ -1188,69 +1658,89 @@ struct AgentsView: View {
             onSelectTab: { model.selectAgentsTab(AgentsLayout.storageKey($0), surface: surface) },
             surface: surface,
             onPin: {
-                if surface == .board { FloatingWindow.unpinAgentsBoard() }
+                if surface == .board { AppDelegate.menuBar?.returnAgentsToPopover() }
                 else { FloatingWindow.pinAgentsBoard(model: model) }
             },
+            alwaysOnTop: alwaysOnTop,
             keepExpanded: feed.state.keepExpanded,
             onKeepExpanded: { model.setAgentsKeepExpanded(!feed.state.keepExpanded, surface: surface) },
             allRowsLimit: allRowsLimit,
             boardWidth: boardWidth,
-            onTimelineHeightChanged: { model.agentTimelineHeightChanged() }
+            onBoardHeadingHeightChanged: onBoardHeadingHeightChanged,
+            onBoardContentWidthChanged: onBoardContentWidthChanged,
+            onPopoverHeightChanged: { model.agentPopoverSizeChanged.send() },
+            onHistorySelection: { model.selectAgentHistory($0, surface: surface) },
+            isVisible: feed.isVisible && isWindowVisible
         )
-        .overlay(alignment: .trailing) {
-            if surface == .board { BoardWidthGrabber(width: boardWidth) }
-        }
-        .onAppear { growReserve() }
-        .onChange(of: visibleRows) { _, _ in growReserve() }
-        .onChange(of: appsLine) { _, _ in growReserve() }
+        .background(TimelineWindowVisibilityReader(isVisible: $isWindowVisible).allowsHitTesting(false))
+        .onAppear { updateBoardReserve() }
+        .onChange(of: boardVisibleRows) { _, _ in updateBoardReserve() }
+        .onChange(of: boardAppsLine) { _, _ in updateBoardReserve() }
     }
 
     private var selectedTab: AgentsTab {
-        AgentsLayout.selectedTab(stored: feed.state.agentsTab, enabledHosts: feed.state.remoteHosts)
+        AgentsLayout.selectedTab(stored: feed.state.agentsTab, enabledHosts: dashboardHosts)
     }
 
     private var allRowsLimit: Int {
         surface == .board ? AgentsLayout.maxAllRowsBoard : AgentsLayout.maxAllRows
     }
 
-    private var visibleRows: Int {
-        if feed.state.remoteHosts.isEmpty || selectedTab == .local {
-            return max(1, AgentsLayout.rows(feed.state.report?.chats ?? [], groups: feed.state.groups,
-                                          expanded: feed.state.expanded, frozen: nil).count)
-        }
+    private var boardVisibleRows: Int {
+        guard surface == .board else { return 0 }
         return AgentsLayout.visibleRows(tab: selectedTab, report: feed.state.report,
-                                        remoteStates: feed.state.remoteStates, groups: feed.state.groups, expanded: feed.state.expanded, limit: allRowsLimit)
+                                        remoteStates: feed.state.remoteStates, groups: feed.state.groups,
+                                        expanded: feed.state.expanded, limit: allRowsLimit, includeSoloWorkers: false)
     }
 
-    private var appsLine: Bool { feed.state.report?.apps.contains { $0.footprint > 0 } == true }
+    private var boardAppsLine: Bool {
+        surface == .board && feed.state.report?.apps.contains { $0.footprint > 0 } == true
+    }
 
-    private func growReserve() { model.growAgentReserve(visibleRows: visibleRows, appsLine: appsLine, surface: surface) }
+    private func updateBoardReserve() {
+        guard surface == .board else { return }
+        model.growAgentBoardReserve(visibleRows: boardVisibleRows, appsLine: boardAppsLine)
+    }
+
+    private var dashboardHosts: [String] {
+        let peer = AgentsLayout.peerAlias()
+        let hasPeerWorker = feed.state.report?.orchestratorWorkers.contains {
+            $0.endedAt == nil && $0.location.matches(.host(peer))
+        } == true
+        let knownHosts = (feed.state.report?.soloHosts ?? []) + (hasPeerWorker ? [peer] : [])
+        return AgentsLayout.dashboardHosts(feed.state.remoteHosts, workers: feed.state.report?.soloWorkers ?? [],
+                                           knownHosts: knownHosts)
+    }
 
     private var remoteSections: [AgentHostSection] {
-        feed.state.remoteHosts.map { alias in
-            Self.remoteSection(feed.state.remoteStates.first { $0.alias == alias } ?? RemoteHostState(alias: alias))
+        dashboardHosts.map { alias in
+            let state = feed.state.remoteStates.first { $0.alias == alias }
+            return Self.remoteSection(state ?? RemoteHostState(alias: alias,
+                status: feed.state.remoteHosts.contains(alias) ? .unknown : .ok))
         }
     }
 
     /// Auch Snapshots nutzen die echte Zustandsabbildung, ohne Modell oder Defaults.
     static func remoteSection(_ state: RemoteHostState) -> AgentHostSection {
         let system = state.snapshot?.system
-        let cells = DotLayout.cells(style: .two, order: [.ram, .cpu, .gpu], visible: [.ram, .cpu, .gpu])
+        let cells: [[Metric]] = [[.ram], [.cpu]]
         let steps = RemoteMenuBar.cellSteps(cells: cells, system: system, status: state.status)
+        let cpu = system?.cpuPct.flatMap { cpu in
+            system?.cores.flatMap { $0 > 0 && cpu.isFinite ? Share.percent(cpuPercent: cpu, cores: $0) : nil }
+        }
         let notice: String?
         switch state.status {
-        case .unknown: notice = "Waiting for first answer…"
+        case .unknown: notice = "Warte auf erste Antwort…"
         case .offline:
             notice = RemoteMonitor.causeText(state.failure ?? .failed, alias: state.alias, everSucceeded: state.everSucceeded)
-        case .ok, .stale: notice = nil
+        case .stale: notice = "Live-Daten veraltet"
+        case .ok: notice = state.snapshot?.agents == nil ? "Keine Live-Daten verfügbar" : nil
         }
         return AgentHostSection(
-            id: state.alias, name: state.alias, isLocal: false,
-            ramStep: steps.first ?? nil, computeStep: steps.dropFirst().first ?? nil,
-            computePercent: system?.cpuPct.flatMap { cpu in
-                guard let cores = system?.cores, cores > 0 else { return nil }
-                return max(cpu / Double(cores), system?.gpuPct ?? 0)
-            }, usedBytes: system?.ramUsed, totalBytes: system?.ramTotal,
+            id: state.alias, name: AgentsLayout.deviceName(state.alias), isLocal: false,
+            ramStep: steps.first ?? nil, cpuStep: steps.dropFirst().first ?? nil,
+            deviceLoad: AgentDeviceLoad(cpu: cpu, gpu: system?.gpuPct),
+            usedBytes: system?.ramUsed, totalBytes: system?.ramTotal,
             watts: system?.watts.map { Int($0.rounded()) }, cores: system?.cores ?? 1, report: nil,
             remoteRows: notice == nil ? AgentsLayout.remoteRows(alias: state.alias, snapshot: state.snapshot) : [],
             notice: notice)
@@ -1259,10 +1749,10 @@ struct AgentsView: View {
     private var localSection: AgentHostSection {
         let head = feed.state.head
         return AgentHostSection(
-            id: "local", name: "This Mac", isLocal: true,
+            id: "local", name: AgentsLayout.deviceName("local"), isLocal: true,
             ramStep: head.ramStep,
-            computeStep: head.computeStep,
-            computePercent: head.computePercent,
+            cpuStep: head.cpuStep,
+            deviceLoad: head.deviceLoad,
             usedBytes: head.usedBytes,
             totalBytes: head.totalBytes,
             watts: head.watts,
@@ -1272,68 +1762,13 @@ struct AgentsView: View {
     }
 }
 
-/// Der unsichtbare Griff liegt in der Außenkante und braucht keinen Platz im Inhalt.
-private struct BoardWidthGrabber: View {
-    let width: CGFloat
-    @State private var dragStart: (width: CGFloat, pointerX: CGFloat)?
-    @State private var hovering = false
-
-    var body: some View {
-        Color.clear
-            .frame(width: 6)
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onHover { inside in
-                guard hovering != inside else { return }
-                hovering = inside
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { drag in
-                    let board = FloatingWindow.agentsBoard
-                    // Die Mausposition im Fenster ändert sich mit dem Layout; die
-                    // Bildschirmkoordinate bleibt beim Vermessen des Fensters stabil.
-                    let pointerX = NSEvent.mouseLocation.x
-                    if dragStart == nil {
-                        dragStart = (width, pointerX - drag.translation.width)
-                        board.beginContentResize()
-                    }
-                    if let start = dragStart {
-                        board.resizeBoardWidth(to: start.width + (pointerX - start.pointerX))
-                    }
-                }
-                .onEnded { _ in
-                    guard dragStart != nil else { return }
-                    dragStart = nil
-                    FloatingWindow.agentsBoard.endContentResize()
-                    FloatingWindow.agentsBoard.persistBoardWidth()
-                })
-            .onTapGesture(count: 2) {
-                let board = FloatingWindow.agentsBoard
-                board.resizeBoardWidth(to: BoardWidth.defaultWidth)
-                board.persistBoardWidth()
-            }
-            .onDisappear {
-                if hovering {
-                    hovering = false
-                    NSCursor.pop()
-                }
-                if dragStart != nil {
-                    dragStart = nil
-                    FloatingWindow.agentsBoard.endContentResize()
-                }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 private extension AgentsTab {
     var storageID: String { AgentsLayout.storageKey(self) }
     var title: String {
         switch self {
-        case .all: return "All"
-        case .local: return "This Mac"
-        case .host(let alias): return alias
+        case .all: return "Alle"
+        case .local: return AgentsLayout.deviceName("local")
+        case .host(let alias): return AgentsLayout.deviceName(alias)
         }
     }
 }
@@ -1350,11 +1785,12 @@ private struct RemoteAgentChatRow: View {
     var body: some View {
         HStack(spacing: AgentColumns.gap) {
             Color.clear.frame(width: AgentColumns.chevron)
-            AgentStatusDot(state: dot).frame(width: AgentColumns.status, height: AgentsLayout.rowHeight)
-            Text(row.agent.tool == "agy" ? "agy" : row.agent.tool.capitalized)
+            ToolWordmark(name: row.agent.tool == "agy" ? "agy" : row.agent.tool.capitalized,
+                         color: tint,
+                         working: row.agent.status == "busy" || row.agent.status == nil || (row.agent.subagents ?? 0) > 0)
+                .fixedSize()
                 .font(.system(size: 10, weight: .medium)).foregroundStyle(tint)
-                .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4).fill(tint.opacity(0.18)))
+
                 .frame(width: AgentColumns.tool, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(AgentsLayout.remoteLabel(row.agent)).font(.system(size: 12)).foregroundStyle(Nebula.ink)

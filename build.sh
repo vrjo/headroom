@@ -33,6 +33,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
+cp scripts/subscription_usage.py "$APP/Contents/Resources/subscription_usage.py"
 # Das Helfer-Binär reist im Bündel mit — von dort kopiert es der Installationsweg als
 # Root nach /Library/Application Support/Headroom. Ausgeführt wird es nie von hier.
 cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"

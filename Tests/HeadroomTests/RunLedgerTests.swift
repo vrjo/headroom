@@ -295,13 +295,12 @@ final class RunLedgerTests: XCTestCase {
         XCTAssertEqual(history.runTotals, [RunTotal(name: "Codex", seconds: 200)])
     }
 
-    func testStandaloneHistoryKeepsLaneOverflow() throws {
+    func testStandaloneHistoryShowsAllConcurrentRuns() throws {
         var ledger = RunLedger()
         let runs = (1...10).map { observed("agent-\($0)", start: t - 100) }
         ledger.observe(runs, at: t)
         let history = try XCTUnwrap(ledger.standaloneHistory(owner: owner, now: t))
-        XCTAssertEqual(history.laneCount, 8)
-        XCTAssertEqual(history.hiddenAgents, 2)
+        XCTAssertEqual(history.laneCount, 10)
     }
 
     func testStandaloneBandAndLanes() throws {
@@ -313,7 +312,7 @@ final class RunLedgerTests: XCTestCase {
         attach(c, to: &ledger)
         let single = try XCTUnwrap(ledger.standaloneHistory(owner: owner, now: t))
         XCTAssertEqual(single.phases, [Phase(start: t - 100, end: t - 20, state: .working, model: nil,
-                                             effort: .high, planning: false, promptOffset: nil)])
+                                             effort: .high, planning: false, promptOffset: nil, modelName: "Sol")])
         XCTAssertTrue(single.lanes.isEmpty)
         ledger.observe([observed(start: t - 100), observed("second", start: t - 80)], at: t)
         let band = try XCTUnwrap(ledger.standaloneHistory(owner: owner, now: t))

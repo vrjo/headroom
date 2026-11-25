@@ -69,10 +69,18 @@ final class LoadDotTests: XCTestCase {
         }
     }
 
-    func testComputeIsTheBottleneck() {
-        XCTAssertEqual(Load.compute(cpu: 0.5, gpu: 1.0), 1.0)
+    func testComputeWeightsCPUAndGPU() {
+        XCTAssertEqual(Load.compute(cpu: 1.0, gpu: 0.5), 0.875)
+        XCTAssertEqual(Load.compute(cpu: 0.5, gpu: 1.0), 0.625)
+    }
+
+    func testComputeUsesTheOnlyAvailableValue() {
         XCTAssertEqual(Load.compute(cpu: 0.4, gpu: nil), 0.4)
+        XCTAssertEqual(Load.compute(cpu: nil, gpu: 0.7), 0.7)
         XCTAssertNil(Load.compute(cpu: nil, gpu: nil))
+    }
+
+    func testLoadInputsAreValidated() {
         XCTAssertNil(Load.gpu(percent: 80, available: false))
         XCTAssertNil(Load.cpu(percent: .nan))
         XCTAssertEqual(Load.cpu(percent: 150), 1)
@@ -163,7 +171,7 @@ final class LoadDotTests: XCTestCase {
     func testTooltip() {
         XCTAssertEqual(
             DotTooltip.text(cpuPercent: 50, gpuPercent: 100, memoryPercent: 62.4, pressure: .normal),
-            "This Mac\nCPU 50 % · GPU 100 % · Memory 62 % (normal)"
+            "Air\nCPU 50 % · GPU 100 % · Memory 62 % (normal)"
         )
         XCTAssertTrue(
             DotTooltip.text(cpuPercent: 50, gpuPercent: nil, memoryPercent: 62.4, pressure: .warning)

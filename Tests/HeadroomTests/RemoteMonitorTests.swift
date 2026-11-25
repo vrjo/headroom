@@ -116,10 +116,10 @@ final class RemoteMonitorTests: XCTestCase {
     func testCauseMapping() throws {
         _ = try succeed()
         let cases: [(Int32?, Bool, RemoteFailure, String)] = [
-            (3, false, .notRunning, "Headroom is not running on mac"),
-            (127, false, .notInstalled, "headroom-query not found – check the path"),
-            (255, false, .unreachable, "Can’t reach mac – run ssh mac once in Terminal to trust this Mac"),
-            (0, true, .timeout, "mac did not answer in time")
+            (3, false, .notRunning, "Headroom läuft nicht auf Air"),
+            (127, false, .notInstalled, "headroom-query nicht gefunden – Pfad prüfen"),
+            (255, false, .unreachable, "Air nicht erreichbar – einmal ssh mac im Terminal ausführen"),
+            (0, true, .timeout, "Air hat nicht rechtzeitig geantwortet")
         ]
         for (exit, timedOut, failure, text) in cases {
             let outcome = QueryDecode.outcome(exitCode: exit, timedOut: timedOut, truncated: false,
@@ -128,14 +128,14 @@ final class RemoteMonitorTests: XCTestCase {
             try require(RemoteMonitor.causeText(failure, alias: "mac", everSucceeded: false) == text,
                         "Ursachentext muss Vertrag entsprechen")
         }
-        try require(RemoteMonitor.causeText(.unreachable, alias: "mac", everSucceeded: true) == "Can’t reach mac",
+        try require(RemoteMonitor.causeText(.unreachable, alias: "mac", everSucceeded: true) == "Air nicht erreichbar",
                     "Trust-Zusatz entfällt nach Erfolg")
         let remaining: [(RemoteFailure, String)] = [
-            (.badResponse, "mac sent an answer Headroom can’t read"),
-            (.badVersion, "Update Headroom on mac"),
-            (.serverError(.unknown), "mac refused the request"),
-            (.failed, "Query failed"),
-            (.unsafeSSHDirectory, "~/.ssh must be yours and not writable by others")
+            (.badResponse, "Antwort von Air konnte nicht gelesen werden"),
+            (.badVersion, "Headroom auf Air aktualisieren"),
+            (.serverError(.unknown), "Air hat die Anfrage abgelehnt"),
+            (.failed, "Abfrage fehlgeschlagen"),
+            (.unsafeSSHDirectory, "~/.ssh muss dir gehören und darf für andere nicht schreibbar sein")
         ]
         for (failure, text) in remaining {
             try require(RemoteMonitor.causeText(failure, alias: "mac", everSucceeded: true) == text,

@@ -80,7 +80,7 @@ final class QueryStateTests: XCTestCase {
 
     func testAgentsMapModelEffortSubagents() throws {
         for (display, alias) in [("Opus 5.5", "opus"), ("Sonnet 4.5", "sonnet"),
-                                 ("Haiku", "haiku"), ("FABLE 1", "fable")] {
+                                 ("Haiku", "haiku"), ("FABLE 1", "fable"), ("Sol", "sol"), ("Astra", "astra")] {
             XCTAssertEqual(QueryState.modelAlias(display), alias)
         }
         for display: String? in [nil, "", "Gpt 5", "opus-extra"] {
@@ -277,5 +277,14 @@ final class QueryStateTests: XCTestCase {
         for forbidden in ["private-task-zz", "umsetzer", "loadpart-zz", "description", "testing", "main"] {
             XCTAssertFalse(text.contains(forbidden), "Antwort enthält Agentendetail")
         }
+    }
+
+    func testRemoteStatusMapsWaitingAndActiveCodexRuns() {
+        var waiting = chat("w", status: .idle)
+        waiting.activity = .waitingForUser
+        var activeCodex = chat("codex-run:/repo", kind: .chat(.codex), status: nil)
+        activeCodex.activity = .building
+        let result = QueryState.agents(report: AgentReport(chats: [waiting, activeCodex], apps: []))
+        XCTAssertEqual(result.agents.map(\.status), ["waiting", "busy"])
     }
 }

@@ -65,7 +65,7 @@ final class LaunchEnvironmentTests: XCTestCase {
         for tail in [[prompt], ["--", "--model=synthetisch"]] {
             let args = ["codex", "exec", "-m", "gpt-6.1-sol"] + tail
             let launch = try XCTUnwrap(parse(block(argc: Int32(args.count), args: args)))
-            XCTAssertEqual(launch, ClaudeLaunch(pid: nil, sessionID: nil, codexModel: "gpt-6.1-sol"))
+            XCTAssertEqual(launch, ClaudeLaunch(pid: nil, sessionID: nil, codexModel: "gpt-6.1-sol", codexMode: .cli))
             XCTAssertFalse(String(reflecting: launch).contains("Erfundener Auftrag"))
         }
     }

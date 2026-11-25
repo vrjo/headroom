@@ -24,6 +24,15 @@ enum RunNesting {
             removed.insert(run.id)
         }
         result.chats.removeAll { removed.contains($0.id) }
+        for index in result.chats.indices {
+            let chat = result.chats[index]
+            guard chat.kind == .chat(.claude), chat.role == .main, chat.parentID == nil,
+                  chat.status != .busy, chat.workingAgents > 0 else { continue }
+            let endedTurn = chat.history?.lastEndedTurn == true && (chat.activity == nil || chat.activity == .idle)
+            if chat.activity == .waitingForUser || endedTurn {
+                result.chats[index].activity = .waitingForAgents
+            }
+        }
         result.chats.sort { ($0.footprint, $1.id) > ($1.footprint, $0.id) }
         return result
     }

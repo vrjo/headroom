@@ -1,16 +1,29 @@
 import Darwin
+import Foundation
 
 public struct ClaudeLaunch: Equatable, Sendable {
+    public enum CodexMode: Equatable, Sendable {
+        case appServer, cli
+    }
+
     public let pid: pid_t?
     public let sessionID: String?
     public let codexModel: String?
     public let codexEffort: String?
+    public let codexOutput: String?
+    public let codexMode: CodexMode?
+    public let isPrintMode: Bool
 
-    public init(pid: pid_t?, sessionID: String?, codexModel: String? = nil, codexEffort: String? = nil) {
+    public init(pid: pid_t?, sessionID: String?, codexModel: String? = nil,
+                codexEffort: String? = nil, codexOutput: String? = nil,
+                codexMode: CodexMode? = nil, isPrintMode: Bool = false) {
         self.pid = pid
         self.sessionID = sessionID
         self.codexModel = codexModel
         self.codexEffort = codexEffort
+        self.codexOutput = codexOutput
+        self.codexMode = codexMode
+        self.isPrintMode = isPrintMode
     }
 }
 
@@ -20,9 +33,14 @@ public enum LaunchEnvironment {
     public static let maxArgc: Int32 = 4096
     public static let maxEnvironment = 8192
     private static let efforts: [StaticString] = ["low", "medium", "high", "xhigh", "max"]
+    private static let optionsWithSkippedValues: [StaticString] = [
+        "-a", "--ask-for-approval", "-C", "--cd", "-i", "--image", "-o",
+        "-p", "--profile", "-s", "--sandbox", "--add-dir", "--color",
+        "--disable", "--enable", "--local-provider", "--output-schema",
+    ]
 
     private enum CodexOption {
-        case model, config
+        case model, config, output, skip
     }
 
     /// nil bezeichnet einen Strukturfehler; fehlende Werte ergeben ein leeres Ergebnis.
@@ -58,6 +76,13 @@ public enum LaunchEnvironment {
             }
         }
 
+        func isCodexExecutable(start: Int, end: Int) -> Bool {
+            let name: StaticString = "codex"
+            let basename = end - name.utf8CodeUnitCount
+            return basename >= start && (basename == start || bytes[basename - 1] == 47)
+                && matches(name, start: basename, end: end)
+        }
+
         func modelValue(start: Int, end: Int) -> String? {
             guard (1...64).contains(end - start) else { return nil }
             for index in start..<end {
@@ -78,37 +103,78 @@ public enum LaunchEnvironment {
             return String(decoding: bytes[valueStart..<end], as: UTF8.self)
         }
 
+        func outputValue(start: Int, end: Int) -> String? {
+            guard (2..<Int(MAXPATHLEN)).contains(end - start), bytes[start] == 47,
+                  let path = String(bytes: bytes[start..<end], encoding: .utf8),
+                  !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            else { return nil }
+            return path
+        }
+
         var codexModel: String?
         var codexEffort: String?
+        var codexOutput: String?
+        var isCodex = isCodexExecutable(start: 4, end: pathEnd)
+        var codexMode: ClaudeLaunch.CodexMode?
+        var sawModelOption = false
+        var isPrintMode = false
+        var outputOccurrences = 0
         var pending: CodexOption?
         var optionsEnded = false
         let modelPrefix: StaticString = "--model="
         let configPrefix: StaticString = "--config="
+        let outputPrefix: StaticString = "--output-last-message="
         for index in 0..<argc {
             guard let end = terminator(from: cursor) else { return nil }
             defer { cursor = end + 1 }
-            guard index > 0, !optionsEnded else { continue }
+            if index == 0 {
+                isCodex = isCodex || isCodexExecutable(start: cursor, end: end)
+                continue
+            }
+            guard !optionsEnded else { continue }
 
             func isOption(_ option: StaticString) -> Bool {
                 end - cursor == option.utf8CodeUnitCount && matches(option, start: cursor, end: end)
             }
 
-            let preceding = pending
-            pending = nil
             if isOption("--") {
                 optionsEnded = true
+                continue
+            }
+            if let option = pending {
+                pending = nil
+                switch option {
+                case .model: codexModel = modelValue(start: cursor, end: end) ?? codexModel
+                case .config: codexEffort = effortValue(start: cursor, end: end) ?? codexEffort
+                case .output: codexOutput = outputValue(start: cursor, end: end)
+                case .skip: break
+                }
+                continue
+            }
+
+            if !isCodex && (isOption("-p") || isOption("--print")) {
+                isPrintMode = true
+            } else if isOption("--output-last-message") {
+                outputOccurrences += 1
+                pending = .output
+            } else if matches(outputPrefix, start: cursor, end: end) {
+                outputOccurrences += 1
+                codexOutput = outputValue(start: cursor + outputPrefix.utf8CodeUnitCount, end: end)
             } else if isOption("-m") || isOption("--model") {
+                sawModelOption = true
                 pending = .model
             } else if isOption("-c") || isOption("--config") {
                 pending = .config
             } else if matches(modelPrefix, start: cursor, end: end) {
+                sawModelOption = true
                 codexModel = modelValue(start: cursor + modelPrefix.utf8CodeUnitCount, end: end) ?? codexModel
             } else if matches(configPrefix, start: cursor, end: end) {
                 codexEffort = effortValue(start: cursor + configPrefix.utf8CodeUnitCount, end: end) ?? codexEffort
-            } else if preceding == .model {
-                codexModel = modelValue(start: cursor, end: end) ?? codexModel
-            } else if preceding == .config {
-                codexEffort = effortValue(start: cursor, end: end) ?? codexEffort
+            } else if Self.optionsWithSkippedValues.contains(where: isOption) {
+                pending = .skip
+            } else if isCodex, codexMode == nil, cursor < end, bytes[cursor] != 45 {
+                // Only the first positional argument can select the server subcommand.
+                codexMode = isOption("app-server") ? .appServer : .cli
             }
         }
 
@@ -150,7 +216,10 @@ public enum LaunchEnvironment {
             }
             cursor = end + 1
         }
-        return ClaudeLaunch(pid: pid, sessionID: sessionID, codexModel: codexModel, codexEffort: codexEffort)
+        return ClaudeLaunch(pid: pid, sessionID: sessionID, codexModel: codexModel, codexEffort: codexEffort,
+                            codexOutput: outputOccurrences == 1 ? codexOutput : nil,
+                            codexMode: codexMode ?? (isCodex && sawModelOption ? .cli : nil),
+                            isPrintMode: isPrintMode)
     }
 
     // Einmal dimensionieren; eine unbrauchbare Kernelgröße nutzt den festen Rückfall.

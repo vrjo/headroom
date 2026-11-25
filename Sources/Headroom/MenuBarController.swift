@@ -11,12 +11,16 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject, ObservableObject {
     private let model: MonitorModel
+    private let isBoardWindowOnActiveSpace: (NSWindow) -> Bool
+    private let makeStatusItem: (CGFloat) -> NSStatusItem
     private var dotsItem: NSStatusItem?
     private var wattsItem: NSStatusItem?
     private var batteryItem: NSStatusItem?
     private var temperatureItem: NSStatusItem?
     private var aiItem: NSStatusItem?
     private var remoteItems: [NSStatusItem] = []
+    private weak var remoteBubbleButton: NSStatusBarButton?
+    private weak var remoteBubbleWindow: NSWindow?
     private var lastDrawKey: [RemoteDrawKey?] = Array(repeating: nil, count: RemoteSlots.count)
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
@@ -50,7 +54,7 @@ final class MenuBarController: NSObject, ObservableObject {
         // Gleich mit der endgültigen Länge anlegen. Ein Null-Punkte-Item sofort nach
         // dem Einfügen zu verbreitern zwingt AppKit während seines eigenen
         // Menüleisten-Layouts in einen zweiten Layout-Durchgang.
-        let item = NSStatusBar.system.statusItem(withLength: length)
+        let item = makeStatusItem(length)
         item.button?.identifier = NSUserInterfaceItemIdentifier("Headroom.\(name)")
         return item
     }
@@ -105,8 +109,14 @@ final class MenuBarController: NSObject, ObservableObject {
     }
     private var pendingAdopt: DispatchWorkItem?
 
-    init(model: MonitorModel) {
+    init(model: MonitorModel,
+         makeStatusItem: @escaping @MainActor (CGFloat) -> NSStatusItem = {
+             NSStatusBar.system.statusItem(withLength: $0)
+         },
+         isBoardWindowOnActiveSpace: @escaping @MainActor (NSWindow) -> Bool = { $0.isOnActiveSpace }) {
         self.model = model
+        self.makeStatusItem = makeStatusItem
+        self.isBoardWindowOnActiveSpace = isBoardWindowOnActiveSpace
         super.init()
     }
 
@@ -626,7 +636,7 @@ final class MenuBarController: NSObject, ObservableObject {
         // Immer anlegen, auch bei ausgeschaltetem Item (dann unsichtbar): ein später
         // entstehendes Item stünde sonst an einer anderen Stelle der Leiste.
         if aiItem == nil {
-            let item = makeItem(named: "ai", length: AIItemImage.width)
+            let item = makeItem(named: "ai", length: AIItemImage.image(model.menuBar.aiWorking).size.width)
             item.button?.target = self
             item.button?.action = #selector(aiClicked)
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -638,8 +648,8 @@ final class MenuBarController: NSObject, ObservableObject {
     private func redrawAI(_ working: AIWorking?) {
         guard aiItemInstallationAllowed || aiItem != nil else { return }
         guard let item = aiItem, let button = item.button else { return }
+        AIItemImage.apply(working, to: item)
         setItem(item, visible: model.showAIItem)
-        button.image = AIItemImage.image(working)
         let text = AIItemImage.tooltip(working)
         button.setAccessibilityLabel("Headroom — \(text)")
         button.toolTip = text
@@ -651,7 +661,31 @@ final class MenuBarController: NSObject, ObservableObject {
             showMenu(on: aiItem)
             return
         }
-        select(metric: .agents)
+        switch FloatingWindow.agentsBoard.toggleDetachedBoardFromMenuBar(
+            model: model, isOnActiveSpace: isBoardWindowOnActiveSpace
+        ) {
+        case .toggled:
+            adoptMenuBarArrangement()
+        case .onAnotherSpace:
+            select(metric: .agents, forceAgentsBubble: true)
+        case .noDetachedBoard:
+            select(metric: .agents)
+        }
+    }
+
+    private func boardIsOnAnotherSpace(probingMenuHiddenBoard: Bool) -> Bool {
+        let board = FloatingWindow.agentsBoard
+        if probingMenuHiddenBoard,
+           let isOnActiveSpace = board.menuHiddenBoardIsOnActiveSpace(isBoardWindowOnActiveSpace) {
+            return !isOnActiveSpace
+        }
+        guard let window = board.window, board.isOpen || BoardPlacement.isPinned(.standard) else { return false }
+        return !isBoardWindowOnActiveSpace(window)
+    }
+
+    func isAIStatusItemWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return aiItem?.button?.window === window
     }
 
     // MARK: Fern-Items
@@ -661,9 +695,14 @@ final class MenuBarController: NSObject, ObservableObject {
         redrawRemoteItems()
     }
 
+    private var remoteMenuHosts: [String] {
+        let countersOnly = Set(UserDefaults.standard.stringArray(forKey: "agentCounterOnlyHosts") ?? [])
+        return model.remoteHosts.filter { !countersOnly.contains($0) }
+    }
+
     private func redrawRemoteItems() {
         guard !model.remoteItemsYielded else { return }
-        let assignment = RemoteSlots.assignment(enabled: model.remoteHosts)
+        let assignment = RemoteSlots.assignment(enabled: remoteMenuHosts)
         let cells = dotCells
         for (slot, item) in zip(RemoteSlots.creationOrder, remoteItems) {
             guard let alias = assignment[slot] else {
@@ -688,14 +727,18 @@ final class MenuBarController: NSObject, ObservableObject {
 
     @objc private func remoteClicked(_ sender: NSStatusBarButton) {
         guard let (slot, item) = zip(RemoteSlots.creationOrder, remoteItems).first(where: { $0.1.button === sender }),
-              let alias = RemoteSlots.assignment(enabled: model.remoteHosts)[slot] else { return }
+              let alias = RemoteSlots.assignment(enabled: remoteMenuHosts)[slot] else { return }
         if NSApp.currentEvent?.type == .rightMouseUp
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             showMenu(on: item)
             return
         }
+        selectRemoteHost(alias, from: sender)
+    }
+
+    func selectRemoteHost(_ alias: String, from button: NSStatusBarButton) {
         model.agentsTab = AgentsLayout.storageKey(.host(alias))
-        select(metric: .agents)
+        select(metric: .agents, from: button)
     }
 
     // MARK: Klicks
@@ -733,33 +776,68 @@ final class MenuBarController: NSObject, ObservableObject {
     /// Die Verhaltensmatrix aus dem Konzept, an einer Stelle.
     ///
     /// Der gemeinsame Nenner: derselbe Punkt noch einmal schließt, ein anderer Punkt
-    /// wechselt nur die Ansicht. Das Fenster bewegt sich dabei nie — es wandert
-    /// ausschließlich der Pfeil, und um den kümmert sich das Panel selbst, weil es
-    /// `model.metric` beobachtet.
-    private func select(metric: Metric) {
+    /// wechselt nur die Ansicht. Bei einem Fern-Item auf einem anderen Space
+    /// wird die KI-Blase am angeklickten Item geöffnet.
+    func select(metric: Metric, from remoteButton: NSStatusBarButton? = nil, forceAgentsBubble: Bool = false) {
         // Zweiter Weg neben der Fensterbewegung: spätestens wenn die Segmente sichtbar
         // werden, stehen sie wie die Symbole darüber. Hat sich nichts verschoben, tut
         // das hier nichts — eine von Hand gezogene Reihenfolge überlebt es also.
         adoptMenuBarArrangement()
 
-        if metric == .agents && FloatingWindow.agentsBoard.isOpen {
+        let useAgentsBubble = metric == .agents
+            && (forceAgentsBubble || boardIsOnAnotherSpace(probingMenuHiddenBoard: remoteButton != nil))
+        let button = useAgentsBubble ? remoteButton : nil
+        let bubble = TransientPanel.shared
+        let surface = FloatingWindow.shared
+        if useAgentsBubble {
+            if surface.isOpen { surface.close() }
+        } else if metric == .agents, FloatingWindow.agentsBoard.isOpen {
             FloatingWindow.agentsBoard.bringToFront()
             return
-        }
-        if FloatingWindow.shared.isOpen {
-            if model.metric == metric { FloatingWindow.shared.close() } else { model.metric = metric }
+        } else if surface.isOpen {
+            if model.metric == metric { surface.close() } else { model.metric = metric }
             return
         }
-        if TransientPanel.shared.isOpen {
-            if model.metric == metric { TransientPanel.shared.close() } else { model.metric = metric }
-            return
+        if bubble.isOpen {
+            if let button {
+                if remoteBubbleButton === button, remoteBubbleWindow === bubble.window,
+                   model.metric == metric, model.page == .main { return }
+                // Neu platzieren und das neue Status-Item hervorheben, auch auf einem anderen Display.
+                bubble.close()
+            } else {
+                remoteBubbleButton = nil
+                remoteBubbleWindow = nil
+                if model.metric == metric, !useAgentsBubble || model.page == .main {
+                    bubble.close()
+                } else {
+                    model.metric = metric
+                    if useAgentsBubble { model.page = .main }
+                }
+                return
+            }
         }
         model.metric = metric
+        if useAgentsBubble { model.page = .main }
+        bubble.open(
+            model: model,
+            from: button ?? (itemFor(metric) ?? dotsItem)?.button,
+            anchorScreenX: button.flatMap(statusButtonMidX) ?? anchorScreenX(for: metric)
+        )
+        remoteBubbleButton = button
+        remoteBubbleWindow = button == nil ? nil : bubble.window
+    }
+
+    func returnAgentsToPopover() {
+        FloatingWindow.shared.close()
+        model.metric = .agents
+        model.page = .main
         TransientPanel.shared.open(
             model: model,
-            from: (itemFor(metric) ?? dotsItem)?.button,
-            anchorScreenX: anchorScreenX(for: metric)
+            from: (itemFor(.agents) ?? dotsItem)?.button,
+            anchorScreenX: anchorScreenX(for: .agents)
         )
+        TransientPanel.shared.window?.makeKeyAndOrderFront(nil)
+        FloatingWindow.dockAgentsBoard()
     }
 
     func openBubbleFromBoard(page: Page) {
@@ -816,11 +894,15 @@ final class MenuBarController: NSObject, ObservableObject {
     /// `nil`, wenn dieser Punkt ausgeblendet ist: dann bleibt der Pfeil, wo er ist,
     /// statt auf etwas zu deuten, das es nicht gibt.
     func anchorScreenX(for metric: Metric) -> CGFloat? {
+        if metric == .agents, let remoteBubbleWindow, remoteBubbleWindow === TransientPanel.shared.window,
+           let remoteBubbleButton {
+            return statusButtonMidX(remoteBubbleButton)
+        }
         // Jede der beiden Energie-Ansichten hat ihr eigenes Item — deshalb weiß der
         // Pfeil ohne Zutun, wohin er zeigt.
         if let item = itemFor(metric) {
-            guard item.isVisible, let button = item.button, let window = button.window else { return nil }
-            return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
+            guard item.isVisible, let button = item.button else { return nil }
+            return statusButtonMidX(button)
         }
         guard let button = dotsItem?.button, let window = button.window,
               let index = DotLayout.cellIndex(of: metric, in: dotCells)
@@ -828,6 +910,10 @@ final class MenuBarController: NSObject, ObservableObject {
 
         let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
         return frame.minX + StatusDot.cellWidth * (CGFloat(index) + 0.5)
+    }
+
+    private func statusButtonMidX(_ button: NSStatusBarButton) -> CGFloat? {
+        button.window?.convertToScreen(button.convert(button.bounds, to: nil)).midX
     }
 
     // MARK: Die Anordnung der Items übernehmen

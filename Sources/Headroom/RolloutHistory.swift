@@ -26,12 +26,20 @@ struct RolloutCursor: Equatable {
             && lhs.firstTime == rhs.firstTime && lhs.sawFirstRecord == rhs.sawFirstRecord
     }
 
+    func promptPreview(path: String, offset: Int64) -> String? {
+        guard offset >= 0, offset < readOffset,
+              builder.timeline.turns.contains(where: { $0.promptOffset == offset }) else { return nil }
+        return PromptPeek.read(path: path, offset: offset, identity: identity, rollout: true)
+    }
+
     fileprivate mutating func beginForward(at pos: Int64) {
         let start = pos > 0 ? pos - 1 : 0
         position = start
         readOffset = start
-        scanner = RolloutScan(startOffset: start, skipFirstPartial: pos > 0)
-        builder = RunTimelineBuilder(processStart: processStart, openAtFirstRecord: pos > 0)
+        let trackModelSwitches = builder.modelHistory != nil
+        scanner = RolloutScan(startOffset: start, skipFirstPartial: pos > 0, trackModelSwitches: trackModelSwitches)
+        builder = RunTimelineBuilder(processStart: processStart, openAtFirstRecord: pos > 0,
+                                     trackModelSwitches: trackModelSwitches)
     }
 }
 
@@ -57,9 +65,16 @@ enum RolloutReader {
 
     static func build(descriptor: Int32, identity: FileIdentity, size: Int64, processStart: TimeInterval,
                       now: TimeInterval, budget: inout Int) -> RolloutCursor? {
+        build(descriptor: descriptor, identity: identity, size: size, processStart: processStart,
+              now: now, trackModelSwitches: false, budget: &budget)
+    }
+
+    static func build(descriptor: Int32, identity: FileIdentity, size: Int64, processStart: TimeInterval,
+                      now: TimeInterval, trackModelSwitches: Bool, budget: inout Int) -> RolloutCursor? {
         guard size >= 0 else { return nil }
         var cursor = RolloutCursor(identity: identity, readOffset: size,
-                                   builder: RunTimelineBuilder(processStart: processStart), loaded: size == 0,
+                                   builder: RunTimelineBuilder(processStart: processStart, trackModelSwitches: trackModelSwitches),
+                                   loaded: size == 0,
                                    processStart: processStart, searchFrom: size == 0 ? nil : size)
         var buffer = [UInt8](repeating: 0, count: size > 0 && budget > 0 ? jump : 0)
         do {
@@ -114,6 +129,7 @@ enum RolloutReader {
             cursor.scanner = scan
             cursor.position = position + Int64(count)
             if position + Int64(count) < end { continue }
+            // At the inclusive window edge, also look for the preceding turn in the bounded search.
             let old = first.map { $0 < boundary } ?? false
             if old || pos == 0 || (cursor.searchSize ?? size) - pos >= Int64(maxBack) {
                 cursor.searchFrom = nil

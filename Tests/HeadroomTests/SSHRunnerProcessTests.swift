@@ -116,7 +116,7 @@ final class SSHRunnerProcessTests: XCTestCase {
         let done = expectation(description: "Abgebrochener Prozess abgeschlossen")
         done.assertForOverFulfill = false
         let invocation = SSHInvocation(executable: URL(fileURLWithPath: "/bin/sh"),
-                                       arguments: ["-c", "exec /bin/sleep 30"], environment: [:])
+                                       arguments: ["-c", "/bin/sleep 4 & wait"], environment: [:])
         let handle = runner.run(invocation, timeout: 5) { result in
             probe.record(result)
             done.fulfill()
@@ -137,6 +137,15 @@ final class SSHRunnerProcessTests: XCTestCase {
         let positive = try run("exit 0")
         try require(positive.exitCode == 0 && positive.timedOut == false,
                     "Positivkontrolle: ohne Cancel gelingt regulärer Exit")
+    }
+
+    func testDeadlineWakesReadersWhenGrandchildStillHoldsBothPipes() throws {
+        let start = Date()
+        let result = try run("/bin/sleep 4 & echo ready; wait", timeout: 0.5)
+        XCTAssertTrue(result.timedOut)
+        XCTAssertNil(result.exitCode)
+        XCTAssertEqual(result.stdout, Data("ready\n".utf8))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
 
     func testCompletionNeverSynchronousInRun() throws {

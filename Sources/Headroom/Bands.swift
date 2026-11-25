@@ -293,10 +293,11 @@ enum Load {
         return max(min(max(used, 0), 1) * 0.8, floor)
     }
 
-    /// Die Rechenzelle zeigt den Engpass: die höhere von CPU und GPU.
+    /// Die Rechenzelle gewichtet CPU mit 75 % und GPU mit 25 %.
+    /// Liegt nur ein Messwert vor, zählt er voll.
     static func compute(cpu: Double?, gpu: Double?) -> Double? {
         switch (cpu, gpu) {
-        case let (c?, g?): return max(c, g)
+        case let (c?, g?): return 0.75 * c + 0.25 * g
         case let (c?, nil): return c
         case let (nil, g?): return g
         case (nil, nil): return nil

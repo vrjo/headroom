@@ -5,24 +5,25 @@ import Foundation
 
 /// Tätigkeit eines Chats (E12): fester Wert, der Text kommt aus dem Code, nie aus dem Transkript.
 enum AgentActivity: String, Equatable, CaseIterable {
-    case waitingForUser, asking, delegating, testing, building, git, running,
+    case waitingForUser, waitingForAgents, asking, delegating, testing, building, git, running,
          editing, reading, researching, planning, working, idle
 
     var text: String {
         switch self {
-        case .waitingForUser: return "Waiting for you"
-        case .asking: return "Asks you"
-        case .delegating: return "Delegating"
-        case .testing: return "Testing"
-        case .building: return "Building"
+        case .waitingForUser: return "Wartet auf dich"
+        case .waitingForAgents: return "Wartet auf Agenten"
+        case .asking: return "Fragt dich"
+        case .delegating: return "Delegiert"
+        case .testing: return "Testet"
+        case .building: return "Baut"
         case .git: return "Git"
-        case .running: return "Running command"
-        case .editing: return "Editing"
-        case .reading: return "Reading"
-        case .researching: return "Researching"
-        case .planning: return "Planning"
-        case .working: return "Working"
-        case .idle: return "Idle"
+        case .running: return "Führt Befehl aus"
+        case .editing: return "Bearbeitet"
+        case .reading: return "Liest"
+        case .researching: return "Recherchiert"
+        case .planning: return "Plant"
+        case .working: return "Aktiv"
+        case .idle: return "Leerlauf"
         }
     }
 }
@@ -33,7 +34,7 @@ enum AgentRole: String, Equatable {
 
     var text: String {
         switch self {
-        case .main: return "Main chat"
+        case .main: return "Hauptchat"
         }
     }
 }

@@ -51,7 +51,7 @@ final class RemoteMonitor {
          workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
          distributedCenter: NotificationCenter = DistributedNotificationCenter.default(),
          clock: @escaping () -> Date = Date.init,
-         startsTimer: Bool = true) {
+         startsTimer: Bool = true, observesDisplayState: Bool = true) {
         self.transport = transport
         self.home = home
         self.environment = environment
@@ -59,9 +59,12 @@ final class RemoteMonitor {
         self.clock = clock
         self.startsTimer = startsTimer
         observe(workspaceCenter, NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification, reason: "sleep")
-        observe(workspaceCenter, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, reason: "screen")
-        observe(distributedCenter, Notification.Name("com.apple.screenIsLocked"),
-                Notification.Name("com.apple.screenIsUnlocked"), reason: "lock")
+        if observesDisplayState {
+            observe(workspaceCenter, NSWorkspace.screensDidSleepNotification,
+                    NSWorkspace.screensDidWakeNotification, reason: "screen")
+            observe(distributedCenter, Notification.Name("com.apple.screenIsLocked"),
+                    Notification.Name("com.apple.screenIsUnlocked"), reason: "lock")
+        }
     }
 
     deinit {
@@ -73,32 +76,45 @@ final class RemoteMonitor {
     var onUpdate: (([RemoteHostState]) -> Void)?
     private(set) var states: [RemoteHostState] = []
     var interval: TimeInterval? {
-        guard !stopped, !states.isEmpty, !isPaused, itemsShown || dashboardOpen || pinned else { return nil }
+        guard !stopped, !states.isEmpty, !isPaused, itemsShown || dashboardOpen || pinned || countRequested else { return nil }
         if dashboardOpen { return Self.dashboardInterval }
         return pinned ? Self.pinnedInterval : Self.idleInterval
     }
-    var wantsAgents: Bool { return dashboardOpen || pinned }
+    var countRequested = false
+    var wantsAgents: Bool { return dashboardOpen || pinned || countRequested }
     var isPaused: Bool { return !pauseReasons.isEmpty }
 
     private func observe(_ center: NotificationCenter, _ pause: Notification.Name,
                          _ resume: Notification.Name, reason: String) {
         for (name, pauses) in [(pause, true), (resume, false)] {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                guard let self = self, !self.stopped else { return }
-                if pauses {
-                    self.pauseReasons.insert(reason)
-                    // Vor dem Abbruch austragen: späte Completions dürfen keinen Fehler zählen.
-                    let queries = self.running
-                    self.running.removeAll()
-                    for query in queries.values { query.handle.cancel() }
-                } else {
-                    self.pauseReasons.remove(reason)
-                }
-                self.updateTimer()
-                if !pauses && !self.isPaused { self.tick() }
+                self?.setPaused(pauses, reason: reason)
             }
             observers.append((center, token))
         }
+    }
+
+    func setDisplayPaused(_ paused: Bool) {
+        setPaused(paused, reason: "display")
+    }
+
+    private func setPaused(_ paused: Bool, reason: String) {
+        guard !stopped else { return }
+        let wasPaused = isPaused
+        if paused {
+            pauseReasons.insert(reason)
+        } else {
+            pauseReasons.remove(reason)
+        }
+        guard wasPaused != isPaused else { return }
+        if isPaused {
+            // Remove queries before cancellation so late completions are ignored.
+            let queries = running
+            running.removeAll()
+            for query in queries.values { query.handle.cancel() }
+        }
+        updateTimer()
+        if !isPaused { tick() }
     }
 
     private func updateTimer() {
@@ -224,17 +240,18 @@ final class RemoteMonitor {
     }
 
     static func causeText(_ failure: RemoteFailure, alias: String, everSucceeded: Bool) -> String {
+        let name = AgentsLayout.deviceName(alias)
         switch failure {
-        case .notRunning: return "Headroom is not running on \(alias)"
-        case .notInstalled: return "headroom-query not found – check the path"
+        case .notRunning: return "Headroom läuft nicht auf \(name)"
+        case .notInstalled: return "headroom-query nicht gefunden – Pfad prüfen"
         case .unreachable:
-            return "Can’t reach \(alias)" + (everSucceeded ? "" : " – run ssh \(alias) once in Terminal to trust this Mac")
-        case .timeout: return "\(alias) did not answer in time"
-        case .badResponse: return "\(alias) sent an answer Headroom can’t read"
-        case .badVersion: return "Update Headroom on \(alias)"
-        case .serverError: return "\(alias) refused the request"
-        case .failed: return "Query failed"
-        case .unsafeSSHDirectory: return "~/.ssh must be yours and not writable by others"
+            return "\(name) nicht erreichbar" + (everSucceeded ? "" : " – einmal ssh \(alias) im Terminal ausführen")
+        case .timeout: return "\(name) hat nicht rechtzeitig geantwortet"
+        case .badResponse: return "Antwort von \(name) konnte nicht gelesen werden"
+        case .badVersion: return "Headroom auf \(name) aktualisieren"
+        case .serverError: return "\(name) hat die Anfrage abgelehnt"
+        case .failed: return "Abfrage fehlgeschlagen"
+        case .unsafeSSHDirectory: return "~/.ssh muss dir gehören und darf für andere nicht schreibbar sein"
         }
     }
 }

@@ -202,10 +202,12 @@ struct ExplanationView: View {
                         been holding at least one full core for three minutes without \
                         pause: short bursts are normal, a stuck loop is not.
 
-                        **GPU** is the device utilisation the graphics driver itself \
-                        reports. There is no per-program list here, deliberately — \
-                        macOS only exposes per-process GPU usage through private \
-                        interfaces, and a guessed list would be worse than none.
+                        **GPU** is the device utilisation reported by the graphics driver. \
+                        On supported Macs, the expanded Graphics panel also ranks processes \
+                        using GPU time reported by the driver. Each rate compares one PID’s \
+                        GPU time with the time between samples. Work can overlap across \
+                        processes, so their combined rates can exceed device utilisation. The list \
+                        updates only while the Graphics panel is open.
                         """
                     )
 
@@ -249,7 +251,7 @@ struct ExplanationView: View {
                         with every process it started. Memory and compute are shares of the whole Mac, \
                         like everywhere else here. The number in the menu bar counts Claude Code chats \
                         that are working right now; Codex and Antigravity do not report that. \
-                        GPU per chat is not shown — macOS does not expose it per process. \
+                        The Graphics tab shows GPU time for individual processes on supported Macs. \
                         “Left running” is a leftover process, such as a dev server, still sitting in one of \
                         your projects after its chat ended. Only those can be quit here, with two clicks.
                         """
@@ -270,25 +272,22 @@ struct ExplanationView: View {
 struct StripTopic: View {
     var body: some View {
         Topic(
-            title: "What is the strip under an open chat?",
+            title: "How do I read the chat history?",
             text: """
-            The last 60 minutes of a Claude Code chat. The wide bar on top is the \
-            main chat; the axis below it runs from −60 minutes to now.
+            Choose 5, 15, 30 or 60 minutes. Main marks the chat's own activity. \
+            The rows below group workers by model and reasoning level. Simultaneous \
+            workers with the same settings get separate rows.
 
-            **Colour** is the model: Fable almost white, Sonnet light blue, Opus pink, \
-            Haiku dark blue, anything else grey. **Height** is the effort level, from \
-            low (thin) to max (full height). A pale bar means the chat was waiting for \
-            you; hatching means that stretch is not loaded, or the chat went quiet \
-            for over ten minutes while it was working; a gap means paused.
+            The main bar varies in thickness with reasoning effort. Worker bars share \
+            one thickness. Pro activity has a diagonal pattern. Faded bars show waiting \
+            and unfilled hatching shows quiet or unloaded periods.
 
-            The thin lines underneath are the agents this chat started — up to three, \
-            and “+n” at the right edge for any further ones. The line under the strip \
-            lists the minutes per model. The colours are named in the small legend at \
-            the bottom edge; the effort level shows when you point at a stretch.
+            Click the chat title or the timeline to inspect it in a wider window. \
+            Click outside it or press Escape to close it. Use the diagonal arrow \
+            to open the original chat and the chevron to expand the dashboard row.
 
-            Point at a stretch for its details. With “Show your prompt on hover” \
-            switched on in the settings, the start of the prompt that began it shows \
-            too.
+            Point at a bar for details. If “Show your prompt on hover” is enabled, \
+            the main track can also show the beginning of the prompt.
             """
         )
     }

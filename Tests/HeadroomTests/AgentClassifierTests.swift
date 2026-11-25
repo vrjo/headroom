@@ -50,6 +50,45 @@ final class AgentClassifierTests: XCTestCase {
         XCTAssertEqual(b.project, sprachapp)
     }
 
+    func testClaudeDesktopSSHRootUsesSessionAndCollectsItsChild() throws {
+        let version = "2.1.321-0add941e9cdd"
+        let root = ProcessSnapshot(
+            identity: ProcessCore.ProcessIdentity(pid: 50001, startedAtMicroseconds: AgentFixtures.realStart(50001)),
+            ppid: 8000, uid: getuid(), name: version, path: "/Users/test/.claude/remote/ccd-cli/\(version)",
+            cwd: shooter.path, footprint: mib(100), cpuPercent: 20)
+        let child = snap(8001, root.pid, "node", "/usr/local/bin/node")
+        let processes = [root, child]
+
+        XCTAssertEqual(AgentClassifier.cwdCandidates(in: processes), [root.pid])
+        let report = classify(processes)
+        XCTAssertEqual(report.chats.count, 1)
+        let chat = try chat("claude:\(root.pid):\(root.identity.startedAtMicroseconds)", in: report)
+        XCTAssertEqual(chat.kind, .chat(.claude))
+        XCTAssertEqual(chat.project, shooter)
+        XCTAssertEqual(chat.title, "Chat A")
+        XCTAssertEqual(chat.status, .idle)
+        XCTAssertEqual(chat.memberPIDs, [child.pid, root.pid])
+    }
+
+    func testClaudeDesktopSSHRejectsOtherPathsAndFileNames() {
+        let version = "2.1.321-0add941e9cdd"
+        let remote = "/Users/test/.claude/remote"
+        let cases = [
+            ("87375cc7c944eb9d45c8d9267edc70a4b4827961", "\(remote)/srv"),
+            (version, "\(remote)/srv"),
+            (version, "\(remote)/ccd-cli/cache"),
+            (version, "/Users/test/Projects/Shooter/.claude/remote/ccd-cli"),
+            ("launcher", "\(remote)/ccd-cli"),
+            ("\(version).bak", "\(remote)/ccd-cli")
+        ]
+        for (name, directory) in cases {
+            let path = "\(directory)/\(name)"
+            let process = snap(8002, 8000, name, path, cwd: shooter.path)
+            XCTAssertTrue(AgentClassifier.cwdCandidates(in: [process]).isEmpty, path)
+            XCTAssertTrue(classify([process]).chats.isEmpty, path)
+        }
+    }
+
     func testChatMembersLeaveTheAppBaseline() {
         let report = report("claudeWithChildren")
         XCTAssertEqual(report.apps.count, 1)
@@ -205,6 +244,74 @@ final class AgentClassifierTests: XCTestCase {
     }
 
     private let oldDir = "/Users/test/Projects/Old"
+
+    private func launch(_ args: [String]) throws -> ClaudeLaunch {
+        var count = Int32(args.count)
+        var block = withUnsafeBytes(of: &count) { Array($0) }
+        for value in ["/synthetic/" + args[0], ""] + args {
+            block.append(contentsOf: value.utf8)
+            block.append(0)
+        }
+        block.append(0)
+        return try XCTUnwrap(block.withUnsafeBytes { LaunchEnvironment.parse($0) })
+    }
+
+    func testBundledCodexCliAndHeadlessClaudeAreSampledOnBothPaths() throws {
+        let bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
+        let server = snap(8020, 1, "codex", bundled)
+        let cli = snap(8021, 1, "codex", bundled)
+        let helper = snap(8022, cli.pid, "node", "/usr/local/bin/node")
+        let claude = snap(8023, 1, "claude", "/usr/local/bin/claude")
+        let processes = [server, cli, helper, claude]
+        let launches = try [
+            server.pid: launch(["codex", "app-server", "--model=sol"]),
+            cli.pid: launch(["codex", "exec", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=medium", "app-server"]),
+            claude.pid: launch(["claude", "-p", "--model", "fable", "Implement the change"])
+        ]
+        XCTAssertTrue(AgentClassifier.isServer(server, launch: launches[server.pid]))
+        XCTAssertTrue(AgentClassifier.isServer(server))
+        XCTAssertFalse(AgentClassifier.isServer(cli, launch: launches[cli.pid]))
+        XCTAssertEqual(AgentClassifier.launchCandidates(in: processes), [server.pid, cli.pid, claude.pid])
+        XCTAssertEqual(AgentClassifier.cwdCandidates(in: processes, launches: launches), [cli.pid, claude.pid])
+
+        var openedServers: [pid_t] = []
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sampler = AgentSampler(sessions: SessionDirectory(url: directory), projectsDirectory: directory,
+            resolver: AgentFixtures.resolver(), scan: { _ in processes }, currentDirectory: { _ in self.oldDir },
+            launchEnvironment: { launches[$0] }, openFiles: { openedServers.append($0); return [] },
+            runHome: directory.path)
+        let local = try XCTUnwrap(sampler.run(keepReport: true).report)
+        let codex = try XCTUnwrap(local.chats.first { $0.kind == .chat(.codex) })
+        XCTAssertEqual(codex.memberPIDs, [cli.pid, helper.pid])
+        XCTAssertEqual(codex.model, ModelInfo(model: "Sol", effort: "medium"))
+        XCTAssertTrue(AgentsCounting.liveChat(codex, at: 1_800_000_000))
+        let headless = try XCTUnwrap(local.chats.first { $0.kind == .chat(.claude) })
+        XCTAssertEqual(headless.status, .busy)
+        XCTAssertEqual(headless.activity, .working)
+        XCTAssertTrue(AgentsCounting.liveChat(headless, at: 1_800_000_000))
+        XCTAssertTrue(AgentsCounting.isWorkingChat(headless))
+
+        let remote = try XCTUnwrap(sampler.run(keepReport: false, remote: true).remote)
+        let agents = QueryState.agents(report: remote).agents
+        XCTAssertEqual(Set(agents.compactMap(\.model)), ["sol", "fable"])
+        XCTAssertEqual(agents.map(\.status), ["busy", "busy"])
+        XCTAssertEqual(openedServers, [server.pid, server.pid])
+        XCTAssertEqual(sampler.launchReads, 3)
+    }
+
+    func testClaudePrintModeRespectsAnExplicitIdleSession() throws {
+        let process = snap(8023, 1, "claude", "/usr/local/bin/claude")
+        let idle = SessionFile(pid: process.pid, procStart: "Thu Jan 1 00:00:01 1970", status: .idle, title: nil)
+        let printMode = try launch(["claude", "--print", "Do work"])
+        XCTAssertTrue(printMode.isPrintMode)
+        XCTAssertFalse(try launch(["claude", "--", "--print"]).isPrintMode)
+        XCTAssertEqual(try launch(["codex", "--model=gpt-6-astra"]).codexMode, .cli)
+        XCTAssertEqual(try launch(["codex", "review"]).codexMode, .cli)
+        let report = AgentClassifier.classify([process], sessions: [process.pid: idle], projectSlugs: [],
+                                              resolver: AgentFixtures.resolver(), launches: [process.pid: printMode])
+        XCTAssertEqual(report.chats.first?.status, .idle)
+        XCTAssertFalse(try XCTUnwrap(report.chats.first.map(AgentsCounting.isWorkingChat)))
+    }
 
     func testTmuxOrphanHostingAnAgentIsNotLeftRunning() throws {
         let report = classify([

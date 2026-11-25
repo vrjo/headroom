@@ -1,7 +1,13 @@
 import Foundation
+import HeadroomQueryCore
 
 /// Im Builder ist delegated zunächst ein Kandidat; Agentenläufe entscheiden erst bei der Ausgabe.
 enum PhaseState: Equatable { case working, waiting, delegated, paused, stale, notLoaded }
+
+struct RolloutPrompt: Equatable {
+    let sourceID: String
+    let offset: Int64
+}
 
 struct Phase: Equatable {
     var start: TimeInterval
@@ -11,6 +17,14 @@ struct Phase: Equatable {
     var effort: Effort?
     var planning: Bool
     var promptOffset: Int64?
+    var modelName: String? = nil
+    var rolloutPrompt: RolloutPrompt? = nil
+    var isOpen = false
+    var taskLabel: String? = nil
+
+    var workingLaneSegment: LaneSegment {
+        LaneSegment(start: start, end: isOpen ? nil : end, effort: effort, model: modelName, taskLabel: taskLabel)
+    }
 }
 
 struct LaneSegment: Equatable {
@@ -20,6 +34,8 @@ struct LaneSegment: Equatable {
     var state: State = .working
     var effort: Effort? = nil
     var model: String? = nil
+    var rolloutPromptOffset: Int64? = nil
+    var taskLabel: String? = nil
 }
 
 struct RunTotal: Equatable {
@@ -36,21 +52,41 @@ struct AgentRun: Equatable {
     var effort: Effort?
     var tool: AgentTool = .claude
     var segments: [LaneSegment] = []
+    var modelName: String? = nil
+    var workerName: String? = nil
+    var host: String? = nil
 }
 
 struct AgentLane: Equatable {
     let agentID: String
-    let lane: Int
+    var lane: Int
     let start: TimeInterval
-    let end: TimeInterval?
-    let running: Bool
+    var end: TimeInterval?
+    var running: Bool
     let model: ModelAlias?
     let effort: Effort?
     var tool: AgentTool = .claude
     var segments: [LaneSegment] = []
+    var modelName: String? = nil
+    var workerName: String? = nil
+    var host: String? = nil
 }
 
 extension AgentLane {
+    var displayModel: String { modelName ?? model?.display ?? "Unknown model" }
+    var hostLabel: String { AgentsLayout.deviceName(host ?? "local") }
+    var isPro: Bool { hostLabel == "Pro" }
+
+    var trackLabel: String {
+        let role = workerName ?? (tool == .claude ? "Agent" : tool == .codex ? "Codex" : "agy")
+        return HistoryText.trackLabel(role: role, model: modelName ?? model?.display, effort: effort?.rawValue,
+                                      worker: agentID.hasPrefix("solo:"))
+    }
+
+    var trackDetails: String {
+        HistoryText.trackDetails(role: workerName ?? "Agent", host: hostLabel, model: displayModel, effort: effort?.rawValue)
+    }
+
     var tone: DotTone {
         switch tool {
         case .claude: return .model(model ?? .other)
@@ -68,14 +104,10 @@ extension ModelAlias {
 }
 
 struct HistoryLanes: Equatable {
-    static let minimumCount = 3
-    static let maximumCount = 8
-
     var lanes: [AgentLane] = []
-    var hiddenAgents = 0
 
     var count: Int {
-        min(Self.maximumCount, max(Self.minimumCount, lanes.lazy.map(\.lane).max() ?? 0))
+        lanes.lazy.map(\.lane).max() ?? 0
     }
 }
 
@@ -84,20 +116,19 @@ struct ChatHistory: Equatable {
     var lastEvent: TimeInterval? = nil
     var lastEndedTurn = false
     var lastModel: ModelAlias? = nil
+    var lastModelName: String? = nil
     var lastEffort: Effort? = nil
     var lastPlanning = false
     var lastPrompt: Int64? = nil
+    var lastInputAt: TimeInterval? = nil
     var agentLanes = HistoryLanes()
     var loadedFrom: TimeInterval? = nil
     var runTotals: [RunTotal] = []
+    var modelSwitches: [ModelSwitch] = []
 
     var lanes: [AgentLane] {
         get { agentLanes.lanes }
         set { agentLanes.lanes = newValue }
-    }
-    var hiddenAgents: Int {
-        get { agentLanes.hiddenAgents }
-        set { agentLanes.hiddenAgents = newValue }
     }
     var laneCount: Int { agentLanes.count }
 }
@@ -118,6 +149,7 @@ struct HistoryBuilder: Equatable {
     private var lastEffort: Effort? = nil
     private var lastPlanning = false
     private var lastPrompt: Int64? = nil
+    private var lastInputAt: TimeInterval? = nil
 
     mutating func add(_ record: ScanRecord, now: TimeInterval) {
         guard record.kind == .user || record.kind == .assistant,
@@ -155,6 +187,7 @@ struct HistoryBuilder: Equatable {
         if record.isInput {
             lastPlanning = record.plan == true
             lastPrompt = record.offset
+            lastInputAt = timeClamped
         }
         lastEvent = timeClamped
         lastEndedTurn = assistant && record.endTurn
@@ -162,8 +195,13 @@ struct HistoryBuilder: Equatable {
         if phases.count > Self.maxPhases { phases.removeFirst(phases.count - Self.maxPhases) }
     }
 
+    private func inSameTurn(_ earlier: Phase, _ later: Phase) -> Bool {
+        guard let lastInputAt else { return true }
+        return (earlier.start < lastInputAt) == (later.start < lastInputAt)
+    }
+
     private mutating func append(_ phase: Phase) {
-        if let last = phases.last, last.joins(phase) {
+        if let last = phases.last, inSameTurn(last, phase), last.joins(phase) {
             phases[phases.count - 1].end = phase.end
         } else {
             phases.append(phase)
@@ -173,7 +211,7 @@ struct HistoryBuilder: Equatable {
     func history(runs: [AgentRun], now: TimeInterval) -> ChatHistory {
         var result = ChatHistory(phases: phases, lastEvent: lastEvent, lastEndedTurn: lastEndedTurn,
                                  lastModel: lastModel, lastEffort: lastEffort, lastPlanning: lastPlanning,
-                                 lastPrompt: lastPrompt, loadedFrom: loadedFrom)
+                                 lastPrompt: lastPrompt, lastInputAt: lastInputAt, loadedFrom: loadedFrom)
         result.phases = phases.compactMap { stored in
             guard stored.start < now, stored.end >= now - Self.window else { return nil }
             var phase = stored
@@ -191,11 +229,14 @@ struct HistoryBuilder: Equatable {
         var index = 0
         while index < result.phases.count {
             if result.phases[index].end - result.phases[index].start < Self.minPhase {
-                if index > 0 {
+                if index > 0, result.phases[index - 1].promptOffset == result.phases[index].promptOffset,
+                   inSameTurn(result.phases[index - 1], result.phases[index]) {
                     result.phases[index - 1].end = result.phases[index].end
                     result.phases.remove(at: index)
                     continue
-                } else if result.phases.count > 1 {
+                } else if index == 0, result.phases.count > 1,
+                          result.phases[0].promptOffset == result.phases[1].promptOffset,
+                          inSameTurn(result.phases[0], result.phases[1]) {
                     result.phases[1].start = result.phases[0].start
                     result.phases.removeFirst()
                     continue
@@ -205,7 +246,7 @@ struct HistoryBuilder: Equatable {
         }
         var merged: [Phase] = []
         for phase in result.phases {
-            if let last = merged.last, last.joins(phase) {
+            if let last = merged.last, inSameTurn(last, phase), last.joins(phase) {
                 merged[merged.count - 1].end = phase.end
             } else {
                 merged.append(phase)
@@ -213,35 +254,85 @@ struct HistoryBuilder: Equatable {
         }
         result.phases = merged
 
-        var ends = [TimeInterval](repeating: -.infinity, count: HistoryLanes.maximumCount)
-        let visibleRuns = runs.filter { $0.end == nil || ($0.end ?? 0) >= now - Self.window }
-            .sorted { $0.start == $1.start ? $0.agentID < $1.agentID : $0.start < $1.start }
-        for run in visibleRuns {
-            guard let lane = ends.firstIndex(where: { $0 <= run.start }) else {
-                result.hiddenAgents += 1
+        result.lanes = Self.workerLanes(runs, now: now)
+        return result
+    }
+
+    private struct WorkerProfile: Hashable {
+        let tool: AgentTool
+        let model: String?
+        let effort: Effort?
+        let host: String?
+    }
+
+    static func workerLanes(_ runs: [AgentRun], now: TimeInterval, window: TimeInterval = Self.window) -> [AgentLane] {
+        let left = now - window
+        var slices: [AgentRun] = []
+        for run in runs {
+            if run.segments.isEmpty {
+                if run.end ?? now > left, run.start < min(run.end ?? now, now) { slices.append(run) }
                 continue
             }
-            ends[lane] = run.end ?? .infinity
-            let segments = run.segments.compactMap { stored -> LaneSegment? in
-                let left = now - Self.window
-                if let end = stored.end, end < left { return nil }
+            for stored in run.segments {
                 var segment = stored
-                segment.start = max(left, segment.start)
-                if let end = segment.end { segment.end = min(end, now) }
-                return segment
+                segment.start = max(left, stored.start)
+                segment.end = (stored.end ?? run.end).map { min($0, now) }
+                guard max(left, segment.start) < min(segment.end ?? now, now) else { continue }
+                let model = segment.model ?? run.modelName
+                let effort = segment.effort ?? (segment.model == nil ? run.effort : nil)
+                segment.effort = effort
+                slices.append(AgentRun(agentID: run.agentID, start: stored.start, end: segment.end,
+                    running: run.running, model: ModelAlias.of(display: model) ?? run.model,
+                    effort: effort, tool: run.tool, segments: [segment], modelName: model, workerName: run.workerName,
+                    host: run.host))
             }
-            result.lanes.append(AgentLane(agentID: run.agentID, lane: lane + 1, start: run.start,
-                                         end: run.end, running: run.running, model: run.model, effort: run.effort,
-                                         tool: run.tool, segments: segments))
+        }
+        slices.sort { ($0.start, $0.agentID) < ($1.start, $1.agentID) }
+        func profile(_ run: AgentRun) -> WorkerProfile {
+            WorkerProfile(tool: run.tool, model: (run.modelName ?? run.model?.display)?.lowercased(),
+                          effort: run.effort, host: run.host)
+        }
+        let groups = Dictionary(grouping: slices, by: profile)
+        var seen: Set<WorkerProfile> = []
+        var result: [AgentLane] = []
+        var offset = 0
+        for key in slices.map(profile) where seen.insert(key).inserted {
+            var ends: [TimeInterval] = []
+            var assignments: [[String: Int]] = []
+            for run in groups[key] ?? [] {
+                let index = ends.firstIndex { $0 <= run.start } ?? ends.count
+                let end = run.end ?? .infinity
+                if index == ends.count {
+                    ends.append(end)
+                    assignments.append([:])
+                } else {
+                    ends[index] = end
+                }
+                if let existing = assignments[index][run.agentID],
+                   !result[existing].segments.isEmpty, !run.segments.isEmpty {
+                    result[existing].end = run.end
+                    result[existing].running = run.running && run.end == nil
+                    result[existing].segments += run.segments
+                } else {
+                    assignments[index][run.agentID] = result.count
+                    result.append(AgentLane(agentID: run.agentID, lane: offset + index + 1, start: run.start,
+                        end: run.end, running: run.running && run.end == nil, model: run.model, effort: run.effort,
+                        tool: run.tool, segments: run.segments, modelName: run.modelName, workerName: run.workerName,
+                        host: run.host))
+                }
+            }
+            offset += ends.count
         }
         return result
     }
 }
 
 private extension Phase {
-    func joins(_ next: Phase) -> Bool {
+    func joins(_ next: Phase, continuingCurrentTurn: Bool = false) -> Bool {
         end == next.start && state == next.state && model == next.model && effort == next.effort
-            && planning == next.planning && promptOffset == next.promptOffset
+            && modelName == next.modelName && planning == next.planning && promptOffset == next.promptOffset
+            && rolloutPrompt == next.rolloutPrompt && taskLabel == next.taskLabel
+            && (continuingCurrentTurn || isOpen == next.isOpen)
     }
 }
 
@@ -250,6 +341,7 @@ struct ModelMinutes: Equatable {
     let model: ModelAlias
     let effort: Effort?
     let seconds: TimeInterval
+    var modelName: String? = nil
 }
 struct HistorySummary: Equatable {
     var models: [ModelMinutes]
@@ -259,9 +351,39 @@ struct HistorySummary: Equatable {
 }
 
 enum HistoryRules {
+    static func splitGeminiExecutionRow(phases: [Phase], lanes: [AgentLane], fallbackModel: String?,
+                                       fallbackEffort: String?) -> (mainPhases: [Phase], mainModel: String?,
+                                                                    mainEffort: String?, lanes: [AgentLane]) {
+        func isHydrogenWork(_ phase: Phase) -> Bool {
+            phase.state == .working && HistoryText.shortModelName(phase.modelName) == "Hydrogen"
+        }
+
+        let hydrogen = phases.filter(isHydrogenWork)
+        guard let first = hydrogen.first, let last = hydrogen.last,
+              let neon = phases.last(where: {
+                  $0.state == .working && HistoryText.shortModelName($0.modelName) == "Neon"
+              }) else {
+            return (phases, fallbackModel, fallbackEffort, lanes)
+        }
+
+        let running = hydrogen.contains(where: \.isOpen)
+        let hydrogenLane = AgentLane(agentID: "agy-hydrogen", lane: 1, start: first.start,
+                                     end: running ? nil : last.end, running: running, model: last.model,
+                                     effort: last.effort, tool: .agy, segments: hydrogen.map(\.workingLaneSegment),
+                                     modelName: last.modelName, workerName: "Hydrogen", host: "local")
+        let shifted = lanes.map { lane in
+            var lane = lane
+            lane.lane += 1
+            return lane
+        }
+        return (phases.filter { !isHydrogenWork($0) }, neon.modelName, neon.effort?.rawValue, [hydrogenLane] + shifted)
+    }
+
     static func live(for chat: AgentChat) -> LiveState {
         if chat.activity == .waitingForUser || chat.activity == .asking { return .waiting }
-        return chat.status == .busy ? .working : .idle
+        if chat.status == .busy { return .working }
+        if AgentsLayout.isStandaloneRun(chat), chat.history?.phases.last?.isOpen == true { return .working }
+        return .idle
     }
 
     static func phases(_ history: ChatHistory, live: LiveState, agentsRunning: Bool,
@@ -273,7 +395,7 @@ enum HistoryRules {
                                 planning: false, promptOffset: nil))
         }
         result += history.phases
-        if let start = history.lastEvent, start < now {
+        if let start = history.lastEvent, start <= now {
             let state: PhaseState
             switch live {
             case .working: state = .working
@@ -283,11 +405,13 @@ enum HistoryRules {
             let active = state == .working || state == .delegated
             var open = Phase(start: start, end: now, state: state, model: history.lastModel,
                              effort: history.lastEffort, planning: active && history.lastPlanning,
-                             promptOffset: active ? history.lastPrompt : nil)
+                             promptOffset: active ? history.lastPrompt : nil, modelName: history.lastModelName,
+                             isOpen: state == .working && !history.lastEndedTurn)
             let cap: TimeInterval? = state == .working ? HistoryBuilder.staleAfter
                 : state == .waiting ? HistoryBuilder.waitCap : nil
             if let cap, now - start > cap {
                 open.end = start + cap
+                open.isOpen = false
                 result.append(open)
                 open.start = open.end
                 open.end = now
@@ -295,7 +419,14 @@ enum HistoryRules {
                 open.planning = false
                 open.promptOffset = nil
             }
-            result.append(open)
+            if open.isOpen, let input = history.lastInputAt, let last = result.last,
+               last.start >= input, last.joins(open, continuingCurrentTurn: true) {
+                // The interval can be empty when now equals the last event. Only mark the existing slot open.
+                result[result.count - 1].end = open.end
+                result[result.count - 1].isOpen = open.isOpen
+            } else if open.start < open.end {
+                result.append(open)
+            }
         }
         return result.compactMap { phase in
             var clipped = phase
@@ -312,11 +443,11 @@ enum HistoryRules {
             switch phase.state {
             case .working:
                 let model = phase.model ?? .other
-                if let index = result.models.firstIndex(where: { $0.model == model && $0.effort == phase.effort }) {
+                if let index = result.models.firstIndex(where: { $0.model == model && $0.effort == phase.effort && $0.modelName == phase.modelName }) {
                     result.models[index] = ModelMinutes(model: model, effort: phase.effort,
-                                                        seconds: result.models[index].seconds + seconds)
+                                                        seconds: result.models[index].seconds + seconds, modelName: phase.modelName)
                 } else {
-                    result.models.append(ModelMinutes(model: model, effort: phase.effort, seconds: seconds))
+                    result.models.append(ModelMinutes(model: model, effort: phase.effort, seconds: seconds, modelName: phase.modelName))
                 }
             case .waiting: result.waited += seconds
             case .delegated: result.delegated += seconds
@@ -345,17 +476,21 @@ enum HistoryText {
         return formatter.string(from: Date(timeIntervalSince1970: time))
     }
 
+    static func modelSwitch(_ change: ModelSwitch, zone: TimeZone = .current) -> String {
+        "\(clock(change.time, zone: zone))  🔄 \(change.from) → \(change.to)"
+    }
+
     static func duration(_ seconds: TimeInterval) -> String {
-        guard seconds >= 60 else { return "<1 min" }
+        guard seconds >= 60 else { return "<1 Min." }
         let minutes = Int((seconds / 60).rounded())
-        guard minutes >= 60 else { return "\(minutes) min" }
+        guard minutes >= 60 else { return "\(minutes) Min." }
         let rest = minutes % 60
-        return "\(minutes / 60) h" + (rest == 0 ? "" : " \(rest) min")
+        return "\(minutes / 60) Std." + (rest == 0 ? "" : " \(rest) Min.")
     }
 
     static func span(_ start: TimeInterval, _ end: TimeInterval, running: Bool,
                      zone: TimeZone = .current) -> String {
-        let time = running ? "since \(clock(start, zone: zone))"
+        let time = running ? "seit \(clock(start, zone: zone))"
             : "\(clock(start, zone: zone))–\(clock(end, zone: zone))"
         return "\(time) (\(duration(end - start)))"
     }
@@ -363,70 +498,133 @@ enum HistoryText {
     /// Summenzeile ohne Stufe: je Modell eine Minutenangabe (gleiche Modelle mit verschiedenen Stufen
     /// werden zusammengezählt, Reihenfolge = erstes Auftreten). Die Stufe zeigt der Hover.
     static func summaryLine(_ summary: HistorySummary) -> String {
-        var order: [ModelAlias] = []
-        var seconds: [ModelAlias: TimeInterval] = [:]
+        var order: [String] = []
+        var seconds: [String: TimeInterval] = [:]
         for entry in summary.models where entry.seconds > 0 {
-            if seconds[entry.model] == nil { order.append(entry.model) }
-            seconds[entry.model, default: 0] += entry.seconds
+            let name = entry.modelName ?? entry.model.display
+            if seconds[name] == nil { order.append(name) }
+            seconds[name, default: 0] += entry.seconds
         }
-        var parts = order.map { "\($0.display) \(duration(seconds[$0] ?? 0))" }
-        for (name, seconds) in [("delegated", summary.delegated), ("waited for you", summary.waited), ("paused", summary.paused)] {
+        var parts = order.map { "\($0) \(duration(seconds[$0] ?? 0))" }
+        for (name, seconds) in [("delegiert", summary.delegated), ("auf dich gewartet", summary.waited), ("pausiert", summary.paused)] {
             if seconds > 0 { parts.append("\(name) \(duration(seconds))") }
         }
-        return parts.isEmpty ? "No activity in the last hour" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "Keine Aktivität in der letzten Stunde" : parts.joined(separator: " · ")
     }
 
     /// Kürzere Summen behalten die Modellreihenfolge und zählen Stufen zusammen.
     static func summaryLines(_ summary: HistorySummary) -> [String] {
         let full = summaryLine(summary)
-        var order: [ModelAlias] = []
-        var seconds: [ModelAlias: TimeInterval] = [:]
+        var order: [String] = []
+        var seconds: [String: TimeInterval] = [:]
         for entry in summary.models where entry.seconds > 0 {
-            if seconds[entry.model] == nil { order.append(entry.model) }
-            seconds[entry.model, default: 0] += entry.seconds
+            let name = entry.modelName ?? entry.model.display
+            if seconds[name] == nil { order.append(name) }
+            seconds[name, default: 0] += entry.seconds
         }
         let ranked = order.enumerated().sorted {
             let lhs = seconds[$0.element, default: 0], rhs = seconds[$1.element, default: 0]
             return lhs == rhs ? $0.offset < $1.offset : lhs > rhs
         }.prefix(2).map(\.element)
-        func compact(_ models: [ModelAlias], delegated: Bool) -> String {
+        func compact(_ models: [String], delegated: Bool) -> String {
             var parts: [String] = []
             if !models.isEmpty {
                 parts.append(models.map { model in
                     let value = seconds[model, default: 0]
                     let minutes = value < 60 ? "<1" : String(Int((value / 60).rounded()))
-                    return "\(model.display) \(minutes)"
-                }.joined(separator: " · ") + " min")
+                    return "\(model) \(minutes)"
+                }.joined(separator: " · ") + " Min.")
             }
-            if delegated && summary.delegated > 0 { parts.append("delegated \(duration(summary.delegated))") }
-            if summary.waited > 0 { parts.append("waited \(duration(summary.waited))") }
+            if delegated && summary.delegated > 0 { parts.append("delegiert \(duration(summary.delegated))") }
+            if summary.waited > 0 { parts.append("gewartet \(duration(summary.waited))") }
             return parts.isEmpty ? full : parts.joined(separator: " · ")
         }
         return [full, compact(order, delegated: true),
                 compact(order.filter { ranked.contains($0) }, delegated: false)]
     }
 
-    static func agentLaneHeader(name: String, model: String?, effort: String?, seconds: TimeInterval) -> String {
-        [name, model, effort, duration(seconds)].compactMap { $0 }.joined(separator: " · ")
+    static func shortModelName(_ model: String?) -> String? {
+        guard let model else { return nil }
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(whereSeparator: { $0.isWhitespace || $0 == "-" || $0 == "_" })
+        if parts.first?.lowercased() == "gemini" {
+            if let family = parts.dropFirst().first(where: { part in
+                let isVersion = part.allSatisfy { $0.isNumber || $0 == "." }
+                let isEffort = Effort(rawValue: part.lowercased()) != nil
+                return !isVersion && !isEffort
+            }) {
+                let text = String(family)
+                return text == text.lowercased() ? text.capitalized : text
+            }
+            return "Gemini"
+        }
+        return trimmed.split(whereSeparator: \.isWhitespace).first.map(String.init)
+    }
+
+    static func trackLabel(role: String, model: String?, effort: String?, worker: Bool = false) -> String {
+        let shortModel = shortModelName(model)
+        let title: String
+        if worker {
+            let namedGeminiFamilies = ["Neon", "Hydrogen", "Argon"]
+            if let shortModel, namedGeminiFamilies.contains(shortModel) {
+                title = shortModel
+            } else {
+                title = role
+            }
+        } else if role == "Main" {
+            title = "Main " + (shortModel ?? "")
+        } else {
+            title = shortModel ?? role
+        }
+        let shortEffort: String?
+        switch effort.flatMap(Effort.init(rawValue:)) {
+        case .low: shortEffort = "L"
+        case .medium: shortEffort = "M"
+        case .high: shortEffort = "H"
+        case .xhigh: shortEffort = "xH"
+        case .max: shortEffort = "Max"
+        case nil: shortEffort = nil
+        }
+        return [title.trimmingCharacters(in: .whitespaces), shortEffort].compactMap { $0 }.joined(separator: " ")
+    }
+
+    static func effortLabel(_ effort: String, capitalized: Bool = false) -> String {
+        if effort == Effort.xhigh.rawValue { return "xH" }
+        return capitalized ? effort.capitalized : effort
+    }
+
+    static func trackDetails(role: String, host: String, model: String?, effort: String?) -> String {
+        let model = model ?? "Unbekanntes Modell"
+        return [host, role, role.caseInsensitiveCompare(model) == .orderedSame ? nil : model,
+                effort.map { effortLabel($0, capitalized: true) } ?? "Unbekannte Stufe"].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func agentLaneHeader(name: String, model: String?, effort: String?, seconds: TimeInterval,
+                                status: String? = nil) -> String {
+        [name, model, effort.map { effortLabel($0) }, status, duration(seconds)].compactMap { $0 }.joined(separator: " · ")
     }
 
     static func runHover(_ lane: AgentLane, agent: SubagentInfo?, now: TimeInterval,
-                         zone _: TimeZone = .current) -> [String] {
-        let header = agentLaneHeader(name: lane.tool == .codex ? "Codex" : lane.tool.rawValue,
-                                     model: agent?.model?.model, effort: agent?.model?.effort,
-                                     seconds: (lane.end ?? now) - lane.start)
+                         phase: Phase? = nil, zone _: TimeZone = .current) -> [String] {
+        let header = agentLaneHeader(name: lane.workerName ?? (lane.tool == .codex ? "Codex" : lane.tool.rawValue),
+                                     model: phase.map { $0.modelName ?? $0.model?.display ?? lane.displayModel }
+                                         ?? lane.modelName ?? agent?.model?.model ?? lane.model?.display,
+                                     effort: phase.map { $0.effort?.rawValue ?? "Unbekannt" } ?? agent?.model?.effort ?? lane.effort?.rawValue,
+                                     seconds: phase.map { $0.end - $0.start } ?? (lane.end ?? now) - lane.start,
+                                     status: phase.map(phaseStatus))
         let description = agent?.description
         return [header, description == "run" ? "" : (description ?? "")]
     }
 
     static func runSummaryLines(_ totals: [RunTotal]) -> [String] {
-        guard !totals.isEmpty else { return Array(repeating: "No activity in the last hour", count: 3) }
+        guard !totals.isEmpty else { return Array(repeating: "Keine Aktivität in der letzten Stunde", count: 3) }
         let full = totals.map { "\($0.name) \(duration($0.seconds))" }.joined(separator: " · ")
         func compact(_ entries: [RunTotal]) -> String {
             entries.map {
                 let minutes = $0.seconds < 60 ? "<1" : String(Int(($0.seconds / 60).rounded()))
                 return "\($0.name) \(minutes)"
-            }.joined(separator: " · ") + " min"
+            }.joined(separator: " · ") + " Min."
         }
         let ranked = totals.indices.sorted {
             totals[$0].seconds == totals[$1].seconds ? $0 < $1 : totals[$0].seconds > totals[$1].seconds
@@ -435,17 +633,24 @@ enum HistoryText {
         return [full, compact(totals), compact(top)]
     }
 
-    static func phaseHeader(_ phase: Phase, zone: TimeZone = .current) -> String {
-        let state: String
+    static func phaseStatus(_ phase: Phase) -> String {
         switch phase.state {
-        case .working: state = phase.planning ? "Planning" : "Working"
-        case .waiting: state = "Waiting for you"
-        case .delegated: state = "Delegated"
-        case .paused: state = "Paused"
-        case .stale, .notLoaded: state = "No activity"
+        case .working: return phase.planning ? "Plant" : "Aktiv"
+        case .waiting: return "Wartet auf dich"
+        case .delegated: return "Delegiert"
+        case .paused: return "Pausiert"
+        case .stale, .notLoaded: return "Keine Aktivität"
         }
-        return [phase.model?.display, phase.effort?.rawValue, state,
+    }
+
+    static func phaseHeader(_ phase: Phase, zone: TimeZone = .current,
+                            trackModel: String? = nil, trackEffort: String? = nil) -> String {
+        let model = phase.modelName ?? phase.model?.display
+        let effort = phase.effort?.rawValue
+        return [model?.lowercased() == trackModel?.lowercased() ? nil : model,
+                effort == trackEffort ? nil : effort.map { effortLabel($0) }, phaseStatus(phase),
                 "\(clock(phase.start, zone: zone))–\(clock(phase.end, zone: zone))", duration(phase.end - phase.start)]
             .compactMap { $0 }.joined(separator: " · ")
     }
+
 }
