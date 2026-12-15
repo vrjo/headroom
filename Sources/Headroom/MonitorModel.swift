@@ -9,13 +9,13 @@ enum Page { case main, settings, explanation }
 /// Was das Fenster gerade zeigt. Alle drei teilen sich Diagramm-Zeitachse,
 /// Gestaltung und — wo es sie gibt — die Programmliste.
 enum Metric: String, CaseIterable, Identifiable {
-    case ram, cpu, gpu, energy, battery, thermal
+    case ram, cpu, gpu, energy, battery, thermal, fans
     var id: String { rawValue }
     var label: String {
         switch self {
         // „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
         case .energy: return "POWER"
-        // Kurz, weil sechs Segmente in 384 Punkte müssen.
+        // Kurz, weil sieben Segmente in 384 Punkte müssen.
         case .thermal: return "TEMP"
         default: return rawValue.uppercased()
         }
@@ -24,7 +24,7 @@ enum Metric: String, CaseIterable, Identifiable {
     /// Die Metriken mit einem Punkt in der Menüleiste. Die Energie hat dort kein
     /// Ampelband — sie bekommt ein eigenes Item mit Zahlen, weil „viel Watt" für sich
     /// genommen weder gut noch schlecht ist.
-    static let dotMetrics: [Metric] = [.ram, .cpu, .gpu]
+    static let dotMetrics: [Metric] = [.ram, .cpu]
 }
 
 /// Ein Punkt der feinen Temperatur-Aufzeichnung.
@@ -93,15 +93,45 @@ enum SectionStart: String, CaseIterable, Identifiable {
     }
 }
 
-/// Die Farben der Menüleisten-Punkte, alle drei in einem Wert.
-///
-/// `Equatable`, damit die Zuweisung im Tick vergleichen kann: gemessen wird jede
-/// Sekunde, zugewiesen nur bei echter Änderung. Sonst zeichnete die Menüleiste rund um
-/// die Uhr im Sekundentakt neu, obwohl sich die Farben fast nie ändern.
 struct DotColors: Equatable {
-    var ram: PressureLevel = .normal
-    var cpu: PressureLevel = .normal
-    var gpu: PressureLevel = .normal
+    var memory = 0
+    var compute = 0
+
+    static func intensity(_ percent: Double) -> Int {
+        guard percent.isFinite else { return 0 }
+        return Int(min(100, max(0, percent)).rounded())
+    }
+}
+
+enum LoadScale {
+    static func machine(_ percent: Double, cores: Int) -> Double {
+        min(100, max(0, percent / Double(max(1, cores))))
+    }
+}
+
+/// A stationary pointer must never transfer a second click to a different target.
+struct QuitGuard {
+    private var last: (id: String, point: CGPoint, time: TimeInterval)?
+    private var moved = false
+
+    mutating func pointerMoved(to point: CGPoint) {
+        guard !moved, let last else { return }
+        moved = hypot(point.x - last.point.x, point.y - last.point.y) >= 10
+    }
+
+    mutating func permits(_ id: String, at point: CGPoint, time: TimeInterval) -> Bool {
+        if let last {
+            let elapsed = time - last.time
+            if elapsed < 0.6 { return false }
+            pointerMoved(to: point)
+            if last.id != id && !moved {
+                return false
+            }
+        }
+        moved = false
+        last = (id, point, time)
+        return true
+    }
 }
 
 /// Die zwei Zahlen des Watt-Items, gerundet wie sie dort stehen.
@@ -149,6 +179,7 @@ final class MenuBarState: ObservableObject {
     @Published fileprivate(set) var battery: BatteryReadout?
     /// `nil`, wenn die Anzeige aus ist oder der Mac keine Sensoren meldet.
     @Published fileprivate(set) var temperature: TemperatureReadout?
+    @Published fileprivate(set) var fans: FanReadout?
 }
 
 @MainActor
@@ -171,7 +202,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var detailSeries: [String: [HistoryPoint]] = [:]
     /// Welche Seite das Fenster zeigt. Im Modell, damit das schwebende Panel und das
     /// Menüleisten-Fenster denselben Zustand teilen.
-    @Published var page: Page = .main
+    @Published var page: Page = .main {
+        didSet { updateFans() }
+    }
 
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
@@ -180,6 +213,7 @@ final class MonitorModel: ObservableObject {
             releaseTimeline()
             refreshProcesses()
             updateThermalTrace()
+            updateFans()
         }
     }
 
@@ -194,6 +228,11 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var power = PowerSampler.Reading()
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
+    private(set) var chargeHistory = ChargeHistory()
+    private static var chargeFile: URL {
+        historyFile.deletingLastPathComponent().appendingPathComponent("battery.json")
+    }
+
     @Published private(set) var battery = BatterySampler.Reading()
     /// Chiptemperatur. Bei geschlossener Ansicht knapp und im Sekundentakt, bei
     /// offener ausführlich und doppelt so oft — siehe `updateThermalTrace`.
@@ -298,27 +337,6 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(metricOrder.map(\.rawValue), forKey: "metricOrder") }
     }
 
-    /// Verschiebt eine Ansicht an eine Stelle. Herausnehmen und neu einsetzen, nicht
-    /// tauschen: beim Tausch überspränge das Segment dazwischenliegende, sobald man
-    /// über mehrere zieht.
-    func moveMetric(_ metric: Metric, to index: Int) {
-        guard let from = metricOrder.firstIndex(of: metric),
-              from != index, metricOrder.indices.contains(index) else { return }
-        var order = metricOrder
-        order.remove(at: from)
-        order.insert(metric, at: index)
-        metricOrder = order
-    }
-
-    /// Wie die Items zuletzt in der Menüleiste standen, von links nach rechts.
-    ///
-    /// Bewusst kein `@Published`: daran hängt keine Anzeige. Es ist die Erinnerung, an
-    /// der sich entscheidet, ob jemand seine Symbole umgeräumt hat — und nur dann
-    /// ziehen die Segmente nach. Siehe `MenuBarController.adoptMenuBarArrangement`.
-    var menuBarArrangement: [String] {
-        didSet { defaults.set(menuBarArrangement, forKey: "menuBarArrangement") }
-    }
-
     /// Wahr, wenn macOS unser Punkte-Item ausblendet, weil in der Menüleiste kein
     /// Platz mehr ist. Kein Fehler des Programms — aber etwas, das man sagen muss,
     /// statt den Benutzer rätseln zu lassen, wohin die Punkte verschwunden sind.
@@ -335,6 +353,42 @@ final class MonitorModel: ObservableObject {
         didSet { defaults.set(showWatts, forKey: "showWatts") }
     }
     /// Die Temperatur in der Menüleiste.
+    @Published var showFans: Bool {
+        didSet {
+            defaults.set(showFans, forKey: "showFans")
+            updateFans()
+        }
+    }
+
+    @Published var fanWarningRPM: Int {
+        didSet {
+            defaults.set(fanWarningRPM, forKey: "fanWarningRPM")
+            updateFanReadout()
+        }
+    }
+
+    let fanModes = FanModes()
+    private lazy var fanTachometers = FanTachometers()
+    @Published private(set) var fanTrace: [FanReading] = []
+    var fanWarning: Bool { fanTrace.last?.readout(threshold: fanWarningRPM)?.warning == true }
+
+    private func updateFans() {
+        let visible = isPopoverOpen && (page == .settings || (page == .main && metric == .fans))
+        if visible || showFans {
+            let sample = fanTachometers.sample()
+            fanTrace.removeAll { sample.time.timeIntervalSince($0.time) > 120 || $0.time >= sample.time }
+            fanTrace.append(sample)
+        } else if !fanTrace.isEmpty {
+            fanTrace.removeAll()
+        }
+        updateFanReadout()
+    }
+
+    private func updateFanReadout() {
+        let next = showFans ? fanTrace.last?.readout(threshold: fanWarningRPM) : nil
+        if menuBar.fans != next { menuBar.fans = next }
+    }
+
     @Published var showTemperature: Bool {
         didSet {
             defaults.set(showTemperature, forKey: "showTemperature")
@@ -440,7 +494,7 @@ final class MonitorModel: ObservableObject {
     /// Abstand der Diagrammpunkte: das Fenster auf 450 Punkte verteilt, aber nie
     /// dichter als gemessen wird. So bleiben Zeichenaufwand und Speicher gleich,
     /// egal ob 15 Minuten oder 4 Stunden eingestellt sind.
-    private var historyPointInterval: TimeInterval {
+    var historyPointInterval: TimeInterval {
         max(pressureInterval, historySpan.seconds / Double(Self.historyLength))
     }
     private let foregroundScanInterval: TimeInterval = 3
@@ -504,7 +558,8 @@ final class MonitorModel: ObservableObject {
         // wird deshalb wie „nichts gespeichert" behandelt.
         let storedDots = (defaults.array(forKey: "visibleDots") as? [String] ?? [])
             .compactMap(Metric.init(rawValue:))
-        visibleDots = storedDots.isEmpty ? Set(Metric.dotMetrics) : Set(storedDots)
+        let migrated = Set(storedDots.map { $0 == .gpu ? Metric.cpu : $0 }).intersection(Metric.dotMetrics)
+        visibleDots = migrated.isEmpty ? Set(Metric.dotMetrics) : migrated
         // Die gespeicherte Reihenfolge wird nicht geglaubt, sondern geprüft:
         // Unbekanntes und Doppeltes fällt weg, Fehlendes kommt hinten an. Eine später
         // hinzukommende siebte Ansicht erscheint dadurch von selbst, statt an einer
@@ -516,9 +571,11 @@ final class MonitorModel: ObservableObject {
             order.append(metric)
         }
         metricOrder = order + Metric.allCases.filter { !order.contains($0) }
-        menuBarArrangement = defaults.stringArray(forKey: "menuBarArrangement") ?? []
         showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
         showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
+        showFans = defaults.bool(forKey: "showFans")
+        let threshold = defaults.integer(forKey: "fanWarningRPM")
+        fanWarningRPM = FanReading.warningRange.contains(threshold) ? threshold : FanReading.defaultWarning
         showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? true
         historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
         // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
@@ -530,6 +587,7 @@ final class MonitorModel: ObservableObject {
 
         sample = sampler.sample()
         history = Self.loadHistory()
+        chargeHistory.restore(file: Self.chargeFile, history: history)
         recorder.load()
         notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
@@ -611,6 +669,7 @@ final class MonitorModel: ObservableObject {
         // nach dem Anhängen an `history` gelesen; die Temperaturkurve hinkte dadurch
         // bei geschlossenem Fenster immer genau einen Tick hinterher.
         tickCount += 1
+        if tickCount % 2 == 1 { updateFans() }
         // Die knappe Messung hat bei geschlossener Ansicht genau einen Abnehmer: das
         // Temperatur-Item der Menüleiste. Ist es aus, wird auch nicht gemessen — die
         // 19 SMC-Zugriffe waren 80 % der Kosten des Sekundentakts.
@@ -626,6 +685,7 @@ final class MonitorModel: ObservableObject {
         // Der Ladestand kommt aus den Meldungen des Systems und steht deshalb auch bei
         // geschlossenem Fenster bereit — die Kurve hat damit keine Löcher.
         fresh.batteryPercent = battery.charge
+        chargeHistory.record(battery.charge, at: fresh.time)
         // Nur Gemessenes aufzeichnen; ein stehengebliebener Wert wäre eine erfundene Kurve.
         fresh.cpuTemperature = measuresTemperature ? thermalReading.cpuMax : nil
         fresh.gpuTemperature = measuresTemperature ? thermalReading.gpuMax : nil
@@ -756,13 +816,9 @@ final class MonitorModel: ObservableObject {
     /// ausgelastet", und wie es dem Mac dabei geht, sagen die Thermal-Bänder hinter
     /// den Kurven im Fenster.
     private func updateMenuBar(ram: PressureLevel) {
-        let next = DotColors(
-            ram: ram,
-            cpu: Band.level(for: displayCPU, current: menuBar.dots.cpu),
-            gpu: Band.level(for: displayGPU, current: menuBar.dots.gpu)
-        )
-        // Nur bei echter Änderung zuweisen: im Leerlauf zeichnet die Menüleiste damit
-        // gar nichts, obwohl jede Sekunde gemessen wird.
+        let floor: Double = ram == .normal ? 0 : (ram == .critical ? 95 : 72)
+        let next = DotColors(memory: DotColors.intensity(max(floor, sample.pressurePercent)),
+                             compute: DotColors.intensity(max(displayCPU, displayGPU)))
         if menuBar.dots != next {
             menuBar.dots = next
         }
@@ -848,6 +904,11 @@ final class MonitorModel: ObservableObject {
             systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
         )
         groups = scanned
+        switch metric {
+        case .ram: visibleGroups = showEverything ? scanned : scanned.filter { !$0.isSystem }
+        case .cpu: visibleGroups = scanned.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
+        default: visibleGroups = []
+        }
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
         let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
@@ -889,8 +950,8 @@ final class MonitorModel: ObservableObject {
         var freshDetails: [String: [HistoryPoint]] = [:]
         for group in scanned {
             if let verdict = radar.verdict(for: group) { freshVerdicts[group.id] = verdict }
-            if let line = normalisedHistory(for: group) { freshLines[group.id] = line }
-            if expanded.contains(group.id) {
+            if isPopoverOpen, metric == .ram, !group.isSystem || showEverything, let line = normalisedHistory(for: group) { freshLines[group.id] = line }
+            if isPopoverOpen, metric == .ram, expanded.contains(group.id) {
                 freshDetails[group.id] = radar.history(for: group)
             }
         }
@@ -931,6 +992,7 @@ final class MonitorModel: ObservableObject {
         guard Date().timeIntervalSince(lastPersist) > 60 else { return }
         lastPersist = Date()
         Self.saveHistory(history)
+        chargeHistory.save(to: Self.chargeFile)
         recorder.save()
     }
 
@@ -1029,6 +1091,7 @@ final class MonitorModel: ObservableObject {
         scheduleProcessTimer(interval: foregroundScanInterval)
         refreshProcesses()
         updateThermalTrace()
+        updateFans()
     }
 
     /// Übernimmt das eingestellte Fenster in alle drei Aufzeichnungen und wirft
@@ -1081,6 +1144,9 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount -= 1
         guard openSurfaceCount == 0 else { return }
         isPopoverOpen = false
+        quitGuard = QuitGuard()
+        sparklines = [:]
+        detailSeries = [:]
         page = .main
         confirmingQuitAll = false
         // Ein Scharfschalten gilt nur, solange man hinsieht. Stunden später war der
@@ -1090,36 +1156,23 @@ final class MonitorModel: ObservableObject {
         releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
         Self.saveHistory(history)
+        chargeHistory.save(to: Self.chargeFile)
         recorder.save()
         radar.flush()
     }
 
     // MARK: Liste
 
-    var visibleGroups: [AppGroup] {
-        switch metric {
-        case .ram:
-            // Der Scanner sortiert bereits nach Größe; hier noch einmal, damit die
-            // Reihenfolge nicht davon abhängt, dass jeder Weg dorthin sie beibehält.
-            return (showEverything ? groups : groups.filter { !$0.isSystem })
-                .sorted { $0.total > $1.total }
-        case .cpu:
-            // Systemprozesse gehören hier dazu — WindowServer und kernel_task sind
-            // oft genau die Antwort auf „warum dreht der Lüfter“. Wer unter einem
-            // halben Prozent liegt, ist Rauschen und macht die Liste nur lang.
-            return groups.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
-        case .gpu, .energy, .battery, .thermal:
-            // Weder Grafiklast noch Leistungsaufnahme gibt macOS je Prozess öffentlich
-            // preis — es gäbe keine ehrliche Liste, also gibt es keine.
-            return []
-        }
+    private(set) var visibleGroups: [AppGroup] = []
+    func cpuShare(_ group: AppGroup) -> Double {
+        LoadScale.machine(group.cpu, cores: cpu.coreCount > 0 ? cpu.coreCount : ProcessInfo.processInfo.activeProcessorCount)
     }
 
     /// Der obere Rand des Diagramms. Prozentwerte enden bei 100; Leistung hat keine
     /// solche Decke und bekommt das auf fünf Watt aufgerundete Fenstermaximum.
     var chartTop: Double {
         guard metric == .energy else { return 100 }
-        let peak = history.compactMap(\.watts).max() ?? 0
+        let peak = history.reduce(0.0) { max($0, $1.watts ?? 0) }
         // Etwas Luft über der Spitze, sonst klebt die Kurve am oberen Rand.
         return max(5, (peak * 1.08 / 5).rounded(.up) * 5)
     }
@@ -1205,7 +1258,8 @@ final class MonitorModel: ObservableObject {
 
     /// Die tatsächlich gezeigte Höhe: die gewünschte, aber nie mehr als nötig und nie
     /// mehr, als der Bildschirm hergibt.
-    var effectiveListHeight: Double { min(listHeight, naturalListHeight, screenListCeiling) }
+    // Do not resize a visible window when a scan returns fewer rows (or a different tab).
+    var effectiveListHeight: Double { min(listHeight, screenListCeiling) }
 
     /// Geschützt ist eine Zeile, wenn ihre Kennung **oder** die eines Mitglieds
     /// geschützt ist. Herstellergruppen wechseln ihre Kennung, wenn man die
@@ -1289,6 +1343,21 @@ final class MonitorModel: ObservableObject {
     /// **Von selbst abgeschossen wird nichts** — das kostet ungesicherte Arbeit, und
     /// diese Entscheidung gehört dem Benutzer. Der spätere Check dient nur dazu, den
     /// Status aufzuräumen, wenn die normale Beendigung erfolgreich war.
+    private var quitGuard = QuitGuard()
+    func pointerMovedInList() {
+        quitGuard.pointerMoved(to: NSEvent.mouseLocation)
+    }
+
+    func clickQuit(_ group: AppGroup, entry: ProcessEntry? = nil, forced: Bool) {
+        let id = entry.map { "pid:\($0.identity)" } ?? "app:\(group.id)"
+        guard quitGuard.permits(id, at: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime) else {
+            NSSound.beep()
+            return
+        }
+        if let entry { terminate(entry, in: group, forced: forced) }
+        else { terminate(group, forced: forced) }
+    }
+
     func terminate(_ group: AppGroup, forced: Bool) {
         guard canTerminate(group) else { return }
         let targets = Set(group.processes.filter(\.killable).map(\.identity))
@@ -1385,6 +1454,7 @@ final class MonitorModel: ObservableObject {
 
     func flushPersistence() {
         Self.saveHistory(history)
+        chargeHistory.save(to: Self.chargeFile)
         recorder.save(synchronously: true)
         radar.flush()
     }

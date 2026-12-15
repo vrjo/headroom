@@ -1,6 +1,22 @@
 import Foundation
 import ChargeLimitShared
 
+/// Permit exactly one delayed read after a lost connection. A denied XPC
+/// request can itself trigger interruption, so firing does not restore the budget.
+struct HelperRecovery {
+    static let delay: TimeInterval = 2
+    private(set) var ticket: UUID?
+
+    mutating func reserve() -> UUID? {
+        guard ticket == nil else { return nil }
+        let id = UUID()
+        ticket = id
+        return id
+    }
+
+    mutating func reset() { ticket = nil }
+}
+
 /// Die Programmseite des Ladelimits: hält die Verbindung zum Daemon, spiegelt seinen
 /// Zustand ins Modell und führt durch die einmalige Einrichtung.
 ///
@@ -41,6 +57,7 @@ final class ChargeLimitClient: ObservableObject {
     @Published private(set) var busy = false
 
     private var connection: NSXPCConnection?
+    private var recovery = HelperRecovery()
     /// Kennungen verhindern, dass der Timeout eines alten Befehls einen bereits neu
     /// gestarteten Befehl beendet oder mit einer falschen Fehlermeldung überschreibt.
     private var activeProbeRequest: UUID?
@@ -233,9 +250,16 @@ final class ChargeLimitClient: ObservableObject {
                 guard let self, let candidate, self.connection === candidate else { return }
                 self.connected = false
                 self.cancelPendingRequests(error: "The helper connection was interrupted.")
-                self.refreshState()
+                guard let ticket = self.recovery.reserve() else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + HelperRecovery.delay) { [weak self, weak candidate] in
+                    guard let self, let candidate, self.connection === candidate,
+                          self.recovery.ticket == ticket, !self.connected,
+                          ChargeLimitInstaller.isInstalled else { return }
+                    self.refreshState()
+                }
             }
         }
+        recovery.reset()
         candidate.resume()
         self.connection = candidate
     }
@@ -294,6 +318,7 @@ final class ChargeLimitClient: ObservableObject {
         // eintreffen. Ihr Zustand darf die bereits aktive neue Verbindung nicht
         // rückwärts überschreiben.
         guard self.connection === connection else { return }
+        recovery.reset()
         state = ChargeLimitState(dictionary: dictionary)
         connected = true
         everAnswered = true

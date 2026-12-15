@@ -80,39 +80,32 @@ enum MenuBarImages {
 
 // MARK: - Punkte
 
-@MainActor
-enum StatusDot {
-    /// Breite einer Punktzelle — zugleich die Breite der Klickzone in der Menüleiste.
-    static let cellWidth: CGFloat = 13
+/// Ein eigener Knopf pro Punkt. Die GPU hat einen eigenen Tab, aber denselben
+/// Pfeilanker wie die CPU. Die Auswahl per Klick ist immer die erste Ansicht.
+enum StatusDot: String, CaseIterable {
+    case ram, cpu
 
-    /// Ein Bild je Farbkombination. Bei drei Punkten und drei Farben sind das
-    /// höchstens 27 Bilder à ~2 KB, und sie entstehen erst, wenn die Kombination
-    /// wirklich auftritt.
-    private static var cache: [String: NSImage] = [:]
+    var metric: Metric { self == .ram ? .ram : .cpu }
+    var tabs: [Metric] { self == .ram ? [.ram] : [.cpu, .gpu] }
+    static let cellWidth: CGFloat = 15
 
-    static func image(for levels: [PressureLevel]) -> NSImage {
-        let key = levels.map { String($0.rawValue) }.joined(separator: "-") + MenuBarImages.cacheSuffix
-        if let cached = cache[key] { return cached }
+    func level(in dots: DotColors) -> Int { self == .ram ? dots.memory : dots.compute }
 
-        let size = NSSize(width: cellWidth * CGFloat(levels.count), height: MenuBarImages.height)
+    @MainActor
+    static func image(for visible: [StatusDot], colors: DotColors) -> NSImage {
+        let size = NSSize(width: cellWidth * CGFloat(visible.count), height: MenuBarImages.height)
         let image = NSImage(size: size, flipped: false) { rect in
-            let diameter: CGFloat = 9
-            for (index, level) in levels.enumerated() {
-                let centreX = cellWidth * (CGFloat(index) + 0.5)
-                let circle = NSRect(
-                    x: centreX - diameter / 2,
-                    y: (rect.height - diameter) / 2,
-                    width: diameter,
-                    height: diameter
-                )
-                level.nsColor.setFill()
+            for (index, dot) in visible.enumerated() {
+                let t = CGFloat(dot.level(in: colors)) / 100
+                let x = rect.minX + (CGFloat(index) + 0.5) * cellWidth
+                let circle = NSRect(x: x - 4.5, y: rect.midY - 4.5, width: 9, height: 9)
+                NSColor(calibratedHue: 0.53 * (1 - t), saturation: 0.72 + 0.17 * t,
+                        brightness: 1, alpha: 1).setFill()
                 NSBezierPath(ovalIn: circle).fill()
             }
             return true
         }
-        // Ohne dies zwingt macOS das Symbol auf Monochrom und die Farbe verschwindet.
         image.isTemplate = false
-        cache[key] = image
         return image
     }
 }
@@ -234,6 +227,29 @@ enum BatteryImage {
             return true
         }
         image.isTemplate = false
+        return image
+    }
+}
+
+@MainActor
+enum FanImage {
+    static func image(for reading: FanReadout) -> NSImage {
+        let font = MenuBarImages.font(ofSize: 11)
+        let color = reading.warning ? PressureLevel.warning.nsColor : NSColor.black
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let symbol = NSImage(systemSymbolName: "fanblades.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [color]))
+        let text = String(reading.rpm)
+        let width = MenuBarImages.width(of: text, attributes: attributes)
+        let size = NSSize(width: ceil(max(width, MenuBarImages.width(of: "0000", attributes: attributes))) + 17,
+                          height: MenuBarImages.height)
+        let image = NSImage(size: size, flipped: false) { rect in
+            symbol?.draw(in: CGRect(x: 0, y: rect.midY - 7, width: 14, height: 14))
+            MenuBarImages.draw(text, at: NSPoint(x: rect.maxX - width, y: rect.midY - font.capHeight / 2),
+                               attributes: attributes)
+            return true
+        }
+        image.isTemplate = !reading.warning
         return image
     }
 }

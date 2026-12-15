@@ -41,26 +41,11 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "What do the three dots mean?",
+                        title: "What do the two dots mean?",
                         text: """
-                        Left to right: memory, processor, graphics — the same order as \
-                        the switch at the top of the window, so a dot and a view always \
-                        line up.
+                        **RAM** shows wired and compressed memory as a share of installed RAM. A system warning or critical pressure raises the colour to amber or red.
 
-                        The **memory** dot keeps its old meaning: pressure, the system's \
-                        own verdict on whether it must reclaim memory.
-
-                        The **processor** and **graphics** dots mean something different \
-                        — plain load. Green below 60 %, amber to 85 %, red above. A red \
-                        dot there is not a fault; it says the Mac is working hard, which \
-                        may be exactly what you asked it to do. Colours change one \
-                        threshold late on the way down, so load hovering at a boundary \
-                        does not flicker.
-
-                        How warm the Mac is getting is no longer mixed into the dots. It \
-                        sits behind the processor and graphics curves as a coloured band \
-                        instead — the dots say how busy, the window says how the machine \
-                        is coping.
+                        **CPU + GPU** follows the higher of the two smoothed utilisation readings. Both dots progress from cyan through green and yellow to red. Open the separate tabs for exact readings.
                         """
                     )
 
@@ -195,9 +180,7 @@ struct ExplanationView: View {
                         title: "What do CPU and GPU measure?",
                         text: """
                         **CPU** is the share of all cores' time spent working, 0–100 %. \
-                        In the program list, percentages are per core — a process \
-                        keeping two cores busy shows 200 %, the same convention `top` \
-                        and Activity Monitor use. A program flagged with an arrow has \
+                        Each program uses the same scale. On an 18-core Mac, one busy core is about 5.6 %. Sampling windows differ slightly. A program flagged with an arrow has \
                         been holding at least one full core for three minutes without \
                         pause: short bursts are normal, a stuck loop is not.
 

@@ -123,7 +123,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 
         let buttonFrame = button?.window.map { $0.convertToScreen(button!.convert(button!.bounds, to: nil)) }
         let screen = button?.window?.screen ?? NSScreen.main
-        place(panel, size: size, anchorScreenX: anchorScreenX, buttonFrame: buttonFrame, screen: screen)
+        let center = AppDelegate.menuBar?.groupCenter(on: screen) ?? buttonFrame?.midX
+        place(panel, size: size, center: center, buttonFrame: buttonFrame, screen: screen)
 
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -136,7 +137,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         // und die stand vor dem Layout noch nicht fest — seit das Panel seine Größe
         // selbst misst, lieferte `fittingSize` davor eine ganz andere Breite. Die
         // Blase erschien dadurch um eine halbe Fensterbreite neben ihrem Item.
-        place(panel, size: panel.frame.size, anchorScreenX: anchorScreenX,
+        place(panel, size: panel.frame.size, center: center,
               buttonFrame: buttonFrame, screen: screen)
 
         self.panel = panel
@@ -151,8 +152,6 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         updateArrow(anchorScreenX: anchorScreenX, animated: false)
         installMonitors()
 
-        highlightedButton = button
-        button?.highlight(true)
     }
 
     func close() {
@@ -260,13 +259,13 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     private func place(
         _ panel: NSPanel,
         size: NSSize,
-        anchorScreenX: CGFloat?,
+        center: CGFloat?,
         buttonFrame: NSRect?,
         screen: NSScreen?
     ) {
         // Oberkante so, dass die Pfeilspitze zwei Punkte unter der Menüleiste endet.
         let top = buttonFrame.map { $0.minY - 2 } ?? (screen?.visibleFrame.maxY ?? 0)
-        let centre = anchorScreenX ?? buttonFrame?.midX ?? (screen?.frame.midX ?? 0)
+        let centre = center ?? (screen?.frame.midX ?? 0)
 
         var left = centre - size.width / 2
         if let visible = screen?.visibleFrame {
@@ -284,17 +283,26 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         repositioning = false
     }
 
-    /// Rechnet die Bildschirmposition des Ankers in Fensterkoordinaten um und klemmt
-    /// sie so, dass die Spitze nie in eine Ecke der Blase läuft. Liegt der Anker
-    /// außerhalb des Fensters — etwa weil die Items per Cmd-Ziehen getrennt wurden —,
-    /// bleibt der Pfeil am nächstliegenden Rand stehen. Das Fenster bewegt sich nicht.
+    /// Never reposition the window on a selection change. No icon means no pointer.
     func updateArrow(anchorScreenX: CGFloat?, animated: Bool = true) {
-        guard let panel, let anchorScreenX else { return }
+        guard let panel else { return }
+        let button = AppDelegate.menuBar?.button(for: MonitorModel.shared.metric)
+        if highlightedButton !== button {
+            highlightedButton?.highlight(false)
+            highlightedButton = button
+            button?.highlight(true)
+        }
+        guard let anchorScreenX else {
+            arrow.visible = false
+            return
+        }
+        let wasVisible = arrow.visible
+        arrow.visible = true
         let inset = BubbleShape.cornerRadius + BubbleShape.arrowWidth / 2
         let target = min(max(anchorScreenX - panel.frame.minX, inset), panel.frame.width - inset)
         guard abs(target - arrow.x) > 0.5 else { return }
 
-        if animated {
+        if animated && wasVisible {
             withAnimation(.easeOut(duration: Tuning.arrowSlide)) { arrow.x = target }
         } else {
             arrow.x = target
@@ -364,6 +372,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        // A status button can take focus on mouse-down before its action on mouse-up.
+        if let window = NSApp.currentEvent?.window,
+           AppDelegate.menuBar?.isStatusWindow(window) == true { return }
+        if AppDelegate.menuBar?.containsStatusPoint(NSEvent.mouseLocation) == true { return }
         close()
     }
 
@@ -385,6 +397,23 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 /// Bedienelement darin Eingaben an. Von beiden Fensterarten benutzt.
 final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    private var swipe = TabSwipe()
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel,
+           MonitorModel.shared.page == .main,
+           let step = swipe.step(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                                 time: event.timestamp, phase: event.phase,
+                                 momentum: !event.momentumPhase.isEmpty,
+                                 precise: event.hasPreciseScrollingDeltas) {
+            let model = MonitorModel.shared
+            if let target = TabSwipe.target(from: model.metric, order: model.metricOrder, step: step) {
+                model.metric = target
+            }
+            return
+        }
+        super.sendEvent(event)
+    }
 }
 
 // MARK: - Sprechblase
@@ -398,6 +427,7 @@ final class KeyablePanel: NSPanel {
 struct BubbleShape: Shape {
     /// Fensterkoordinate der Pfeilspitze. `nil` heißt: keine Spitze, reine Blase.
     var arrowX: CGFloat?
+    var showTip = true
 
     static let arrowHeight: CGFloat = 8
     static let arrowWidth: CGFloat = 14
@@ -421,7 +451,7 @@ struct BubbleShape: Shape {
         var path = Path()
         path.move(to: CGPoint(x: body.minX + r, y: body.minY))
 
-        if let arrowX {
+        if let arrowX, showTip {
             let half = Self.arrowWidth / 2
             let tip = min(max(arrowX, body.minX + r + half), body.maxX - r - half)
             path.addLine(to: CGPoint(x: tip - half, y: body.minY))
@@ -463,14 +493,14 @@ private struct BubbleRoot: View {
     var body: some View {
         PopoverView(model: model)
             .padding(.top, BubbleShape.arrowHeight)
-            .background(BubbleShape(arrowX: arrow.x).fill(Nebula.void))
+            .background(BubbleShape(arrowX: arrow.x, showTip: arrow.visible).fill(Nebula.void))
             // Zuschneiden, nicht nur hinterlegen: der Inhalt bringt seinen eigenen
             // rechteckigen Grund mit und füllte damit die Ecken aus — der runde Bogen
             // wurde zwar gezeichnet, lag aber auf einer eckigen Fläche. Das angeheftete
             // Fenster schneidet aus genau diesem Grund seit jeher zu.
-            .clipShape(BubbleShape(arrowX: arrow.x))
+            .clipShape(BubbleShape(arrowX: arrow.x, showTip: arrow.visible))
             .overlay(
-                BubbleShape(arrowX: arrow.x)
+                BubbleShape(arrowX: arrow.x, showTip: arrow.visible)
                     .stroke(Color.white.opacity(0.10), lineWidth: 1)
             )
     }
@@ -479,4 +509,5 @@ private struct BubbleRoot: View {
 /// Trägt allein die Pfeilposition — mehr beobachtet der Fensterinhalt nicht.
 final class ArrowPosition: ObservableObject {
     @Published var x: CGFloat = 0
+    @Published var visible = false
 }

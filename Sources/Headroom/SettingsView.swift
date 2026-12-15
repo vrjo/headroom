@@ -24,6 +24,8 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
+                    group("FANS") { FanControls(model: model, showSpeeds: true) }
+
                     group("HISTORY") {
                         SettingRow(
                             title: "Time span",
@@ -46,9 +48,9 @@ struct SettingsView: View {
                         // In der Reihenfolge, in der die Punkte tatsächlich stehen —
                         // eine feste Liste hier hieße, dass die Schalter nach dem
                         // Umsortieren anders sortiert sind als das, was sie schalten.
-                        ForEach(model.metricOrder.filter(Metric.dotMetrics.contains)) { metric in
+                        ForEach(Metric.dotMetrics) { metric in
                             SettingRow(
-                                title: "\(metric.label) dot",
+                                title: metric == .cpu ? "CPU + GPU dot" : "RAM dot",
                                 note: dotNote(for: metric),
                                 divider: true
                             ) {
@@ -95,14 +97,14 @@ struct SettingsView: View {
                         }
 
                         // Eine Geste ohne sichtbaren Griff findet niemand von selbst.
-                        Hint("Drag the tabs at the top of the window to put them in your own order. Rearranging these icons in the menu bar — hold Command and drag — moves the tabs to match, and the arrow keeps pointing at the view you are in.")
+                        Hint("Swipe sideways to switch tabs. Command-drag menu bar icons to reorder them. Hidden items come last. The CPU + GPU dot opens CPU.")
                             .padding(.top, 14)
                     }
 
                     group("DISPLAY") {
                         SettingRow(
                             title: "Details panel",
-                            note: "The memory breakdown — app, cache, wired, compressed, swap — above the program list.",
+                            note: "Memory breakdown at the bottom of the RAM list.",
                             divider: true
                         ) {
                             Switch(isOn: $model.showDetails, accent: accent)
@@ -256,10 +258,10 @@ struct SettingsView: View {
 
     private func dotNote(for metric: Metric) -> String {
         switch metric {
-        case .ram: return "Memory pressure — the value macOS itself uses to decide whether it must reclaim memory."
-        case .cpu: return "Processor load across all cores. Green below 60 %, amber to 85 %, then red."
+        case .ram: return "Wired and compressed memory as a share of RAM. System warnings raise the colour to amber or red."
+        case .cpu: return "The busier of CPU and GPU sets the colour, from cyan through green and yellow to red."
         case .gpu: return "Graphics load, on the same scale as the processor dot."
-        case .energy, .battery, .thermal: return ""
+        case .energy, .battery, .thermal, .fans: return ""
         }
     }
 
@@ -422,5 +424,145 @@ private struct Segments<Value: Hashable>: View {
         }
         .padding(2)
         .background(Color.white.opacity(0.06), in: Capsule())
+    }
+}
+
+struct FanControls: View {
+    @ObservedObject var model: MonitorModel
+    var showSpeeds = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if showSpeeds {
+                let reading = model.fanTrace.last
+                HStack {
+                    Image(systemName: "fanblades.fill")
+                    Text("Fan 1  \(reading?.first.map(String.init) ?? "—") rpm     Fan 2  \(reading?.second.map(String.init) ?? "—") rpm")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Nebula.ink)
+                Text("Boost temporarily overrides automatic fan speed.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.body)
+            }
+            FanBoostView(modes: model.fanModes, settings: showSpeeds)
+            Rectangle().fill(Nebula.hair).frame(height: 1)
+            if showSpeeds {
+                HStack {
+                    Text("Fan warning only")
+                    Slider(value: Binding(get: { Double(model.fanWarningRPM) },
+                                          set: { model.fanWarningRPM = Int($0) }),
+                           in: 1000...7000, step: 100)
+                        .tint(Nebula.pClusterCurve)
+                        .accessibilityLabel("Fan warning in rpm")
+                    Text("\(String(model.fanWarningRPM)) rpm")
+                        .monospacedDigit()
+                        .foregroundStyle(model.fanWarning ? Nebula.alert : Nebula.pClusterCurve)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Nebula.ink)
+                .help("The fan icon turns amber at this speed. This warning only changes the display.")
+            }
+            HStack {
+                Text("Show fastest fan in menu bar")
+                Spacer()
+                Switch(isOn: $model.showFans, accent: Nebula.control)
+            }
+            .font(.system(size: 13))
+            .foregroundStyle(Nebula.ink)
+        }
+    }
+}
+
+struct FanModeControls: View {
+    @ObservedObject var modes: FanModes
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(FanPowerSource.allCases, id: \.self) { source in
+                HStack {
+                    Text(source.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Nebula.ink)
+                    Spacer()
+                    if let state = modes.state, let mode = source.mode(in: state.report) {
+                        PowerModeSlider(source: source, current: mode, state: state) { selection in
+                            Task { await modes.change(selection, for: source) }
+                        }
+                        .disabled(modes.busy)
+                    } else {
+                        Text(modes.state == nil ? "Reading…" : "Power mode unavailable")
+                            .foregroundStyle(Nebula.body)
+                    }
+                }
+                .frame(height: 29)
+            }
+            if !modes.message.isEmpty {
+                Text(modes.message).foregroundStyle(Nebula.ink)
+            }
+            Text("Power modes stay set after quitting. Quiet can reduce performance. High allows faster fans under load.")
+                .foregroundStyle(Nebula.body)
+        }
+        .font(.system(size: 11))
+        .fixedSize(horizontal: false, vertical: true)
+        .task { await modes.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            Task { await modes.refresh() }
+        }
+    }
+}
+
+private struct PowerModeSlider: View {
+    let source: FanPowerSource
+    let current: FanPowerMode
+    let state: FanPowerState
+    let commit: (FanPowerMode) -> Void
+    @GestureState private var preview: FanPowerMode?
+    @Environment(\.isEnabled) private var enabled
+    private let width: CGFloat = 222
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(FanPowerMode.allCases, id: \.self) { mode in
+                let selected = mode == (preview ?? current)
+                Text(mode.title)
+                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Nebula.void : Nebula.body)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 25)
+                    .background(selected ? Nebula.control : Color.clear, in: Capsule())
+                    .opacity(state.supports(mode) || mode == current ? 1 : 0.4)
+            }
+        }
+        .frame(width: width)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($preview) { drag, value, _ in
+                    value = target(drag.location)
+                }
+                .onEnded { drag in
+                    if let mode = target(drag.location), mode != current { commit(mode) }
+                }
+        )
+        .padding(2)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .opacity(enabled ? 1 : 0.7)
+        .accessibilityRepresentation {
+            Picker(source.title, selection: Binding(get: { current }, set: commit)) {
+                ForEach(FanPowerMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode).disabled(!state.supports(mode))
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private func target(_ location: CGPoint) -> FanPowerMode? {
+        guard enabled, (-8...33).contains(location.y),
+              let mode = FanPowerMode.at(x: location.x, width: width),
+              state.supports(mode) else { return nil }
+        return mode
     }
 }

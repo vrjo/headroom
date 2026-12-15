@@ -34,7 +34,7 @@ enum ActivityMonitorLink {
         case .energy, .battery: return 2
         // Für Grafik und Temperatur hat die Aktivitätsanzeige keinen Tab — die
         // Grafikwerte stehen dort als Spalten, Temperatur führt sie gar nicht.
-        case .gpu, .thermal: return nil
+        case .gpu, .thermal, .fans: return nil
         }
     }
 

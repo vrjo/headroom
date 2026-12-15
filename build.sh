@@ -37,6 +37,13 @@ cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
 # Root nach /Library/Application Support/Headroom. Ausgeführt wird es nie von hier.
 cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"
 
+# Der Lüfter-/Energiehelfer wird separat autorisiert. Sein Hash ist Teil der
+# signierten Info.plist. Die Einrichtung prüft die exakten Bytes erneut.
+CONTROL="$APP/Contents/MacOS/HeadroomControlDaemon"
+cp .build/release/HeadroomControlDaemon "$CONTROL"
+codesign --force --options runtime --sign - "$CONTROL"
+CONTROL_SHA256=$(/usr/bin/shasum -a 256 "$CONTROL" | /usr/bin/cut -d ' ' -f 1)
+
 # **Keine Daemon-Plist im Bündel.** Sie war für `SMAppService` gedacht, und der Weg
 # ist tot. Schlimmer: macOS entdeckt eine solche Plist im Bündel von selbst, meldet
 # sie als Hintergrunddienst an und belegt damit den Namen, unter dem unser eigener
@@ -52,6 +59,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <!-- CFBundleName steuert auch den Ablageort der Aufzeichnungen unter
          ~/Library/Application Support. Deshalb bleibt er kurz und stabil. -->
+    <key>HeadroomControlSHA256</key>    <string>$CONTROL_SHA256</string>
     <key>CFBundleName</key>              <string>Headroom</string>
     <key>CFBundleDisplayName</key>       <string>Headroom</string>
     <key>CFBundleIdentifier</key>        <string>$BUNDLE_ID</string>
@@ -77,7 +85,8 @@ PLIST
 # `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
 codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
-codesign --force --sign - "$APP/Contents/MacOS/Headroom"
-codesign --force --sign - "$APP"
+codesign --force --options runtime --sign - "$APP/Contents/MacOS/Headroom"
+codesign --force --options runtime --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
 echo "==> Fertig: $(pwd)/$APP  (Version $VERSION)"

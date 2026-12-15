@@ -36,10 +36,17 @@ final class SnapshotTests: XCTestCase {
         model.programsExpanded = true
         settle(4)
 
+        var baseline: NSSize?
         for metric in Metric.allCases {
             model.metric = metric
             settle(metric == .thermal ? 6 : 2)
-            try render(PopoverView(model: model), name: metric.rawValue, into: output)
+            let size = try render(PopoverView(model: model), name: metric.rawValue, into: output)
+            if baseline == nil { baseline = size }
+            XCTAssertEqual(size.width, 384)
+            XCTAssertEqual(size, baseline, metric.rawValue)
+            let pinned = try render(PopoverView(model: model, floating: true),
+                                    name: "floating-" + metric.rawValue, into: output)
+            XCTAssertEqual(pinned, size, "Floating " + metric.rawValue)
         }
         model.metric = .ram
         model.page = .settings
@@ -58,7 +65,8 @@ final class SnapshotTests: XCTestCase {
     }
 
     @MainActor
-    private func render<V: View>(_ view: V, name: String, into directory: String) throws {
+    @discardableResult
+    private func render<V: View>(_ view: V, name: String, into directory: String) throws -> NSSize {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = [.intrinsicContentSize]
         let window = NSWindow(
@@ -73,9 +81,10 @@ final class SnapshotTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
-        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
+        return host.bounds.size
     }
 }

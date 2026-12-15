@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.3.7 (local, 2026-12-15)
+
+- Keep RAM and compute together in one menu bar item with independent buttons. Other apps and the power readout stay outside the pair.
+
+## 1.3.6 (local, 2026-12-15)
+
+- Give RAM and compute their own menu bar buttons and click actions. The compute button opens CPU and shows the higher CPU or GPU load.
+
+## 1.3.5 (local, 2026-12-14)
+
+- Add an optional one-minute boost for the two fans on Mac17,9. The helper manages the timeout so closing the panel does not interrupt recovery.
+- Route power mode changes through the same optional helper to avoid individual authentication prompts. Move the RPM warning slider to Settings.
+
+## 1.3.4 (local, 2026-12-14)
+
+- Open RAM on the left dot and CPU on the right. The right colour still reflects the busier of the two processors. Resolve clicks in screen coordinates.
+
+## 1.3.3 (local, 2026-12-14)
+
+- Add separate Quiet, Auto and High controls for mains and battery power. These select the macOS energy profile while the system keeps control of fan speeds.
+- Separate the RPM warning threshold from energy mode selection.
+
+## 1.3.2 (local, 2026-12-14)
+
+- Anchor the panel to the visible group of icons and give all metric views the same height. On the test Mac, 1.3.1 varied by 92 points horizontally and 72 points in height.
+- Open RAM with one click on the left dot or GPU on the right. Follow the tab order with horizontal swipes.
+- Add a dedicated fan view, live speeds, an adjustable RPM warning threshold, quiet controls and an optional menu bar readout. macOS keeps control of cooling.
+
+## 1.3.1 (local, 2026-12-14)
+
+- Match tabs and the panel pointer to the visible menu bar items. Two continuously coloured dots cover RAM and combined CPU/GPU load.
+- Use total CPU capacity for per-app readings, so one busy core on an 18-core Mac contributes about 5.6%.
+- Move optional memory details below the RAM list and guard quit clicks when another row moves under the pointer.
+- Keep a bounded battery history independent of the short system chart window.
+- Limit icon storage and skip preparing hidden per-app graphs.
+
 ## 1.3.0 (unreleased)
 
 ### Safer quitting

@@ -30,6 +30,7 @@ struct NebulaSurface: View {
     /// schon zweimal beim Umschalten springen lassen.
     private var sectionTitle: String {
         switch model.metric {
+        case .fans: return "Fan control"
         case .gpu: return "Graphics"
         case .energy: return "Power"
         case .battery: return "Battery"
@@ -88,12 +89,6 @@ struct NebulaSurface: View {
 
             Header(model: model)
 
-            if model.showDetails {
-                // In allen drei Ansichten, nicht nur im RAM-Modus: die Tafel wegzu-
-                // klappen, sobald man umschaltet, hieße wieder Größenwechsel.
-                Metrics(sample: model.sample, cpu: model.cpu).padding(.top, 14)
-            }
-
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
             SectionHeader(
@@ -121,161 +116,31 @@ struct NebulaSurface: View {
     }
 }
 
-/// Die Wahl zwischen den sechs Ansichten — dieselbe Kapselform wie die Segmentwahl in
-/// den Einstellungen, damit es ein Programm bleibt und nicht drei.
-///
-/// ## Die Reihenfolge gehört dem Benutzer
-///
-/// Ein Segment lässt sich vor ein anderes ziehen, wie ein Symbol auf dem Startbildschirm
-/// eines iPhones. Dieselbe Reihenfolge gilt für die Punkte in der Menüleiste — deshalb
-/// zeigt der Pfeil der Sprechblase auch nach dem Umsortieren auf den Punkt der Ansicht,
-/// die gerade offen ist. Es gibt nur **eine** Liste, siehe `MonitorModel.metricOrder`.
-///
-/// ## Warum eine Geste statt zweier
-///
-/// Klick und Ziehen liegen auf demselben `DragGesture`. Mit einer zusätzlichen
-/// Tippgeste feuerten beide, und ein Segment wechselte die Ansicht, während man es noch
-/// in der Hand hielt. Unter vier Punkten Weg ist es ein Klick, darüber ein Zug —
-/// aufgenommen wird also erst, wenn sich der Zeiger wirklich bewegt, und ein Klick
-/// bleibt so unmittelbar wie zuvor.
+/// Tabs follow the physical order of the status items.
 private struct MetricSwitcher: View {
     @ObservedObject var model: MonitorModel
-
-    /// Das Segment in der Hand und die Zeigerposition, beide in Leistenkoordinaten.
-    @State private var dragging: Metric?
-    @State private var pointerX: CGFloat = 0
-    /// Gemessen wird nur die **Breite** je Segment, nicht seine Lage. Eine gemessene
-    /// Lage wanderte mit dem Versatz des gezogenen Segments mit und triebe sich selbst
-    /// vor sich her; Breiten sind von der Geste unberührt, und die Mitten rechnet die
-    /// Ansicht daraus aus.
-    @State private var widths: [Metric: CGFloat] = [:]
-
-    private static let space = "metric-switcher"
-    private static let spacing: CGFloat = 2
-
     var body: some View {
-        HStack(spacing: Self.spacing) {
-            ForEach(model.metricOrder) { metric in segment(metric) }
+        HStack(spacing: 1) {
+            ForEach(model.metricOrder) { metric in
+                let selected = model.metric == metric
+                Button {
+                    if !selected { model.metric = metric }
+                } label: {
+                    Text(metric.label)
+                        .font(.system(size: 10, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundStyle(selected ? Nebula.ink : Nebula.body)
+                        .padding(.horizontal, 5).padding(.vertical, 5)
+                        .background(Color.white.opacity(selected ? 0.13 : 0), in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
-        .coordinateSpace(name: Self.space)
-        .onPreferenceChange(SegmentWidths.self) { widths = $0 }
         .padding(2)
         .background(Color.white.opacity(0.06), in: Capsule())
-    }
-
-    private func segment(_ metric: Metric) -> some View {
-        let active = model.metric == metric
-        let lifted = dragging == metric
-        // Neutralweiß statt Zustandsfarbe: die Wahl ist Navigation, kein Zustand —
-        // Farbe bleibt den Kurven und der Ampel vorbehalten.
-        return Text(metric.label)
-            .font(.system(size: 10, weight: active ? .semibold : .regular))
-            .tracking(0.6)
-            .foregroundStyle(active || lifted ? Nebula.ink : Nebula.mute)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-                active || lifted
-                    ? AnyShapeStyle(Color.white.opacity(lifted ? 0.22 : 0.13))
-                    : AnyShapeStyle(Color.clear),
-                in: Capsule()
-            )
-            .contentShape(Capsule())
-            .background(
-                GeometryReader { geometry in
-                    Color.clear.preference(key: SegmentWidths.self, value: [metric: geometry.size.width])
-                }
-            )
-            // Anheben und Versatz sind reine Darstellung: beide ändern die Größe der
-            // Leiste nicht, und das Fenster misst sich am Inhalt.
-            .scaleEffect(lifted ? 1.08 : 1)
-            .shadow(color: .black.opacity(lifted ? 0.45 : 0), radius: 6, y: 2)
-            .offset(x: lifted ? pointerX - center(of: metric) : 0)
-            .zIndex(lifted ? 1 : 0)
-            // Das gezogene Segment folgt dem Zeiger **ohne** Animation. Sonst liefe es
-            // der Hand hinterher: beim Umsortieren springt seine Sollposition, und die
-            // laufende Animation der anderen Segmente nähme es sonst mit.
-            .transaction { transaction in if lifted { transaction.animation = nil } }
-            .gesture(drag(metric))
-            // Die Geste allein erreicht weder VoiceOver noch die Tastatur.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(metric.label)
-            .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction { model.metric = metric }
-    }
-
-    private func drag(_ metric: Metric) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-            .onChanged { value in
-                if dragging == nil {
-                    guard abs(value.translation.width) > 4 || abs(value.translation.height) > 4
-                    else { return }
-                    dragging = metric
-                }
-                pointerX = value.location.x
-                let target = targetIndex(for: metric, at: pointerX)
-                withAnimation(.easeOut(duration: 0.18)) { model.moveMetric(metric, to: target) }
-            }
-            .onEnded { _ in
-                guard dragging != nil else {
-                    // **Ohne Animation.** Der Wechsel kann die Höhe ändern, und eine
-                    // animierte Höhenänderung in einem selbstmessenden Fenster ist genau
-                    // das, was §3 verbietet: der Inhalt glitt, das Fenster sprang.
-                    model.metric = metric
-                    return
-                }
-                // Absetzen, nicht fallen lassen: das Segment federt an seinen Platz.
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { dragging = nil }
-            }
-    }
-
-    // MARK: Rechnen statt messen
-
-    /// Die Mitte des Segments an dieser Stelle der laufenden Reihenfolge.
-    private func center(at index: Int) -> CGFloat {
-        var x: CGFloat = 0
-        for metric in model.metricOrder.prefix(index) { x += (widths[metric] ?? 0) + Self.spacing }
-        return x + (widths[model.metricOrder[index]] ?? 0) / 2
-    }
-
-    private func center(of metric: Metric) -> CGFloat {
-        guard let index = model.metricOrder.firstIndex(of: metric) else { return pointerX }
-        return center(at: index)
-    }
-
-    /// Wohin das gezogene Segment gehört — entschieden an der **Mitte** des Nachbarn,
-    /// nicht an seiner Kante.
-    ///
-    /// An der Kante entschieden, zappelte die Leiste: ist der Nachbar breiter als das
-    /// gezogene Segment, liegt der Zeiger nach dem Wechsel sofort wieder über dem
-    /// Nachbarn, der Tausch kehrt sich um, und das im Takt der Bilder. Über die Mitte
-    /// gerechnet kann das nicht eintreten — der Weg zurück ist immer länger als der
-    /// gerade gegangene.
-    private func targetIndex(for metric: Metric, at x: CGFloat) -> Int {
-        guard let current = model.metricOrder.firstIndex(of: metric) else { return 0 }
-        var target = current
-        if x > center(at: current) {
-            var index = current + 1
-            while index < model.metricOrder.count, x > center(at: index) {
-                target = index
-                index += 1
-            }
-        } else {
-            var index = current - 1
-            while index >= 0, x < center(at: index) {
-                target = index
-                index -= 1
-            }
-        }
-        return target
-    }
-}
-
-/// Sammelt die Breiten der Segmente ein.
-private struct SegmentWidths: PreferenceKey {
-    static let defaultValue: [Metric: CGFloat] = [:]
-    static func reduce(value: inout [Metric: CGFloat], nextValue: () -> [Metric: CGFloat]) {
-        value.merge(nextValue()) { _, new in new }
     }
 }
 
@@ -384,6 +249,10 @@ private struct Header: View {
                 // Beide Werte gleich groß gesetzt: keiner ist eine Fußnote des
                 // anderen. Im RAM-Modus binden die Farben sie an ihre Kurve.
                 switch model.metric {
+                case .fans:
+                    let reading = model.fanTrace.last
+                    value(reading?.first.map(String.init) ?? "—", "rpm", "FAN 1", Nebula.pClusterCurve)
+                    value(reading?.second.map(String.init) ?? "—", "rpm", "FAN 2", FanTrace.secondColor)
                 case .ram:
                     value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", shownAccent)
                     value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
@@ -396,7 +265,7 @@ private struct Header: View {
                     // Wer damals vorn lag, ist nicht aufgezeichnet — im Rückblick ein
                     // Strich statt des heutigen Spitzenreiters neben einer alten Zahl.
                     if index == nil, let top = model.visibleGroups.first {
-                        value("\(Int(top.cpu.rounded()))", "%", String(top.name.prefix(12)).uppercased(), usedTone)
+                        value(String(format: "%.1f", model.cpuShare(top)), "%", String(top.name.prefix(12)).uppercased(), usedTone)
                     } else {
                         value("—", "", "TOP", usedTone)
                     }
@@ -417,7 +286,7 @@ private struct Header: View {
                     value(degrees(liveCPUTemperature), "°", "CPU", accent)
                     value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
                 case .battery:
-                    let charge = index == nil ? model.battery.charge : shown.batteryPercent
+                    let charge = selectedCharge?.p ?? model.battery.charge
                     value(
                         charge.map { "\(Int($0.rounded()))" } ?? "—",
                         charge == nil ? "" : "%",
@@ -429,8 +298,15 @@ private struct Header: View {
                     }
                 }
 
-                Spacer(minLength: 12)
+                Spacer(minLength: 0)
 
+                if model.metric == .fans {
+                    Image(systemName: "fanblades.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(model.fanWarning ? Nebula.alert : Nebula.body)
+                        .padding(.top, 8)
+                        .accessibilityLabel(model.fanWarning ? "Fan warning" : "Fans")
+                } else {
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 6) {
                         Circle().fill(accent).frame(width: 6, height: 6)
@@ -447,19 +323,25 @@ private struct Header: View {
                             .foregroundStyle(Nebula.alert)
                     }
                 }
+                }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(height: 58, alignment: .top)
 
             // Die Temperatur hat ein eigenes Diagramm: eigene Aufzeichnung, eigener
             // Takt, eigene Skala. In den gemeinsamen `Trace` gefaltet, hätte jede
             // Zeile dort eine Ausnahme für sie tragen müssen.
             Group {
-                if model.metric == .thermal {
+                if model.metric == .fans {
+                    FanTrace(points: model.fanTrace, threshold: model.fanWarningRPM)
+                } else if model.metric == .thermal {
                     ThermalTrace(model: model, hoverIndex: $hoverIndex)
                 } else {
                     Trace(model: model, hoverIndex: $hoverIndex, marker: index)
                 }
             }
-            .frame(height: 116)
+            .frame(height: 204)
             // Ein Wechsel der Ansicht oder ein gelöster Moment nimmt den alten Zeiger
             // mit. Sonst stand in der neuen Ansicht ein Wert von vor Minuten als Kopfzahl,
             // und in TEMP tauchte eine Markierung auf, sobald die Aufzeichnung den alten
@@ -508,6 +390,12 @@ private struct Header: View {
                 .tracking(1.5)
                 .foregroundStyle(Nebula.mute)
         }
+    }
+
+    private var selectedCharge: ChargeHistory.Point? {
+        guard model.metric == .battery, let index,
+              model.chargeHistory.points.indices.contains(index) else { return nil }
+        return model.chargeHistory.points[index]
     }
 
     private var shown: MemorySample {
@@ -568,6 +456,7 @@ private struct Header: View {
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var caption: String {
+        if let selectedCharge { return ChartAxis.stamp(selectedCharge.date) }
         // Der Zeitstempel kommt aus der Aufzeichnung, die auch gezeichnet wird — in
         // der Temperatur-Ansicht ist das die feine, sonst der Sekundenverlauf.
         let hoveredTime: Date? = {
@@ -595,6 +484,7 @@ private struct Header: View {
             guard model.battery.onAC else { return "on battery" }
             guard let adapter = model.battery.adapterMaxWatts else { return "on adapter" }
             return "\(Int(adapter.rounded())) W adapter"
+        case .fans: return ""
         case .thermal:
             // Der Zustand steht schon darüber; hier der Takt, der zur Wärme gehört.
             if let p = model.frequency.pCluster, let e = model.frequency.eCluster {
@@ -617,207 +507,6 @@ private struct Header: View {
         case .gpu:
             guard model.gpu.available else { return "no GPU statistics" }
             return "\(ByteFormat.string(model.gpu.memoryUsed)) of \(ByteFormat.string(model.gpu.memoryAllocated))"
-        }
-    }
-}
-
-/// Der Verlauf der gewählten Ansicht über das eingestellte Zeitfenster. Alle drei
-/// Kurven leben in denselben Messpunkten, deshalb wechselt die Ansicht ohne Bruch:
-/// gleiche Zeitachse, gleiche Bedienung. Die gestrichelte Zweitkurve gibt es nur im
-/// RAM-Modus — Druck und Belegung sind zwei Größen, CPU und GPU je eine.
-private struct Trace: View {
-    @ObservedObject var model: MonitorModel
-    @Binding var hoverIndex: Int?
-    /// Wo die Markierung steht — der festgehaltene Moment oder der Zeiger.
-    let marker: Int?
-
-    var body: some View {
-        GeometryReader { geometry in
-            let history = model.history
-            // While the buffer is still filling, the points are spread across the full
-            // width instead of huddling at the right edge. Once full, this is the same
-            // spacing as before.
-            let step = geometry.size.width / CGFloat(max(min(history.count, MonitorModel.historyLength) - 1, 1))
-            let accent = Nebula.accent(model.stateLevel)
-            let metric = model.metric
-            // Drei Ansichten messen in Prozent und haben damit eine natürliche Decke.
-            // Watt haben keine — die Skala wächst mit dem Fenstermaximum, aufgerundet
-            // auf fünf, damit sie nicht bei jedem Ausschlag springt.
-            let top = model.chartTop
-            let span = max(top, 1)
-
-            Canvas(opaque: false) { context, size in
-                for fraction in [0.0, 0.5, 1.0] {
-                    var grid = Path()
-                    let y = size.height * fraction
-                    grid.move(to: CGPoint(x: 0, y: y))
-                    grid.addLine(to: CGPoint(x: size.width, y: y))
-                    context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
-                }
-                guard history.count >= 2 else { return }
-
-                func x(_ index: Int) -> CGFloat {
-                    size.width - CGFloat(history.count - 1 - index) * step
-                }
-                /// Ein `nil` **unterbricht** die Kurve, statt sie auf null zu ziehen.
-                /// Punkte aus der Zeit vor der Leistungsmessung tragen keinen Wert; eine
-                /// Nulllinie dort behauptete, der Rechner hätte nichts verbraucht.
-                func line(_ value: (MemorySample) -> Double?) -> Path {
-                    var path = Path()
-                    var pendingMove = true
-                    for (index, sample) in history.enumerated() {
-                        guard let raw = value(sample) else { pendingMove = true; continue }
-                        let point = CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / span))
-                        if pendingMove { path.move(to: point); pendingMove = false }
-                        else { path.addLine(to: point) }
-                    }
-                    return path
-                }
-
-                if metric == .ram {
-                    context.stroke(
-                        line { $0.usedPercent },
-                        with: .color(.white.opacity(0.30)),
-                        style: StrokeStyle(lineWidth: 1, dash: [2, 3])
-                    )
-                }
-
-                let mainValue: (MemorySample) -> Double?
-                let levelOf: (MemorySample) -> PressureLevel
-                switch metric {
-                case .ram:
-                    mainValue = { $0.pressurePercent }
-                    levelOf = { $0.level }
-                case .cpu:
-                    mainValue = { $0.cpuPercent }
-                    levelOf = { $0.thermal }
-                case .gpu:
-                    mainValue = { $0.gpuPercent }
-                    levelOf = { $0.thermal }
-                case .energy:
-                    mainValue = { $0.watts }
-                    levelOf = { $0.thermal }
-                case .battery:
-                    mainValue = { $0.batteryPercent }
-                    levelOf = { $0.thermal }
-                case .thermal:
-                    // Zeichnet `ThermalTrace`; diese Ansicht kommt hier nie an.
-                    mainValue = { _ in nil }
-                    levelOf = { $0.thermal }
-                }
-
-                let pressure = line(mainValue)
-
-                /// Die Füllfläche wird **eigenständig** gebaut, nicht aus dem
-                /// Kurvenpfad abgeleitet. Der ist bei fehlenden Werten unterbrochen,
-                /// und eine Fläche daraus schloss quer über die Lücke — sichtbar als
-                /// graues Rechteck im leeren Teil der Temperatur- und Energie-Kurve.
-                /// Jeder zusammenhängende Lauf bekommt seine eigene, geschlossene
-                /// Fläche.
-                var area = Path()
-                var run: [CGPoint] = []
-                func closeRun() {
-                    guard run.count >= 2 else { run.removeAll(); return }
-                    area.move(to: CGPoint(x: run[0].x, y: size.height))
-                    for point in run { area.addLine(to: point) }
-                    area.addLine(to: CGPoint(x: run[run.count - 1].x, y: size.height))
-                    area.closeSubpath()
-                    run.removeAll()
-                }
-                for (index, sample) in history.enumerated() {
-                    guard let raw = mainValue(sample) else { closeRun(); continue }
-                    run.append(CGPoint(x: x(index), y: size.height * (1 - CGFloat(raw) / span)))
-                }
-                closeRun()
-
-                if metric == .ram {
-                    // Beim Speicher sind Kurvenhöhe und Zustand dieselbe Dimension —
-                    // der Druck. Hier darf die Linie selbst den Zustand ihres
-                    // Zeitpunkts tragen: Läufe gleichen Zustands, der Übergangspunkt
-                    // gehört beiden.
-                    context.fill(area, with: .linearGradient(
-                        Gradient(colors: [accent.opacity(0.20), accent.opacity(0.01)]),
-                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
-                    ))
-                    var runStart = 0
-                    while runStart < history.count - 1 {
-                        let level = levelOf(history[runStart])
-                        var segment = Path()
-                        segment.move(to: CGPoint(
-                            x: x(runStart),
-                            y: size.height * (1 - CGFloat(mainValue(history[runStart]) ?? 0) / span)
-                        ))
-                        var runEnd = runStart + 1
-                        while runEnd < history.count {
-                            segment.addLine(to: CGPoint(
-                                x: x(runEnd),
-                                y: size.height * (1 - CGFloat(mainValue(history[runEnd]) ?? 0) / span)
-                            ))
-                            if levelOf(history[runEnd]) != level { break }
-                            runEnd += 1
-                        }
-                        context.stroke(segment, with: .color(Nebula.accent(level)), lineWidth: 1.4)
-                        runStart = runEnd
-                    }
-                } else {
-                    // Bei CPU und GPU ist die Höhe eine Menge, der Zustand aber die
-                    // Wärme — zwei Dimensionen. Die erste Fassung färbte die Linie
-                    // nach der Wärme, und prompt standen hohe Spitzen grün neben
-                    // einem gelben Ausläufer: für das Auge Unsinn. Deshalb gilt hier
-                    // die Farbregel des Programms wörtlich — Menge ist weiß, Zustand
-                    // ist Fläche: die Kurve bleibt neutral, und wo der Mac warm war
-                    // oder drosselte, liegt eine zarte Ampelfläche hinter ihr.
-                    var bandStart = 0
-                    while bandStart < history.count {
-                        let level = levelOf(history[bandStart])
-                        var bandEnd = bandStart + 1
-                        while bandEnd < history.count, levelOf(history[bandEnd]) == level {
-                            bandEnd += 1
-                        }
-                        if level != .normal {
-                            let from = x(bandStart)
-                            let to = x(min(bandEnd, history.count - 1))
-                            context.fill(
-                                Path(CGRect(x: from, y: 0, width: max(to - from, 2), height: size.height)),
-                                with: .color(Nebula.accent(level).opacity(0.10))
-                            )
-                        }
-                        bandStart = bandEnd
-                    }
-
-                    context.fill(area, with: .linearGradient(
-                        Gradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.01)]),
-                        startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
-                    ))
-                    context.stroke(pressure, with: .color(.white.opacity(0.85)), lineWidth: 1.4)
-                }
-
-                if let marker, history.indices.contains(marker) {
-                    var guideline = Path()
-                    guideline.move(to: CGPoint(x: x(marker), y: 0))
-                    guideline.addLine(to: CGPoint(x: x(marker), y: size.height))
-                    context.stroke(
-                        guideline,
-                        with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)),
-                        lineWidth: model.pinned ? 1.2 : 0.7
-                    )
-                }
-            }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                guard !model.pinned else { return }
-                switch phase {
-                case .active(let location):
-                    let fromRight = (geometry.size.width - location.x) / step
-                    let index = model.history.count - 1 - Int(fromRight.rounded())
-                    hoverIndex = model.history.indices.contains(index) ? index : nil
-                    model.inspect(index: hoverIndex)
-                case .ended:
-                    hoverIndex = nil
-                    model.inspect(index: nil)
-                }
-            }
-            .onTapGesture { model.togglePin(at: hoverIndex) }
         }
     }
 }
@@ -845,16 +534,16 @@ private struct ThermalTrace: View {
     var body: some View {
         GeometryReader { geometry in
             let points = model.thermalTrace
-            // Solange der Puffer sich füllt, verteilen sich die Punkte über die ganze
-            // Breite, statt sich am rechten Rand zu drängen. Nach drei Minuten ist es
-            // derselbe Abstand wie zuvor.
-            let capacity = Int(Tuning.thermalTraceWindow / Tuning.thermalTraceInterval)
-            let step = geometry.size.width / CGFloat(max(min(points.count, capacity) - 1, 1))
+            let axis = ChartAxis(first: points.first?.time ?? model.sample.time,
+                                 last: points.last?.time ?? model.sample.time)
             let floor = model.traceFloor
             let span = max(model.traceTop - floor, 1)
             let ceilings = model.clusterCeilings
 
-            Canvas(opaque: false) { context, size in
+            VStack(spacing: 6) {
+            Canvas(opaque: false) { context, bounds in
+                context.translateBy(x: 5, y: 5)
+                let size = CGSize(width: max(1, bounds.width - 10), height: max(1, bounds.height - 10))
                 for fraction in [0.0, 0.5, 1.0] {
                     var grid = Path()
                     let y = size.height * fraction
@@ -865,7 +554,7 @@ private struct ThermalTrace: View {
                 guard points.count >= 2 else { return }
 
                 func x(_ index: Int) -> CGFloat {
-                    size.width - CGFloat(points.count - 1 - index) * step
+                    axis.x(points[index].time, width: size.width)
                 }
                 func degreeY(_ value: Double) -> CGFloat {
                     size.height * (1 - (CGFloat(value) - floor) / span)
@@ -899,6 +588,7 @@ private struct ThermalTrace: View {
                     var path = Path()
                     var pending = true
                     for (index, point) in points.enumerated() {
+                        if index > 0, point.time.timeIntervalSince(points[index - 1].time) > 2 { pending = true }
                         guard let value = pick(point) else { pending = true; continue }
                         let spot = CGPoint(x: x(index), y: y(value))
                         if pending { path.move(to: spot); pending = false } else { path.addLine(to: spot) }
@@ -920,12 +610,13 @@ private struct ThermalTrace: View {
                     run.removeAll()
                 }
                 for (index, point) in points.enumerated() {
+                    if index > 0, point.time.timeIntervalSince(points[index - 1].time) > 2 { closeRun() }
                     guard let value = point.cpu else { closeRun(); continue }
                     run.append(CGPoint(x: x(index), y: degreeY(value)))
                 }
                 closeRun()
                 context.fill(area, with: .linearGradient(
-                    Gradient(colors: [Color.white.opacity(0.13), Color.white.opacity(0.01)]),
+                    Gradient(colors: [Nebula.pClusterCurve.opacity(0.29), Color.white.opacity(0.01)]),
                     startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)
                 ))
 
@@ -941,7 +632,13 @@ private struct ThermalTrace: View {
                         with: .color(Nebula.pClusterCurve.opacity(0.85)), lineWidth: 1
                     )
                 }
-                context.stroke(line({ $0.cpu }, degreeY), with: .color(.white.opacity(0.85)), lineWidth: 1.4)
+                context.stroke(line({ $0.cpu }, degreeY), with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.62), .white]),
+                    startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)),
+                    style: StrokeStyle(lineWidth: 1.55, lineCap: .round, lineJoin: .round))
+                if let cpu = points.last?.cpu {
+                    ChartAxis.dot(CGPoint(x: size.width, y: degreeY(cpu)), color: .white, in: &context)
+                }
 
                 guard let hoverIndex, points.indices.contains(hoverIndex) else { return }
                 let hx = x(hoverIndex)
@@ -1026,12 +723,13 @@ private struct ThermalTrace: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    let fromRight = (geometry.size.width - location.x) / step
-                    let index = points.count - 1 - Int(fromRight.rounded())
-                    hoverIndex = points.indices.contains(index) ? index : nil
+                    hoverIndex = axis.nearest(location.x - 5, width: geometry.size.width - 10, range: points.indices,
+                                              gap: 2, date: { points[$0].time })
                 case .ended:
                     hoverIndex = nil
                 }
+            }
+            axis.labels.padding(.horizontal, 5)
             }
         }
     }
@@ -1167,7 +865,9 @@ private struct ProgramList: View {
                 // Zweig ohne Hinweiszeile war die Region rund zwanzig Punkte kürzer —
                 // exakt der Sprung, der beim Wechsel zu GPU sichtbar blieb, während
                 // RAM und CPU längst denselben Aufbau teilten.
-                if model.metric == .gpu {
+                if model.metric == .fans {
+                    FanControls(model: model)
+                } else if model.metric == .gpu {
                     GPUPanel(model: model)
                 } else if model.metric == .thermal {
                     ThermalPanel(model: model)
@@ -1194,8 +894,10 @@ private struct ProgramList: View {
                             }
                         }
                     } else {
-                        ForEach(orderedGroups) { group in
-                            ProgramRow(model: model, group: group, largest: largest)
+                        let rows = orderedGroups
+                        let largestBytes = largest
+                        ForEach(rows) { group in
+                            ProgramRow(model: model, group: group, largest: largestBytes)
                             // Speicherverläufe gehören in die RAM-Ansicht. In der CPU-Liste
                             // standen sie unter einer Zeile, die sich dort nicht zuklappen
                             // lässt.
@@ -1203,6 +905,9 @@ private struct ProgramList: View {
                                 Detail(model: model, group: group)
                             }
                         }
+                    }
+                    if model.metric == .ram && model.showDetails {
+                        Metrics(sample: model.sample, cpu: model.cpu).padding(.top, 14)
                     }
                 }
                 }
@@ -1212,12 +917,16 @@ private struct ProgramList: View {
             // Leiste neben jeder Ansicht. `.never` statt `.hidden`, weil `.hidden` die
             // Systemeinstellung „Rollbalken: Immer" nicht überstimmt.
             .scrollIndicators(.never)
+            .id(model.metric)
             .frame(height: model.effectiveListHeight)
             // **Solange der Zeiger in der Liste ist, steht die Reihenfolge.** Sie wurde
             // alle drei Sekunden neu sortiert — und nach jedem Beenden gleich zweimal.
             // Der zweite Klick, gedacht als Nachdruck, traf dann das Programm, das
             // inzwischen an dieselbe Stelle gerutscht war. Werte laufen weiter, nur die
             // Plätze bleiben; Neues kommt ans Ende.
+            .onContinuousHover { phase in
+                if case .active = phase { model.pointerMovedInList() }
+            }
             .onHover { inside in frozenOrder = inside ? model.visibleGroups.map(\.id) : nil }
             .onChange(of: model.metric) { _, _ in frozenOrder = nil }
         }
@@ -1250,11 +959,12 @@ private struct ProgramList: View {
             return gap > 5 ? "Order at the nearest record, \(gap) s away" : "Order at the selected moment"
         }
         switch model.metric {
-        case .cpu: return "Sorted by current CPU · since last scan"
+        case .cpu: return "Share of total CPU capacity · since last scan"
+        case .fans: return "Fan boost is separate from the Mac’s power modes."
         case .gpu: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
         case .energy: return "As reported by the system management controller"
-        case .battery: return "As reported by the battery itself"
+        case .battery: return "Up to 3 recent cycles · Gaps indicate missing readings"
         // **Eine Zeile wie alle anderen.** Die Legende brach hier auf drei Zeilen um,
         // und das Fenster sprang bei jedem Wechsel nach TEMP um 28 Punkte. Sie steht
         // jetzt in der Tafel darunter, im festen Rahmen der Liste.
@@ -1339,7 +1049,7 @@ private struct ProgramRow: View {
 
     private var valueText: String {
         model.metric == .cpu
-            ? String(format: "%.0f %%", group.cpu)
+            ? String(format: "%.1f %%", model.cpuShare(group))
             : ByteFormat.string(group.total)
     }
 
@@ -1401,7 +1111,7 @@ private struct ProgramRow: View {
                     forceArmed: model.isForceArmed(group),
                     rootParts: group.rootProcessCount
                 ) { forced in
-                    model.terminate(group, forced: forced)
+                    model.clickQuit(group, forced: forced)
                 }
             }
             .padding(.horizontal, 8)
@@ -1525,7 +1235,7 @@ private struct Detail: View {
                         locked: !entry.killable,
                         forceArmed: model.isForceArmed(entry)
                     ) { forced in
-                        model.terminate(entry, in: group, forced: forced)
+                        model.clickQuit(group, entry: entry, forced: forced)
                     }
                 }
                 .padding(.vertical, 1)

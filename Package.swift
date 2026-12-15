@@ -12,9 +12,11 @@ let package = Package(
             name: "ChargeLimitShared",
             path: "Sources/ChargeLimitShared"
         ),
+        .target(name: "ControlShared"),
+        .executableTarget(name: "HeadroomControlDaemon", dependencies: ["ControlShared"]),
         .executableTarget(
             name: "Headroom",
-            dependencies: ["ChargeLimitShared"],
+            dependencies: ["ChargeLimitShared", "ControlShared"],
             path: "Sources/Headroom"
         ),
         // Der privilegierte Helfer. Läuft als Root, kennt nur SMC und XPC.
@@ -25,7 +27,7 @@ let package = Package(
         ),
         .testTarget(
             name: "HeadroomTests",
-            dependencies: ["Headroom", "ChargeLimitShared"],
+            dependencies: ["Headroom", "ChargeLimitShared", "ControlShared", "HeadroomControlDaemon"],
             path: "Tests/HeadroomTests"
         )
     ]

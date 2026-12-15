@@ -239,6 +239,7 @@ final class ProcessScanner {
         source.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
         small.unlockFocus()
 
+        if iconCache.count >= 80, let oldest = iconCache.keys.first { iconCache.removeValue(forKey: oldest) }
         iconCache[bundleURL.path] = small
         return small
     }

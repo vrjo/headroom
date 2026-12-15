@@ -16,11 +16,10 @@ A native macOS menu bar app that shows real memory pressure, groups every app's
 processes together, detects memory leaks, and frees RAM without opening Activity
 Monitor.
 
-**3.7 MB download · 27 MB in memory · under 1 % CPU · no network code.**
+**Native Swift app · Local history · No third-party dependencies**
 
-The app itself runs without any helper. Only the optional charge limit installs one — a
-root daemon, because writing to the system management controller needs root and there
-is no other way to stop charging at a threshold.
+Monitoring requires no helper. The optional charge limit and fan controls
+each use a separate privileged helper installed with your approval.
 
 </div>
 
@@ -32,23 +31,53 @@ macOS hides the one number that matters. Activity Monitor buries memory pressure
 behind a tab, splits one app into twenty nameless helper processes, and forgets
 everything the moment you close it.
 
-Headroom puts a coloured dot in your menu bar — green, amber, red — using the exact
-value the kernel uses to decide whether it must reclaim memory. Click it and you see
-where your RAM went: grouped by program, sorted by size, ready to quit.
+Headroom groups two independent buttons in one compact menu bar item. They move together.
+Click the left dot for RAM or the right dot for CPU. The GPU tab uses the same
+menu bar position as CPU and has its own chart.
 
 ## Features
 
-**🎛 Memory, processor, graphics, power, battery and temperature in one window**
-A six-way switch at the top, and you can drag the tabs into your own order —
-rearranging the icons in the menu bar moves them to match. Every view shares the same
-design; switching never loses your place, and the window does not resize. CPU per program rides on the scan the app already does for memory, so it
-costs nothing extra.
+**🎛 Memory, processor, graphics, power, battery, temperature and fans in one window**
+The tabs follow the icons from left to right. Command-drag the icons in macOS to
+reorder them. Tabs without a visible icon come last. Scroll to the bottom of the
+RAM program list to see the optional memory breakdown. Swipe horizontally
+to follow the tab order. The panel stays put as you switch and the pointer
+tracks the corresponding menu bar item.
 
-**🔵 Three dots in the menu bar, one per metric**
-Memory, processor, graphics, in the same order as the switch. Click a dot to open
-that view, click it again to close. The window stays where it is; the bubble's arrow
-slides across the menu bar. Any dot can be switched off — the last one is locked,
-because a menu bar app without a menu bar item cannot be reached.
+**Fans**
+In this local build for Mac17,9, choose **FANS → Set up once** to install
+the fan and power helper. Setup does not start cooling or change either
+power mode. A new local build can require approval again because the helper
+checks the installed client signature.
+
+**Start · 60s** requests the maximum speed reported by both fans for up to
+one minute. Expect considerable noise. **Stop & restore** ends the run early.
+The helper manages the timeout and checks the return to automatic control.
+Do not run another manual fan controller at the same time. If the controller
+rejects a request, check the message and the measured speeds in the chart.
+This feature uses undocumented controls and has only been exercised with
+simulated hardware. It does not set a speed cap or change sensor readings.
+
+Power modes can be set separately for the power adapter and battery. Quiet
+can reduce energy use, noise and performance. High allows higher fan speeds
+under load. Power modes persist after quitting. The RPM slider in Settings
+only sets the warning colour. The optional menu bar indicator opens FANS.
+
+**Two load indicators**
+The left dot tracks wired and compressed memory as a percentage of RAM. A macOS
+pressure warning raises the colour to amber or red. The right dot follows the
+busier of the CPU and GPU, so a busy GPU stays visible even when the CPU is idle.
+Both dots change gradually from cyan to red. CPU and GPU have separate charts
+and share one menu bar anchor.
+
+CPU usage in Programs is measured against all logical cores. On an 18-core Mac,
+one fully occupied core contributes about 5.6%. Process scans and system samples
+use slightly different time windows.
+
+**Battery history**
+The battery chart follows recent charging and discharging phases separately from
+the shorter system charts. These are changes in charge, not the battery's lifetime
+cycle count. The local record is bounded to 14 days and 4,096 observations.
 
 **⚡ Watts, measured not estimated**
 What the adapter delivers and what the system draws — in the menu bar, where the
@@ -58,9 +87,8 @@ adapter's own figures. Read from the system management controller, the same chip
 Stats and iStat Menus read, with no administrator rights. Which key means what was
 verified against voltage times current before a single number reached the screen.
 
-**🟢 Real memory pressure, not a guess**
-Driven by `kern.memorystatus_vm_pressure_level` — the same value macOS consults
-internally. Not a formula someone invented.
+**System pressure alerts**
+Headroom reads the normal, warning and critical states from `kern.memorystatus_vm_pressure_level`. The chart separately shows the share of wired and compressed memory.
 
 **📊 Two curves, one scale**
 Memory *pressure* and memory *used*, over 15 minutes to 4 hours. They are different
@@ -122,8 +150,8 @@ The app contains no networking code at all — not disabled, absent. Verify it y
 
 ## How lightweight, exactly
 
-Most "system monitors" cost more than what they monitor. Measured numbers, not
-adjectives:
+The table below records earlier measurements. Memory usage varies with the number of
+processes and which views have been opened. These figures are not a budget for the current build.
 
 | | Headroom | Typical menu bar monitor |
 |---|---|---|
@@ -192,6 +220,7 @@ Homebrew installs the same build as the download below, so macOS shows the same
 Gatekeeper warning on first launch — follow the steps there once. The cask lives in
 [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
 
+Before uninstalling, stop any boost and remove the fan helper in **Settings → FANS → Remove fan helper**.
 If you set up the charge limit, remove its helper in **Settings → Charge limit →
 Remove** before uninstalling. It runs as root and would otherwise outlive the app.
 
