@@ -21,6 +21,28 @@ final class FanControlTests: XCTestCase {
         XCTAssertEqual(FanSlider.preset(in: 5210...6000), 5210)
     }
 
+    func testFailedStatusAllowsConfigurationUnlessPendingOrManual() async {
+        let service = SimulatedFanService()
+        let fans = FanController(service: service)
+        service.timeout = true
+        await fans.tick()?.value
+        XCTAssertEqual(service.calls, [.status])
+        XCTAssertFalse(service.pending)
+        XCTAssertNil(fans.status)
+        XCTAssertEqual(fans.indicator, "Recovery")
+        XCTAssertTrue(fans.canConfigure)
+
+        service.pending = true
+        XCTAssertFalse(fans.canConfigure)
+
+        service.pending = false
+        service.timeout = false
+        await fans.tick()?.value
+        await fans.manual(5000)?.value
+        XCTAssertEqual(fans.status?.confirmedManual, 5000)
+        XCTAssertFalse(fans.canConfigure)
+    }
+
     func testManualUpdateBoundsAndAuto() async {
         let service = SimulatedFanService()
         let fans = FanController(service: service)

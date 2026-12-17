@@ -29,6 +29,10 @@ struct FanControlView: View {
                     Spacer()
                     Button("Auto (macOS)") { fans.releaseToAuto() }
                 }
+                if fans.installed && fans.status == nil {
+                    Button("Update fan helper…") { Task { await fans.configure(install: true) } }
+                        .disabled(!fans.canConfigure)
+                }
             } else if !fans.installed {
                 Text("Install the fan helper to set a manual speed.")
                 Button("Set up fan helper…") { Task { await fans.configure(install: true) } }
@@ -42,7 +46,7 @@ struct FanControlView: View {
             }
             if settings && fans.installed {
                 Button("Remove fan helper…") { confirmRemoval = true }
-                    .disabled(fans.busy || fans.indicator != nil)
+                    .disabled(!fans.canConfigure)
                     .confirmationDialog("Remove fan helper?", isPresented: $confirmRemoval) {
                         Button("Remove helper", role: .destructive) {
                             Task { await fans.configure(install: false) }

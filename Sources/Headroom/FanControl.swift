@@ -91,6 +91,7 @@ final class FanController: ObservableObject {
     @Published private(set) var notice = ""
     var installed: Bool { service.installed }
     var busy: Bool { configuring || (pending != nil && pending != .heartbeat && pending != .status) }
+    var canConfigure: Bool { !stopped && !busy && !service.pending && (indicator == nil || status == nil) }
 
     init(service: FanService) { self.service = service }
 
@@ -170,7 +171,7 @@ final class FanController: ObservableObject {
     }
 
     func configure(install: Bool) async {
-        guard !stopped, !busy, indicator == nil, !service.pending else { return }
+        guard canConfigure else { return }
         configuring = true
         generation += 1
         pending = nil
@@ -180,7 +181,10 @@ final class FanController: ObservableObject {
         configuring = false
         guard !stopped else { return }
         notice = error
-        if error.isEmpty { tick() }
+        if error.isEmpty {
+            indicator = nil
+            if install { tick() }
+        }
     }
 
     func shutdown() async {
