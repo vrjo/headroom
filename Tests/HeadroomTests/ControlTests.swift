@@ -62,6 +62,8 @@ private final class Rig: SMCTransport, ThermalSensors, Journal {
         let value = size == 1 ? Int(bits) : Int(Float(bitPattern: bits))
         let event = "\(key)=\(value)"
         writes.append(event)
+        // Mac17,9 rejects target writes in Auto.
+        if key.hasSuffix("Tg"), values[String(key.prefix(2)) + "md"] != 1 { return false }
         guard event != rejectWrite else { return false }
         if event != ignoreWrite { values[key] = bits }
         afterWrite?(event)
@@ -103,10 +105,31 @@ final class ControlTests: XCTestCase {
         rig.afterWrite = { [weak rig] _ in
             XCTAssertEqual(rig?.samples, 1)
             for fan in Fan.allCases {
-                XCTAssertEqual(rig?.records[fan], FanRecord(.switching, pending: 4000))
+                XCTAssertEqual(rig?.records[fan], FanRecord(.switching, pending: 4000, priorTarget: 0))
             }
         }
         XCTAssertTrue(session.begin(4000, for: rig.client))
+    }
+
+    func testSwitchingRestartRecognizesExactPriorOrPendingOnly() throws {
+        for prior: Float in [0, 2317, 2317.25] {
+            for target: Float in [prior, 4000, prior + 0.25] {
+                let disk = try diskJournal(), rig = Rig()
+                let record = FanRecord(.switching, pending: 4000, priorTarget: prior)
+                XCTAssertTrue(disk.save(record, for: .first))
+                XCTAssertEqual(disk.load(.first), record)
+                rig.values["F0md"] = 1
+                rig.put("F0Tg", target)
+                let restarted = rig.session(journal: disk)
+                let foreign = target != prior && target != 4000
+                XCTAssertEqual(restarted.recovering, foreign)
+                XCTAssertEqual(rig.writes, foreign ? [] : ["F0md=0"])
+            }
+        }
+        for prior: Float in [-1, 20001] {
+            let record = FanRecord(.switching, pending: 4000, priorTarget: prior)
+            XCTAssertNil(FanRecord.decode(try JSONEncoder().encode(record)))
+        }
     }
 
     func testRestartBetweenFanSwitches() throws {
@@ -160,7 +183,7 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(fans.snapshot()?.range, 2500...7300)
         let session = rig.session()
         XCTAssertTrue(session.begin(Int.min, for: rig.client))
-        XCTAssertEqual(rig.writes, ["F0Tg=2500", "F0md=1", "F1Tg=2500", "F1md=1"])
+        XCTAssertEqual(rig.writes, ["F0md=1", "F0Tg=2500", "F1md=1", "F1Tg=2500"])
         XCTAssertTrue(session.update(Int.max, for: rig.client))
         XCTAssertEqual(rig.writes.suffix(2), ["F0Tg=7300", "F1Tg=7300"])
         let status = try JSONDecoder().decode(FanStatusV2.self, from: JSONEncoder().encode(session.status(for: rig.client)))
@@ -239,7 +262,11 @@ final class ControlTests: XCTestCase {
                 }
                 XCTAssertFalse(session.begin(4000, for: rig.client))
                 if event.contains("Tg") {
-                    XCTAssertFalse(rig.writes.contains(String(event.prefix(2)) + "md=1"))
+                    let md = String(event.prefix(2)) + "md"
+                    XCTAssertEqual(Array(rig.writes.drop(while: { $0 != md + "=1" }).prefix(3)),
+                                   [md + "=1", event, md + "=0"])
+                    XCTAssertTrue(session.message.contains(fault == 0 ? "write failed" :
+                        (fault == 1 ? "readback 0.0" : "readback unavailable")))
                 }
                 if event.hasPrefix("F1") {
                     XCTAssertTrue(rig.writes.contains("F0md=0"))
@@ -431,11 +458,14 @@ final class ControlTests: XCTestCase {
     func testLostReadbackAndFailedRollbackSurviveRestart() {
         let rig = Rig(), session = rig.session()
         rig.afterWrite = { [weak rig] event in
-            if event == "F1md=1" { rig?.values["F1Tg"] = nil }
+            if event == "F1Tg=4000" {
+                rig?.values["F1Tg"] = nil
+                rig?.rejectWrite = "F1md=0"
+            }
         }
         XCTAssertFalse(session.begin(4000, for: rig.client))
         XCTAssertTrue(session.recovering)
-        XCTAssertEqual(rig.records[.second], FanRecord(.switching, pending: 4000))
+        XCTAssertEqual(rig.records[.second], FanRecord(.switching, pending: 4000, priorTarget: 0))
         XCTAssertEqual(rig.values["F0md"], 0)
         rig.put("F1Tg", 4000)
         rig.rejectWrite = "F1md=0"

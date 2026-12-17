@@ -1,5 +1,6 @@
 import Foundation
 import IOKit
+import os
 
 enum Fan: Int, CaseIterable {
     case first, second
@@ -101,18 +102,42 @@ final class FanSMC {
         return .verified
     }
 
-    enum Engagement { case failedBeforeMode(String), modeUnverified, verified }
+    enum Engagement {
+        case failedBeforeMode(String), modeUnverified(String), failedAfterRollback(String), verified
+    }
 
-    func engageManual(_ fan: Fan, rpm: Int) -> Engagement {
-        guard mode(fan) == 0 else { return .failedBeforeMode("Auto mode unavailable") }
-        // Auto can overwrite Tg. Keep only the required readbacks before md.
-        guard smc.write(fan.key("Tg"), size: 4, bits: Float(rpm).bitPattern),
-              target(fan) == Float(rpm), mode(fan) == 0 else {
-            return .failedBeforeMode("target write or Auto readback failed")
+    func engageManual(_ fan: Fan, rpm: Int, willWriteMode: () -> Void = {}) -> Engagement {
+        let md = fan.key("md"), tg = fan.key("Tg")
+        let initial = mode(fan)
+        guard initial == 0 else {
+            return .failedBeforeMode("\(md) expected Auto, read \(initial.map(String.init) ?? "unavailable")")
         }
-        guard smc.write(fan.key("md"), size: 1, bits: 1),
-              mode(fan) == 1, target(fan) == Float(rpm) else { return .modeUnverified }
-        return .verified
+        // FVer 2 rejects target writes in Auto. Even a failed mode call may have taken effect.
+        willWriteMode()
+        guard smc.write(md, size: 1, bits: 1) else {
+            return .failedBeforeMode("\(md)=1 write failed")
+        }
+        let manual = mode(fan)
+        guard manual == 1 else {
+            return .failedBeforeMode("\(md)=1 readback \(manual.map(String.init) ?? "unavailable")")
+        }
+        let written = smc.write(tg, size: 4, bits: Float(rpm).bitPattern)
+        let actual = written ? target(fan) : nil
+        let finalMode = actual == Float(rpm) ? mode(fan) : nil
+        if finalMode == 1 { return .verified }
+
+        let rolledBack = smc.write(md, size: 1, bits: 0)
+        let restored = mode(fan)
+        let reason: String
+        if !written {
+            reason = "\(tg)=\(rpm) write failed"
+        } else if actual != Float(rpm) {
+            reason = "\(tg)=\(rpm) readback \(actual.map { String($0) } ?? "unavailable")"
+        } else {
+            reason = "\(tg)=\(rpm) verified, \(md)=1 readback \(finalMode.map(String.init) ?? "unavailable")"
+        }
+        let detail = "\(reason), \(md)=0 \(rolledBack ? "" : "write failed, ")readback \(restored.map(String.init) ?? "unavailable")"
+        return restored == 0 ? .failedAfterRollback(detail) : .modeUnverified(detail)
     }
 
     // Recovery must still work when a tachometer, limit or temperature is lost.
@@ -173,6 +198,7 @@ final class ChipSensors: ThermalSensors {
 }
 
 final class AppleSMC: SMCTransport {
+    private static let log = Logger(subsystem: "com.headroom.control", category: "smc")
     private var connection: io_connect_t = 0
 
     deinit { disconnect() }
@@ -254,6 +280,9 @@ final class AppleSMC: SMCTransport {
         var length = 80
         let result = IOConnectCallStructMethod(connection, 2, &input, 80, &output, &length)
         guard result == kIOReturnSuccess, length == 80, output[40] == 0 else {
+            if selector == 6 {
+                Self.log.error("Write key=\(key, privacy: .public) IOReturn=\(result) length=\(length) output[40]=\(output[40])")
+            }
             disconnect()
             return nil
         }

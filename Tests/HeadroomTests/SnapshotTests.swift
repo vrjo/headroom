@@ -35,8 +35,11 @@ final class SnapshotTests: XCTestCase {
         let fans = FanController(service: SimulatedFanService())
         await fans.tick()?.value
         XCTAssertEqual(fans.status?.confirmedAuto, true)
-        let controls = FanControlView(model: model, settings: false, fans: fans)
-            .padding().frame(width: 384).background(Color.black)
+        var controls: some View {
+            FanControlView(model: model, settings: false, fans: fans)
+                .padding().frame(width: 384).background(Color.black)
+                .environment(\.colorScheme, .dark)
+        }
         try render(controls, name: "fans-connected-auto", into: output)
         await fans.manual(6200)?.value
         XCTAssertEqual(fans.status?.confirmedManual, 6200)

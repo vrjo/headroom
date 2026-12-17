@@ -4,7 +4,15 @@ import ControlShared
 
 @MainActor
 final class FanControlTests: XCTestCase {
-    func testNativeSliderPreviewAndSingleRelease() {
+    func testFanSpeedSliderPosition() {
+        let bounds = 1234...7826
+        for (x, expected) in [(-1, 1234), (0, 1234), (100, 4530), (200, 7826), (210, 7826)] {
+            XCTAssertEqual(FanSpeedSlider.value(at: CGFloat(x), width: 200, in: bounds), expected)
+        }
+        XCTAssertEqual(FanSpeedSlider.value(at: 1, width: 0, in: bounds), 1234)
+    }
+
+    func testSliderPreviewAndSingleRelease() {
         let bounds = 1234...7826
         var slider = FanSlider()
         slider.drag(1234, in: bounds)

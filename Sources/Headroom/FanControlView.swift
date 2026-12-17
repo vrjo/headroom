@@ -91,11 +91,7 @@ struct FanControlView: View {
                 Spacer()
                 Text("\(String(target)) rpm").monospacedDigit()
             }
-            Slider(value: Binding(get: { Double(target) }, set: { slider.drag($0, in: bounds) }),
-                   in: Double(bounds.lowerBound)...Double(bounds.upperBound)) { editing in
-                if !editing, let rpm = slider.release() { fans.manual(rpm) }
-            }
-            .accessibilityLabel("Manual fan speed in rpm")
+            FanSpeedSlider(bounds: bounds, target: target, slider: $slider) { fans.manual($0) }
         }
         .disabled(fans.busy)
         HStack {
@@ -108,5 +104,64 @@ struct FanControlView: View {
             }
             .disabled(fans.busy)
         }
+    }
+}
+
+struct FanSpeedSlider: View {
+    let bounds: ClosedRange<Int>
+    let target: Int
+    @Binding var slider: FanSlider
+    let commit: (Int) -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    static func value(at x: CGFloat, width: CGFloat, in bounds: ClosedRange<Int>) -> Int {
+        guard width > 0, x > 0 else { return bounds.lowerBound }
+        guard x < width else { return bounds.upperBound }
+        return bounds.lowerBound + Int((x / width * CGFloat(bounds.upperBound - bounds.lowerBound)).rounded())
+    }
+
+    private func finish(_ rpm: Int) {
+        guard enabled else { return }
+        slider.drag(Double(rpm), in: bounds)
+        if let value = slider.release() { commit(value) }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let fraction = CGFloat(target - bounds.lowerBound) / CGFloat(max(1, bounds.upperBound - bounds.lowerBound))
+            let x = width * min(1, max(0, fraction))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12)).frame(height: 5)
+                Capsule().fill(Nebula.pClusterCurve.opacity(0.85)).frame(width: x, height: 5)
+                Circle().fill(Nebula.ink).frame(width: 14, height: 14)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                    .offset(x: x - 7)
+            }
+            .frame(height: 22)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    guard enabled else { return }
+                    slider.drag(Double(Self.value(at: drag.location.x, width: width, in: bounds)), in: bounds)
+                }
+                .onEnded { drag in
+                    finish(Self.value(at: drag.location.x, width: width, in: bounds))
+                })
+        }
+        .frame(height: 22)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Manual fan speed")
+        .accessibilityValue("\(String(target)) rpm")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: finish(target + 100)
+            case .decrement: finish(target - 100)
+            @unknown default: break
+            }
+        }
+        .focusable()
+        .onKeyPress(.leftArrow) { finish(target - 100); return .handled }
+        .onKeyPress(.rightArrow) { finish(target + 100); return .handled }
     }
 }

@@ -8,12 +8,14 @@ struct FanRecord: Codable, Equatable {
     let phase: Phase
     let confirmed: Int?
     let pending: Int?
+    let priorTarget: Float?
 
-    init(_ phase: Phase, confirmed: Int? = nil, pending: Int? = nil) {
+    init(_ phase: Phase, confirmed: Int? = nil, pending: Int? = nil, priorTarget: Float? = nil) {
         version = 1
         self.phase = phase
         self.confirmed = confirmed
         self.pending = pending
+        self.priorTarget = priorTarget
     }
 
     static func decode(_ data: Data) -> FanRecord? {
@@ -23,6 +25,7 @@ struct FanRecord: Codable, Equatable {
         if data.count == 1 { return FanRecord(.switching, pending: 7826) }
         guard let record = try? JSONDecoder().decode(Self.self, from: data),
               record.version == 1,
+              record.priorTarget.map({ record.phase == .switching && (0...20_000).contains($0) }) ?? true,
               [record.confirmed, record.pending].compactMap({ $0 }).allSatisfy((1...20_000).contains)
         else { return nil }
         switch (record.phase, record.confirmed, record.pending) {
@@ -34,6 +37,7 @@ struct FanRecord: Codable, Equatable {
 
     func owns(_ target: Float) -> Bool {
         guard phase != .prepared, phase != .foreign else { return false }
+        if phase == .switching { return priorTarget == target || pending.map { Float($0) } == target }
         return [confirmed, pending].compactMap { $0 }.contains { Float($0) == target }
     }
 }
@@ -185,27 +189,33 @@ final class FanSession {
         guard cool() else { return stop("Temperature protection active.") }
         let target = min(max(requested, state.range.lowerBound), state.range.upperBound)
         let limit = now() + .seconds(FanStatusV2.leaseSeconds)
-        let switching = FanRecord(.switching, pending: target)
+        let switching = state.readings.map {
+            FanRecord(.switching, pending: target, priorTarget: $0.target)
+        }
         for fan in Fan.allCases {
             // Live rollback knows we haven't attempted md yet, even if fsync fails.
             ownership[fan] = FanRecord(.prepared, pending: target)
-            guard journal.save(switching, for: fan) else {
+            guard journal.save(switching[fan.rawValue], for: fan) else {
                 return stop("Fan \(fan.rawValue) switching journal failed.")
             }
         }
-        guard let ready = fans.snapshot(), ready.automatic, ready.range.contains(target) else {
-            return stop("Fan mode or limits changed during preparation.")
+        guard let ready = fans.snapshot(), ready.automatic, ready.range.contains(target),
+              ready.readings.map(\.target) == state.readings.map(\.target) else {
+            return stop("Fan mode, target or limits changed during preparation.")
         }
         for fan in Fan.allCases {
             guard now() < limit else { return stop("Lease expired before fan \(fan.rawValue) activation.") }
-            switch fans.engageManual(fan, rpm: target) {
-            case .failedBeforeMode(let reason):
+            let result = fans.engageManual(fan, rpm: target) {
+                ownership[fan] = switching[fan.rawValue]
+            }
+            switch result {
+            case .failedAfterRollback(let reason):
+                ownership[fan] = FanRecord(.prepared, pending: target)
                 return stop("Fan \(fan.rawValue) \(reason).")
-            case .modeUnverified:
-                ownership[fan] = switching
-                return stop("Fan \(fan.rawValue) manual mode write or readback failed.")
+            case .failedBeforeMode(let reason), .modeUnverified(let reason):
+                return stop("Fan \(fan.rawValue) \(reason).")
             case .verified:
-                ownership[fan] = switching
+                ownership[fan] = FanRecord(.manual, confirmed: target)
             }
         }
         let manual = FanRecord(.manual, confirmed: target)
