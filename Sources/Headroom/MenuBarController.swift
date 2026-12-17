@@ -505,10 +505,13 @@ final class MenuBarController: NSObject, ObservableObject {
             func localPoint(_ screen: NSPoint) -> NSPoint {
                 sender.convert(window.convertPoint(fromScreen: screen), from: nil)
             }
-            let point = event.window.map { localPoint($0.convertPoint(toScreen: event.locationInWindow)) }
-            let local = point.flatMap { sender.bounds.contains($0) ? $0 : nil } ?? localPoint(NSEvent.mouseLocation)
-            guard sender.bounds.contains(local) else { return }
+            let pointer = localPoint(NSEvent.mouseLocation)
+            let eventPoint = event.window.map { localPoint($0.convertPoint(toScreen: event.locationInWindow)) }
+            guard let local = DotGeometry.preferredPoint(pointer: pointer, event: eventPoint, in: sender.bounds)
+            else { return }
             selection = geometry.hit(at: local.x)
+            note("dotClick pointer=\(pointer) event=\(eventPoint.map { "\($0)" } ?? "nil") "
+                 + "imageRect=\(geometry.imageRect) dot=\(selection?.rawValue ?? "nil")")
         } else {
             selection = geometry.visible.first
         }

@@ -174,4 +174,19 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(stopped.readout(threshold: 1000), FanReadout(rpm: 0, warning: false))
         XCTAssertNil(FanReading(time: Date(), first: nil, second: nil).readout(threshold: 1000))
     }
+
+    func testPreferredPointOverridesSyntheticMidpoint() {
+        let bounds = CGRect(x: 0, y: 0, width: 30, height: 22)
+        let geometry = DotGeometry(imageRect: bounds, visible: [.ram, .cpu])
+        let syntheticMid = CGPoint(x: 15, y: 11)
+        // Pointer over left RAM dot must win over synthetic center event.
+        let left = DotGeometry.preferredPoint(pointer: CGPoint(x: 7.5, y: 11), event: syntheticMid, in: bounds)
+        XCTAssertEqual(left.flatMap { geometry.hit(at: $0.x) }, .ram)
+        // Pointer over right CPU/GPU dot selects compute dot.
+        let right = DotGeometry.preferredPoint(pointer: CGPoint(x: 22.5, y: 11), event: syntheticMid, in: bounds)
+        XCTAssertEqual(right.flatMap { geometry.hit(at: $0.x) }, .cpu)
+        // Pointer far away falls back to event point inside bounds.
+        let fallback = DotGeometry.preferredPoint(pointer: CGPoint(x: 500, y: 500), event: CGPoint(x: 5, y: 11), in: bounds)
+        XCTAssertEqual(fallback.flatMap { geometry.hit(at: $0.x) }, .ram)
+    }
 }

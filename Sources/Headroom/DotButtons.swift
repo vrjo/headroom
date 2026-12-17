@@ -13,6 +13,21 @@ struct DotGeometry {
         guard x.isFinite else { return nil }
         return x < imageRect.midX ? visible.first : visible.last
     }
+
+    /// Menu bar managers and AppKit can deliver synthetic mouseUp events at the
+    /// status button's exact center. Prefer the live hardware pointer whenever
+    /// it lies on (or within a few points of) the button; only fall back to the
+    /// event coordinate when the pointer is elsewhere.
+    static func preferredPoint(pointer: CGPoint, event: CGPoint?, in bounds: CGRect) -> CGPoint? {
+        let tolerance = bounds.insetBy(dx: -4, dy: -4)
+        if pointer.x.isFinite && pointer.y.isFinite && tolerance.contains(pointer) {
+            return pointer
+        }
+        if let event, event.x.isFinite && event.y.isFinite && bounds.contains(event) {
+            return event
+        }
+        return nil
+    }
 }
 
 enum DotClickRouter {
