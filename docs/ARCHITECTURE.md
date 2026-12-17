@@ -184,11 +184,17 @@ second cost twice what three do.
 **The mapping was proven, not copied.** `VD0R` × `ID0R` matched `PDTR` to two decimals
 in every one of twelve samples, which fixes `PDTR` as the adapter branch beyond
 argument. `PSTR` tracked it within a watt in both directions, exactly as system draw
-behaves when `pmset` reports "AC attached; not charging".
+behaves when the adapter is connected and the battery is idle.
 
 The request structure is a raw 80-byte buffer with fixed offsets. Rebuilt as a Swift
 struct it came to 76 bytes — Swift promises nothing about layout — and the driver
 rejected every call with `kIOReturnBadArgument`.
+
+Monitoring uses a read-only `SMCReader`. Manual fan control runs in the optional
+`HeadroomControlDaemon`. The app and daemon share the XPC protocol in `ControlShared`.
+The build signs the daemon first and records its SHA-256 digest in the app's
+`Info.plist` under `HeadroomControlSHA256`. Developer ID packaging repeats this
+sequence before signing the app so the installer can verify the bundled daemon.
 
 Battery figures come from two places because neither is enough: `IOPSCopyPowerSources`
 for charge, source and remaining time (push-based, no polling), `AppleSmartBattery` in

@@ -33,24 +33,13 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
-# Das Helfer-Binär reist im Bündel mit — von dort kopiert es der Installationsweg als
-# Root nach /Library/Application Support/Headroom. Ausgeführt wird es nie von hier.
-cp .build/release/HeadroomChargeDaemon "$APP/Contents/MacOS/HeadroomChargeDaemon"
 
-# Der Lüfter-/Energiehelfer wird separat autorisiert. Sein Hash ist Teil der
+# Der Lüfterhelfer wird separat autorisiert. Sein Hash ist Teil der
 # signierten Info.plist. Die Einrichtung prüft die exakten Bytes erneut.
 CONTROL="$APP/Contents/MacOS/HeadroomControlDaemon"
 cp .build/release/HeadroomControlDaemon "$CONTROL"
 codesign --force --options runtime --sign - "$CONTROL"
 CONTROL_SHA256=$(/usr/bin/shasum -a 256 "$CONTROL" | /usr/bin/cut -d ' ' -f 1)
-
-# **Keine Daemon-Plist im Bündel.** Sie war für `SMAppService` gedacht, und der Weg
-# ist tot. Schlimmer: macOS entdeckt eine solche Plist im Bündel von selbst, meldet
-# sie als Hintergrunddienst an und belegt damit den Namen, unter dem unser eigener
-# Helfer starten soll — der scheiterte daraufhin still, während launchd im
-# Sekundentakt einen Auftrag zu starten versuchte, der es nie konnte. Der Helfer wird
-# heute aus dem Programm heraus nach /Library/LaunchDaemons installiert, siehe
-# ChargeLimitInstaller.
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -84,8 +73,6 @@ PLIST
 # wird die äußere Signatur durch den nachträglich geänderten Inhalt ungültig.
 # `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
-codesign --force --sign - "$APP/Contents/MacOS/HeadroomChargeDaemon"
-codesign --force --options runtime --sign - "$APP/Contents/MacOS/Headroom"
 codesign --force --options runtime --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 

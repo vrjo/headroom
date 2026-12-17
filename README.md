@@ -18,8 +18,8 @@ Monitor.
 
 **Native Swift app · Local history · No third-party dependencies**
 
-Monitoring requires no helper. The optional charge limit and fan controls
-each use a separate privileged helper installed with your approval.
+Monitoring requires no helper. Manual fan control uses one privileged
+helper installed with your approval.
 
 </div>
 
@@ -45,23 +45,18 @@ to follow the tab order. The panel stays put as you switch and the pointer
 tracks the corresponding menu bar item.
 
 **Fans**
-In this local build for Mac17,9, choose **FANS → Set up once** to install
-the fan and power helper. Setup does not start cooling or change either
-power mode. A new local build can require approval again because the helper
-checks the installed client signature.
+On Mac17,9, choose **FANS → Set up fan helper…** to enable manual control.
+A new local build may require approval again because the helper checks the
+client signature.
 
-**Start · 60s** requests the maximum speed reported by both fans for up to
-one minute. Expect considerable noise. **Stop & restore** ends the run early.
-The helper manages the timeout and checks the return to automatic control.
-Do not run another manual fan controller at the same time. If the controller
-rejects a request, check the message and the measured speeds in the chart.
-This feature uses undocumented controls and has only been exercised with
-simulated hardware. It does not set a speed cap or change sensor readings.
+Choose **Manual** to apply the displayed target. Releasing the RPM slider
+also requests manual control. **Max** requests the highest shared target.
+Choose **Auto (macOS)** to return control to the system. Check the measured
+speeds and the helper's confirmation. Avoid running another manual fan
+controller at the same time. These controls use undocumented interfaces
+and have been tested with simulated fans.
 
-Power modes can be set separately for the power adapter and battery. Quiet
-can reduce energy use, noise and performance. High allows higher fan speeds
-under load. Power modes persist after quitting. The RPM slider in Settings
-only sets the warning colour. The optional menu bar indicator opens FANS.
+The separate warning slider in Settings only changes the indicator colour.
 
 **Two load indicators**
 The left dot tracks wired and compressed memory as a percentage of RAM. A macOS
@@ -136,8 +131,8 @@ second — and nothing at all when that item is off. Reading all 73 sensors cost
 
 **🔋 Battery, in one glance**
 Charge as plain text beside the watts — green while it holds or rises, amber once the
-battery is paying for the load, red below 20 %. Health, cycles, temperature, the
-adapter's own figures and the optional charge limit sit in the battery view.
+battery is paying for the load, red below 20 %. The battery view shows health, cycles,
+temperature and the adapter's own figures.
 
 **↗ One click to Activity Monitor**
 Opens it on the matching tab — memory, processor or energy — for when you want the
@@ -220,9 +215,17 @@ Homebrew installs the same build as the download below, so macOS shows the same
 Gatekeeper warning on first launch — follow the steps there once. The cask lives in
 [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
 
-Before uninstalling, stop any boost and remove the fan helper in **Settings → FANS → Remove fan helper**.
-If you set up the charge limit, remove its helper in **Settings → Charge limit →
-Remove** before uninstalling. It runs as root and would otherwise outlive the app.
+Before uninstalling, select **Auto (macOS)** and remove the fan helper in
+**Settings → FANS → Remove fan helper…**.
+
+If you upgraded from an earlier version that had the removed legacy battery
+charge helper installed, you can remove it manually in Terminal (without
+affecting your battery history or the fan helper):
+
+```bash
+sudo launchctl bootout system/com.headroom.chargehelper 2>/dev/null || true
+sudo rm -f /Library/LaunchDaemons/com.headroom.chargehelper.plist "/Library/Application Support/Headroom/HeadroomChargeDaemon"
+```
 
 ### Manual download
 
@@ -269,8 +272,7 @@ swift test      # the unit tests
 
 ## Requirements
 
-macOS 14 (Sonoma) or later · Apple Silicon. Every sensor key, IOReport table and the
-charge gate were measured on Apple silicon; the build is arm64 only.
+macOS 14 (Sonoma) or later · Apple Silicon. The build is arm64 only.
 
 ## Where the numbers come from
 
@@ -352,8 +354,7 @@ Four files in `~/Library/Application Support/Headroom/`, all on this Mac:
 
 No document names, no window titles, no network. Everything is capped at the history
 span you chose (15 minutes to four hours). Delete the folder any time; the app starts
-over. The charge-limit helper keeps its settings in
-`/Library/Application Support/Headroom/`.
+over.
 </details>
 
 ## Comparison

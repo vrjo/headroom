@@ -14,8 +14,7 @@ import IOKit
 /// `keyInfo` fehlten. Der Treiber quittierte daraufhin jeden Aufruf mit
 /// `kIOReturnBadArgument`.
 ///
-/// **Schreiben kann diese Klasse nicht.** Der Write-Selector steht ausschließlich im
-/// Ladelimit-Daemon, hinter seiner Allowlist — hier gibt es ihn nicht einmal.
+/// Diese Klasse liest ausschließlich SMC-Werte.
 final class SMCReader {
     private var connection: io_connect_t = 0
     var available: Bool { connection != 0 }

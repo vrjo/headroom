@@ -1,84 +1,6 @@
 import XCTest
 import Darwin
-@testable import ChargeLimitShared
 @testable import Headroom
-
-final class ChargeLimitPolicyTests: XCTestCase {
-    func testOverridesOpenGateWithoutBatteryReading() {
-        XCTAssertEqual(
-            ChargeLimitPolicy.desiredPause(
-                enabled: false, fullChargeOverride: false, percent: nil,
-                limit: 80, wasPaused: true
-            ),
-            false
-        )
-        XCTAssertEqual(
-            ChargeLimitPolicy.desiredPause(
-                enabled: true, fullChargeOverride: true, percent: nil,
-                limit: 80, wasPaused: true
-            ),
-            false
-        )
-    }
-
-    func testMissingReadingDoesNotInventEnabledDecision() {
-        XCTAssertNil(
-            ChargeLimitPolicy.desiredPause(
-                enabled: true, fullChargeOverride: false, percent: nil,
-                limit: 80, wasPaused: false
-            )
-        )
-    }
-
-    func testSleepUsesOnlyAProvenGate() {
-        XCTAssertFalse(
-            ChargeLimitPolicy.desiredPauseDuringSleep(
-                enabled: true, fullChargeOverride: false, proven: false, limit: 80
-            )
-        )
-        XCTAssertTrue(
-            ChargeLimitPolicy.desiredPauseDuringSleep(
-                enabled: true, fullChargeOverride: false, proven: true, limit: 80
-            )
-        )
-        XCTAssertFalse(
-            ChargeLimitPolicy.desiredPauseDuringSleep(
-                enabled: true, fullChargeOverride: true, proven: true, limit: 80
-            )
-        )
-    }
-
-    /// Bei 100 % gibt es nichts zu überschreiten — das Gatter bleibt im Schlaf offen.
-    func testSleepAtFullLimitKeepsCharging() {
-        XCTAssertFalse(
-            ChargeLimitPolicy.desiredPauseDuringSleep(
-                enabled: true, fullChargeOverride: false, proven: true,
-                limit: ChargeLimit.maximumLimit
-            )
-        )
-    }
-
-    func testThresholdAndHysteresis() {
-        XCTAssertEqual(desired(percent: 80, wasPaused: false), true)
-        XCTAssertEqual(desired(percent: 79, wasPaused: true), true)
-        XCTAssertEqual(desired(percent: 79, wasPaused: false), false)
-        XCTAssertEqual(desired(percent: 78, wasPaused: true), false)
-    }
-
-    func testStateClampsUntrustedLimit() {
-        let low = ChargeLimitState(dictionary: ["limit": NSNumber(value: -1)])
-        let high = ChargeLimitState(dictionary: ["limit": NSNumber(value: 999)])
-        XCTAssertEqual(low.limit, ChargeLimit.minimumLimit)
-        XCTAssertEqual(high.limit, ChargeLimit.maximumLimit)
-    }
-
-    private func desired(percent: Int, wasPaused: Bool) -> Bool? {
-        ChargeLimitPolicy.desiredPause(
-            enabled: true, fullChargeOverride: false, percent: percent,
-            limit: 80, wasPaused: wasPaused
-        )
-    }
-}
 
 final class DisplayLogicTests: XCTestCase {
     /// M4 legt die Stufentabelle in Kilohertz ab, M1 bis M3 in Hertz.
@@ -330,4 +252,20 @@ final class ProcessSafetyTests: XCTestCase {
         XCTAssertFalse(ProcessScanner().terminate(entry, style: .forced))
         XCTAssertTrue(child.isRunning)
     }
+}
+
+/// Unveränderte Testhilfe für den Wiederanlauf-Test in LightweightTests.
+/// Der frühere XPC-Client war der einzige Nutzer im Programm.
+struct HelperRecovery {
+    static let delay: TimeInterval = 2
+    private(set) var ticket: UUID?
+
+    mutating func reserve() -> UUID? {
+        guard ticket == nil else { return nil }
+        let id = UUID()
+        ticket = id
+        return id
+    }
+
+    mutating func reset() { ticket = nil }
 }
