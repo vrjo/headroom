@@ -3,64 +3,82 @@ import XCTest
 @testable import Headroom
 
 final class NavigationTests: XCTestCase {
-    @MainActor
-    func testIndependentDotActionsIgnorePointerAndCurrentTab() {
-        _ = NSApplication.shared
-        var selected = Metric.gpu
-        let actions = DotButtons { selected = $0.metric }
-        let parent = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 30, height: 22))
-        actions.install(on: parent)
-        actions.show([.ram, .cpu], in: parent)
-        let ram = actions.button(for: .ram)
-        let cpu = actions.button(for: .cpu)
-        XCTAssertTrue(ram.superview === parent && cpu.superview === parent)
-        XCTAssertNotEqual(ram.action, cpu.action)
-        // Ein gemeinsames Item, kein Fenster und kein Mausereignis. Allein der
-        // getroffene AppKit-Knopf bestimmt, welche Ansicht geöffnet wird.
-        for start in Metric.allCases {
-            selected = start
-            ram.performClick(nil)
-            XCTAssertEqual(selected, .ram)
-            selected = start
-            cpu.performClick(nil)
-            XCTAssertEqual(selected, .cpu)
+    func testDotTargetsWhenClosed() {
+        for current in Metric.allCases {
+            for (cpu, gpu, available, target) in [
+                (80.0, 20.0, true, Metric.cpu), (20, 80, true, .gpu),
+                (50, 50, true, .cpu), (20, 80, false, .cpu)
+            ] {
+                for dot in StatusDot.allCases {
+                    XCTAssertEqual(DotClickRouter.action(
+                        for: dot, isOpen: false, page: .main, current: current,
+                        cpu: cpu, gpu: gpu, gpuAvailable: available
+                    ), .showMain(dot == .ram ? .ram : target))
+                }
+            }
+        }
+    }
+
+    func testToggleUsesCurrentTabGroupEvenAfterLoadChanges() {
+        func click(_ dot: StatusDot, on current: Metric, page: Page = .main,
+                   gpu: Double = 90) -> DotClickRouter.Action {
+            DotClickRouter.action(for: dot, isOpen: true, page: page, current: current,
+                                  cpu: 50, gpu: gpu, gpuAvailable: true)
+        }
+        XCTAssertEqual(click(.ram, on: .ram), .close)
+        XCTAssertEqual(click(.cpu, on: .cpu), .close)
+        XCTAssertEqual(click(.cpu, on: .gpu, gpu: 10), .close)
+        XCTAssertEqual(click(.cpu, on: .ram), .showMain(.gpu))
+        XCTAssertEqual(click(.cpu, on: .ram, gpu: 10), .showMain(.cpu))
+        XCTAssertEqual(click(.ram, on: .cpu), .showMain(.ram))
+        XCTAssertEqual(click(.ram, on: .gpu), .showMain(.ram))
+        for page in [Page.settings, .explanation] {
+            XCTAssertEqual(click(.ram, on: .ram, page: page), .showMain(.ram))
+            XCTAssertEqual(click(.cpu, on: .cpu, page: page), .showMain(.gpu))
+            XCTAssertEqual(click(.cpu, on: .gpu, page: page, gpu: 10), .showMain(.cpu))
+        }
+    }
+
+    func testDotTabsAndVisibilityKeys() {
+        XCTAssertEqual(StatusDot.ram.tabs, [.ram])
+        XCTAssertEqual(StatusDot.cpu.tabs, [.cpu, .gpu])
+        XCTAssertEqual(StatusDot.allCases.map(\.metric), Metric.dotMetrics)
+        for visible: Set<Metric> in [[.ram], [.cpu], [.ram, .cpu]] {
+            let dots = StatusDot.allCases.filter { visible.contains($0.metric) }
+            XCTAssertEqual(dots.contains(.ram), visible.contains(.ram))
+            XCTAssertEqual(dots.contains(.cpu), visible.contains(.cpu))
         }
     }
 
     @MainActor
-    func testDotLayoutAndForwardedActions() {
+    func testSingleDotRendering() throws {
         _ = NSApplication.shared
-        var clicks: [Metric] = []
-        let actions = DotButtons { clicks.append($0.metric) }
-        let parent = NSStatusBarButton(frame: NSRect(x: 0, y: 0, width: 30, height: 22))
-        actions.install(on: parent)
-        let left = actions.button(for: .ram)
-        let right = actions.button(for: .cpu)
-        let first = NSPoint(x: 7, y: 11)
-        let second = NSPoint(x: 22, y: 11)
-        let outside = NSPoint(x: -50, y: 44)
-        actions.show([.ram, .cpu], in: parent)
-        XCTAssertEqual(left.identifier?.rawValue, "Headroom.ram")
-        XCTAssertEqual(right.identifier?.rawValue, "Headroom.cpu")
-        XCTAssertEqual(right.frame.midX - left.frame.midX, 15)
-        XCTAssertTrue(parent.hitTest(first) === left)
-        XCTAssertTrue(parent.hitTest(second) === right)
-        actions.hit(in: parent, pointer: first, event: second)?.performClick(nil)
-        actions.hit(in: parent, pointer: outside, event: second)?.performClick(nil)
-        actions.hit(in: parent, pointer: outside, event: first)?.performClick(nil)
-        XCTAssertNil(actions.hit(in: parent, pointer: outside, event: outside))
-        XCTAssertEqual(clicks, [.ram, .cpu, .ram])
+        let colors = DotColors(memory: 0, compute: 100)
         for dot in StatusDot.allCases {
-            parent.setFrameSize(NSSize(width: 15, height: 22))
-            actions.show([dot], in: parent)
-            XCTAssertTrue(parent.hitTest(first) === actions.button(for: dot))
-            actions.hit(in: parent, pointer: outside, event: nil)?.performClick(nil)
-            XCTAssertEqual(clicks.last, dot.metric)
-            actions.show([.ram, .cpu], in: parent)
-            parent.setFrameSize(NSSize(width: 30, height: 22))
-            XCTAssertTrue(parent.hitTest(first) === left)
-            XCTAssertTrue(parent.hitTest(second) === right)
+            let image = StatusDot.image(for: dot, colors: colors)
+            XCTAssertEqual(image.size, NSSize(width: 15, height: MenuBarImages.height))
+            XCTAssertFalse(image.isTemplate)
+            let data = try XCTUnwrap(image.tiffRepresentation)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+            let center = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2,
+                                                     y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(center.alphaComponent, 1)
+            XCTAssertEqual(center.redComponent > center.blueComponent, dot == .cpu)
+            XCTAssertEqual(bitmap.colorAt(x: 0, y: 0)?.alphaComponent, 0)
         }
+    }
+
+    @MainActor
+    func testDotWatchdogChecksWholeWindowOnEachDisplay() {
+        let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900),
+                       NSRect(x: -1280, y: -100, width: 1280, height: 800)]
+        let dot = NSRect(x: -1280, y: 678, width: 15, height: 22)
+        XCTAssertTrue(MenuBarController.dotIsOnScreen(dot, screens: screens))
+        XCTAssertTrue(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: 1500, dy: 200), screens: screens))
+        XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: -1, dy: 0), screens: screens))
+        XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: 0, dy: 22), screens: screens))
+        XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.insetBy(dx: 1, dy: 0), screens: screens))
+        XCTAssertFalse(MenuBarController.dotIsOnScreen(nil, screens: screens))
     }
 
     @MainActor
