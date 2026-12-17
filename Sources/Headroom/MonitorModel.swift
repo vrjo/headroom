@@ -367,7 +367,6 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    let fanModes = FanModes()
     private lazy var fanTachometers = FanTachometers()
     @Published private(set) var fanTrace: [FanReading] = []
     var fanWarning: Bool { fanTrace.last?.readout(threshold: fanWarningRPM)?.warning == true }
@@ -674,7 +673,8 @@ final class MonitorModel: ObservableObject {
         // Temperatur-Item der Menüleiste. Ist es aus, wird auch nicht gemessen — die
         // 19 SMC-Zugriffe waren 80 % der Kosten des Sekundentakts.
         let measuresTemperature = thermalTimer != nil || showTemperature
-        if thermalTimer == nil, showTemperature,
+        let showFanTemperatures = isPopoverOpen && (page == .settings || (page == .main && metric == .fans))
+        if thermalTimer == nil, showTemperature || showFanTemperatures,
            tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
             thermalReading = thermalSampler.sample()
             updateTemperatureReadout()

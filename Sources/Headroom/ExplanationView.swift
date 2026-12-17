@@ -68,37 +68,6 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "How does the charge limit work?",
-                        text: """
-                        A small helper with system rights closes the charging gate in \
-                        the machine's power controller once the battery reaches your \
-                        limit. Above the limit the Mac simply does not charge — the \
-                        level falls only through use, it is never drained on purpose.
-
-                        The level is held in a two-point window: it may sag two points \
-                        below the limit before charging briefly tops it up. A tighter \
-                        window would cause constant micro-charges — exactly what a \
-                        limit is meant to spare the battery.
-
-                        Before the Mac sleeps the gate is closed, so the limit cannot \
-                        be overshot while the lid is shut. The honest price: while \
-                        asleep it does not charge below the limit either — except at a \
-                        limit of 100 %, where there is nothing to overshoot. Two more \
-                        limits of the platform: during a restart there are a few \
-                        seconds before the helper is back, and a Mac that is shut off \
-                        but plugged in charges to 100 % — no software runs then.
-
-                        That charging really stops is not assumed but measured, once, \
-                        against the actual charging current — the only thing that can \
-                        tell a gate that works from a setting the controller merely \
-                        accepted. The helper does it by itself during a charge. Until \
-                        that check has passed once, it leaves charging alone, awake and \
-                        asleep, and the battery view says so. Settings shows what the \
-                        measurement found.
-                        """
-                    )
-
-                    Topic(
                         title: "Why is there no power figure per program?",
                         text: """
                         Because macOS does not publish one. Power is measured at the \

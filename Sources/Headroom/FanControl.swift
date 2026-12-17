@@ -1,4 +1,5 @@
 import Combine
+import ControlShared
 import Foundation
 
 struct FanReading {
@@ -40,144 +41,160 @@ final class FanTachometers {
     }
 }
 
-enum FanPowerMode: Int, CaseIterable {
-    // Slider order is deliberately different from the values used by pmset.
-    case quiet = 1, auto = 0, high = 2
 
-    var title: String {
-        switch self {
-        case .quiet: return "Quiet"
-        case .auto: return "Auto"
-        case .high: return "High"
-        }
+extension FanStatusV2 {
+    var bounds: ClosedRange<Int>? {
+        guard let low = minimumRPM, let high = maximumRPM, low > 0, high > low else { return nil }
+        return low...high
     }
 
-    static func at(x: CGFloat, width: CGFloat) -> Self? {
-        guard width > 0, (0...width).contains(x) else { return nil }
-        return allCases[min(Int(x / width * CGFloat(allCases.count)), allCases.count - 1)]
-    }
-}
-
-enum FanPowerSource: String, CaseIterable {
-    case charger = "AC Power", battery = "Battery Power"
-
-    var title: String { self == .charger ? "Power adapter" : "Battery" }
-
-    func mode(in report: String) -> FanPowerMode? {
-        var selected = false
-        for line in report.split(separator: "\n") {
-            let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.hasSuffix(":") {
-                selected = text.dropLast() == rawValue
-                continue
-            }
-            let fields = text.split(whereSeparator: { $0.isWhitespace })
-            if selected, fields.count == 2, fields[0] == "powermode" {
-                return Int(fields[1]).flatMap(FanPowerMode.init)
-            }
-        }
-        return nil
+    var confirmedManual: Int? {
+        guard accepted, ownsLease, !automatic, !recovering, remainingSeconds > 0,
+              let manualRPM, bounds?.contains(manualRPM) == true else { return nil }
+        return manualRPM
     }
 
-    func command(mode: FanPowerMode) -> String {
-        "/usr/bin/pmset \(self == .charger ? "-c" : "-b") powermode \(mode.rawValue)"
+    var confirmedAuto: Bool {
+        automatic && !recovering && !ownsLease && manualRPM == nil
     }
 }
 
-struct FanPowerState: Equatable {
-    let report: String
-    let capabilities: String
+struct FanSlider {
+    private(set) var preview: Int?
 
-    func supports(_ mode: FanPowerMode) -> Bool {
-        let flags = capabilities.split(whereSeparator: { $0.isWhitespace })
-        switch mode {
-        case .quiet: return flags.contains("lowpowermode")
-        case .auto: return true
-        case .high: return flags.contains("highpowermode")
-        }
+    static func preset(in bounds: ClosedRange<Int>) -> Int {
+        min(bounds.upperBound, max(bounds.lowerBound, 5000))
+    }
+
+    mutating func drag(_ value: Double, in bounds: ClosedRange<Int>) {
+        preview = min(bounds.upperBound, max(bounds.lowerBound, Int(value.rounded())))
+    }
+
+    mutating func release() -> Int? {
+        defer { preview = nil }
+        return preview
     }
 }
 
-protocol FanPowerExecutor: Sendable {
-    func read() async -> FanPowerState
-    func apply(_ mode: FanPowerMode, to source: FanPowerSource) async -> Bool
-}
-
-private actor SystemFanPower: FanPowerExecutor {
-    func read() -> FanPowerState {
-        FanPowerState(report: report("custom"), capabilities: report("cap"))
-    }
-
-    private func report(_ name: String) -> String {
-        let task = Process(), pipe = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        task.arguments = ["-g", name]
-        task.standardOutput = pipe
-        do { try task.run() } catch { return "" }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        task.waitUntilExit()
-        return task.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : ""
-    }
-
-    func apply(_ mode: FanPowerMode, to source: FanPowerSource) async -> Bool {
-        await ControlService.apply(mode, to: source)
-    }
-}
-
-/// Shared across both views. The macOS approval dialog can dismiss the popover.
 @MainActor
-final class FanModes: ObservableObject {
-    @Published private(set) var state: FanPowerState?
-    @Published private(set) var busy = false
-    @Published private(set) var message = ""
-    private let executor: any FanPowerExecutor
+final class FanController: ObservableObject {
+    static let shared = FanController(service: ControlService())
+    private let service: FanService
+    private var loop: Task<Void, Never>?
     private var generation = 0
+    private var stopped = false
+    private var heartbeatDue = false
+    @Published private(set) var status: FanStatusV2?
+    @Published private(set) var indicator: String?
+    @Published private(set) var pending: FanRequest?
+    @Published private(set) var configuring = false
+    @Published private(set) var notice = ""
+    var installed: Bool { service.installed }
+    var busy: Bool { configuring || (pending != nil && pending != .heartbeat && pending != .status) }
 
-    init(executor: any FanPowerExecutor = SystemFanPower()) {
-        self.executor = executor
-    }
+    init(service: FanService) { self.service = service }
 
-    func refresh() async {
-        guard !busy else { return }
-        generation += 1
-        let request = generation
-        let latest = await executor.read()
-        guard request == generation else { return }
-        if state != latest {
-            state = latest
-            message = ""
+    func start(interval: Duration = .seconds(FanStatusV2.heartbeatSeconds)) {
+        guard loop == nil, !stopped else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.tick()
+                do { try await Task.sleep(for: interval) } catch { return }
+            }
         }
     }
 
-    func change(_ mode: FanPowerMode, for source: FanPowerSource) async {
-        guard !busy, let state, state.supports(mode),
-              let current = source.mode(in: state.report), current != mode else { return }
-        generation += 1
-        busy = true
-        defer { busy = false }
-        message = "Checking \(source.title.lowercased())…"
+    @discardableResult
+    func tick() -> Task<Void, Never>? {
+        guard !stopped, !configuring else { return nil }
+        // Updating the target does not renew the daemon lease.
+        if case .update = pending { heartbeatDue = true }
+        guard pending == nil else { return nil }
+        if status?.confirmedManual != nil { return submit(.heartbeat) }
+        guard installed || service.pending || indicator != nil else {
+            if status != nil { status = nil }
+            return nil
+        }
+        return submit(.status)
+    }
 
-        // Recheck before prompting in case System Settings changed while open.
-        let latest = await executor.read()
-        self.state = latest
-        guard let actual = source.mode(in: latest.report), latest.supports(mode) else {
-            message = "Power mode unavailable. Check System Settings."
-            return
+    @discardableResult
+    func manual(_ rpm: Int) -> Task<Void, Never>? {
+        guard !stopped, !busy, installed, let status, status.bounds?.contains(rpm) == true,
+              status.confirmedManual != rpm else { return nil }
+        if status.confirmedManual != nil { return submit(.update(rpm)) }
+        guard status.confirmedAuto else { return nil }
+        return submit(.begin(rpm))
+    }
+
+    @discardableResult
+    func releaseToAuto() -> Task<Void, Never>? {
+        guard !stopped, !configuring, pending != .releaseToAuto,
+              indicator != nil || service.pending else { return nil }
+        return submit(.releaseToAuto)
+    }
+
+    // Reserve the generation synchronously, including before a queued write starts.
+    private func submit(_ action: FanRequest) -> Task<Void, Never> {
+        generation += 1
+        let ticket = generation
+        if action == .heartbeat || action == .releaseToAuto { heartbeatDue = false }
+        if case .update = action, pending == .heartbeat { heartbeatDue = true }
+        pending = action
+        if case .begin = action { indicator = "Manual…" }
+        if action == .releaseToAuto {
+            status = nil
+            indicator = "Recovery"
         }
-        guard actual != mode else {
-            message = ""
-            return
+        return Task {
+            guard generation == ticket else { return }
+            let result = await service.request(action)
+            guard generation == ticket else { return }
+            pending = nil
+            let renew = heartbeatDue
+            heartbeatDue = false
+            status = result
+            guard let result else {
+                indicator = "Recovery"
+                notice = "Helper unavailable. Automatic cooling unconfirmed."
+                return
+            }
+            notice = result.message
+            if result.confirmedAuto { indicator = nil }
+            else if result.confirmedManual != nil {
+                indicator = "Manual"
+                if renew { tick() }
+            }
+            else { indicator = "Recovery" }
         }
-        message = "Applying · \(source.title) · \(mode.title)"
-        let applied = await executor.apply(mode, to: source)
-        let result = await executor.read()
-        self.state = result
-        if !applied {
-            message = "\(source.title) · Change cancelled or failed. Check the fan helper."
-        } else if source.mode(in: result.report) != mode {
-            message = "\(source.title) · Change unconfirmed. Check System Settings."
-        } else {
-            message = "\(source.title) · \(mode.title) confirmed by macOS."
+    }
+
+    func configure(install: Bool) async {
+        guard !stopped, !busy, indicator == nil, !service.pending else { return }
+        configuring = true
+        generation += 1
+        pending = nil
+        service.disconnect()
+        status = nil
+        let error = await ControlInstallation.authorize(install: install)
+        configuring = false
+        guard !stopped else { return }
+        notice = error
+        if error.isEmpty { tick() }
+    }
+
+    func shutdown() async {
+        guard !stopped else { return }
+        stopped = true
+        loop?.cancel()
+        loop = nil
+        generation += 1
+        pending = nil
+        if indicator != nil || service.pending {
+            let result = await service.request(.releaseToAuto)
+            indicator = result?.confirmedAuto == true ? nil : "Recovery"
         }
+        status = nil
+        service.disconnect()
     }
 }
