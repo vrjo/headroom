@@ -2,24 +2,25 @@ import Foundation
 import IOKit.pwr_mgt
 import ControlShared
 
-private final class Service: NSObject, NSXPCListenerDelegate {
+final class Service: NSObject, NSXPCListenerDelegate {
     let queue = DispatchQueue(label: "com.headroom.control.fans", qos: .userInitiated)
-    let power = DispatchQueue(label: "com.headroom.control.power")
-    let boost: Boost
+    let session: FanSession
     let requirement: String
     let uid: uid_t
     private var connection: io_connect_t = 0
     private var notifier: io_object_t = 0
     private var port: IONotificationPortRef?
     private var timer: DispatchSourceTimer?
-    private var termination: DispatchSourceSignal?
+    private var signals = [DispatchSourceSignal]()
+    private var thermalObserver: NSObjectProtocol?
     private(set) var observingSleep = false
 
-    init(requirement: String, uid: uid_t) {
+    var monitoring: Bool { timer != nil }
+
+    init(requirement: String, uid: uid_t, session: FanSession) {
         self.requirement = requirement
         self.uid = uid
-        let origin = ContinuousClock.now
-        boost = Boost(fans: FanSMC(), journal: DiskJournal(), now: { origin.duration(to: .now) })
+        self.session = session
     }
 
     func monitor() {
@@ -30,8 +31,13 @@ private final class Service: NSObject, NSXPCListenerDelegate {
             let service = Unmanaged<Service>.fromOpaque(context).takeUnretainedValue()
             switch message {
             case 0xE0000270: break // kIOMessageCanSystemSleep
-            case 0xE0000280: service.boost.sleep() // kIOMessageSystemWillSleep
-            case 0xE0000300: service.boost.wake(); return // kIOMessageSystemHasPoweredOn
+            case 0xE0000280: // kIOMessageSystemWillSleep
+                service.session.sleep()
+                service.scheduleMonitor()
+            case 0xE0000300: // kIOMessageSystemHasPoweredOn
+                service.session.wake()
+                service.scheduleMonitor()
+                return
             default: return
             }
             IOAllowPowerChange(service.connection, Int(bitPattern: argument))
@@ -42,36 +48,48 @@ private final class Service: NSObject, NSXPCListenerDelegate {
             IONotificationPortSetDispatchQueue(port, queue)
             observingSleep = true
         }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.boost.tick()
-            if self.boost.owner == nil && !self.boost.recovering {
-                self.timer?.schedule(deadline: .distantFuture)
-            }
+        thermalObserver = NotificationCenter.default.addObserver(
+            forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.queue.async { [weak self] in self?.checkSafety() }
         }
-        self.timer = timer
-        if boost.recovering { watch() }
-        timer.resume()
-
-        signal(SIGTERM, SIG_IGN)
-        let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
-        termination.setEventHandler { [boost] in boost.stop(); exit(0) }
-        self.termination = termination
-        termination.resume()
+        for number in [SIGTERM, SIGINT] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
+            source.setEventHandler { [session] in session.terminate(); exit(0) }
+            signals.append(source)
+            source.resume()
+        }
+        scheduleMonitor()
     }
 
-    // Keine sekündliche Aktivität im Leerlauf. Wenn etwas schiefging,
-    // wacht der Timer weiter, bis beide Rückgaben bestätigt sind.
-    func watch() {
-        timer?.schedule(deadline: .now() + 1, repeating: .seconds(1), leeway: .milliseconds(50))
+    private func checkSafety() {
+        session.tick()
+        scheduleMonitor()
+    }
+
+    // Only arm on the idle -> active transition. Requests must never push
+    // the next safety check into the future.
+    func scheduleMonitor() {
+        guard session.needsMonitor else {
+            timer?.cancel()
+            timer = nil
+            return
+        }
+        guard timer == nil else { return }
+        let source = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
+        source.setEventHandler { [weak self] in self?.checkSafety() }
+        source.schedule(deadline: .now() + .milliseconds(750), repeating: .milliseconds(750),
+                        leeway: .milliseconds(25))
+        timer = source
+        source.resume()
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         guard connection.effectiveUserIdentifier == uid else { return false }
         let client = Client(service: self)
         connection.setCodeSigningRequirement(requirement)
-        connection.exportedInterface = NSXPCInterface(with: HeadroomControlProtocol.self)
+        connection.exportedInterface = NSXPCInterface(with: HeadroomFanProtocolV2.self)
         connection.exportedObject = client
         connection.invalidationHandler = { client.disconnect() }
         connection.interruptionHandler = { client.disconnect() }
@@ -80,9 +98,10 @@ private final class Service: NSObject, NSXPCListenerDelegate {
     }
 }
 
-private final class Client: NSObject, HeadroomControlProtocol {
-    let service: Service
-    let id = UUID()
+private final class Client: NSObject, HeadroomFanProtocolV2 {
+    private let service: Service
+    // Server-issued and bound to this authenticated connection.
+    private let id = UUID()
     private var closed = false
 
     init(service: Service) { self.service = service }
@@ -90,65 +109,53 @@ private final class Client: NSObject, HeadroomControlProtocol {
     func disconnect() {
         service.queue.async { [self] in
             closed = true
-            service.boost.disconnect(id)
+            service.session.disconnect(id)
+            service.scheduleMonitor()
         }
     }
 
-    func status(reply: @escaping (Int, Bool, String) -> Void) {
+    private func request(_ reply: @escaping (Data) -> Void,
+                         _ action: @escaping (FanSession, UUID) -> Bool) {
         service.queue.async { [self] in
-            service.boost.tick()
-            report(reply)
+            let session = service.session
+            let accepted = !closed && action(session, id)
+            service.scheduleMonitor()
+            let status = session.status(for: id, accepted: accepted)
+            reply((try? JSONEncoder().encode(status)) ?? Data())
         }
     }
 
-    private func report(_ reply: (Int, Bool, String) -> Void) {
-        let boost = service.boost
-        reply(boost.remaining, boost.recovering, boost.message)
+    func fanStatusV2(reply: @escaping (Data) -> Void) {
+        request(reply) { _, _ in true }
+    }
+
+    func beginManualV2(rpm: Int, reply: @escaping (Data) -> Void) {
+        request(reply) { [service] in $0.begin(rpm, for: $1, observingSleep: service.observingSleep) }
+    }
+
+    func updateManualV2(rpm: Int, reply: @escaping (Data) -> Void) {
+        request(reply) { $0.update(rpm, for: $1) }
+    }
+
+    func heartbeatV2(reply: @escaping (Data) -> Void) {
+        request(reply) { $0.heartbeat(for: $1) }
+    }
+
+    func restoreAutoV2(reply: @escaping (Data) -> Void) {
+        request(reply) { $0.auto(for: $1) }
+    }
+
+    // Legacy clients can inspect recovery, but cannot acquire or change a lease.
+    func status(reply: @escaping (Int, Bool, String) -> Void) {
+        service.queue.async { [service] in reply(0, service.session.recovering, service.session.message) }
     }
 
     func start(reply: @escaping (Int, Bool, String) -> Void) {
-        service.queue.async { [self] in
-            guard !closed, service.observingSleep else {
-                reply(0, service.boost.recovering, "Sleep monitoring unavailable.")
-                return
-            }
-            let boost = service.boost
-            boost.start(for: id)
-            if boost.owner != nil || boost.recovering { service.watch() }
-            if boost.owner == id {
-                // Zusätzlich zum Wächter die genaue Frist einplanen.
-                service.queue.asyncAfter(deadline: .now() + .seconds(boost.remaining)) {
-                    boost.tick()
-                }
-            }
-            report(reply)
-        }
+        service.queue.async { [service] in reply(0, service.session.recovering, "Fan boost disabled.") }
     }
 
-    func stop(reply: @escaping (Int, Bool, String) -> Void) {
-        service.queue.async { [self] in
-            service.boost.stop()
-            report(reply)
-        }
-    }
-
-    func apply(source: Int, mode: Int, reply: @escaping (Bool) -> Void) {
-        guard let arguments = ControlPaths.arguments(source: source, mode: mode)
-        else { reply(false); return }
-        // pmset darf den Lüfter-Wächter nie blockieren.
-        service.power.async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-            process.arguments = arguments
-            process.environment = [:]
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            do { try process.run() } catch { reply(false); return }
-            process.waitUntilExit()
-            reply(process.terminationStatus == 0)
-        }
-    }
+    func stop(reply: @escaping (Int, Bool, String) -> Void) { status(reply: reply) }
+    func apply(source: Int, mode: Int, reply: @escaping (Bool) -> Void) { reply(false) }
 }
 
 @main
@@ -159,8 +166,10 @@ enum ControlDaemon {
               let requirement = ControlPaths.requirement(args[1]),
               let uid = uid_t(args[2]), uid != 0 else { exit(EX_CONFIG) }
 
-        let service = Service(requirement: requirement, uid: uid)
-        service.monitor()
+        let smc = AppleSMC()
+        let session = FanSession(fans: FanSMC(smc), sensors: ChipSensors(smc), journal: DiskJournal())
+        let service = Service(requirement: requirement, uid: uid, session: session)
+        service.queue.sync { service.monitor() }
         let listener = NSXPCListener(machServiceName: ControlPaths.label)
         listener.setConnectionCodeSigningRequirement(requirement)
         listener.delegate = service

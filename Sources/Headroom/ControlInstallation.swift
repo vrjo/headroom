@@ -10,7 +10,11 @@ enum ControlInstallation {
         exists(paths.plist) || exists(paths.binary)
     }
 
-    static var pending: Bool { exists(paths.marker(0)) || exists(paths.marker(1)) }
+    static var pending: Bool { pending(marker: paths.marker) }
+
+    static func pending(marker: (Int) -> String) -> Bool {
+        paths.pending(at: marker(0)) || paths.pending(at: marker(1))
+    }
 
     private static func exists(_ path: String) -> Bool {
         FileManager.default.fileExists(atPath: path)
@@ -110,8 +114,10 @@ enum ControlInstallation {
             test ! -e "$file" || test -f "$file" || exit 1
         done
         idle() {
-            test ! -e '\(paths.marker(0))'
-            test ! -e '\(paths.marker(1))'
+            test ! -L '\(paths.marker(0))' || exit 1
+            test ! -e '\(paths.marker(0))' || exit 1
+            test ! -L '\(paths.marker(1))' || exit 1
+            test ! -e '\(paths.marker(1))' || exit 1
         }
         unload() {
             idle

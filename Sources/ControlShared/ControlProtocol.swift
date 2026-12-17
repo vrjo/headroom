@@ -1,12 +1,39 @@
 import Foundation
 
-/// Nur feste Operationen. Die privilegierte Seite validiert auch die beiden
-/// Zahlen für die Energieprofile. Es gibt keinen freien SMC- oder Shell-Befehl.
+/// V1 remains available to the old app. Its mutation requests are disabled.
 @objc public protocol HeadroomControlProtocol {
     func status(reply: @escaping (Int, Bool, String) -> Void)
     func start(reply: @escaping (Int, Bool, String) -> Void)
     func stop(reply: @escaping (Int, Bool, String) -> Void)
     func apply(source: Int, mode: Int, reply: @escaping (Bool) -> Void)
+}
+
+/// One persistent XPC connection per client. Only begin can acquire a lease.
+/// Each reply contains JSON-encoded FanStatusV2. A failed decode is a failure.
+@objc public protocol HeadroomFanProtocolV2: HeadroomControlProtocol {
+    func fanStatusV2(reply: @escaping (Data) -> Void)
+    func beginManualV2(rpm: Int, reply: @escaping (Data) -> Void)
+    func updateManualV2(rpm: Int, reply: @escaping (Data) -> Void)
+    func heartbeatV2(reply: @escaping (Data) -> Void)
+    func restoreAutoV2(reply: @escaping (Data) -> Void)
+}
+
+public struct FanStatusV2: Codable {
+    public static let heartbeatSeconds = 5
+    public static let leaseSeconds = 15
+    public var accepted = false
+    public var ownsLease = false
+    public var recovering = false
+    public var remainingSeconds = 0
+    public var minimumRPM: Int?
+    public var maximumRPM: Int?
+    /// False with a nil manualRPM indicates foreign or unverified control.
+    public var automatic = false
+    public var manualRPM: Int?
+    public var actualRPM: [Float] = []
+    public var message = ""
+
+    public init() {}
 }
 
 public enum ControlPaths {
@@ -15,11 +42,16 @@ public enum ControlPaths {
     public static let binary = directory + "/HeadroomControlDaemon"
     public static let plist = "/Library/LaunchDaemons/\(label).plist"
     public static let installing = directory + "/installing"
-    public static func marker(_ fan: Int) -> String { directory + "/fan\(fan).pending" }
+    public static func marker(_ fan: Int) -> String { marker(fan, in: directory) }
+    public static func marker(_ fan: Int, in directory: String) -> String {
+        directory + "/fan\(fan).pending"
+    }
 
-    public static func arguments(source: Int, mode: Int) -> [String]? {
-        guard (0...1).contains(source), (0...2).contains(mode) else { return nil }
-        return [source == 0 ? "-c" : "-b", "powermode", String(mode)]
+    // Keep the V1 filenames. Even unreadable records and dangling symlinks
+    // must block installation until the daemon has verified Auto.
+    public static func pending(at path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 || errno != ENOENT
     }
 
     public static func requirement(_ hash: String) -> String? {

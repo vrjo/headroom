@@ -5,197 +5,558 @@ import XCTest
 @testable import HeadroomControlDaemon
 import ControlShared
 
-private final class SimulatedFans: Fans, Journal {
-    var now: Duration = .zero
-    var compatible = true
-    var modes: [Fan: UInt8] = [.first: 0, .second: 0]
-    var targets: [Fan: Float] = [.first: 0, .second: 0]
-    var speeds: [Fan: Float] = [.first: Boost.maximum, .second: Boost.maximum]
-    var entries: [Fan: Bool] = [:]
-    var writes: [String] = []
-    var blocked: Fan?
-    var refusedAuto: Fan?
-    var brokenSwitch: Fan?
-    var noJournal = false
+/// The real validation and state machine run against this in-memory SMC.
+private final class Rig: SMCTransport, ThermalSensors, Journal {
+    let client = UUID()
+    var now = ContinuousClock.now
+    var metadata = [String: SMCInfo]()
+    var values = [String: UInt32]()
+    var writes = [String]()
+    var records = [Fan: FanRecord]()
+    var thermalState = ProcessInfo.ThermalState.nominal
+    var temperatures: (Float, Float)? = (50, 45)
+    var age = Duration.zero
+    var samples = 0
+    var reads = 0
+    var rejectWrite: String?
+    var ignoreWrite: String?
+    var afterWrite: ((String) -> Void)?
+    var rejectSave: ((Fan, FanRecord) -> Bool)?
+    var afterSave: ((Fan, FanRecord) -> Void)?
+    var failNextRead: String?
 
-    func controller() -> Boost { Boost(fans: self, journal: self, now: { self.now }) }
-    func supported() -> Bool { compatible }
-    func mode(_ fan: Fan) -> UInt8? { modes[fan] }
-    func target(_ fan: Fan) -> Float? { targets[fan] }
-    func speed(_ fan: Fan) -> Float? { speeds[fan] }
-
-    func setMaximum(_ fan: Fan) -> Bool {
-        XCTAssertTrue(pending(fan))
-        writes.append("max\(fan.rawValue)")
-        guard blocked != fan else { return false }
-        targets[fan] = Boost.maximum
-        return true
-    }
-
-    func setManual(_ manual: Bool, for fan: Fan) -> Bool {
-        writes.append((manual ? "manual" : "auto") + String(fan.rawValue))
-        if manual {
-            XCTAssertTrue(switching(fan))
-            XCTAssertEqual(targets[fan], Boost.maximum)
-            modes[fan] = 1
-            if brokenSwitch == fan { targets[fan] = nil; return false }
-        } else if refusedAuto != fan {
-            modes[fan] = 0
+    init() {
+        values["FNum"] = 2
+        for fan in Fan.allCases {
+            values[fan.key("md")] = 0
+            put(fan.key("Mn"), 2317)
+            put(fan.key("Mx"), 7826)
+            put(fan.key("Ac"), 5000)
+            put(fan.key("Tg"), 0)
         }
+        put("TCMz", 43)
+        put("Tg00", 44)
+        put("Tg01", 46)
+        for key in values.keys {
+            let byte = key == "FNum" || key.hasSuffix("md")
+            let writable = key.hasSuffix("md") || key.hasSuffix("Tg")
+            metadata[key] = SMCInfo(type: byte ? "ui8 " : "flt ", size: byte ? 1 : 4,
+                                    attributes: writable ? 0xc0 : 0x80)
+        }
+    }
+
+    func session(journal: Journal? = nil, sensors: ThermalSensors? = nil) -> FanSession {
+        FanSession(fans: FanSMC(self), sensors: sensors ?? self, journal: journal ?? self, now: { self.now })
+    }
+
+    func put(_ key: String, _ value: Float) { values[key] = value.bitPattern }
+    func info(_ key: String) -> SMCInfo? { metadata[key] }
+    func keyNames() -> [String]? { Array(metadata.keys) }
+    func read(_ key: String, size: UInt32) -> UInt32? {
+        reads += 1
+        if key == failNextRead { failNextRead = nil; return nil }
+        return values[key]
+    }
+
+    func write(_ key: String, size: UInt32, bits: UInt32) -> Bool {
+        let value = size == 1 ? Int(bits) : Int(Float(bitPattern: bits))
+        let event = "\(key)=\(value)"
+        writes.append(event)
+        guard event != rejectWrite else { return false }
+        if event != ignoreWrite { values[key] = bits }
+        afterWrite?(event)
         return true
     }
 
-    func claim(_ fan: Fan) -> Bool {
-        guard !noJournal else { return false }
-        entries[fan] = false
+    func sample() -> ThermalSample? {
+        samples += 1
+        guard let temperatures else { return nil }
+        return ThermalSample(cpu: temperatures.0, gpu: temperatures.1, captured: now - age)
+    }
+
+    func load(_ fan: Fan) -> FanRecord? { records[fan] }
+    func pending(_ fan: Fan) -> Bool { records[fan] != nil }
+    func clear(_ fan: Fan) { records[fan] = nil }
+    func save(_ record: FanRecord, for fan: Fan) -> Bool {
+        guard rejectSave?(fan, record) != true else { return false }
+        records[fan] = record
+        afterSave?(fan, record)
         return true
     }
 
-    func pending(_ fan: Fan) -> Bool { entries[fan] != nil }
-    func switching(_ fan: Fan) -> Bool { entries[fan] == true }
-    func setSwitching(_ switching: Bool, for fan: Fan) -> Bool {
-        entries[fan] = switching
-        return true
+    func assertAuto(_ session: FanSession, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(session.owner, file: file, line: line)
+        XCTAssertFalse(session.needsMonitor, file: file, line: line)
+        XCTAssertTrue(records.isEmpty, file: file, line: line)
+        for fan in Fan.allCases {
+            XCTAssertEqual(values[fan.key("md")], 0, file: file, line: line)
+        }
     }
-    func clear(_ fan: Fan) { entries[fan] = nil }
 }
 
 final class ControlTests: XCTestCase {
-    func testTimeoutIndependentOfClientAndCannotBeExtended() {
-        let fans = SimulatedFans(), client = UUID()
-        let controller = fans.controller()
-        controller.start(for: client)
-        XCTAssertEqual(controller.remaining, 60)
-        XCTAssertEqual(fans.writes, ["max0", "manual0", "max1", "manual1"])
-        fans.now = .milliseconds(59_999)
-        controller.start(for: UUID())
-        controller.tick()
-        XCTAssertEqual(controller.remaining, 1)
-        XCTAssertEqual(controller.owner, client)
-        fans.now = .seconds(60)
-        controller.tick()
-        XCTAssertEqual(controller.remaining, 0)
-        XCTAssertEqual(fans.modes, [.first: 0, .second: 0])
-        XCTAssertTrue(fans.entries.isEmpty)
+    func testSharedBoundsClampingAndOrder() throws {
+        let rig = Rig(), fans = FanSMC(rig)
+        XCTAssertEqual(fans.snapshot()?.range, 2317...7826)
+        rig.put("F0Mn", 2499.2)
+        rig.put("F1Mx", 7300.9)
+        XCTAssertEqual(fans.snapshot()?.range, 2500...7300)
+        let session = rig.session()
+        XCTAssertTrue(session.begin(Int.min, for: rig.client))
+        XCTAssertEqual(rig.writes, ["F0Tg=2500", "F1Tg=2500", "F0md=1", "F1md=1"])
+        XCTAssertTrue(session.update(Int.max, for: rig.client))
+        XCTAssertEqual(rig.writes.suffix(2), ["F0Tg=7300", "F1Tg=7300"])
+        let status = try JSONDecoder().decode(FanStatusV2.self, from: JSONEncoder().encode(session.status(for: rig.client)))
+        XCTAssertEqual(status.minimumRPM, 2500)
+        XCTAssertEqual(status.maximumRPM, 7300)
+        XCTAssertEqual(status.manualRPM, 7300)
+        XCTAssertEqual(status.actualRPM, [5000, 5000])
+        XCTAssertTrue(status.ownsLease)
+        XCTAssertTrue(session.auto(for: rig.client))
+        rig.assertAuto(session)
     }
 
-    func testAlreadyManualUnsupportedOrUnknownFansAreUntouched() {
-        let fans = SimulatedFans()
-        let controller = fans.controller()
-        fans.compatible = false
-        controller.start(for: UUID())
-        fans.compatible = true
-        fans.modes[.second] = 1
-        controller.start(for: UUID())
-        controller.stop()
-        controller.sleep()
-        controller.wake()
-        fans.modes[.second] = nil
-        controller.start(for: UUID())
-        XCTAssertTrue(fans.writes.isEmpty)
-    }
-
-    func testRejectsLockedTargetAndMissingJournal() {
-        let fans = SimulatedFans()
-        let controller = fans.controller()
-        fans.noJournal = true
-        controller.start(for: UUID())
-        XCTAssertTrue(fans.writes.isEmpty)
-        fans.noJournal = false
-        fans.blocked = .second
-        controller.start(for: UUID())
-        XCTAssertFalse(fans.writes.contains("manual1"))
-        XCTAssertEqual(fans.modes, [.first: 0, .second: 0])
-        XCTAssertFalse(controller.message.isEmpty)
-        XCTAssertTrue(fans.entries.isEmpty)
-    }
-
-    func testPartialSwitchWithLostReadbackAndRetryEvenAcrossRestart() {
-        let fans = SimulatedFans()
-        let controller = fans.controller()
-        fans.brokenSwitch = .second
-        fans.refusedAuto = .second
-        controller.start(for: UUID())
-        XCTAssertTrue(controller.recovering)
-        XCTAssertEqual(fans.modes, [.first: 0, .second: 1])
-        XCTAssertTrue(fans.writes.contains("auto1"))
-        XCTAssertFalse(fans.pending(.first))
-        let restarted = fans.controller()
-        XCTAssertTrue(restarted.recovering)
-        fans.refusedAuto = nil
-        restarted.tick()
-        XCTAssertFalse(restarted.recovering)
-        XCTAssertEqual(fans.modes[.second], 0)
-        XCTAssertTrue(fans.entries.isEmpty)
-    }
-
-    func testNewHelperRestoresConfirmedFansAndVerifiesAuto() {
-        let fans = SimulatedFans()
-        fans.controller().start(for: UUID())
-        fans.refusedAuto = .first
-        let restarted = fans.controller()
-        XCTAssertTrue(restarted.recovering)
-        XCTAssertEqual(fans.modes, [.first: 1, .second: 0])
-        fans.refusedAuto = nil
-        restarted.stop()
-        XCTAssertFalse(restarted.recovering)
-        XCTAssertEqual(fans.modes[.first], 0)
-    }
-
-    func testUnexpectedTargetIsNotOverwritten() {
-        let fans = SimulatedFans()
-        let controller = fans.controller()
-        controller.start(for: UUID())
-        fans.targets[.second] = 3700
-        controller.tick()
-        controller.stop()
-        XCTAssertFalse(fans.writes.contains("auto1"))
-        XCTAssertEqual(fans.modes, [.first: 0, .second: 1])
-        XCTAssertTrue(controller.recovering)
-        fans.modes[.second] = 0
-        controller.tick()
-        XCTAssertFalse(controller.recovering)
-    }
-
-    func testSleepDisconnectStopAndTachometerFailure() {
-        let fans = SimulatedFans(), client = UUID()
-        let controller = fans.controller()
-        controller.start(for: client)
-        controller.disconnect(UUID())
-        XCTAssertEqual(controller.remaining, 60)
-        controller.disconnect(client)
-        XCTAssertTrue(fans.entries.isEmpty)
-        controller.start(for: client)
-        controller.sleep()
-        controller.start(for: client)
-        XCTAssertEqual(controller.remaining, 0)
-        XCTAssertTrue(fans.entries.isEmpty)
-        controller.wake()
-        controller.start(for: client)
-        controller.stop()
-        XCTAssertTrue(fans.entries.isEmpty)
-        fans.speeds[.first] = 0
-        controller.start(for: client)
-        XCTAssertEqual(controller.remaining, 60)
-        fans.now = .seconds(15)
-        controller.tick()
-        XCTAssertEqual(controller.remaining, 0)
-        XCTAssertTrue(fans.entries.isEmpty)
-        fans.speeds[.second] = nil
-        controller.start(for: client)
-        XCTAssertEqual(controller.remaining, 0)
-        XCTAssertTrue(fans.entries.isEmpty)
-    }
-
-    func testOnlySixPowerCommands() {
-        for source in [Int.min, -1, 0, 1, 2, Int.max] {
-            for mode in [Int.min, -1, 0, 1, 2, 3, Int.max] {
-                let args = ControlPaths.arguments(source: source, mode: mode)
-                if (0...1).contains(source), (0...2).contains(mode) {
-                    XCTAssertEqual(args, [source == 0 ? "-c" : "-b", "powermode", String(mode)])
-                } else { XCTAssertNil(args) }
+    func testEveryRequiredKeyValidatedBeforeFirstWrite() {
+        for key in Rig().values.keys.filter({ $0.hasPrefix("F") }) {
+            for fault in 0..<4 {
+                let rig = Rig()
+                switch fault {
+                case 0: rig.values[key] = nil
+                case 1: rig.metadata[key]?.size = 2
+                case 2: rig.metadata[key]?.type = "sp78"
+                default: rig.metadata[key]?.attributes = 0
+                }
+                XCTAssertFalse(rig.session().begin(4000, for: rig.client), key)
+                XCTAssertTrue(rig.writes.isEmpty, key)
+            }
+            if key.hasSuffix("md") || key.hasSuffix("Tg") {
+                let rig = Rig()
+                rig.metadata[key]?.attributes = 0x80
+                XCTAssertFalse(rig.session().begin(4000, for: rig.client))
+                XCTAssertTrue(rig.writes.isEmpty)
             }
         }
+    }
+
+    func testInvalidHardwareDoesNotWrite() {
+        let faults: [(Rig) -> Void] = [
+            { $0.values["FNum"] = 1 }, { $0.values["FNum"] = 3 }, { $0.values["F1md"] = 2 },
+            { $0.put("F0Mn", 0) }, { $0.put("F1Mn", -1) }, { $0.put("F0Mx", 20001) },
+            { $0.put("F1Mx", 2000) }, { $0.put("F1Mn", 6000); $0.put("F0Mx", 5500) },
+            { $0.put("F1Mn", 6000.2); $0.put("F0Mx", 6000.8) },
+            { $0.put("F1Mx", .nan) }, { $0.put("F0Mn", .infinity) },
+            { $0.put("F0Ac", .nan) }, { $0.put("F1Tg", -.infinity) }
+        ]
+        for fault in faults {
+            let rig = Rig()
+            fault(rig)
+            XCTAssertFalse(rig.session().begin(4000, for: rig.client))
+            XCTAssertTrue(rig.writes.isEmpty)
+        }
+    }
+
+    func testRejectsForeignManualEvenAtRequestedRPM() {
+        for fan in Fan.allCases {
+            let rig = Rig(), session = rig.session()
+            rig.values[fan.key("md")] = 1
+            rig.put(fan.key("Tg"), 4000)
+            XCTAssertFalse(session.begin(4000, for: rig.client))
+            XCTAssertFalse(session.status(for: rig.client).automatic)
+            XCTAssertFalse(session.auto(for: rig.client))
+            session.sleep()
+            session.wake()
+            XCTAssertTrue(rig.writes.isEmpty)
+        }
+    }
+
+    func testWriteReadbackAndSwitchFailuresRollBackImmediately() {
+        for event in ["F0Tg=4000", "F1Tg=4000", "F0md=1", "F1md=1"] {
+            for fault in 0..<3 {
+                let rig = Rig(), session = rig.session()
+                switch fault {
+                case 0: rig.rejectWrite = event
+                case 1: rig.ignoreWrite = event
+                default: rig.afterWrite = { [weak rig] in
+                    if $0 == event { rig?.failNextRead = String(event.prefix(4)) }
+                }
+                }
+                XCTAssertFalse(session.begin(4000, for: rig.client))
+                if event.contains("Tg") { XCTAssertFalse(rig.writes.contains("F0md=1")) }
+                rig.assertAuto(session)
+            }
+        }
+    }
+
+    func testJournalFailureAtEachPhaseAndUpdateRollback() {
+        for fan in Fan.allCases {
+            for phase in [FanRecord.Phase.prepared, .switching, .manual, .changing] {
+                let rig = Rig(), session = rig.session()
+                rig.rejectSave = { $0 == fan && $1.phase == phase }
+                if phase == .changing {
+                    XCTAssertTrue(session.begin(4000, for: rig.client))
+                    XCTAssertFalse(session.update(5000, for: rig.client))
+                } else {
+                    XCTAssertFalse(session.begin(4000, for: rig.client))
+                }
+                rig.assertAuto(session)
+            }
+            for fault in 0..<3 {
+                let rig = Rig(), session = rig.session()
+                XCTAssertTrue(session.begin(4000, for: rig.client))
+                switch fault {
+                case 0: rig.rejectWrite = fan.key("Tg") + "=5000"
+                case 1: rig.ignoreWrite = fan.key("Tg") + "=5000"
+                default: rig.rejectSave = { $0 == fan && $1.confirmed == 5000 }
+                }
+                XCTAssertFalse(session.update(5000, for: rig.client))
+                rig.assertAuto(session)
+            }
+        }
+    }
+
+    func testForeignChangeDuringOrAfterActivationIsNeverReset() {
+        for duringStart in [true, false] {
+            let rig = Rig(), session = rig.session()
+            if duringStart {
+                rig.afterWrite = { [weak rig] event in
+                    if event == "F1md=1" { rig?.put("F0Tg", 3700) }
+                }
+                XCTAssertFalse(session.begin(4000, for: rig.client))
+            } else {
+                XCTAssertTrue(session.begin(4000, for: rig.client))
+                rig.put("F0Tg", 3700)
+                XCTAssertFalse(session.update(4500, for: rig.client))
+            }
+            XCTAssertEqual(rig.values["F1md"], 0)
+            XCTAssertTrue(session.recovering)
+            rig.put("F0Tg", 4000)
+            rig.session().tick()
+            XCTAssertFalse(rig.writes.contains("F0md=0"))
+            XCTAssertFalse(rig.writes.contains("F0Tg=4500"))
+            rig.values["F0md"] = 0
+            session.tick()
+            rig.assertAuto(session)
+        }
+    }
+
+    func testOtherFanTakenOverAfterPreflightStopsBeforeAnyWrite() {
+        let rig = Rig(), session = rig.session()
+        rig.afterSave = { [weak rig] fan, record in
+            if fan == .first && record.phase == .prepared {
+                rig?.values["F1md"] = 1
+                rig?.put("F1Tg", 3100)
+            }
+        }
+        XCTAssertFalse(session.begin(5000, for: rig.client))
+        XCTAssertTrue(rig.writes.isEmpty)
+        XCTAssertFalse(session.status(for: rig.client).automatic)
+    }
+
+    func testIntentAloneCannotClaimAnotherControllersWrite() {
+        for phase in [FanRecord.Phase.prepared, .switching, .changing] {
+            let rig = Rig(), session = rig.session()
+            rig.afterSave = { [weak rig] fan, record in
+                guard fan == .second, record.phase == phase else { return }
+                rig?.values["F1md"] = 1
+                rig?.put("F1Tg", 4500)
+            }
+            if phase == .changing {
+                XCTAssertTrue(session.begin(4000, for: rig.client))
+                XCTAssertFalse(session.update(4500, for: rig.client))
+            } else {
+                XCTAssertFalse(session.begin(4500, for: rig.client))
+            }
+            XCTAssertTrue(session.recovering)
+            XCTAssertEqual(rig.values["F0md"], 0)
+            XCTAssertEqual(rig.values["F1md"], 1)
+            XCTAssertEqual(rig.records[.second]?.phase, .foreign)
+            XCTAssertFalse(rig.writes.contains("F1md=0"))
+            if phase != .switching { XCTAssertFalse(rig.writes.contains("F1Tg=4500")) }
+            XCTAssertTrue(rig.session().recovering)
+            rig.values["F1md"] = 0
+            session.tick()
+            rig.assertAuto(session)
+        }
+    }
+
+    private func diskJournal() throws -> DiskJournal {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return DiskJournal(directory: directory.path)
+    }
+
+    func testDiskPersistenceRestartAndUninstallInterlock() throws {
+        let disk = try diskJournal()
+        let rig = Rig(), session = rig.session(journal: disk)
+        func blocked() -> Bool { ControlInstallation.pending { disk.path(Fan(rawValue: $0)!) } }
+        XCTAssertFalse(blocked())
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+        XCTAssertTrue(blocked())
+        let reopened = DiskJournal(directory: disk.directory)
+        for fan in Fan.allCases {
+            XCTAssertEqual(reopened.load(fan), FanRecord(.manual, confirmed: 4000))
+            XCTAssertEqual(reopened.load(fan)?.version, 1)
+            XCTAssertFalse(reopened.save(FanRecord(.prepared, pending: 3000), for: fan))
+        }
+        rig.ignoreWrite = "F1md=0"
+        let restarted = rig.session(journal: reopened)
+        XCTAssertEqual(rig.values["F0md"], 0)
+        XCTAssertTrue(restarted.recovering)
+        XCTAssertTrue(restarted.needsMonitor)
+        XCTAssertFalse(restarted.begin(5000, for: UUID()))
+        XCTAssertTrue(blocked())
+        rig.ignoreWrite = nil
+        rig.afterWrite = { [weak rig] event in
+            if event == "F1md=0" { rig?.failNextRead = "F1md" }
+        }
+        restarted.tick()
+        XCTAssertTrue(blocked(), "Even a successful write needs an Auto readback")
+        restarted.tick()
+        XCTAssertFalse(blocked())
+        rig.assertAuto(restarted)
+        try FileManager.default.createDirectory(atPath: disk.directory + "/installing", withIntermediateDirectories: false)
+        let count = rig.writes.count
+        XCTAssertFalse(restarted.begin(4000, for: rig.client))
+        XCTAssertEqual(rig.writes.count, count)
+        XCTAssertFalse(blocked())
+    }
+
+    func testDiskCrashDuringChangeRecognizesOnlyOldAndPendingTargets() throws {
+        for target in [4000, 5000, 6000] {
+            let disk = try diskJournal(), rig = Rig()
+            XCTAssertTrue(disk.save(FanRecord(.prepared, pending: 4000), for: .first))
+            let change = FanRecord(.changing, confirmed: 4000, pending: 5000)
+            XCTAssertTrue(disk.save(change, for: .first))
+            XCTAssertEqual(disk.load(.first), change)
+            rig.values["F0md"] = 1
+            rig.put("F0Tg", Float(target))
+            let session = rig.session(journal: disk)
+            if target == 6000 {
+                XCTAssertTrue(rig.writes.isEmpty)
+                XCTAssertTrue(session.recovering)
+                rig.values["F0md"] = 0
+                session.tick()
+            }
+            rig.assertAuto(session)
+        }
+    }
+
+    func testLegacyAndUnknownMarkersFailClosed() throws {
+        for bytes in [Data(), Data([0]), Data("broken".utf8),
+                      Data(#"{"version":2,"phase":"manual","confirmed":7826}"#.utf8)] {
+            for target: Float in [7826, 4300] {
+                let disk = try diskJournal(), rig = Rig()
+                try bytes.write(to: URL(fileURLWithPath: disk.path(.second)))
+                rig.values["F1md"] = 1
+                rig.put("F1Tg", target)
+                let session = rig.session(journal: disk)
+                if bytes.count <= 1 && target == 7826 {
+                    XCTAssertEqual(rig.writes, ["F1md=0"])
+                } else {
+                    XCTAssertTrue(session.recovering)
+                    XCTAssertFalse(session.begin(5000, for: rig.client))
+                    XCTAssertTrue(rig.writes.isEmpty)
+                    rig.values["F1md"] = 0
+                    session.tick()
+                }
+                rig.assertAuto(session)
+            }
+        }
+    }
+
+    func testLostReadbackAndFailedRollbackSurviveRestart() {
+        let rig = Rig(), session = rig.session()
+        rig.afterWrite = { [weak rig] event in
+            if event == "F1md=1" { rig?.values["F1Tg"] = nil }
+        }
+        XCTAssertFalse(session.begin(4000, for: rig.client))
+        XCTAssertTrue(session.recovering)
+        XCTAssertEqual(rig.records[.second], FanRecord(.switching, pending: 4000))
+        XCTAssertEqual(rig.values["F0md"], 0)
+        rig.put("F1Tg", 4000)
+        rig.rejectWrite = "F1md=0"
+        let restarted = rig.session()
+        XCTAssertTrue(restarted.needsMonitor)
+        rig.rejectWrite = nil
+        restarted.tick()
+        rig.assertAuto(restarted)
+    }
+
+    func testThermalCutoffsAtStartAndWhileRunningNeverResume() {
+        let faults: [(Rig) -> Void] = [
+            { $0.thermalState = .critical }, { $0.thermalState = .serious },
+            { $0.temperatures = nil }, { $0.temperatures = (.nan, 50) },
+            { $0.temperatures = (45, .infinity) }, { $0.temperatures = (0, 40) },
+            { $0.temperatures = (45, -1) }, { $0.temperatures = (85, 44) },
+            { $0.temperatures = (43, 85) }, { $0.temperatures = (94, 40) },
+            { $0.temperatures = (45, 99) }, { $0.age = .milliseconds(1001) },
+            { $0.age = .milliseconds(-1) }
+        ]
+        for fault in faults {
+            let rig = Rig(), session = rig.session()
+            rig.thermalState = .fair
+            rig.temperatures = (84.99, 84.99)
+            XCTAssertTrue(session.begin(4000, for: rig.client))
+            fault(rig)
+            session.tick()
+            rig.assertAuto(session)
+            let count = rig.writes.count
+            XCTAssertFalse(session.begin(4000, for: rig.client))
+            rig.temperatures = (40, 40)
+            rig.thermalState = .nominal
+            rig.age = .zero
+            session.tick()
+            XCTAssertFalse(session.heartbeat(for: rig.client))
+            XCTAssertFalse(session.update(5000, for: rig.client))
+            XCTAssertEqual(rig.writes.count, count)
+            rig.assertAuto(session)
+        }
+    }
+
+    func testChipSensorDiscoveryRequiresCompleteFreshReadings() {
+        let rig = Rig(), sensors = ChipSensors(rig)
+        XCTAssertEqual(sensors.sample()?.cpu, 43)
+        XCTAssertEqual(sensors.sample()?.gpu, 46)
+        rig.put("Tg00", 95)
+        XCTAssertEqual(sensors.sample()?.gpu, 95)
+        rig.values["Tg01"] = nil
+        XCTAssertNil(sensors.sample())
+        rig.put("Tg01", .nan)
+        XCTAssertNil(sensors.sample())
+        rig.put("Tg01", 50)
+        rig.metadata["Tg01"]?.type = "ui32"
+        XCTAssertNil(sensors.sample())
+        rig.metadata["Tg01"]?.type = "flt "
+        rig.values["TCMz"] = nil
+        XCTAssertNil(sensors.sample())
+        rig.metadata["TCMz"] = nil
+        XCTAssertNil(ChipSensors(rig).sample())
+        for key in ["Tp01", "Te00"] {
+            rig.metadata[key] = rig.metadata["Tg00"]
+            rig.put(key, key == "Tp01" ? 62 : 54)
+        }
+        XCTAssertEqual(ChipSensors(rig).sample()?.cpu, 62)
+        rig.metadata["Tg01"] = nil
+        rig.metadata["Tg00"] = nil
+        XCTAssertNil(ChipSensors(rig).sample())
+    }
+
+    func testContinuousLeaseOnlyOwnerHeartbeatRenews() {
+        let rig = Rig(), session = rig.session(), other = UUID()
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+        XCTAssertEqual(session.remaining, 15)
+        rig.now += .seconds(FanStatusV2.heartbeatSeconds)
+        XCTAssertEqual(session.status(for: rig.client).remainingSeconds, 10)
+        XCTAssertFalse(session.begin(6000, for: other))
+        XCTAssertFalse(session.update(6000, for: other))
+        XCTAssertFalse(session.auto(for: other))
+        XCTAssertFalse(session.heartbeat(for: other))
+        session.disconnect(other)
+        XCTAssertFalse(session.status(for: other).ownsLease)
+        XCTAssertEqual(session.remaining, 10)
+        XCTAssertEqual(session.rpm, 4000)
+        XCTAssertTrue(session.heartbeat(for: rig.client))
+        XCTAssertEqual(session.remaining, 15)
+        rig.now += .seconds(10)
+        XCTAssertTrue(session.update(4500, for: rig.client))
+        XCTAssertEqual(session.remaining, 5)
+        for seconds in (1...5).reversed() {
+            XCTAssertEqual(session.status(for: rig.client).remainingSeconds, seconds)
+            rig.now += .seconds(1)
+        }
+        session.tick()
+        rig.assertAuto(session)
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+        rig.now += .seconds(15)
+        XCTAssertFalse(session.heartbeat(for: rig.client))
+        rig.assertAuto(session)
+    }
+
+    func testTachometerLossSpeedAndBoundsDrift() {
+        for key in ["F0Ac", "F1Ac", "F0Mn", "F1Mx"] {
+            let rig = Rig(), session = rig.session()
+            XCTAssertTrue(session.begin(4000, for: rig.client))
+            rig.values[key] = nil
+            session.tick()
+            rig.assertAuto(session)
+        }
+        let rig = Rig(), session = rig.session()
+        XCTAssertTrue(session.begin(4500, for: rig.client))
+        rig.put("F0Mn", 4600)
+        session.tick()
+        rig.assertAuto(session)
+        rig.put("F1Ac", 0)
+        XCTAssertTrue(session.begin(5000, for: rig.client))
+        for _ in 0..<2 {
+            rig.now += .seconds(5)
+            XCTAssertTrue(session.heartbeat(for: rig.client))
+        }
+        rig.now += .seconds(5)
+        session.tick()
+        rig.assertAuto(session)
+    }
+
+    func testDisconnectSleepWakeTerminationAndNoIdlePolling() {
+        let rig = Rig(), session = rig.session()
+        XCTAssertFalse(session.begin(4000, for: rig.client, observingSleep: false))
+        XCTAssertTrue(rig.writes.isEmpty)
+        for event in [session.sleep, session.wake, session.terminate, { session.disconnect(rig.client) }] {
+            XCTAssertTrue(session.begin(4000, for: rig.client))
+            XCTAssertTrue(session.needsMonitor)
+            event()
+            rig.assertAuto(session)
+            session.wake()
+            rig.assertAuto(session)
+        }
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+        rig.ignoreWrite = "F0md=0"
+        session.sleep()
+        XCTAssertTrue(session.recovering)
+        rig.ignoreWrite = nil
+        session.tick()
+        XCTAssertFalse(session.begin(4000, for: rig.client))
+        session.wake()
+        rig.assertAuto(session)
+        let before = (rig.reads, rig.samples)
+        session.tick()
+        XCTAssertEqual(rig.reads, before.0)
+        XCTAssertEqual(rig.samples, before.1)
+    }
+
+    func testIndependentTimerRestoresWithoutRequestsThenDisarms() {
+        let rig = Rig(), session = rig.session()
+        let service = Service(requirement: "", uid: 501, session: session)
+        let restored = expectation(description: "Thermal monitor ran")
+        service.queue.sync {
+            service.scheduleMonitor()
+            XCTAssertFalse(service.monitoring)
+            XCTAssertTrue(session.begin(4000, for: rig.client))
+            service.scheduleMonitor()
+            XCTAssertTrue(service.monitoring)
+            rig.afterWrite = { if $0 == "F1md=0" { restored.fulfill() } }
+            rig.thermalState = .serious
+        }
+        wait(for: [restored], timeout: 2)
+        service.queue.sync {
+            rig.assertAuto(session)
+            XCTAssertFalse(service.monitoring)
+        }
+    }
+
+    func testNoShellOrPowerCommandInDaemon() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let directory = root.appendingPathComponent("Sources/HeadroomControlDaemon")
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        XCTAssertFalse(files.isEmpty)
+        for file in files where file.pathExtension == "swift" {
+            let code = try String(contentsOf: file, encoding: .utf8)
+            for forbidden in ["pmset", "Process()", "NSTask", "popen(", "system(", "posix_spawn"] {
+                XCTAssertFalse(code.contains(forbidden), file.lastPathComponent)
+            }
+        }
+        _ = NSXPCInterface(with: HeadroomFanProtocolV2.self)
     }
 
     func testInstallationPayloadWithoutLaunchingIt() throws {
