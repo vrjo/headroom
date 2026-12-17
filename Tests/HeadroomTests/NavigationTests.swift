@@ -39,6 +39,45 @@ final class NavigationTests: XCTestCase {
         }
     }
 
+    func testDotGeometryAcrossDisplays() throws {
+        for origin: CGFloat in [4, -1260.5, 1920] {
+            let rect = CGRect(x: origin, y: 0, width: 30, height: 22)
+            let pair = DotGeometry(imageRect: rect, visible: [.ram, .cpu])
+            let ram = try XCTUnwrap(pair.center(of: .ram))
+            let cpu = try XCTUnwrap(pair.center(of: .cpu))
+            XCTAssertEqual(ram, origin + 7.5)
+            XCTAssertEqual(cpu - ram, 15)
+            for x in [origin - 4, ram, rect.midX.nextDown] { XCTAssertEqual(pair.hit(at: x), .ram) }
+            for x in [rect.midX, cpu, rect.maxX + 4] { XCTAssertEqual(pair.hit(at: x), .cpu) }
+            for dot in StatusDot.allCases {
+                let single = DotGeometry(imageRect: CGRect(x: origin, y: 0, width: 15, height: 22), visible: [dot])
+                XCTAssertEqual(single.center(of: dot), origin + 7.5)
+                XCTAssertEqual(single.hit(at: origin - 4), dot)
+                XCTAssertEqual(single.hit(at: origin + 19), dot)
+            }
+            XCTAssertNil(DotGeometry(imageRect: rect, visible: []).hit(at: origin))
+        }
+    }
+
+    @MainActor
+    func testCompositeDotPixels() throws {
+        _ = NSApplication.shared
+        let colors = DotColors(memory: 0, compute: 100)
+        let image = StatusDot.image(for: [.ram, .cpu], colors: colors)
+        XCTAssertEqual(image.size.width, 30)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        func pixel(_ x: CGFloat) -> NSColor? {
+            bitmap.colorAt(x: Int(x * CGFloat(bitmap.pixelsWide) / 30), y: bitmap.pixelsHigh / 2)
+        }
+        for (x, dot) in [(7.5, StatusDot.ram), (22.5, StatusDot.cpu)] {
+            let single = StatusDot.image(for: [dot], colors: colors)
+            let reference = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(single.tiffRepresentation)))
+            let expected = try XCTUnwrap(reference.colorAt(x: reference.pixelsWide / 2, y: reference.pixelsHigh / 2))
+            XCTAssertEqual(pixel(x), expected)
+        }
+        for x in 12...17 { XCTAssertEqual(pixel(CGFloat(x))?.alphaComponent, 0) }
+    }
+
     func testDotTabsAndVisibilityKeys() {
         XCTAssertEqual(StatusDot.ram.tabs, [.ram])
         XCTAssertEqual(StatusDot.cpu.tabs, [.cpu, .gpu])
@@ -55,7 +94,7 @@ final class NavigationTests: XCTestCase {
         _ = NSApplication.shared
         let colors = DotColors(memory: 0, compute: 100)
         for dot in StatusDot.allCases {
-            let image = StatusDot.image(for: dot, colors: colors)
+            let image = StatusDot.image(for: [dot], colors: colors)
             XCTAssertEqual(image.size, NSSize(width: 15, height: MenuBarImages.height))
             XCTAssertFalse(image.isTemplate)
             let data = try XCTUnwrap(image.tiffRepresentation)
@@ -73,6 +112,7 @@ final class NavigationTests: XCTestCase {
         let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900),
                        NSRect(x: -1280, y: -100, width: 1280, height: 800)]
         let dot = NSRect(x: -1280, y: 678, width: 15, height: 22)
+        XCTAssertFalse(MenuBarController.dotIsOnScreen(dot, screens: screens, count: 2))
         XCTAssertTrue(MenuBarController.dotIsOnScreen(dot, screens: screens))
         XCTAssertTrue(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: 1500, dy: 200), screens: screens))
         XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: -1, dy: 0), screens: screens))

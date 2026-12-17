@@ -1,3 +1,20 @@
+import Foundation
+
+struct DotGeometry {
+    let imageRect: CGRect
+    let visible: [StatusDot]
+
+    func center(of dot: StatusDot) -> CGFloat? {
+        guard let index = visible.firstIndex(of: dot) else { return nil }
+        return imageRect.minX + (CGFloat(index) + 0.5) * StatusDot.cellWidth
+    }
+
+    func hit(at x: CGFloat) -> StatusDot? {
+        guard x.isFinite else { return nil }
+        return x < imageRect.midX ? visible.first : visible.last
+    }
+}
+
 enum DotClickRouter {
     enum Action: Equatable {
         case close

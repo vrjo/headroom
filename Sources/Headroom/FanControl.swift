@@ -90,6 +90,13 @@ final class FanController: ObservableObject {
     @Published private(set) var configuring = false
     @Published private(set) var notice = ""
     var installed: Bool { service.installed }
+    var pendingRPM: Int? {
+        switch pending {
+        case .begin(let rpm), .update(let rpm): return rpm
+        default: return nil
+        }
+    }
+
     var busy: Bool { configuring || (pending != nil && pending != .heartbeat && pending != .status) }
     var canConfigure: Bool { !stopped && !busy && !service.pending && (indicator == nil || status == nil) }
 

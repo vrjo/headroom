@@ -95,6 +95,63 @@ private final class Rig: SMCTransport, ThermalSensors, Journal {
 }
 
 final class ControlTests: XCTestCase {
+    func testEngagementHasNoInterveningSavesOrThermalScans() {
+        let rig = Rig(), session = rig.session()
+        rig.afterSave = { [weak rig] _, record in
+            XCTAssertEqual(rig?.writes.count, record.phase == .switching ? 0 : 4)
+        }
+        rig.afterWrite = { [weak rig] _ in
+            XCTAssertEqual(rig?.samples, 1)
+            for fan in Fan.allCases {
+                XCTAssertEqual(rig?.records[fan], FanRecord(.switching, pending: 4000))
+            }
+        }
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+    }
+
+    func testRestartBetweenFanSwitches() throws {
+        let disk = try diskJournal()
+        let rig = Rig()
+        for fan in Fan.allCases {
+            XCTAssertTrue(disk.save(FanRecord(.switching, pending: 4000), for: fan))
+        }
+        rig.put("F0Tg", 4000)
+        rig.values["F0md"] = 1
+        let restarted = rig.session(journal: disk)
+        rig.assertAuto(restarted)
+        XCTAssertEqual(rig.writes, ["F0md=0"])
+        XCTAssertFalse(Fan.allCases.contains(where: disk.pending))
+    }
+
+    func testUpdatesCannotExtendContinuousUnderSpeed() {
+        let rig = Rig(), session = rig.session()
+        rig.put("F1Ac", 0)
+        XCTAssertTrue(session.begin(4000, for: rig.client))
+        for second in 1...14 {
+            rig.now += .seconds(1)
+            XCTAssertTrue(session.heartbeat(for: rig.client))
+            XCTAssertTrue(session.update(4000 + second * 50, for: rig.client))
+        }
+        rig.now += .seconds(1)
+        session.tick()
+        XCTAssertTrue(session.message.contains("speeds"))
+        rig.assertAuto(session)
+    }
+
+    func testHealthySpeedRestoresRampWindow() {
+        let rig = Rig(), session = rig.session()
+        XCTAssertTrue(session.begin(7000, for: rig.client))
+        rig.now += .seconds(10)
+        XCTAssertTrue(session.heartbeat(for: rig.client))
+        XCTAssertTrue(session.update(5000, for: rig.client))
+        XCTAssertTrue(session.update(6500, for: rig.client))
+        rig.now += .seconds(10)
+        XCTAssertTrue(session.heartbeat(for: rig.client))
+        rig.now += .seconds(5)
+        session.tick()
+        rig.assertAuto(session)
+    }
+
     func testSharedBoundsClampingAndOrder() throws {
         let rig = Rig(), fans = FanSMC(rig)
         XCTAssertEqual(fans.snapshot()?.range, 2317...7826)
@@ -103,7 +160,7 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(fans.snapshot()?.range, 2500...7300)
         let session = rig.session()
         XCTAssertTrue(session.begin(Int.min, for: rig.client))
-        XCTAssertEqual(rig.writes, ["F0Tg=2500", "F1Tg=2500", "F0md=1", "F1md=1"])
+        XCTAssertEqual(rig.writes, ["F0Tg=2500", "F0md=1", "F1Tg=2500", "F1md=1"])
         XCTAssertTrue(session.update(Int.max, for: rig.client))
         XCTAssertEqual(rig.writes.suffix(2), ["F0Tg=7300", "F1Tg=7300"])
         let status = try JSONDecoder().decode(FanStatusV2.self, from: JSONEncoder().encode(session.status(for: rig.client)))
@@ -181,7 +238,13 @@ final class ControlTests: XCTestCase {
                 }
                 }
                 XCTAssertFalse(session.begin(4000, for: rig.client))
-                if event.contains("Tg") { XCTAssertFalse(rig.writes.contains("F0md=1")) }
+                if event.contains("Tg") {
+                    XCTAssertFalse(rig.writes.contains(String(event.prefix(2)) + "md=1"))
+                }
+                if event.hasPrefix("F1") {
+                    XCTAssertTrue(rig.writes.contains("F0md=0"))
+                    XCTAssertTrue(session.message.contains("Fan 1"))
+                }
                 rig.assertAuto(session)
             }
         }
@@ -189,7 +252,7 @@ final class ControlTests: XCTestCase {
 
     func testJournalFailureAtEachPhaseAndUpdateRollback() {
         for fan in Fan.allCases {
-            for phase in [FanRecord.Phase.prepared, .switching, .manual, .changing] {
+            for phase in [FanRecord.Phase.switching, .manual, .changing] {
                 let rig = Rig(), session = rig.session()
                 rig.rejectSave = { $0 == fan && $1.phase == phase }
                 if phase == .changing {
@@ -242,7 +305,7 @@ final class ControlTests: XCTestCase {
     func testOtherFanTakenOverAfterPreflightStopsBeforeAnyWrite() {
         let rig = Rig(), session = rig.session()
         rig.afterSave = { [weak rig] fan, record in
-            if fan == .first && record.phase == .prepared {
+            if fan == .first && record.phase == .switching {
                 rig?.values["F1md"] = 1
                 rig?.put("F1Tg", 3100)
             }
@@ -253,7 +316,7 @@ final class ControlTests: XCTestCase {
     }
 
     func testIntentAloneCannotClaimAnotherControllersWrite() {
-        for phase in [FanRecord.Phase.prepared, .switching, .changing] {
+        for phase in [FanRecord.Phase.switching, .changing] {
             let rig = Rig(), session = rig.session()
             rig.afterSave = { [weak rig] fan, record in
                 guard fan == .second, record.phase == phase else { return }
@@ -271,7 +334,7 @@ final class ControlTests: XCTestCase {
             XCTAssertEqual(rig.values["F1md"], 1)
             XCTAssertEqual(rig.records[.second]?.phase, .foreign)
             XCTAssertFalse(rig.writes.contains("F1md=0"))
-            if phase != .switching { XCTAssertFalse(rig.writes.contains("F1Tg=4500")) }
+            XCTAssertFalse(rig.writes.contains("F1Tg=4500"))
             XCTAssertTrue(rig.session().recovering)
             rig.values["F1md"] = 0
             session.tick()

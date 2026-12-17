@@ -60,6 +60,32 @@ final class FanControlTests: XCTestCase {
         XCTAssertEqual(service.calls, [.status, .begin(1234), .update(7826), .releaseToAuto])
     }
 
+    func testPendingRPMWhileAwaitingBeginAndRejectedUpdate() async throws {
+        let service = SimulatedFanService()
+        let fans = FanController(service: service)
+        await fans.tick()?.value
+        service.hold = .begin(4100)
+        let begin = fans.manual(4100)
+        for _ in 0..<100 where service.delayed == nil { await Task.yield() }
+        XCTAssertEqual(fans.pendingRPM, 4100)
+        XCTAssertNil(fans.status?.confirmedManual)
+        try XCTUnwrap(service.delayed).resume(returning: SimulatedFanService.snapshot(4100))
+        await begin?.value
+        XCTAssertNil(fans.pendingRPM)
+        service.delayed = nil
+        service.hold = .update(6100)
+        let update = fans.manual(6100)
+        for _ in 0..<100 where service.delayed == nil { await Task.yield() }
+        XCTAssertEqual(fans.pendingRPM, 6100)
+        XCTAssertEqual(fans.status?.confirmedManual, 4100)
+        var rejection = SimulatedFanService.snapshot()
+        rejection.accepted = false
+        try XCTUnwrap(service.delayed).resume(returning: rejection)
+        await update?.value
+        XCTAssertNil(fans.pendingRPM)
+        XCTAssertNil(fans.status?.confirmedManual)
+    }
+
     func testAutoCancelsQueuedManual() async {
         let service = SimulatedFanService()
         let fans = FanController(service: service)
@@ -78,7 +104,10 @@ final class FanControlTests: XCTestCase {
         let write = fans.manual(5000)
         for _ in 0..<100 where service.delayed == nil { await Task.yield() }
         guard let delayed = service.delayed else { return XCTFail("No pending write") }
-        await fans.releaseToAuto()?.value
+        XCTAssertEqual(fans.pendingRPM, 5000)
+        let auto = fans.releaseToAuto()
+        XCTAssertNil(fans.pendingRPM)
+        await auto?.value
         delayed.resume(returning: SimulatedFanService.snapshot(5000))
         await write?.value
         XCTAssertEqual(fans.status?.confirmedAuto, true)

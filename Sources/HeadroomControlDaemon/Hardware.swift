@@ -90,29 +90,28 @@ final class FanSMC {
 
     enum WriteResult { case notAttempted, unverified, verified }
 
-    func setTarget(_ rpm: Int, for fan: Fan, previous: Int?) -> WriteResult {
-        guard let state = snapshot(), state.range.contains(rpm) else { return .notAttempted }
-        let reading = state.readings[fan.rawValue]
-        if let previous {
-            // Earlier fans have already moved to the new target.
-            guard state.readings.enumerated().allSatisfy({ index, current in
-                current.mode == 1 && current.target == Float(index < fan.rawValue ? rpm : previous)
-            }), target(fan) == Float(previous), mode(fan) == 1 else { return .notAttempted }
-        } else {
-            guard state.automatic, mode(fan) == 0 else { return .notAttempted }
-        }
+    func setTarget(_ rpm: Int, for fan: Fan, previous: Int) -> WriteResult {
+        // Earlier fans have already moved to the new target.
+        guard let state = snapshot(), state.range.contains(rpm),
+              state.readings.enumerated().allSatisfy({ index, current in
+                  current.mode == 1 && current.target == Float(index < fan.rawValue ? rpm : previous)
+              }), target(fan) == Float(previous), mode(fan) == 1 else { return .notAttempted }
         guard smc.write(fan.key("Tg"), size: 4, bits: Float(rpm).bitPattern),
-              target(fan) == Float(rpm), mode(fan) == reading.mode else { return .unverified }
+              target(fan) == Float(rpm), mode(fan) == 1 else { return .unverified }
         return .verified
     }
 
-    func enableManual(_ fan: Fan, rpm: Int) -> WriteResult {
-        guard let state = snapshot(), state.range.contains(rpm),
-              state.readings.enumerated().allSatisfy({ index, current in
-                  current.mode == (index < fan.rawValue ? 1 : 0) && current.target == Float(rpm)
-              }), target(fan) == Float(rpm), mode(fan) == 0 else { return .notAttempted }
+    enum Engagement { case failedBeforeMode(String), modeUnverified, verified }
+
+    func engageManual(_ fan: Fan, rpm: Int) -> Engagement {
+        guard mode(fan) == 0 else { return .failedBeforeMode("Auto mode unavailable") }
+        // Auto can overwrite Tg. Keep only the required readbacks before md.
+        guard smc.write(fan.key("Tg"), size: 4, bits: Float(rpm).bitPattern),
+              target(fan) == Float(rpm), mode(fan) == 0 else {
+            return .failedBeforeMode("target write or Auto readback failed")
+        }
         guard smc.write(fan.key("md"), size: 1, bits: 1),
-              mode(fan) == 1, target(fan) == Float(rpm) else { return .unverified }
+              mode(fan) == 1, target(fan) == Float(rpm) else { return .modeUnverified }
         return .verified
     }
 

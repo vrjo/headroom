@@ -283,7 +283,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         repositioning = false
     }
 
-    /// Never reposition the window on a selection change. No icon means no pointer.
+    /// Keep the panel still while the arrow can reach the selected icon.
     func updateArrow(anchorScreenX: CGFloat?, animated: Bool = true) {
         guard let panel else { return }
         let button = AppDelegate.menuBar?.button(for: MonitorModel.shared.metric)
@@ -299,8 +299,14 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         let wasVisible = arrow.visible
         arrow.visible = true
         let inset = BubbleShape.cornerRadius + BubbleShape.arrowWidth / 2
+        let offset = anchorScreenX - panel.frame.minX
+        if let button, let window = button.window, let screen = window.screen,
+           panel.screen != screen || offset < inset || offset > panel.frame.width - inset {
+            let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+            place(panel, size: panel.frame.size, center: anchorScreenX, buttonFrame: frame, screen: screen)
+        }
         let target = min(max(anchorScreenX - panel.frame.minX, inset), panel.frame.width - inset)
-        guard abs(target - arrow.x) > 0.5 else { return }
+        guard abs(target - arrow.x) > 0.001 else { return }
 
         if animated && wasVisible {
             withAnimation(.easeOut(duration: Tuning.arrowSlide)) { arrow.x = target }

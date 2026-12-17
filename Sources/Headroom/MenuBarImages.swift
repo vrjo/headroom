@@ -80,7 +80,7 @@ enum MenuBarImages {
 
 // MARK: - Punkte
 
-/// Ein eigener Knopf pro Punkt. Die GPU hat einen eigenen Tab, aber denselben
+/// Eine gemeinsame Schaltfläche für beide Punkte. Die GPU hat einen eigenen Tab, aber denselben
 /// Pfeilanker wie die CPU.
 enum StatusDot: String, CaseIterable {
     case ram, cpu
@@ -92,14 +92,18 @@ enum StatusDot: String, CaseIterable {
     func level(in dots: DotColors) -> Int { self == .ram ? dots.memory : dots.compute }
 
     @MainActor
-    static func image(for dot: StatusDot, colors: DotColors) -> NSImage {
-        let size = NSSize(width: cellWidth, height: MenuBarImages.height)
+    static func image(for visible: [StatusDot], colors: DotColors) -> NSImage {
+        let size = NSSize(width: cellWidth * CGFloat(visible.count), height: MenuBarImages.height)
         let image = NSImage(size: size, flipped: false) { rect in
-            let t = CGFloat(dot.level(in: colors)) / 100
-            let circle = NSRect(x: rect.midX - 4.5, y: rect.midY - 4.5, width: 9, height: 9)
-            NSColor(calibratedHue: 0.53 * (1 - t), saturation: 0.72 + 0.17 * t,
-                    brightness: 1, alpha: 1).setFill()
-            NSBezierPath(ovalIn: circle).fill()
+            let geometry = DotGeometry(imageRect: rect, visible: visible)
+            for dot in visible {
+                guard let x = geometry.center(of: dot) else { continue }
+                let t = CGFloat(dot.level(in: colors)) / 100
+                let circle = NSRect(x: x - 4.5, y: rect.midY - 4.5, width: 9, height: 9)
+                NSColor(calibratedHue: 0.53 * (1 - t), saturation: 0.72 + 0.17 * t,
+                        brightness: 1, alpha: 1).setFill()
+                NSBezierPath(ovalIn: circle).fill()
+            }
             return true
         }
         image.isTemplate = false

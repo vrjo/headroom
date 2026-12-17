@@ -16,7 +16,7 @@ import AppKit
 /// `~/Library/Application Support/Headroom/` in das neue Home.
 final class SnapshotTests: XCTestCase {
     @MainActor
-    func testRenderSurfaces() throws {
+    func testRenderSurfaces() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let output = environment["HEADROOM_SNAPSHOTS"],
               let home = environment["CFFIXED_USER_HOME"] else {
@@ -32,6 +32,16 @@ final class SnapshotTests: XCTestCase {
 
         _ = NSApplication.shared
         let model = MonitorModel.shared
+        let fans = FanController(service: SimulatedFanService())
+        await fans.tick()?.value
+        XCTAssertEqual(fans.status?.confirmedAuto, true)
+        let controls = FanControlView(model: model, settings: false, fans: fans)
+            .padding().frame(width: 384).background(Color.black)
+        try render(controls, name: "fans-connected-auto", into: output)
+        await fans.manual(6200)?.value
+        XCTAssertEqual(fans.status?.confirmedManual, 6200)
+        try render(controls, name: "fans-connected-manual", into: output)
+
         model.popoverOpened()
         model.programsExpanded = true
         settle(4)

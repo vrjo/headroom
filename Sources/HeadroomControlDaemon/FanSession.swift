@@ -1,3 +1,4 @@
+import os
 import Foundation
 import ControlShared
 
@@ -82,7 +83,7 @@ struct DiskJournal: Journal {
         guard let data = try? JSONEncoder().encode(record),
               data.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == data.count,
               fsync(fd) == 0 else { return false }
-        if record.phase == .prepared {
+        if record.phase == .prepared || record.phase == .switching {
             guard renamex_np(temporary, destination, UInt32(RENAME_EXCL)) == 0 else { return false }
         } else {
             guard pending(fan), rename(temporary, destination) == 0 else { return false }
@@ -97,13 +98,14 @@ struct DiskJournal: Journal {
 /// All operations, including power callbacks and timer events, run on the
 /// service's serial queue. Only a fresh explicit begin can enter manual mode.
 final class FanSession {
+    private static let log = Logger(subsystem: "com.headroom.control", category: "fans")
     static let cutoff: Float = 85
     private let fans: FanSMC
     private let sensors: ThermalSensors
     private let journal: Journal
     private let now: () -> ContinuousClock.Instant
     private var deadline: ContinuousClock.Instant?
-    private var spinUpUntil: ContinuousClock.Instant?
+    private var underSpeedDeadline: ContinuousClock.Instant?
     private var sleeping = false
     private var failure = ""
     // While alive we know whether a write was actually attempted. On restart
@@ -125,7 +127,7 @@ final class FanSession {
         owner == nil && (!ownership.isEmpty || Fan.allCases.contains(where: journal.pending))
     }
     var needsMonitor: Bool { owner != nil || recovering }
-    var message: String { recovering ? "Auto unconfirmed. Check other fan controls." : failure }
+    var message: String { recovering ? "Auto unconfirmed. Check other fan controls. " + failure : failure }
     var remaining: Int {
         guard let deadline else { return 0 }
         let delta = now().duration(to: deadline).components
@@ -178,33 +180,44 @@ final class FanSession {
     func begin(_ requested: Int, for client: UUID, observingSleep: Bool = true) -> Bool {
         guard owner == nil, !recovering else { return false }
         guard observingSleep, !sleeping, let state = fans.snapshot(), state.automatic else {
-            failure = "Manual control requires two automatic fans and sleep monitoring."
-            return false
+            return stop("Manual control requires two automatic fans and sleep monitoring.")
         }
         guard cool() else { return stop("Temperature protection active.") }
         let target = min(max(requested, state.range.lowerBound), state.range.upperBound)
         let limit = now() + .seconds(FanStatusV2.leaseSeconds)
-        // Prepare and verify BOTH targets before either mode switch.
+        let switching = FanRecord(.switching, pending: target)
         for fan in Fan.allCases {
-            let prepared = FanRecord(.prepared, pending: target)
-            guard journal.save(prepared, for: fan) else { return stop("Could not save fan recovery state.") }
-            ownership[fan] = prepared
-            guard fans.setTarget(target, for: fan, previous: nil) == .verified else {
-                return stop("Could not prepare both fan targets.")
+            // Live rollback knows we haven't attempted md yet, even if fsync fails.
+            ownership[fan] = FanRecord(.prepared, pending: target)
+            guard journal.save(switching, for: fan) else {
+                return stop("Fan \(fan.rawValue) switching journal failed.")
             }
         }
+        guard let ready = fans.snapshot(), ready.automatic, ready.range.contains(target) else {
+            return stop("Fan mode or limits changed during preparation.")
+        }
         for fan in Fan.allCases {
-            let switching = FanRecord(.switching, pending: target)
-            guard now() < limit, cool(), fans.mode(fan) == 0, fans.target(fan) == Float(target),
-                  journal.save(switching, for: fan),
-                  confirm(fans.enableManual(fan, rpm: target), for: fan, intent: switching, rpm: target) else {
-                return stop("Manual mode could not be verified.")
+            guard now() < limit else { return stop("Lease expired before fan \(fan.rawValue) activation.") }
+            switch fans.engageManual(fan, rpm: target) {
+            case .failedBeforeMode(let reason):
+                return stop("Fan \(fan.rawValue) \(reason).")
+            case .modeUnverified:
+                ownership[fan] = switching
+                return stop("Fan \(fan.rawValue) manual mode write or readback failed.")
+            case .verified:
+                ownership[fan] = switching
             }
+        }
+        let manual = FanRecord(.manual, confirmed: target)
+        for fan in Fan.allCases {
+            guard journal.save(manual, for: fan) else {
+                return stop("Fan \(fan.rawValue) manual journal failed.")
+            }
+            ownership[fan] = manual
         }
         owner = client
         deadline = limit
         rpm = target
-        spinUpUntil = now() + .seconds(15)
         failure = ""
         tick()
         return owner == client
@@ -228,7 +241,6 @@ final class FanSession {
             }
         }
         rpm = target
-        spinUpUntil = now() + .seconds(15)
         tick()
         return owner == client
     }
@@ -266,9 +278,12 @@ final class FanSession {
         guard let state = fans.snapshot(), state.confirms(rpm),
               Fan.allCases.allSatisfy({ journal.load($0) == FanRecord(.manual, confirmed: rpm) })
         else { stop("Fan settings changed or unavailable."); return }
-        if let spinUpUntil, now() >= spinUpUntil,
-           state.readings.contains(where: { $0.actual < Float(rpm) * 0.85 }) {
-            stop("Could not confirm both fan speeds.")
+        if state.readings.allSatisfy({ $0.actual >= Float(rpm) * 0.85 }) {
+            underSpeedDeadline = nil
+        } else if let underSpeedDeadline {
+            if now() >= underSpeedDeadline { stop("Could not confirm both fan speeds.") }
+        } else {
+            underSpeedDeadline = now() + .seconds(15)
         }
         if now() >= deadline { stop("Fan lease expired.") }
     }
@@ -285,7 +300,8 @@ final class FanSession {
         owner = nil
         deadline = nil
         rpm = nil
-        spinUpUntil = nil
+        underSpeedDeadline = nil
+        if !reason.isEmpty { Self.log.error("\(reason, privacy: .public)") }
         failure = reason
         restore()
         return false

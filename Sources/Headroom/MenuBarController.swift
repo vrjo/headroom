@@ -8,15 +8,17 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject, ObservableObject {
     private let model: MonitorModel
-    private var ramItem: NSStatusItem?
-    private var computeItem: NSStatusItem?
+    private var dotsItem: NSStatusItem?
+    private var visibleDots: [StatusDot] {
+        StatusDot.allCases.filter { model.showsDot(for: $0.metric) }
+    }
     private var layoutSettled = false
     private var loggedDotPositions: String?
     private var wattsItem: NSStatusItem?
     private var batteryItem: NSStatusItem?
     private var temperatureItem: NSStatusItem?
     private var fanItem: NSStatusItem?
-    private var items: [NSStatusItem?] { [ramItem, computeItem, wattsItem, temperatureItem, batteryItem, fanItem] }
+    private var items: [NSStatusItem?] { [dotsItem, wattsItem, temperatureItem, batteryItem, fanItem] }
     private var watchers: Set<AnyCancellable> = []
     private var moveObserver: NSObjectProtocol?
     private var wattsItemInstallationAllowed = false
@@ -113,11 +115,7 @@ final class MenuBarController: NSObject, ObservableObject {
             self.rebuildWattsItem()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
-            // Neue Items erscheinen links vom vorherigen.
-            self?.installDot(.cpu)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-            self?.installDot(.ram)
+            self?.installDots()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.75) { [weak self] in
             guard let self else { return }
@@ -195,23 +193,16 @@ final class MenuBarController: NSObject, ObservableObject {
         // Im Vollbild parkt macOS die Fenster oberhalb des Bildschirms.
         guard NSMenu.menuBarVisible() else { return }
         let screens = NSScreen.screens.map(\.frame)
-        var hidden = false
-        for dot in StatusDot.allCases where model.showsDot(for: dot.metric) {
-            if dotItem(dot) == nil { installDot(dot) }
-            guard let item = dotItem(dot) else {
-                hidden = true
-                continue
-            }
-            setItem(item, visible: true)
-            if !Self.dotIsOnScreen(item.button?.window?.frame, screens: screens) {
-                hidden = true
-            }
-        }
+        let count = visibleDots.count
+        if dotsItem == nil { installDots() }
+        if let item = dotsItem { setItem(item, visible: count > 0) }
+        let hidden = count > 0 && !Self.dotIsOnScreen(dotsItem?.button?.window?.frame,
+                                                      screens: screens, count: count)
         if model.dotsHidden != hidden { model.dotsHidden = hidden }
     }
 
-    static func dotIsOnScreen(_ frame: NSRect?, screens: [NSRect]) -> Bool {
-        guard let frame, frame.width >= StatusDot.cellWidth, frame.height > 0 else { return false }
+    static func dotIsOnScreen(_ frame: NSRect?, screens: [NSRect], count: Int = 1) -> Bool {
+        guard let frame, frame.width >= StatusDot.cellWidth * CGFloat(count), frame.height > 0 else { return false }
         return screens.contains { $0.contains(frame) }
     }
 
@@ -219,14 +210,10 @@ final class MenuBarController: NSObject, ObservableObject {
         items.contains { $0?.isVisible == true && $0?.button?.window === window }
     }
 
-    private func dotItem(_ dot: StatusDot) -> NSStatusItem? {
-        dot == .ram ? ramItem : computeItem
-    }
-
-    private func installDot(_ dot: StatusDot) {
-        guard dotItem(dot) == nil else { return }
-        let item = makeItem(named: dot.rawValue, length: StatusDot.cellWidth)
-        if dot == .ram { ramItem = item } else { computeItem = item }
+    private func installDots() {
+        guard dotsItem == nil else { return }
+        let item = makeItem(named: "dots", length: StatusDot.cellWidth * CGFloat(max(1, visibleDots.count)))
+        dotsItem = item
         if let button = item.button {
             button.target = self
             button.action = #selector(dotClicked(_:))
@@ -238,27 +225,28 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func updateDotVisibility() {
-        for dot in StatusDot.allCases {
-            if let item = dotItem(dot) {
-                setItem(item, visible: model.showsDot(for: dot.metric))
-            }
-        }
+        guard let item = dotsItem else { return }
+        setItem(item, visible: !visibleDots.isEmpty)
         redraw(dots: model.menuBar.dots)
         scheduleAdopt()
     }
 
     private func redraw(dots: DotColors) {
-        for dot in StatusDot.allCases {
-            dotItem(dot)?.button?.image = StatusDot.image(for: dot, colors: dots)
-        }
+        let visible = visibleDots
+        guard let item = dotsItem, !visible.isEmpty else { return }
+        let image = StatusDot.image(for: visible, colors: dots)
+        if item.length != image.size.width { item.length = image.size.width }
+        item.button?.image = image
         guard !dotsAccessibilityScheduled else { return }
         dotsAccessibilityScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self else { return }
             self.dotsAccessibilityScheduled = false
             let dots = self.model.menuBar.dots
-            self.ramItem?.button?.setAccessibilityLabel("Headroom — RAM pressure indicator \(dots.memory)%")
-            self.computeItem?.button?.setAccessibilityLabel("Headroom — CPU or GPU peak \(dots.compute)%")
+            let labels = self.visibleDots.map {
+                $0 == .ram ? "RAM pressure indicator \(dots.memory)%" : "CPU or GPU peak \(dots.compute)%"
+            }
+            self.dotsItem?.button?.setAccessibilityLabel("Headroom — " + labels.joined(separator: ", "))
         }
     }
 
@@ -504,18 +492,27 @@ final class MenuBarController: NSObject, ObservableObject {
     // MARK: Klicks
 
     @objc private func dotClicked(_ sender: NSStatusBarButton) {
-        guard let dot = StatusDot.allCases.first(where: { dotItem($0)?.button === sender }) else { return }
+        guard sender === dotsItem?.button else { return }
         let event = NSApp.currentEvent
-        if let event, event.type == .leftMouseUp || event.type == .rightMouseUp {
-            let local = event.locationInWindow
-            let screen = event.window?.convertPoint(toScreen: local) ?? local
-            note("sender=\(sender.identifier?.rawValue ?? "?") window=\(event.windowNumber) "
-                 + "local=\(local) screen=\(screen) StatusDot=\(dot.rawValue) model.metric=\(model.metric.rawValue)")
-        }
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            showMenu(on: dotItem(dot))
+            showMenu(on: dotsItem)
             return
         }
+        let geometry = DotGeometry(imageRect: imageRect(in: sender), visible: visibleDots)
+        let selection: StatusDot?
+        if let event, event.type == .leftMouseUp || event.type == .leftMouseDown {
+            guard let window = sender.window else { return }
+            func localPoint(_ screen: NSPoint) -> NSPoint {
+                sender.convert(window.convertPoint(fromScreen: screen), from: nil)
+            }
+            let point = event.window.map { localPoint($0.convertPoint(toScreen: event.locationInWindow)) }
+            let local = point.flatMap { sender.bounds.contains($0) ? $0 : nil } ?? localPoint(NSEvent.mouseLocation)
+            guard sender.bounds.contains(local) else { return }
+            selection = geometry.hit(at: local.x)
+        } else {
+            selection = geometry.visible.first
+        }
+        guard let dot = selection else { return }
         let action = DotClickRouter.action(
             for: dot, isOpen: FloatingWindow.shared.isOpen || TransientPanel.shared.isOpen,
             page: model.page, current: model.metric, cpu: model.displayCPU,
@@ -559,6 +556,7 @@ final class MenuBarController: NSObject, ObservableObject {
         if model.metric != metric { model.metric = metric }
         if floating { return }
         if transient.isOpen {
+            transient.updateArrow(anchorScreenX: anchorScreenX(for: metric))
             transient.window?.makeKey()
             return
         }
@@ -637,7 +635,11 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     func anchorScreenX(for metric: Metric) -> CGFloat? {
-        screenImage(of: itemFor(metric))?.midX
+        guard let rect = screenImage(of: itemFor(metric)) else { return nil }
+        if let dot = StatusDot.allCases.first(where: { $0.tabs.contains(metric) }) {
+            return DotGeometry(imageRect: rect, visible: visibleDots).center(of: dot)
+        }
+        return rect.midX
     }
 
     // MARK: Die Anordnung der Items übernehmen
@@ -646,8 +648,9 @@ final class MenuBarController: NSObject, ObservableObject {
         func midX(of item: NSStatusItem?) -> CGFloat? { screenImage(of: item)?.midX }
 
         var found: [(metrics: [Metric], x: CGFloat)] = []
-        if let x = midX(of: ramItem) { found.append((StatusDot.ram.tabs, x)) }
-        if let x = midX(of: computeItem) { found.append((StatusDot.cpu.tabs, x)) }
+        for dot in visibleDots {
+            if let x = anchorScreenX(for: dot.metric) { found.append((dot.tabs, x)) }
+        }
         if let x = midX(of: wattsItem) { found.append(([.energy], x)) }
         if let x = midX(of: temperatureItem) { found.append(([.thermal], x)) }
         if let x = midX(of: batteryItem) { found.append(([.battery], x)) }
@@ -686,8 +689,8 @@ final class MenuBarController: NSObject, ObservableObject {
         case .energy: return wattsItem
         case .battery: return batteryItem
         case .thermal: return temperatureItem
-        case .ram: return model.showsDot(for: .ram) ? ramItem : nil
-        case .cpu, .gpu: return model.showsDot(for: .cpu) ? computeItem : nil
+        case .ram: return model.showsDot(for: .ram) ? dotsItem : nil
+        case .cpu, .gpu: return model.showsDot(for: .cpu) ? dotsItem : nil
         }
     }
 

@@ -3,7 +3,7 @@ import SwiftUI
 struct FanControlView: View {
     @ObservedObject var model: MonitorModel
     let settings: Bool
-    @ObservedObject private var fans = FanController.shared
+    @ObservedObject var fans = FanController.shared
     @State private var slider = FanSlider()
     @State private var confirmRemoval = false
 
@@ -68,7 +68,7 @@ struct FanControlView: View {
     @ViewBuilder private func controls(_ bounds: ClosedRange<Int>) -> some View {
         let manual = fans.status?.confirmedManual
         let preset = FanSlider.preset(in: bounds)
-        let target = slider.preview ?? manual ?? preset
+        let target = slider.preview ?? fans.pendingRPM ?? manual ?? preset
         HStack {
             Picker("Fan mode", selection: Binding(
                 get: { manual != nil },
@@ -82,6 +82,7 @@ struct FanControlView: View {
             }
             .labelsHidden()
             .pickerStyle(.segmented)
+            .frame(maxWidth: .infinity)
             if fans.busy { ProgressView().controlSize(.small) }
         }
         VStack(spacing: 5) {
@@ -91,7 +92,7 @@ struct FanControlView: View {
                 Text("\(String(target)) rpm").monospacedDigit()
             }
             Slider(value: Binding(get: { Double(target) }, set: { slider.drag($0, in: bounds) }),
-                   in: Double(bounds.lowerBound)...Double(bounds.upperBound), step: 1) { editing in
+                   in: Double(bounds.lowerBound)...Double(bounds.upperBound)) { editing in
                 if !editing, let rpm = slider.release() { fans.manual(rpm) }
             }
             .accessibilityLabel("Manual fan speed in rpm")
