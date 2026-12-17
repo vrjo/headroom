@@ -27,9 +27,11 @@ public struct FanStatusV2: Codable {
     public var remainingSeconds = 0
     public var minimumRPM: Int?
     public var maximumRPM: Int?
-    /// False with a nil manualRPM indicates foreign or unverified control.
+    /// False with neither RPM indicates foreign or unverified control.
     public var automatic = false
     public var manualRPM: Int?
+    /// Requested target while waiting for both SMC registers to confirm.
+    public var settlingRPM: Int?
     public var actualRPM: [Float] = []
     public var message = ""
 

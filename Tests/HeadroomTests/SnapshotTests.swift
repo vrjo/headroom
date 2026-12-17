@@ -32,7 +32,8 @@ final class SnapshotTests: XCTestCase {
 
         _ = NSApplication.shared
         let model = MonitorModel.shared
-        let fans = FanController(service: SimulatedFanService())
+        let service = SimulatedFanService()
+        let fans = FanController(service: service)
         await fans.tick()?.value
         XCTAssertEqual(fans.status?.confirmedAuto, true)
         var controls: some View {
@@ -41,8 +42,14 @@ final class SnapshotTests: XCTestCase {
                 .environment(\.colorScheme, .dark)
         }
         try render(controls, name: "fans-connected-auto", into: output)
-        await fans.manual(6200)?.value
-        XCTAssertEqual(fans.status?.confirmedManual, 6200)
+        service.state = SimulatedFanService.settling(6212)
+        await fans.tick()?.value
+        XCTAssertEqual(fans.status?.confirmedSettling, 6212)
+        XCTAssertTrue(fans.busy)
+        try render(controls, name: "fans-connected-settling", into: output)
+        service.state = SimulatedFanService.snapshot(6212)
+        await fans.tick()?.value
+        XCTAssertEqual(fans.status?.confirmedManual, 6212)
         try render(controls, name: "fans-connected-manual", into: output)
 
         model.popoverOpened()

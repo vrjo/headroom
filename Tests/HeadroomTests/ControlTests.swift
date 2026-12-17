@@ -18,6 +18,9 @@ private final class Rig: SMCTransport, ThermalSensors, Journal {
     var age = Duration.zero
     var samples = 0
     var reads = 0
+    var targetDelay = [Fan: Duration]()
+    private var queued = [String: (visible: ContinuousClock.Instant, bits: UInt32)]()
+    var afterRead: ((String) -> Void)?
     var rejectWrite: String?
     var ignoreWrite: String?
     var afterWrite: ((String) -> Void)?
@@ -55,6 +58,11 @@ private final class Rig: SMCTransport, ThermalSensors, Journal {
     func read(_ key: String, size: UInt32) -> UInt32? {
         reads += 1
         if key == failNextRead { failNextRead = nil; return nil }
+        if let change = queued[key], now >= change.visible {
+            values[key] = change.bits
+            queued[key] = nil
+        }
+        defer { afterRead?(key) }
         return values[key]
     }
 
@@ -65,7 +73,14 @@ private final class Rig: SMCTransport, ThermalSensors, Journal {
         // Mac17,9 rejects target writes in Auto.
         if key.hasSuffix("Tg"), values[String(key.prefix(2)) + "md"] != 1 { return false }
         guard event != rejectWrite else { return false }
-        if event != ignoreWrite { values[key] = bits }
+        if event != ignoreWrite {
+            if let fan = Fan.allCases.first(where: { $0.key("Tg") == key }), let delay = targetDelay[fan] {
+                queued[key] = (now + delay, bits)
+            } else {
+                if bits == 0 && key.hasSuffix("md") { queued[String(key.prefix(2)) + "Tg"] = nil }
+                values[key] = bits
+            }
+        }
         afterWrite?(event)
         return true
     }
@@ -109,6 +124,253 @@ final class ControlTests: XCTestCase {
             }
         }
         XCTAssertTrue(session.begin(4000, for: rig.client))
+    }
+
+    func testDelayedBeginAndUpdatesConfirmOnlyAfterBothReadbacks() throws {
+        let rig = Rig(), session = rig.session()
+        rig.put("F0Tg", 2317.25)
+        rig.targetDelay = [.first: .seconds(1), .second: .seconds(1)]
+        for rpm in [5000, 6212, 6213] {
+            let beginning = rpm == 5000
+            let previous = session.rpm
+            XCTAssertTrue(beginning ? session.begin(rpm, for: rig.client) : session.update(rpm, for: rig.client))
+            if beginning {
+                XCTAssertEqual(rig.writes, ["F0md=1", "F1md=1", "F0Tg=5000", "F1Tg=5000"])
+            }
+            let writes = rig.writes
+            let lease = session.remaining
+            rig.now += .milliseconds(750)
+            session.tick()
+            for fan in Fan.allCases {
+                let intent = beginning
+                    ? FanRecord(.switching, pending: rpm, priorTarget: fan == .first ? 2317.25 : 0)
+                    : FanRecord(.changing, confirmed: previous, pending: rpm)
+                XCTAssertEqual(rig.records[fan], intent)
+            }
+            let data = try JSONEncoder().encode(session.status(for: rig.client))
+            let status = try JSONDecoder().decode(FanStatusV2.self, from: data)
+            XCTAssertTrue(status.accepted && status.ownsLease && !status.automatic && !status.recovering)
+            XCTAssertNil(status.manualRPM)
+            XCTAssertEqual(status.settlingRPM, rpm)
+            XCTAssertFalse(session.status(for: UUID()).ownsLease)
+            XCTAssertFalse(session.update(rpm + 1, for: rig.client))
+            XCTAssertTrue(session.update(rpm, for: rig.client))
+            XCTAssertEqual(rig.writes, writes)
+            XCTAssertEqual(session.remaining, lease)
+            rig.now += .milliseconds(250)
+            session.tick()
+            XCTAssertEqual(session.status(for: rig.client).manualRPM, rpm)
+            XCTAssertNil(session.status(for: rig.client).settlingRPM)
+            for fan in Fan.allCases {
+                XCTAssertEqual(rig.records[fan], FanRecord(.manual, confirmed: rpm))
+                XCTAssertEqual(rig.values[fan.key("Tg")], Float(rpm).bitPattern)
+            }
+            XCTAssertEqual(session.remaining, lease - 1)
+        }
+        XCTAssertTrue(session.auto(for: rig.client))
+        rig.assertAuto(session)
+    }
+
+    func testMixedSettlementOnDiskAndRestart() throws {
+        for update in [false, true] {
+            for restart in [false, true] {
+                let disk = try diskJournal(), rig = Rig(), session = rig.session(journal: disk)
+                if update { XCTAssertTrue(session.begin(4000, for: rig.client)) }
+                rig.targetDelay = [.first: .milliseconds(750), .second: .seconds(1)]
+                XCTAssertTrue(update ? session.update(5000, for: rig.client) : session.begin(5000, for: rig.client))
+                rig.now += .milliseconds(750)
+                session.tick()
+                XCTAssertEqual(disk.load(.first), FanRecord(.manual, confirmed: 5000))
+                XCTAssertEqual(disk.load(.second), update
+                    ? FanRecord(.changing, confirmed: 4000, pending: 5000)
+                    : FanRecord(.switching, pending: 5000, priorTarget: 0))
+                XCTAssertEqual(session.status(for: rig.client).settlingRPM, 5000)
+                if restart {
+                    rig.assertAuto(rig.session(journal: DiskJournal(directory: disk.directory)))
+                } else {
+                    rig.now += .milliseconds(250)
+                    session.tick()
+                    XCTAssertEqual(session.status(for: rig.client).manualRPM, 5000)
+                    XCTAssertEqual(disk.load(.second), FanRecord(.manual, confirmed: 5000))
+                    session.disconnect(rig.client)
+                    rig.assertAuto(session)
+                }
+                XCTAssertFalse(Fan.allCases.contains(where: disk.pending))
+            }
+        }
+    }
+
+    func testHeartbeatAndRequestsCannotExtendSettleTimeout() {
+        for update in [false, true] {
+            let rig = Rig(), session = rig.session()
+            rig.put("F1Tg", 2317.25)
+            if update { XCTAssertTrue(session.begin(5000, for: rig.client)) }
+            rig.ignoreWrite = "F1Tg=7826"
+            XCTAssertTrue(update ? session.update(7826, for: rig.client) : session.begin(7826, for: rig.client))
+            let writes = rig.writes
+            rig.now += .milliseconds(3999)
+            XCTAssertTrue(session.heartbeat(for: rig.client))
+            XCTAssertTrue(session.update(Int.max, for: rig.client))
+            XCTAssertFalse(session.update(5000, for: rig.client))
+            XCTAssertEqual(rig.writes, writes)
+            XCTAssertEqual(session.remaining, 15)
+            rig.now += .milliseconds(1)
+            session.tick()
+            let prior = update ? "5000.0" : "2317.25"
+            XCTAssertEqual(session.message, "Fan target readback timed out (F0Tg=7826.0, F1Tg=\(prior), expected 7826).")
+            rig.assertAuto(session)
+        }
+    }
+
+    func testFirstConfirmationAfterTheWindowCannotRescueLease() {
+        let rig = Rig(), session = rig.session()
+        rig.targetDelay[.second] = .milliseconds(4100)
+        XCTAssertTrue(session.begin(5000, for: rig.client))
+        rig.now += .milliseconds(3750)
+        session.tick()
+        XCTAssertEqual(session.status(for: rig.client).settlingRPM, 5000)
+        rig.now += .milliseconds(750)
+        session.tick()
+        XCTAssertTrue(session.message.contains("timed out"))
+        rig.assertAuto(session)
+    }
+
+    func testMidSettleExitRestoresBothFansAndCancelsDeadline() {
+        for update in [false, true] {
+            let rig = Rig(), session = rig.session()
+            let exits: [() -> Void] = [
+                { XCTAssertTrue(session.auto(for: rig.client)) },
+                { session.disconnect(rig.client) }, session.sleep, session.terminate
+            ]
+            for exit in exits {
+                rig.targetDelay = [:]
+                if update { XCTAssertTrue(session.begin(5000, for: rig.client)) }
+                rig.targetDelay[.first] = .seconds(1)
+                XCTAssertTrue(update ? session.update(6212, for: rig.client) : session.begin(6212, for: rig.client))
+                XCTAssertEqual(session.status(for: rig.client).settlingRPM, 6212)
+                exit()
+                rig.assertAuto(session)
+                session.wake()
+                rig.now += .seconds(5)
+                session.tick()
+                XCTAssertNil(session.status(for: rig.client).settlingRPM)
+                XCTAssertTrue(session.message.isEmpty)
+                rig.assertAuto(session)
+            }
+        }
+    }
+
+    func testOneForeignSampleCannotBeMaskedByDelayedTarget() {
+        for immediate in [false, true] {
+            let rig = Rig(), session = rig.session()
+            let takeOver = { [weak rig] in
+                rig?.put("F0Tg", 4999.75)
+                rig?.afterRead = { [weak rig] key in
+                    if key == "F0Tg" {
+                        rig?.afterRead = nil
+                        rig?.put(key, 5000)
+                    }
+                }
+            }
+            if immediate {
+                rig.afterWrite = { if $0 == "F0Tg=5000" { takeOver() } }
+                XCTAssertFalse(session.begin(5000, for: rig.client))
+            } else {
+                rig.targetDelay[.first] = .seconds(1)
+                XCTAssertTrue(session.begin(5000, for: rig.client))
+                takeOver()
+                session.tick()
+            }
+            XCTAssertEqual(rig.records[.first]?.phase, .foreign)
+            XCTAssertTrue(rig.session().recovering)
+            XCTAssertFalse(rig.writes.contains("F0md=0"))
+            XCTAssertEqual(rig.values["F1md"], 0)
+        }
+    }
+
+    func testLeaseAndSpeedDeadlinesStillExpireDuringUpdate() {
+        for slow in [false, true] {
+            let rig = Rig(), session = rig.session()
+            if slow { rig.put("F0Ac", 0) }
+            XCTAssertTrue(session.begin(4000, for: rig.client))
+            rig.now += .seconds(14)
+            rig.targetDelay[.second] = .seconds(3)
+            XCTAssertTrue(session.update(5000, for: rig.client))
+            XCTAssertEqual(session.remaining, 1)
+            if slow { XCTAssertTrue(session.heartbeat(for: rig.client)) }
+            rig.now += .seconds(1)
+            session.tick()
+            XCTAssertTrue(session.message.contains(slow ? "speeds" : "lease expired"))
+            rig.assertAuto(session)
+        }
+    }
+
+    func testPendingSafetyAndPromotionFailures() {
+        let faults: [(Rig) -> Void] = [
+            { $0.thermalState = .critical }, { $0.age = .seconds(2) },
+            { $0.values["F1Ac"] = nil }, { $0.values["F0md"] = 0 },
+            { $0.put("F1Mx", 3900) }, { $0.records[.second] = nil },
+            { $0.records[.second] = FanRecord(.switching, pending: 4000, priorTarget: 1) },
+            { $0.rejectSave = { $0 == .second && $1.phase == .manual }; $0.now += .seconds(1) }
+        ]
+        for update in [false, true] {
+            for fault in faults {
+                let rig = Rig(), session = rig.session()
+                if update { XCTAssertTrue(session.begin(3000, for: rig.client)) }
+                rig.targetDelay[.second] = .seconds(1)
+                XCTAssertTrue(update ? session.update(4000, for: rig.client) : session.begin(4000, for: rig.client))
+                fault(rig)
+                XCTAssertFalse(session.heartbeat(for: rig.client))
+                rig.assertAuto(session)
+            }
+        }
+    }
+
+    func testNoClaimBeforeTargetAttemptOrAfterForeignReadback() {
+        for event in ["F1md=1", "F0Tg=4000", "F1Tg=4000"] {
+            let rig = Rig(), session = rig.session()
+            rig.afterWrite = { [weak rig] write in
+                if write == event { rig?.put("F1Tg", event == "F1Tg=4000" ? 4000.25 : 4000) }
+            }
+            XCTAssertFalse(session.begin(4000, for: rig.client))
+            XCTAssertEqual(rig.writes.contains("F1Tg=4000"), event == "F1Tg=4000")
+            XCTAssertEqual(rig.records[.second]?.phase, .foreign)
+            XCTAssertFalse(rig.writes.contains("F1md=0"))
+            XCTAssertEqual(rig.values["F0md"], 0)
+        }
+    }
+
+    func testForeignWhileSettlingAndBetweenRecoveryReadsIsLatched() {
+        for betweenReads in [false, true] {
+            for target: Float in [3999, 4000.25, 4000] {
+                let rig = Rig(), session = rig.session()
+                rig.targetDelay[.first] = .seconds(2)
+                XCTAssertTrue(session.begin(4000, for: rig.client))
+                if betweenReads {
+                    rig.afterRead = { [weak rig] key in
+                        guard key == "F0Tg" else { return }
+                        rig?.afterRead = nil
+                        rig?.put(key, target)
+                    }
+                    session.disconnect(rig.client)
+                } else {
+                    rig.put("F0Tg", target)
+                    session.tick()
+                    if target == 4000 { XCTAssertTrue(session.auto(for: rig.client)) }
+                }
+                if target == 4000 {
+                    rig.assertAuto(session)
+                } else {
+                    XCTAssertTrue(session.recovering)
+                    XCTAssertEqual(rig.records[.first]?.phase, .foreign)
+                    rig.now += .seconds(2)
+                    session.tick()
+                    XCTAssertTrue(rig.session().recovering)
+                    XCTAssertFalse(rig.writes.contains("F0md=0"))
+                    XCTAssertEqual(rig.values["F1md"], 0)
+                }
+            }
+        }
     }
 
     func testSwitchingRestartRecognizesExactPriorOrPendingOnly() throws {
@@ -183,13 +445,14 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(fans.snapshot()?.range, 2500...7300)
         let session = rig.session()
         XCTAssertTrue(session.begin(Int.min, for: rig.client))
-        XCTAssertEqual(rig.writes, ["F0md=1", "F0Tg=2500", "F1md=1", "F1Tg=2500"])
+        XCTAssertEqual(rig.writes, ["F0md=1", "F1md=1", "F0Tg=2500", "F1Tg=2500"])
         XCTAssertTrue(session.update(Int.max, for: rig.client))
         XCTAssertEqual(rig.writes.suffix(2), ["F0Tg=7300", "F1Tg=7300"])
         let status = try JSONDecoder().decode(FanStatusV2.self, from: JSONEncoder().encode(session.status(for: rig.client)))
         XCTAssertEqual(status.minimumRPM, 2500)
         XCTAssertEqual(status.maximumRPM, 7300)
         XCTAssertEqual(status.manualRPM, 7300)
+        XCTAssertNil(status.settlingRPM)
         XCTAssertEqual(status.actualRPM, [5000, 5000])
         XCTAssertTrue(status.ownsLease)
         XCTAssertTrue(session.auto(for: rig.client))
@@ -260,13 +523,20 @@ final class ControlTests: XCTestCase {
                     if $0 == event { rig?.failNextRead = String(event.prefix(4)) }
                 }
                 }
+                if event.contains("Tg") && fault == 1 {
+                    XCTAssertTrue(session.begin(4000, for: rig.client))
+                    XCTAssertEqual(session.status(for: rig.client).settlingRPM, 4000)
+                    rig.now += .seconds(4)
+                    session.tick()
+                    XCTAssertTrue(session.message.contains("timed out"))
+                    rig.assertAuto(session)
+                    continue
+                }
                 XCTAssertFalse(session.begin(4000, for: rig.client))
                 if event.contains("Tg") {
-                    let md = String(event.prefix(2)) + "md"
-                    XCTAssertEqual(Array(rig.writes.drop(while: { $0 != md + "=1" }).prefix(3)),
-                                   [md + "=1", event, md + "=0"])
-                    XCTAssertTrue(session.message.contains(fault == 0 ? "write failed" :
-                        (fault == 1 ? "readback 0.0" : "readback unavailable")))
+                    let expected = ["F0md=1", "F1md=1", "F0Tg=4000"] + (event.hasPrefix("F1") ? [event] : [])
+                    XCTAssertEqual(rig.writes, expected + ["F0md=0", "F1md=0"])
+                    XCTAssertTrue(session.message.contains(fault == 0 ? "write failed" : "readback unavailable"))
                 }
                 if event.hasPrefix("F1") {
                     XCTAssertTrue(rig.writes.contains("F0md=0"))
@@ -298,7 +568,15 @@ final class ControlTests: XCTestCase {
                 case 1: rig.ignoreWrite = fan.key("Tg") + "=5000"
                 default: rig.rejectSave = { $0 == fan && $1.confirmed == 5000 }
                 }
-                XCTAssertFalse(session.update(5000, for: rig.client))
+                if fault == 1 {
+                    XCTAssertTrue(session.update(5000, for: rig.client))
+                    XCTAssertEqual(session.status(for: rig.client).settlingRPM, 5000)
+                    rig.now += .seconds(4)
+                    session.tick()
+                    XCTAssertTrue(session.message.contains("timed out"))
+                } else {
+                    XCTAssertFalse(session.update(5000, for: rig.client))
+                }
                 rig.assertAuto(session)
             }
         }

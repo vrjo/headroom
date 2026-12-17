@@ -50,12 +50,18 @@ extension FanStatusV2 {
 
     var confirmedManual: Int? {
         guard accepted, ownsLease, !automatic, !recovering, remainingSeconds > 0,
-              let manualRPM, bounds?.contains(manualRPM) == true else { return nil }
+              settlingRPM == nil, let manualRPM, bounds?.contains(manualRPM) == true else { return nil }
         return manualRPM
     }
 
+    var confirmedSettling: Int? {
+        guard accepted, ownsLease, !automatic, !recovering, remainingSeconds > 0,
+              manualRPM == nil, let settlingRPM, bounds?.contains(settlingRPM) == true else { return nil }
+        return settlingRPM
+    }
+
     var confirmedAuto: Bool {
-        automatic && !recovering && !ownsLease && manualRPM == nil
+        automatic && !recovering && !ownsLease && manualRPM == nil && settlingRPM == nil
     }
 }
 
@@ -81,7 +87,13 @@ final class FanController: ObservableObject {
     static let shared = FanController(service: ControlService())
     private let service: FanService
     private var loop: Task<Void, Never>?
-    private var generation = 0
+    private var refresh: Task<Void, Never>?
+    private var generation = 0 {
+        didSet {
+            refresh?.cancel()
+            refresh = nil
+        }
+    }
     private var stopped = false
     private var heartbeatDue = false
     @Published private(set) var status: FanStatusV2?
@@ -97,7 +109,10 @@ final class FanController: ObservableObject {
         }
     }
 
-    var busy: Bool { configuring || (pending != nil && pending != .heartbeat && pending != .status) }
+    var busy: Bool {
+        configuring || status?.confirmedSettling != nil ||
+            (pending != nil && pending != .heartbeat && pending != .status)
+    }
     var canConfigure: Bool { !stopped && !busy && !service.pending && (indicator == nil || status == nil) }
 
     init(service: FanService) { self.service = service }
@@ -115,10 +130,12 @@ final class FanController: ObservableObject {
     @discardableResult
     func tick() -> Task<Void, Never>? {
         guard !stopped, !configuring else { return nil }
-        // Updating the target does not renew the daemon lease.
+        let leased = status?.confirmedManual != nil || status?.confirmedSettling != nil
+        // Neither target updates nor settling status requests renew the lease.
         if case .update = pending { heartbeatDue = true }
+        if leased && pending == .status { heartbeatDue = true }
         guard pending == nil else { return nil }
-        if status?.confirmedManual != nil { return submit(.heartbeat) }
+        if leased { return submit(.heartbeat) }
         guard installed || service.pending || indicator != nil else {
             if status != nil { status = nil }
             return nil
@@ -169,11 +186,18 @@ final class FanController: ObservableObject {
             }
             notice = result.message
             if result.confirmedAuto { indicator = nil }
-            else if result.confirmedManual != nil {
-                indicator = "Manual"
+            else if result.confirmedManual != nil || result.confirmedSettling != nil {
+                let settling = result.confirmedSettling != nil
+                indicator = settling ? "Manual…" : "Manual"
                 if renew { tick() }
-            }
-            else { indicator = "Recovery" }
+                else if settling {
+                    refresh = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                        guard let self, self.generation == ticket, !self.stopped else { return }
+                        _ = self.submit(.status)
+                    }
+                }
+            } else { indicator = "Recovery" }
         }
     }
 

@@ -21,7 +21,8 @@ struct FanControlView: View {
             .monospacedDigit()
             .foregroundStyle(Nebula.body)
 
-            if let bounds = fans.status?.bounds, fans.status?.confirmedAuto == true || fans.status?.confirmedManual != nil {
+            if let status = fans.status, let bounds = status.bounds,
+               status.confirmedAuto || status.confirmedManual != nil || status.confirmedSettling != nil {
                 controls(bounds)
             } else if let indicator = fans.indicator {
                 HStack {
@@ -67,11 +68,12 @@ struct FanControlView: View {
 
     @ViewBuilder private func controls(_ bounds: ClosedRange<Int>) -> some View {
         let manual = fans.status?.confirmedManual
+        let settling = fans.status?.confirmedSettling
         let preset = FanSlider.preset(in: bounds)
-        let target = slider.preview ?? fans.pendingRPM ?? manual ?? preset
+        let target = slider.preview ?? fans.pendingRPM ?? settling ?? manual ?? preset
         HStack {
             Picker("Fan mode", selection: Binding(
-                get: { manual != nil },
+                get: { manual != nil || settling != nil },
                 set: { enabled in
                     if enabled { fans.manual(target) }
                     else { fans.releaseToAuto() }

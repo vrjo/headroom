@@ -2,6 +2,15 @@ import XCTest
 import ControlShared
 @testable import Headroom
 
+extension SimulatedFanService {
+    static func settling(_ rpm: Int) -> FanStatusV2 {
+        var result = snapshot(rpm)
+        result.manualRPM = nil
+        result.settlingRPM = rpm
+        return result
+    }
+}
+
 @MainActor
 final class FanControlTests: XCTestCase {
     func testFanSpeedSliderPosition() {
@@ -92,6 +101,116 @@ final class FanControlTests: XCTestCase {
         await update?.value
         XCTAssertNil(fans.pendingRPM)
         XCTAssertNil(fans.status?.confirmedManual)
+    }
+
+    func testSettlingValidationAndOlderPayload() throws {
+        let data = try JSONEncoder().encode(SimulatedFanService.snapshot(5000))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("settlingRPM"))
+        let old = try JSONDecoder().decode(FanStatusV2.self, from: data)
+        XCTAssertNil(old.settlingRPM)
+        XCTAssertEqual(old.confirmedManual, 5000)
+
+        let invalid: [(inout FanStatusV2) -> Void] = [
+            { $0.accepted = false }, { $0.ownsLease = false }, { $0.automatic = true },
+            { $0.recovering = true }, { $0.remainingSeconds = 0 }, { $0.manualRPM = 5000 },
+            { $0.minimumRPM = nil }, { $0.settlingRPM = 7827 }, { $0.settlingRPM = 1233 }
+        ]
+        for change in invalid {
+            var state = SimulatedFanService.settling(5000)
+            change(&state)
+            XCTAssertNil(state.confirmedSettling)
+            XCTAssertNil(state.confirmedManual)
+            XCTAssertFalse(state.confirmedAuto)
+        }
+    }
+
+    private func waitForRequest(_ service: SimulatedFanService) async throws
+        -> CheckedContinuation<FanStatusV2?, Never> {
+        for _ in 0..<150 where service.delayed == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let reply = try XCTUnwrap(service.delayed)
+        service.delayed = nil
+        service.hold = nil
+        return reply
+    }
+
+    func testSettlingRepliesBlockChangesAndRefreshWithoutLosingHeartbeat() async throws {
+        let service = SimulatedFanService()
+        let fans = FanController(service: service)
+        await fans.tick()?.value
+        for rpm in [5000, 6212] {
+            service.hold = rpm == 5000 ? .begin(rpm) : .update(rpm)
+            let write = fans.manual(rpm)
+            let reply = try await waitForRequest(service)
+            service.state = SimulatedFanService.settling(rpm)
+            reply.resume(returning: service.state)
+            await write?.value
+            XCTAssertEqual(fans.indicator, "Manual…")
+            XCTAssertEqual(fans.status?.confirmedSettling, rpm)
+            XCTAssertNil(fans.status?.confirmedManual)
+            XCTAssertNil(fans.pendingRPM)
+            XCTAssertTrue(fans.busy)
+            XCTAssertFalse(fans.canConfigure)
+            XCTAssertNil(fans.manual(5200))
+            await fans.tick()?.value
+            XCTAssertEqual(service.calls.last, .heartbeat)
+            XCTAssertEqual(fans.indicator, "Manual…")
+
+            service.hold = .status
+            let refresh = try await waitForRequest(service)
+            XCTAssertEqual(fans.pending, .status)
+            XCTAssertTrue(fans.busy)
+            XCTAssertNil(fans.tick())
+            service.state = SimulatedFanService.snapshot(rpm)
+            refresh.resume(returning: service.state)
+            for _ in 0..<100 where fans.pending != nil { await Task.yield() }
+            XCTAssertEqual(service.calls.suffix(2), [.status, .heartbeat])
+            XCTAssertEqual(fans.status?.confirmedManual, rpm)
+            XCTAssertEqual(fans.indicator, "Manual")
+            XCTAssertFalse(fans.busy)
+        }
+        await fans.shutdown()
+    }
+
+    func testSettlingRefreshCannotOverwriteAutoOrShutdown() async throws {
+        for shutdown in [false, true] {
+            let service = SimulatedFanService()
+            let fans = FanController(service: service)
+            service.state = SimulatedFanService.settling(5000)
+            await fans.tick()?.value
+            XCTAssertTrue(fans.busy)
+            service.hold = .status
+            let refresh = try await waitForRequest(service)
+            if shutdown { await fans.shutdown() }
+            else { await fans.releaseToAuto()?.value }
+            refresh.resume(returning: SimulatedFanService.settling(5000))
+            try await Task.sleep(for: .milliseconds(550))
+            XCTAssertEqual(service.calls, [.status, .status, .releaseToAuto])
+            XCTAssertNil(fans.indicator)
+            XCTAssertFalse(fans.busy)
+            if shutdown { XCTAssertNil(fans.status) }
+            else { XCTAssertEqual(fans.status?.confirmedAuto, true) }
+        }
+    }
+
+    func testSettlingRefreshReportsAutoOrRecovery() async throws {
+        for recovery in [false, true] {
+            let service = SimulatedFanService()
+            let fans = FanController(service: service)
+            service.state = SimulatedFanService.settling(5000)
+            await fans.tick()?.value
+            service.state = SimulatedFanService.snapshot()
+            service.state.automatic = !recovery
+            service.state.recovering = recovery
+            service.state.message = "Fan target readback timed out"
+            for _ in 0..<150 where fans.busy { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(service.calls, [.status, .status])
+            XCTAssertEqual(fans.indicator, recovery ? "Recovery" : nil)
+            XCTAssertEqual(fans.notice, service.state.message)
+            XCTAssertEqual(fans.status?.confirmedAuto, !recovery)
+            XCTAssertFalse(fans.busy)
+        }
     }
 
     func testAutoCancelsQueuedManual() async {

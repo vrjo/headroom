@@ -103,19 +103,24 @@ struct DiskJournal: Journal {
 /// service's serial queue. Only a fresh explicit begin can enter manual mode.
 final class FanSession {
     private static let log = Logger(subsystem: "com.headroom.control", category: "fans")
+    static let targetSettleSeconds = 4
     static let cutoff: Float = 85
     private let fans: FanSMC
     private let sensors: ThermalSensors
     private let journal: Journal
     private let now: () -> ContinuousClock.Instant
     private var deadline: ContinuousClock.Instant?
+    private var settleDeadline: ContinuousClock.Instant?
     private var underSpeedDeadline: ContinuousClock.Instant?
     private var sleeping = false
     private var failure = ""
     // While alive we know whether a write was actually attempted. On restart
     // only the durable record can tell us which targets might be ours.
     private var ownership = [Fan: FanRecord]()
+    // A switching intent alone cannot claim a new target before the Tg call.
+    private var modeOnly = Set<Fan>()
     private(set) var owner: UUID?
+    /// Active requested speed. Confirmed for both fans only when settleDeadline is nil.
     private(set) var rpm: Int?
 
     init(fans: FanSMC, sensors: ThermalSensors, journal: Journal,
@@ -149,12 +154,13 @@ final class FanSession {
             result.maximumRPM = state.range.upperBound
             result.actualRPM = state.readings.map(\.actual)
             if let rpm {
-                guard state.confirms(rpm), result.remainingSeconds > 0 else {
+                guard matches(state, target: rpm), result.remainingSeconds > 0 else {
                     result.accepted = false
                     result.message = "Manual control unconfirmed."
                     return result
                 }
-                result.manualRPM = rpm
+                if settleDeadline != nil { result.settlingRPM = rpm }
+                else { result.manualRPM = rpm }
                 result.ownsLease = owner == client
             } else {
                 result.automatic = state.automatic && !result.recovering
@@ -205,67 +211,106 @@ final class FanSession {
         }
         for fan in Fan.allCases {
             guard now() < limit else { return stop("Lease expired before fan \(fan.rawValue) activation.") }
-            let result = fans.engageManual(fan, rpm: target) {
+            if let reason = fans.engageMode(fan, willWriteMode: {
                 ownership[fan] = switching[fan.rawValue]
-            }
-            switch result {
-            case .failedAfterRollback(let reason):
-                ownership[fan] = FanRecord(.prepared, pending: target)
+                modeOnly.insert(fan)
+            }) {
                 return stop("Fan \(fan.rawValue) \(reason).")
-            case .failedBeforeMode(let reason), .modeUnverified(let reason):
-                return stop("Fan \(fan.rawValue) \(reason).")
-            case .verified:
-                ownership[fan] = FanRecord(.manual, confirmed: target)
             }
         }
-        let manual = FanRecord(.manual, confirmed: target)
-        for fan in Fan.allCases {
-            guard journal.save(manual, for: fan) else {
-                return stop("Fan \(fan.rawValue) manual journal failed.")
-            }
-            ownership[fan] = manual
-        }
-        owner = client
-        deadline = limit
-        rpm = target
-        failure = ""
-        tick()
-        return owner == client
+        return submit(target, intents: switching, limit: limit, client: client)
     }
 
     @discardableResult
     func update(_ requested: Int, for client: UUID) -> Bool {
         guard owner == client else { return false }
+        if let settleDeadline {
+            // Do not advance a transition, refresh a deadline or stack a third target.
+            guard now() < settleDeadline, let state = fans.snapshot(), let rpm, remaining > 0,
+                  matches(state, target: rpm) else { return false }
+            return min(max(requested, state.range.lowerBound), state.range.upperBound) == rpm
+        }
         tick()
-        guard let previous = rpm else { return false }
+        guard let previous = rpm, let deadline else { return false }
         guard let state = fans.snapshot() else { return stop("Fan readings unavailable.") }
         let target = min(max(requested, state.range.lowerBound), state.range.upperBound)
         guard target != previous else { return true }
+        let change = FanRecord(.changing, confirmed: previous, pending: target)
         for fan in Fan.allCases {
-            let change = FanRecord(.changing, confirmed: previous, pending: target)
-            guard remaining > 0, fans.mode(fan) == 1, fans.target(fan) == Float(previous),
-                  journal.save(change, for: fan),
-                  confirm(fans.setTarget(target, for: fan, previous: previous),
-                          for: fan, intent: change, rpm: target) else {
-                return stop("Fan target change failed.")
+            // Live ownership remains manual until this fan's Tg call.
+            guard now() < deadline, journal.save(change, for: fan) else {
+                return stop("Fan \(fan.rawValue) change journal failed.")
             }
         }
+        return submit(target, intents: Fan.allCases.map { _ in change }, limit: deadline, client: client)
+    }
+
+    private func owns(_ fan: Fan, target: Float) -> Bool {
+        guard let record = ownership[fan] else { return false }
+        return modeOnly.contains(fan) ? record.priorTarget == target : record.owns(target)
+    }
+
+    private func latchForeign(_ fan: Fan) {
+        modeOnly.remove(fan)
+        let foreign = FanRecord(.foreign)
+        ownership[fan] = foreign
+        _ = journal.save(foreign, for: fan)
+    }
+
+    // A takeover may be visible for just one read. Never let a later matching
+    // target reauthorize rollback, even if it arrives during stop().
+    private func checkTarget(_ fan: Fan, target: Float) -> Bool {
+        if owns(fan, target: target) { return true }
+        if ownership[fan]?.phase != .foreign { latchForeign(fan) }
+        return false
+    }
+
+    private func submit(_ target: Int, intents: [FanRecord], limit: ContinuousClock.Instant,
+                        client: UUID) -> Bool {
+        let manual = FanRecord(.manual, confirmed: target)
+        for fan in Fan.allCases {
+            let intent = intents[fan.rawValue]
+            guard now() < limit else { return stop("Fan lease expired before target submission.") }
+            guard let prior = intent.priorTarget ?? intent.confirmed.map(Float.init) else {
+                return stop("Missing prior fan target.")
+            }
+            let result = fans.submitTarget(target, for: fan, prior: prior, expected: checkTarget) {
+                modeOnly.remove(fan)
+                ownership[fan] = intent
+            }
+            switch result {
+            case .notAttempted:
+                return stop("Fan \(fan.rawValue) mode, target or limits changed before submission.")
+            case .failed(let reason):
+                return stop("Fan \(fan.rawValue) \(reason).")
+            case .submitted: break
+            case .verified:
+                // Narrow live rollback immediately. Defer disk I/O until both writes finish.
+                ownership[fan] = manual
+            }
+        }
+        owner = client
+        deadline = limit
         rpm = target
+        settleDeadline = now() + .seconds(Self.targetSettleSeconds)
+        failure = ""
+        for fan in Fan.allCases where ownership[fan] == manual {
+            guard journal.load(fan) == intents[fan.rawValue], journal.save(manual, for: fan) else {
+                return stop("Fan \(fan.rawValue) manual journal failed.")
+            }
+        }
         tick()
         return owner == client
     }
 
-    private func confirm(_ result: FanSMC.WriteResult, for fan: Fan, intent: FanRecord, rpm: Int) -> Bool {
-        switch result {
-        case .notAttempted:
-            return false
-        case .unverified:
-            ownership[fan] = intent
-            return false
-        case .verified:
-            let manual = FanRecord(.manual, confirmed: rpm)
-            ownership[fan] = manual
-            return journal.save(manual, for: fan)
+    private func matches(_ state: FanSnapshot, target: Int) -> Bool {
+        guard state.range.contains(target) else { return false }
+        return Fan.allCases.allSatisfy { fan in
+            let reading = state.readings[fan.rawValue]
+            guard reading.mode == 1, checkTarget(fan, target: reading.target),
+                  let record = ownership[fan], journal.load(fan) == record else { return false }
+            if record.phase == .manual { return record.confirmed == target }
+            return settleDeadline != nil && record.pending == target
         }
     }
 
@@ -285,13 +330,38 @@ final class FanSession {
         }
         guard now() < deadline else { stop("Fan lease expired."); return }
         guard cool() else { stop("Temperature protection active."); return }
-        guard let state = fans.snapshot(), state.confirms(rpm),
-              Fan.allCases.allSatisfy({ journal.load($0) == FanRecord(.manual, confirmed: rpm) })
+        guard let state = fans.snapshot(), matches(state, target: rpm)
         else { stop("Fan settings changed or unavailable."); return }
+        if let settleDeadline {
+            // Preserve the original Float values for hardware verification.
+            let readings = Fan.allCases.map { fan in
+                let value = state.readings[fan.rawValue]
+                return "\(fan.key("md"))=\(value.mode) \(fan.key("Tg"))=\(value.target) \(fan.key("Ac"))=\(value.actual)"
+            }.joined(separator: " ")
+            Self.log.info("Target \(rpm) RPM: \(readings, privacy: .public)")
+            let manual = FanRecord(.manual, confirmed: rpm)
+            // A late first observation cannot prove confirmation inside the window.
+            let pending = Fan.allCases.filter { ownership[$0] != manual }
+            if !pending.isEmpty && now() >= settleDeadline {
+                let first = state.readings[0].target, second = state.readings[1].target
+                stop("Fan target readback timed out (F0Tg=\(first), F1Tg=\(second), expected \(rpm)).")
+                return
+            }
+            for fan in pending where state.readings[fan.rawValue].target == Float(rpm) {
+                ownership[fan] = manual
+                guard journal.save(manual, for: fan), journal.load(fan) == manual else {
+                    stop("Fan \(fan.rawValue) manual journal failed.")
+                    return
+                }
+            }
+            if Fan.allCases.allSatisfy({ ownership[$0] == manual }) {
+                self.settleDeadline = nil
+            }
+        }
         if state.readings.allSatisfy({ $0.actual >= Float(rpm) * 0.85 }) {
             underSpeedDeadline = nil
         } else if let underSpeedDeadline {
-            if now() >= underSpeedDeadline { stop("Could not confirm both fan speeds.") }
+            if now() >= underSpeedDeadline { stop("Could not confirm both fan speeds."); return }
         } else {
             underSpeedDeadline = now() + .seconds(15)
         }
@@ -309,6 +379,7 @@ final class FanSession {
     private func stop(_ reason: String) -> Bool {
         owner = nil
         deadline = nil
+        settleDeadline = nil
         rpm = nil
         underSpeedDeadline = nil
         if !reason.isEmpty { Self.log.error("\(reason, privacy: .public)") }
@@ -320,23 +391,27 @@ final class FanSession {
     private func restore() {
         for fan in Fan.allCases where ownership[fan] != nil || journal.pending(fan) {
             guard fans.hasTwoFans, let mode = fans.mode(fan) else { continue }
+            let result: FanSMC.RestoreResult
             if mode == 0 {
+                result = .restored
+            } else {
+                if ownership[fan] == nil { ownership[fan] = journal.load(fan) }
+                guard let record = ownership[fan], record.phase != .foreign,
+                      let target = fans.target(fan) else { continue }
+                // Either read may catch a takeover. A delayed transition between
+                // two values we own is safe to restore on this same attempt.
+                result = owns(fan, target: target)
+                    ? fans.restoreAuto(fan) { owns(fan, target: $0) }
+                    : .foreign(target)
+            }
+            switch result {
+            case .restored:
+                modeOnly.remove(fan)
                 ownership[fan] = nil
                 journal.clear(fan)
-                continue
-            }
-            guard let record = ownership[fan] ?? journal.load(fan), record.phase != .foreign,
-                  let target = fans.target(fan) else { continue }
-            guard record.owns(target) else {
-                // A later matching RPM alone cannot prove reacquisition.
-                let foreign = FanRecord(.foreign)
-                ownership[fan] = foreign
-                _ = journal.save(foreign, for: fan)
-                continue
-            }
-            if fans.restoreAuto(fan, expected: target) {
-                ownership[fan] = nil
-                journal.clear(fan)
+            case .foreign:
+                latchForeign(fan)
+            case .retry: continue
             }
         }
     }

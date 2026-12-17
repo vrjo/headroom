@@ -18,10 +18,6 @@ struct FanSnapshot {
     let readings: [FanReading]  // Fan.allCases order
 
     var automatic: Bool { readings.allSatisfy { $0.mode == 0 } }
-
-    func confirms(_ rpm: Int) -> Bool {
-        range.contains(rpm) && readings.allSatisfy { $0.mode == 1 && $0.target == Float(rpm) }
-    }
 }
 
 struct SMCInfo {
@@ -89,62 +85,58 @@ final class FanSMC {
         return FanSnapshot(range: lower...upper, readings: readings)
     }
 
-    enum WriteResult { case notAttempted, unverified, verified }
-
-    func setTarget(_ rpm: Int, for fan: Fan, previous: Int) -> WriteResult {
-        // Earlier fans have already moved to the new target.
-        guard let state = snapshot(), state.range.contains(rpm),
-              state.readings.enumerated().allSatisfy({ index, current in
-                  current.mode == 1 && current.target == Float(index < fan.rawValue ? rpm : previous)
-              }), target(fan) == Float(previous), mode(fan) == 1 else { return .notAttempted }
-        guard smc.write(fan.key("Tg"), size: 4, bits: Float(rpm).bitPattern),
-              target(fan) == Float(rpm), mode(fan) == 1 else { return .unverified }
-        return .verified
-    }
-
-    enum Engagement {
-        case failedBeforeMode(String), modeUnverified(String), failedAfterRollback(String), verified
-    }
-
-    func engageManual(_ fan: Fan, rpm: Int, willWriteMode: () -> Void = {}) -> Engagement {
-        let md = fan.key("md"), tg = fan.key("Tg")
+    // FVer 2 rejects target writes in Auto. Even a failed mode call may
+    // have taken effect, so only the session can decide whether to restore.
+    func engageMode(_ fan: Fan, willWriteMode: () -> Void) -> String? {
+        let md = fan.key("md")
         let initial = mode(fan)
         guard initial == 0 else {
-            return .failedBeforeMode("\(md) expected Auto, read \(initial.map(String.init) ?? "unavailable")")
+            return "\(md) expected Auto, read \(initial.map(String.init) ?? "unavailable")"
         }
-        // FVer 2 rejects target writes in Auto. Even a failed mode call may have taken effect.
         willWriteMode()
-        guard smc.write(md, size: 1, bits: 1) else {
-            return .failedBeforeMode("\(md)=1 write failed")
-        }
+        guard smc.write(md, size: 1, bits: 1) else { return "\(md)=1 write failed" }
         let manual = mode(fan)
         guard manual == 1 else {
-            return .failedBeforeMode("\(md)=1 readback \(manual.map(String.init) ?? "unavailable")")
+            return "\(md)=1 readback \(manual.map(String.init) ?? "unavailable")"
         }
-        let written = smc.write(tg, size: 4, bits: Float(rpm).bitPattern)
-        let actual = written ? target(fan) : nil
-        let finalMode = actual == Float(rpm) ? mode(fan) : nil
-        if finalMode == 1 { return .verified }
-
-        let rolledBack = smc.write(md, size: 1, bits: 0)
-        let restored = mode(fan)
-        let reason: String
-        if !written {
-            reason = "\(tg)=\(rpm) write failed"
-        } else if actual != Float(rpm) {
-            reason = "\(tg)=\(rpm) readback \(actual.map { String($0) } ?? "unavailable")"
-        } else {
-            reason = "\(tg)=\(rpm) verified, \(md)=1 readback \(finalMode.map(String.init) ?? "unavailable")"
-        }
-        let detail = "\(reason), \(md)=0 \(rolledBack ? "" : "write failed, ")readback \(restored.map(String.init) ?? "unavailable")"
-        return restored == 0 ? .failedAfterRollback(detail) : .modeUnverified(detail)
+        return nil
     }
 
+    enum WriteResult { case notAttempted, submitted, verified, failed(String) }
+
+    func submitTarget(_ rpm: Int, for fan: Fan, prior: Float,
+                      expected: (Fan, Float) -> Bool, willWriteTarget: () -> Void) -> WriteResult {
+        // Only a previously attempted fan may already show the new target.
+        guard let state = snapshot(), state.range.contains(rpm),
+              Fan.allCases.allSatisfy({ other in
+                  let reading = state.readings[other.rawValue]
+                  return reading.mode == 1 && expected(other, reading.target)
+              }), let current = target(fan), mode(fan) == 1,
+              expected(fan, current), current == prior else { return .notAttempted }
+
+        let tg = fan.key("Tg")
+        willWriteTarget()
+        guard smc.write(tg, size: 4, bits: Float(rpm).bitPattern) else {
+            return .failed("\(tg)=\(rpm) write failed")
+        }
+        guard let readback = target(fan) else { return .failed("\(tg)=\(rpm) readback unavailable") }
+        guard mode(fan) == 1 else { return .failed("\(fan.key("md"))=1 unconfirmed") }
+        guard expected(fan, readback), readback == prior || readback == Float(rpm) else {
+            return .failed("\(tg)=\(rpm) readback \(readback)")
+        }
+        return readback == Float(rpm) ? .verified : .submitted
+    }
+
+    enum RestoreResult { case restored, foreign(Float), retry }
+
     // Recovery must still work when a tachometer, limit or temperature is lost.
-    func restoreAuto(_ fan: Fan, expected: Float) -> Bool {
-        guard hasTwoFans, target(fan) == expected, mode(fan) == 1 else { return false }
+    func restoreAuto(_ fan: Fan, owns: (Float) -> Bool) -> RestoreResult {
+        guard hasTwoFans, let mode = mode(fan) else { return .retry }
+        if mode == 0 { return .restored }
+        guard mode == 1, let current = target(fan) else { return .retry }
+        guard owns(current) else { return .foreign(current) }
         _ = smc.write(fan.key("md"), size: 1, bits: 0)
-        return mode(fan) == 0
+        return self.mode(fan) == 0 ? .restored : .retry
     }
 }
 
