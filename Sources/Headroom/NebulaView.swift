@@ -962,7 +962,7 @@ private struct ProgramList: View {
         case .fans: return "Manual speed stays active until you select Auto or quit."
         case .gpu: return "As reported by the graphics driver"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
-        case .energy: return "As reported by the system management controller"
+        case .energy: return "System from SMC · Processes: est. CPU watts"
         case .battery: return "Up to 3 recent cycles · Gaps indicate missing readings"
         // **Eine Zeile wie alle anderen.** Die Legende brach hier auf drei Zeilen um,
         // und das Fenster sprang bei jedem Wechsel nach TEMP um 28 Punkte. Sie steht
@@ -1470,16 +1470,25 @@ private struct Footer: View {
 
 // MARK: - Energie
 
-/// Leistung, Spannung, Strom, Akku und Netzteil.
+/// Leistung, Spannung, Strom, Akku, Netzteil — und die geschätzte Prozessorleistung
+/// eigener laufender Prozesse aus den Kernel-Energiezählern (`ri_energy_nj`).
 ///
-/// Kein Programm steht hier: Leistung je Prozess gibt macOS nicht öffentlich preis —
-/// dieselbe Lage wie bei der Grafiklast, und dieselbe Antwort darauf.
+/// **Ehrliche Trennung:** Systemleistung (`PSTR`) kommt vom SMC und umfasst den ganzen
+/// Mac (Bildschirm, Grafik, SSD, Lüfter, Wandlung, Systemdienste). Die Prozessliste
+/// zeigt ausschließlich die geschätzte Prozessorleistung eigener Prozesse — sie wird
+/// weder künstlich auf `System total` hochskaliert noch als Prozentanteil davon gezeigt.
 ///
 /// **Ein fehlender Wert bekommt keine Zeile.** Nicht Null, nicht Strich: was dieser Mac
 /// nicht meldet, behauptet das Programm auch nicht. Auf einem Rechner ohne Akku
 /// entfallen die letzten beiden Abschnitte vollständig.
-private struct EnergyPanel: View {
+struct EnergyPanel: View {
     @ObservedObject var model: MonitorModel
+    @State private var frozenPowerOrder: [ProcessIdentity]?
+    @State private var showAllProcesses = false
+
+    /// Begrenzt die Standardansicht, damit die bestehenden SMC-Werte (`POWER`)
+    /// selbst bei Standard-Listenhöhe (280 pt) ohne blindes Scrollen sichtbar bleiben.
+    static let compactProcessLimit = 4
 
     /// Mittel über das dargestellte Fenster — die Zahl, die man eigentlich meint, wenn
     /// man fragt „wie viel zieht der Rechner gerade".
@@ -1494,32 +1503,58 @@ private struct EnergyPanel: View {
     /// Ladestand klickt, den Akku — nicht jeweils beides und dann scrollen.
     private var showsPower: Bool { model.metric == .energy }
 
+    /// Solange der Zeiger über der Prozessliste steht, bleibt die Reihenfolge ruhig —
+    /// Werte laufen weiter, nur die Plätze springen nicht.
+    private var orderedPowerRows: [ProcessPowerRow] {
+        let live = model.processPower.rows
+        guard let frozenPowerOrder else { return live }
+        var position: [ProcessIdentity: Int] = [:]
+        for (index, id) in frozenPowerOrder.enumerated() { position[id] = index }
+        return live.enumerated().sorted { first, second in
+            let a = position[first.element.id] ?? frozenPowerOrder.count + first.offset
+            let b = position[second.element.id] ?? frozenPowerOrder.count + second.offset
+            return a < b
+        }.map(\.element)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if showsPower, model.power.available {
-                section("POWER", first: true) {
-                    watts("Battery", model.power.battery)
-                    watts("DC In", model.power.dcIn)
-                    watts("System total", model.power.systemTotal)
-                    watts("Average system total", averageWatts)
+            if showsPower {
+                processPowerSection
+
+                if model.power.available {
+                    section("POWER") {
+                        watts("Battery", model.power.battery)
+                        watts("DC In", model.power.dcIn)
+                        watts("System total", model.power.systemTotal)
+                        watts("Average system total", averageWatts)
+                    }
+
+                    if model.power.dcInVolts != nil || model.power.railVolts != nil {
+                        section("VOLTAGE") {
+                            unit("DC In", model.power.dcInVolts, "V")
+                            unit("12V rail", model.power.railVolts, "V")
+                        }
+                    }
+
+                    if let amps = model.power.dcInAmps {
+                        section("CURRENT") {
+                            PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
+                        }
+                    }
+                } else {
+                    Text("This Mac's management controller does not publish power readings.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                        .padding(.top, 12)
                 }
 
-                if model.power.dcInVolts != nil || model.power.railVolts != nil {
-                    section("VOLTAGE") {
-                        unit("DC In", model.power.dcInVolts, "V")
-                        unit("12V rail", model.power.railVolts, "V")
-                    }
-                }
-
-                if let amps = model.power.dcInAmps {
-                    section("CURRENT") {
-                        PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
-                    }
-                }
-            } else if showsPower {
-                Text("This Mac's management controller does not publish power readings.")
-                    .font(.system(size: 11))
+                Text("Estimated CPU draw of your own processes from macOS energy counters. Separate from System total, which also includes display, GPU, SSD, fans and protected system services.")
+                    .font(.system(size: 10))
                     .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineSpacing(1)
+                    .padding(.top, 12)
             }
 
             if !showsPower {
@@ -1531,14 +1566,61 @@ private struct EnergyPanel: View {
                         .foregroundStyle(Nebula.mute)
                 }
             }
+        }
+    }
 
-            if showsPower {
-                Text("macOS does not expose power draw per process through public interfaces, so there is no program list here — a guessed one would be worse than none.")
-                    .font(.system(size: 10))
+    private var processPowerSection: some View {
+        section("PROCESSES · LIVE EST. CPU", first: true) {
+            switch model.processPower.status {
+            case .inactive, .measuring:
+                Text("Measuring your processes…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+                    .padding(.vertical, 6)
+            case .unavailable:
+                Text("Per-process CPU energy is not reported on this Mac.")
+                    .font(.system(size: 11))
                     .foregroundStyle(Nebula.mute)
                     .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(1)
-                    .padding(.top, 12)
+                    .padding(.vertical, 6)
+            case .ready:
+                let rows = orderedPowerRows
+                if rows.isEmpty {
+                    Text("No active user processes above 0.01 W.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                        .padding(.vertical, 6)
+                } else {
+                    // Maßstab der Balken ist allein der größte Verbraucher dieser Liste,
+                    // niemals `System total`.
+                    let peak = max(model.processPower.rows.first?.watts ?? 0.01, 0.01)
+                    let displayed = showAllProcesses ? rows : Array(rows.prefix(Self.compactProcessLimit))
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(displayed) { row in
+                            ProcessPowerRowView(row: row, share: row.watts / peak)
+                        }
+                        if rows.count > Self.compactProcessLimit {
+                            Button {
+                                showAllProcesses.toggle()
+                            } label: {
+                                Text(showAllProcesses ? "Show top \(Self.compactProcessLimit)" : "Show all \(rows.count) processes")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(Nebula.body)
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 2)
+                    .onHover { inside in
+                        frozenPowerOrder = inside ? model.processPower.rows.map(\.id) : nil
+                    }
+                    .onChange(of: model.metric) { _, _ in
+                        frozenPowerOrder = nil
+                        showAllProcesses = false
+                    }
+                }
             }
         }
     }
@@ -1665,6 +1747,61 @@ private struct EnergyPanel: View {
         if let value {
             PanelRow(title: title, value: String(format: "%.2f %@", value, suffix))
         }
+    }
+}
+
+/// Eine Zeile der Prozess-Leistungsliste — rein lesend, einzeilig, feste Höhe.
+private struct ProcessPowerRowView: View {
+    let row: ProcessPowerRow
+    let share: Double
+    @State private var hovering = false
+
+    private static let rowHeight: CGFloat = 28
+
+    private var label: String {
+        if let appName = row.appName, !appName.isEmpty {
+            return "\(row.name) · \(appName)"
+        }
+        return row.name
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ShareBar(share: share, tone: .white, highlighted: hovering)
+
+            HStack(spacing: 8) {
+                if let icon = row.icon {
+                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                } else {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                        .frame(width: 18)
+                }
+
+                Text(label)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Nebula.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Text(String(row.pid))
+                    .font(.system(size: 9.5).monospacedDigit())
+                    .foregroundStyle(Nebula.mute)
+                    .fixedSize()
+
+                Spacer(minLength: 6)
+
+                Text(ProcessEnergyFormat.watts(row.watts))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Nebula.ink)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(height: Self.rowHeight)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
     }
 }
 

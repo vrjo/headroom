@@ -54,8 +54,8 @@ struct ExplanationView: View {
                         text: """
                         From the system management controller, the small chip that \
                         oversees power and charging. The same source iStat Menus and \
-                        Stats read, and it needs no administrator rights — nothing here \
-                        is estimated or modelled.
+                        Stats read, and it needs no administrator rights — these \
+                        machine-level figures come straight from hardware, not a model.
 
                         **System total** is what the machine draws, **DC In** what the \
                         adapter delivers. On mains with a full battery the two nearly \
@@ -68,17 +68,21 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "Why is there no power figure per program?",
+                        title: "How accurate is power per process?",
                         text: """
-                        Because macOS does not publish one. Power is measured at the \
-                        machine, not per process, and nothing public divides it up.
+                        **System total** comes from the management controller and \
+                        covers the entire machine — screen, graphics, SSD, fans, \
+                        voltage conversion and background services.
 
-                        Activity Monitor's *Energy Impact* is not watts either — it is a \
-                        score from processor time, wakeups and similar, on a scale Apple \
-                        has never documented. Reprinting a number like that beside real \
-                        measurements would suggest a precision that does not exist.
+                        The **Processes** list in the Power view uses macOS's per-process \
+                        CPU energy counter for your own running processes, without \
+                        administrator rights. Unlike simple CPU percentages, it \
+                        reflects the real difference between performance and efficiency \
+                        cores — enough to spot power-hungry processes reliably.
 
-                        The same reason there is no graphics usage per program.
+                        Protected system services, graphics, display and other shared \
+                        hardware are not part of those rows, and Headroom never scales \
+                        process estimates up to pretend they add up to System total.
                         """
                     )
 

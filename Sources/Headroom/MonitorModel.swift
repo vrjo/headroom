@@ -203,12 +203,16 @@ final class MonitorModel: ObservableObject {
     /// Welche Seite das Fenster zeigt. Im Modell, damit das schwebende Panel und das
     /// Menüleisten-Fenster denselben Zustand teilen.
     @Published var page: Page = .main {
-        didSet { updateFans() }
+        didSet {
+            updateFans()
+            syncProcessPowerTracking(refreshIfActive: true)
+        }
     }
 
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
         didSet {
+            if oldValue == .energy && metric != .energy { syncProcessPowerTracking() }
             defaults.set(metric.rawValue, forKey: "metric")
             releaseTimeline()
             refreshProcesses()
@@ -464,6 +468,34 @@ final class MonitorModel: ObservableObject {
     private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
     private let scanner = ProcessScanner()
+    private var wakeObserver: NSObjectProtocol?
+    @Published private(set) var processPower = ProcessPowerSnapshot()
+
+    var isMeasuringProcessPower: Bool {
+        isPopoverOpen && page == .main && metric == .energy
+    }
+
+    func overrideProcessPowerForSnapshots(_ snapshot: ProcessPowerSnapshot) {
+        processPower = snapshot
+    }
+
+    private func resetProcessPowerTracking(rescanIfVisible: Bool = false) {
+        scanner.resetEnergyTracking()
+        if rescanIfVisible && isMeasuringProcessPower {
+            refreshProcesses()
+        } else if processPower.status != .inactive || !processPower.rows.isEmpty {
+            processPower = ProcessPowerSnapshot()
+        }
+    }
+
+    private func syncProcessPowerTracking(refreshIfActive: Bool = false) {
+        if !isMeasuringProcessPower {
+            resetProcessPowerTracking()
+        } else if refreshIfActive {
+            refreshProcesses()
+        }
+    }
+
     private let radar = LeakRadar()
     private let recorder = TimelineRecorder()
     private let notifier = Notifier()
@@ -602,6 +634,14 @@ final class MonitorModel: ObservableObject {
     // MARK: Takt
 
     private func start() {
+        // Die Systemlaufzeit zählt Schlaf nicht mit. Kein Messfenster über
+        // den Ruhezustand hinweg auswerten, selbst bei kurzem Zeitabstand.
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor in self.resetProcessPowerTracking(rescanIfVisible: true) }
+        }
         pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
             // Erst binden, dann übergeben: `self?` direkt im nebenläufigen Task ist
             // ein Zugriff auf eine veränderliche Größe und unter Swift 5.9 ein Fehler.
@@ -901,8 +941,14 @@ final class MonitorModel: ObservableObject {
         let scanned = scanner.scan(
             includeSystem: includeSystem,
             mergeByTeamID: mergeByTeamID,
-            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed
+            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
+            measureEnergy: isMeasuringProcessPower
         )
+        if isMeasuringProcessPower {
+            processPower = scanner.lastPowerSnapshot
+        } else {
+            syncProcessPowerTracking()
+        }
         groups = scanned
         switch metric {
         case .ram: visibleGroups = showEverything ? scanned : scanned.filter { !$0.isSystem }
@@ -1144,6 +1190,7 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount -= 1
         guard openSurfaceCount == 0 else { return }
         isPopoverOpen = false
+        syncProcessPowerTracking()
         quitGuard = QuitGuard()
         sparklines = [:]
         detailSeries = [:]

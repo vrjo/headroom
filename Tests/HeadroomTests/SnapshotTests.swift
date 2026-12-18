@@ -68,6 +68,79 @@ final class SnapshotTests: XCTestCase {
                                     name: "floating-" + metric.rawValue, into: output)
             XCTAssertEqual(pinned, size, "Floating " + metric.rawValue)
         }
+        // Deterministische Power-Zustände für die Sichtprüfung und Höhenparität.
+        model.metric = .energy
+        let previousListHeight = model.listHeight
+        model.listHeight = 280
+        let populatedRows: [ProcessPowerRow] = [
+            ProcessPowerRow(
+                identity: ProcessIdentity(pid: 40919, startedAtMicroseconds: 1),
+                name: "node", appName: nil, watts: 7.988, icon: nil
+            ),
+            ProcessPowerRow(
+                identity: ProcessIdentity(pid: 16739, startedAtMicroseconds: 2),
+                name: "node", appName: nil, watts: 0.534, icon: nil
+            ),
+            ProcessPowerRow(
+                identity: ProcessIdentity(pid: 55102, startedAtMicroseconds: 3),
+                name: "Extremely Long Renderer Helper Process Name For Layout Verification",
+                appName: "Antigravity", watts: 0.148, icon: nil
+            ),
+            ProcessPowerRow(
+                identity: ProcessIdentity(pid: 78094, startedAtMicroseconds: 4),
+                name: "Citrix Viewer", appName: nil, watts: 0.099, icon: nil
+            )
+        ] + (5...12).map { index in
+            ProcessPowerRow(
+                identity: ProcessIdentity(pid: pid_t(18300 + index), startedAtMicroseconds: Int64(index)),
+                name: "Worker \(index)", appName: nil, watts: 0.08 - Double(index) * 0.005, icon: nil
+            )
+        }
+        let powerStates: [(String, ProcessPowerSnapshot)] = [
+            ("energy-measuring", ProcessPowerSnapshot(status: .measuring)),
+            ("energy-empty", ProcessPowerSnapshot(status: .ready)),
+            ("energy-unavailable", ProcessPowerSnapshot(status: .unavailable)),
+            ("energy-populated", ProcessPowerSnapshot(
+                status: .ready, rows: populatedRows, measuredIntervalSeconds: 3.0
+            ))
+        ]
+        // Bei 12 Prozessen deckelt die kompakte Liste auf 4 Zeilen, damit die
+        // anschließenden SMC-Systemwerte auch bei Standard-Listenhöhe sichtbar bleiben.
+        XCTAssertGreaterThan(populatedRows.count, EnergyPanel.compactProcessLimit)
+        func innerPanelHeight(for snapshot: ProcessPowerSnapshot) -> CGFloat {
+            model.overrideProcessPowerForSnapshots(snapshot)
+            let panel = NSHostingView(
+                rootView: EnergyPanel(model: model)
+                    .frame(width: 348)
+                    .environment(\.colorScheme, .dark)
+            )
+            panel.layoutSubtreeIfNeeded()
+            return panel.fittingSize.height
+        }
+        let compactHeight4 = innerPanelHeight(for: ProcessPowerSnapshot(
+            status: .ready, rows: Array(populatedRows.prefix(EnergyPanel.compactProcessLimit)),
+            measuredIntervalSeconds: 3.0
+        ))
+        let compactHeight12 = innerPanelHeight(for: ProcessPowerSnapshot(
+            status: .ready, rows: populatedRows, measuredIntervalSeconds: 3.0
+        ))
+        // Zwölf Prozesse wachsen im Standardzustand höchstens um den „Show all“-Knopf.
+        XCTAssertLessThanOrEqual(compactHeight12 - compactHeight4, 30)
+        // Die kompakte Prozessliste (4 Zeilen + Kopf + Knopf ≈ 160 pt) lässt bei 280 pt
+        // Standard-Listenhöhe genug Raum für den anschließenden SMC-Abschnitt POWER.
+        let emptyHeight = innerPanelHeight(for: ProcessPowerSnapshot(status: .ready))
+        XCTAssertLessThanOrEqual(compactHeight12 - emptyHeight, 145)
+        for (shotName, snapshot) in powerStates {
+            model.overrideProcessPowerForSnapshots(snapshot)
+            let powerSize = try render(PopoverView(model: model), name: shotName, into: output)
+            XCTAssertEqual(powerSize.width, 384, shotName)
+            if previousListHeight == 280 {
+                XCTAssertEqual(powerSize, baseline, shotName)
+            }
+        }
+        model.listHeight = previousListHeight
+        let restoredSize = try render(PopoverView(model: model), name: "energy-populated-default", into: output)
+        XCTAssertEqual(restoredSize, baseline, "energy-populated-default")
         model.metric = .ram
         model.page = .settings
         settle(1)

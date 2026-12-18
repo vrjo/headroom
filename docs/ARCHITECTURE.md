@@ -203,8 +203,14 @@ there: `MaxCapacity` is a percentage on Apple silicon, not mAh; the adapter's `W
 is its rating rather than its draw; and a remaining time of zero means "no estimate",
 not "empty now".
 
-There is no per-process power and no separate CPU/GPU wattage — this Mac's controller
-carries 2158 keys and none of them reports it.
+There is no separate CPU/GPU wattage in the SMC — this Mac's controller carries 2158 keys
+and none of them reports it. Per-process estimated CPU watts in the Power view instead
+come from `proc_pid_rusage(..., RUSAGE_INFO_V6)` (`ri_energy_nj` deltas only, deliberately
+excluding `ri_billed_energy` and `ri_serviced_energy` to avoid XPC double-counting), read
+only while the Power view is visible, for user-owned processes without root, with clean
+fallback to `RUSAGE_INFO_V4` for RAM/CPU if unavailable. Those estimates are shown
+separately and are never scaled to `PSTR` System total, which also includes display, GPU,
+SSD, fans, conversion losses and protected system services.
 
 ## The one-second tick
 

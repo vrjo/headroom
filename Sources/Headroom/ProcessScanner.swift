@@ -112,6 +112,25 @@ struct AppGroup: Identifiable {
 
 @MainActor
 final class ProcessScanner {
+    private var energyTracker = ProcessEnergyTracker()
+    private(set) var lastPowerSnapshot = ProcessPowerSnapshot()
+
+    func resetEnergyTracking() {
+        energyTracker.reset()
+        lastPowerSnapshot = ProcessPowerSnapshot()
+    }
+
+    // Austauschbar, damit auch auf Macs mit Energiezähler der V4-Rückfall prüfbar ist.
+    var readV6: (pid_t) -> rusage_info_v6? = { pid in
+        var usage = rusage_info_v6()
+        let result = withUnsafeMutablePointer(to: &usage) { pointer in
+            pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                proc_pid_rusage(pid, RUSAGE_INFO_V6, $0)
+            }
+        }
+        return result == 0 ? usage : nil
+    }
+
     /// Zuordnung Pfad → Bundle-Angaben. Ein Bundle vom Datenträger zu lesen ist teuer,
     /// der Pfad eines Prozesses ändert sich aber nie.
     private var bundleCache: [String: (id: String, name: String, url: URL)] = [:]
@@ -176,8 +195,10 @@ final class ProcessScanner {
     /// `systemStatsMaxAge`: wie alt die Werte aus `top` höchstens sein dürfen, bevor
     /// ein neuer Lauf angestoßen wird. Bei geschlossenem Fenster deutlich länger — ein
     /// `top`-Lauf kostet knapp eine Sekunde Rechenzeit.
-    func scan(includeSystem: Bool, mergeByTeamID: Bool, systemStatsMaxAge: TimeInterval = 10) -> [AppGroup] {
-        var entries = liveProcesses()
+    func scan(includeSystem: Bool, mergeByTeamID: Bool, systemStatsMaxAge: TimeInterval = 10,
+              measureEnergy: Bool = false) -> [AppGroup] {
+        if !measureEnergy && lastPowerSnapshot.status != .inactive { resetEnergyTracking() }
+        var entries = liveProcesses(measureEnergy: measureEnergy)
 
         if includeSystem {
             enrichSystemProcesses(&entries, maxAge: systemStatsMaxAge)
@@ -273,7 +294,7 @@ final class ProcessScanner {
     /// BSD-Info verweigert bei fremden Prozessen den Dienst (WindowServer läuft
     /// unter uid 88), womit System-Prozesse komplett aus der Liste fielen. Der
     /// sysctl-Weg liefert pid, ppid und uid für ausnahmslos alle Prozesse.
-    private func liveProcesses() -> [ProcessEntry] {
+    var processRecords: () -> ArraySlice<kinfo_proc> = {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0
         guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
@@ -285,17 +306,24 @@ final class ProcessScanner {
         guard sysctl(&mib, 4, &records, &size, nil, 0) == 0 else { return [] }
         let count = min(size / MemoryLayout<kinfo_proc>.stride, capacity)
 
+        return records.prefix(count)
+    }
+
+    private func liveProcesses(measureEnergy: Bool) -> [ProcessEntry] {
+        let records = processRecords()
+        var readings: [ProcessEnergyTracker.Reading] = []
+        var labels: [ProcessIdentity: (name: String, path: String)] = [:]
         let ownPID = getpid()
         var entries: [ProcessEntry] = []
-        entries.reserveCapacity(count)
+        entries.reserveCapacity(records.count)
         parentMap.removeAll(keepingCapacity: true)
 
-        for record in records.prefix(count) {
+        for record in records {
             let pid = record.kp_proc.p_pid
             // kernel_task (0) und launchd (1) bleiben bewusst in der Liste — gerade
             // kernel_task ist oft die Antwort auf „warum dreht der Lüfter“. Vor Signalen
             // schützt `ProcessIdentity.isCurrent`, nicht dieser Filter.
-            guard pid >= 0, pid != ownPID else { continue }
+            guard pid >= 0, measureEnergy || pid != ownPID else { continue }
 
             let uid = record.kp_eproc.e_ucred.cr_uid
             let identity = ProcessIdentity(record: record)
@@ -314,11 +342,25 @@ final class ProcessScanner {
             } else {
                 executableName = (path as NSString).lastPathComponent
             }
-            guard !executableName.isEmpty else { continue }
-            let name = displayName(identity: identity, executableName: executableName)
-
             let mine = uid == ownUID
-            let usage = mine ? resourceUsage(identity) : (footprint: UInt64(0), cpuPercent: 0.0)
+            guard !executableName.isEmpty || (mine && measureEnergy) else { continue }
+            let name = executableName.isEmpty ? "PID \(pid)" : displayName(identity: identity, executableName: executableName)
+            var usage = (footprint: UInt64(0), cpuPercent: 0.0)
+            if mine {
+                let counters = resourceUsage(pid, measureEnergy: measureEnergy)
+                if measureEnergy {
+                    readings.append(.init(
+                        identity: identity, energyNJ: counters.energyNJ,
+                        cpuNanoseconds: counters.cpuNS, v6Supported: counters.energyNJ != nil
+                    ))
+                    labels[identity] = (name, path)
+                }
+                // Headroom darf sich selbst messen, aber nie zum Beenden anbieten.
+                guard pid != ownPID, !executableName.isEmpty else { continue }
+                if counters.valid {
+                    usage = (counters.footprint, cpuPercent(identity, nanoseconds: counters.cpuNS))
+                }
+            }
             entries.append(ProcessEntry(
                 identity: identity,
                 name: name,
@@ -330,6 +372,8 @@ final class ProcessScanner {
                 killable: mine
             ))
         }
+
+        if measureEnergy { updatePower(readings, labels: labels) }
 
         // Beendete Prozesse aus den Zwischenspeichern werfen, sonst wachsen sie
         // über Stunden mit jeder neuen PID weiter.
@@ -373,19 +417,28 @@ final class ProcessScanner {
     /// `phys_footprint` ist exakt die Größe, die die Aktivitätsanzeige in der Spalte
     /// „Speicher“ zeigt; die CPU-Zeit liegt im selben Aufruf gleich mit bei. Ohne
     /// Root nur für eigene Prozesse lesbar.
-    private func resourceUsage(_ identity: ProcessIdentity) -> (footprint: UInt64, cpuPercent: Double) {
-        let pid = identity.pid
+    private func resourceUsage(_ pid: pid_t, measureEnergy: Bool)
+        -> (footprint: UInt64, cpuNS: UInt64, energyNJ: UInt64?, valid: Bool) {
+        if measureEnergy, let usage = readV6(pid) {
+            // XPC-Verrechnungen würden Arbeit doppelt zählen. Nur die eigene
+            // Prozessorenergie verwenden, alle drei Werte aus demselben Aufruf.
+            let ticks = usage.ri_user_time &+ usage.ri_system_time
+            return (usage.ri_phys_footprint, ticks &* Self.timebase.numer / Self.timebase.denom,
+                    usage.ri_energy_nj, true)
+        }
         var usage = rusage_info_v4()
         let result = withUnsafeMutablePointer(to: &usage) { pointer in
             pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { reboundPointer in
                 proc_pid_rusage(pid, RUSAGE_INFO_V4, reboundPointer)
             }
         }
-        guard result == 0 else { return (0, 0) }
+        guard result == 0 else { return (0, 0, nil, false) }
+        let ticks = usage.ri_user_time &+ usage.ri_system_time
+        return (usage.ri_phys_footprint, ticks &* Self.timebase.numer / Self.timebase.denom, nil, true)
+    }
 
+    private func cpuPercent(_ identity: ProcessIdentity, nanoseconds: UInt64) -> Double {
         let now = Date()
-        let machTicks = usage.ri_user_time &+ usage.ri_system_time
-        let nanoseconds = machTicks &* Self.timebase.numer / Self.timebase.denom
 
         var percent = 0.0
         if let previous = previousCPUTime[identity], nanoseconds >= previous.nanoseconds {
@@ -395,11 +448,31 @@ final class ProcessScanner {
             // (Klick auf einen Punkt, Öffnen, nach jedem Beenden). Vorher meldete der
             // zweite für jeden eigenen Prozess 0 %: die CPU-Liste war beim Öffnen leer,
             // und ein seit Minuten gemeldeter Dauerläufer verschwand genau dann.
-            guard elapsed > 0.5 else { return (usage.ri_phys_footprint, previous.percent) }
+            guard elapsed > 0.5 else { return previous.percent }
             percent = Double(nanoseconds - previous.nanoseconds) / (elapsed * 1e9) * 100
         }
         previousCPUTime[identity] = (now, nanoseconds, percent)
-        return (usage.ri_phys_footprint, percent)
+        return percent
+    }
+
+    private func updatePower(_ readings: [ProcessEnergyTracker.Reading],
+                             labels: [ProcessIdentity: (name: String, path: String)]) {
+        let result = energyTracker.update(readings: readings, at: ProcessInfo.processInfo.systemUptime)
+        // Bundle und Symbol erst für sichtbare Einzelprozesse nachschlagen.
+        var rows: [ProcessPowerRow] = []
+        for (identity, watts) in result.rates where watts >= ProcessEnergyFormat.minimumVisibleWatts {
+            guard let label = labels[identity] else { continue }
+            let bundle = bundleKey(forExecutablePath: label.path).flatMap { bundleCache[$0] }
+            rows.append(ProcessPowerRow(
+                identity: identity, name: label.name,
+                appName: bundle?.name == label.name ? nil : bundle?.name,
+                watts: watts, icon: bundle.flatMap { icon(for: $0.url) }
+            ))
+        }
+        rows.sort { $0.watts == $1.watts ? $0.pid < $1.pid : $0.watts > $1.watts }
+        lastPowerSnapshot = ProcessPowerSnapshot(
+            status: result.status, rows: rows, measuredIntervalSeconds: result.intervalSeconds
+        )
     }
 
     // MARK: Gruppierungs-Kaskade
