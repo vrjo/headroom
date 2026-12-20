@@ -21,7 +21,7 @@ import Foundation
 /// ## Was wann gelesen wird (gemessen am 16. August 2026)
 ///
 /// - **Knapp** — `TCMz` und die 18 Grafiksensoren: **3,67 ms**. Das sind die zwei
-///   Zahlen der Menüleiste, und die laufen immer mit, im Sekundentakt.
+///   Zahlen für Menüleiste und Verlauf.
 /// - **Ausführlich** — zusätzlich 39 `Tp*`, 16 `Te*` und das Mittel: **16,44 ms**.
 ///   Diese Aufschlüsselung steht ausschließlich im Fenster und wird deshalb nur
 ///   erhoben, solange dort jemand hinsieht — dann allerdings zweimal je Sekunde.
@@ -32,11 +32,11 @@ import Foundation
 final class ThermalSampler {
     struct Reading {
         var available = false
-        /// Heißester Kern, aus `TCMz`.
+        /// Heißester Kern, aus `TCMz` oder den Einzelsensoren.
         var cpuMax: Double?
         /// Heißester Grafiksensor.
         var gpuMax: Double?
-        /// Für die Aufschlüsselung im Fenster — nur gefüllt, wenn dort jemand hinsieht.
+        /// Kerngruppen für die Detailansicht und als Ersatz für `TCMz`.
         var pCoreMax: Double?
         var eCoreMax: Double?
         var gpuMean: Double?
@@ -49,41 +49,41 @@ final class ThermalSampler {
     private let pCoreSensors: [String]
     private let eCoreSensors: [String]
 
-    /// Ob der Prozessor eine eigene Temperatur liefert. Einmal beim Start bestimmt.
-    private let hasCPU: Bool
+    private let hasTCMz: Bool
 
     init(smc: SMCReader = SMCReader()) {
         self.smc = smc
         guard smc.available else {
             gpuSensors = []; pCoreSensors = []; eCoreSensors = []
-            hasCPU = false
+            hasTCMz = false
             return
         }
         let names = smc.allKeyNames()
         gpuSensors = names.filter { $0.hasPrefix("Tg") }
         pCoreSensors = names.filter { $0.hasPrefix("Tp") }
         eCoreSensors = names.filter { $0.hasPrefix("Te") }
-        hasCPU = smc.float("TCMz") != nil || !pCoreSensors.isEmpty || !eCoreSensors.isEmpty
+        hasTCMz = names.contains("TCMz")
     }
 
     /// **Je Wert entschieden, nicht am Grafik-Präfix.** Die Zuordnung der Präfixe ist
     /// nur auf M4 gemessen; ein Chip ohne `Tg`-Schlüssel verlor sonst auch seine
     /// Prozessortemperatur, und die Ansicht behauptete, es gäbe gar keine.
-    var available: Bool { smc.available && (hasCPU || !gpuSensors.isEmpty) }
+    var available: Bool {
+        hasTCMz || !pCoreSensors.isEmpty || !eCoreSensors.isEmpty || !gpuSensors.isEmpty
+    }
 
     /// `detailed` liest zusätzlich die Kerngruppen einzeln auf — nur für die
     /// Aufschlüsselung im Fenster, und nur solange sie offen ist.
     func sample(detailed: Bool = false) -> Reading {
         var reading = Reading()
         guard available else { return reading }
-        reading.available = true
 
         // Die 18 Grafiksensoren einmal lesen — Maximum und Mittel stammen dann auch aus
         // demselben Augenblick. Vorher las die ausführliche Messung sie zweimal.
         let gpu = values(of: gpuSensors)
         reading.gpuMax = gpu.max()
 
-        let hottestCore = plausible(smc.float("TCMz"))
+        let hottestCore = hasTCMz ? plausible(smc.float("TCMz")) : nil
         if detailed || hottestCore == nil {
             reading.pCoreMax = maximum(of: pCoreSensors)
             reading.eCoreMax = maximum(of: eCoreSensors)
@@ -94,6 +94,7 @@ final class ThermalSampler {
         if detailed {
             reading.gpuMean = gpu.isEmpty ? nil : gpu.reduce(0, +) / Double(gpu.count)
         }
+        reading.available = reading.cpuMax != nil || reading.gpuMax != nil
         return reading
     }
 

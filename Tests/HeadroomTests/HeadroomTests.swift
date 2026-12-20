@@ -3,6 +3,30 @@ import Darwin
 @testable import Headroom
 
 final class DisplayLogicTests: XCTestCase {
+    @MainActor
+    func testTemperatureHistoryRoundTripAndScale() throws {
+        var sample = MemorySample(time: Date(), total: 1, appMemory: 0, wired: 0, compressed: 0,
+                                  cachedFiles: 0, free: 1, fileBacked: 0, swapTotal: 0,
+                                  swapUsed: 0, swapRate: 0, level: .normal)
+        XCTAssertEqual(MonitorModel.thermalScale(for: []), 30...80)
+        XCTAssertEqual(MonitorModel.thermalScale(for: [sample]), 30...80)
+
+        sample.cpuTemperature = 62.25
+        sample.gpuTemperature = 86.5
+        let data = try JSONEncoder().encode([sample])
+        let restored = try JSONDecoder().decode([MemorySample].self, from: data)
+        XCTAssertEqual(restored.first?.cpuTemperature, sample.cpuTemperature)
+        XCTAssertEqual(restored.first?.gpuTemperature, sample.gpuTemperature)
+        XCTAssertEqual(MonitorModel.thermalScale(for: restored), 30...100)
+
+        sample.cpuTemperature = 98
+        sample.gpuTemperature = 24.5
+        XCTAssertEqual(MonitorModel.thermalScale(for: restored + [sample]), 20...110)
+        sample.cpuTemperature = 19.5
+        sample.gpuTemperature = nil
+        XCTAssertEqual(MonitorModel.thermalScale(for: [sample]), 10...80)
+    }
+
     /// M4 legt die Stufentabelle in Kilohertz ab, M1 bis M3 in Hertz.
     func testFrequencyTableUnitIsDetectedFromTheData() {
         XCTAssertEqual(FrequencySampler.gigahertz([600_000, 4_512_000]), [0.6, 4.512])
@@ -252,20 +276,4 @@ final class ProcessSafetyTests: XCTestCase {
         XCTAssertFalse(ProcessScanner().terminate(entry, style: .forced))
         XCTAssertTrue(child.isRunning)
     }
-}
-
-/// Unveränderte Testhilfe für den Wiederanlauf-Test in LightweightTests.
-/// Der frühere XPC-Client war der einzige Nutzer im Programm.
-struct HelperRecovery {
-    static let delay: TimeInterval = 2
-    private(set) var ticket: UUID?
-
-    mutating func reserve() -> UUID? {
-        guard ticket == nil else { return nil }
-        let id = UUID()
-        ticket = id
-        return id
-    }
-
-    mutating func reset() { ticket = nil }
 }

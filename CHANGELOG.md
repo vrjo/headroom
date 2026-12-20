@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Remove manual fan control, its privileged helper, recovery item and RPM warning settings. Remove any installed fan helper with the previous version before upgrading.
+- Keep read-only fan speeds in system history, even with the panel closed. Inspect individual samples, observed peaks and last running times in FANS.
+- Move the optional fan readout to Menu Bar settings. It distinguishes stopped fans, partial readings and unavailable sensors.
+
 ## 1.3.7 (local, 2026-12-15)
 
 - Keep RAM and compute together in one menu bar item with independent buttons. Other apps and the power readout stay outside the pair.

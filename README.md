@@ -18,8 +18,7 @@ Monitor.
 
 **Native Swift app · Local history · No third-party dependencies**
 
-Monitoring requires no helper. Manual fan control uses one privileged
-helper installed with your approval.
+Monitoring is read-only and requires no privileged helper.
 
 </div>
 
@@ -44,23 +43,24 @@ RAM program list to see the optional memory breakdown. Swipe horizontally
 to follow the tab order. The panel stays put as you switch and the pointer
 tracks the corresponding menu bar item.
 
-**Fans**
-On Mac17,9, choose **FANS → Set up fan helper…** to enable manual control.
-A new local build may require approval again because the helper checks the
-client signature.
+**Fan history**
 
-Choose **Manual** to apply the displayed target. Releasing the RPM slider
-also requests manual control. **Max** requests the highest shared target.
-Choose **Auto (macOS)** to return control to the system. Check the measured
-speeds and the helper's confirmation. Avoid running another manual fan
-controller at the same time. These controls use undocumented interfaces
-and have been tested with simulated fans.
+FANS shows measured speeds for up to two physical fans. **Off** means the
+tachometer reported zero. A dash means the reading was unavailable. Hover to
+inspect a sample or click to hold its timestamp. The summary shows each fan’s
+observed peak and when it was last seen running.
 
-The separate warning slider in Settings only changes the indicator colour.
+History continues with the panel closed. The selected window (15 minutes to
+4 hours) sets the sampling interval (about 2 to 32 seconds). Gaps mark missing
+measurements. Short bursts between samples can be missed. Enable **Settings →
+Menu Bar → Show fans in menu bar** for the highest available RPM. The tooltip
+flags partial readings, and Macs reporting no fans have no fan item.
 
 **Two load indicators**
 The left dot tracks wired and compressed memory as a percentage of RAM. A macOS
-pressure warning raises the colour to amber or red. The right dot follows the
+pressure warning or active swapping can raise the colour to amber or red.
+A hollow centre signals active swapping. Swap can stay allocated after activity
+stops, so allocation alone leaves the dot solid. The right dot follows the
 busier of the CPU and GPU, so a busy GPU stays visible even when the CPU is idle.
 Both dots change gradually from cyan to red. CPU and GPU have separate charts
 and share one menu bar anchor.
@@ -118,16 +118,15 @@ forces what is still open after six seconds; the Dock, Finder and the rest of th
 system's own interface stay. Headroom reopens itself afterwards.
 
 **🌡 Chip temperature and clock speed**
-The hottest core over the hottest spot of the graphics unit, in the menu bar and in a
-view of its own — with the breakdown by cluster and the average clock of both. The
-chart there covers three minutes, not four hours: a thermal curve stretched over an
-afternoon is a straight line.
+The menu bar shows the hottest CPU core above the hottest GPU sensor. The
+temperature chart tracks both maxima over your selected span of 15 minutes to
+4 hours.
 
-Temperatures come from the management controller, clocks from IOReport. While the
-temperature view is open both are read **twice a second** into a recording that starts
-when you open it; close it and only the menu bar's temperature item is read, once a
-second — and nothing at all when that item is off. Reading all 73 sensors costs
-20–40 ms, so what nobody is looking at is not measured.
+While the Temperature view is open, Headroom reads detailed temperatures from
+the management controller and cluster clocks from IOReport **twice a second**.
+With the view closed, the visible menu bar item updates once a second. If you
+hide the item, Headroom takes just one temperature sample per chart point in
+the background. History reuses live or menu bar readings whenever available.
 
 **🔋 Battery, in one glance**
 Charge as plain text beside the watts — green while it holds or rises, amber once the
@@ -205,6 +204,13 @@ The things nobody asks for but everybody feels:
 
 ## Install
 
+**Upgrading from a version with a fan helper installed?** Before replacing the
+old app, use that version to confirm automatic cooling for both fans and choose
+**Settings → FANS → Remove fan helper…**. If recovery is pending or removal
+fails, keep the old app and its recovery records until resolved. A stopped
+fan alone cannot confirm automatic mode. This release has no fan controls
+and cannot remove a previously installed service.
+
 ### Homebrew
 
 ```bash
@@ -215,12 +221,9 @@ Homebrew installs the same build as the download below, so macOS shows the same
 Gatekeeper warning on first launch — follow the steps there once. The cask lives in
 [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
 
-Before uninstalling, select **Auto (macOS)** and remove the fan helper in
-**Settings → FANS → Remove fan helper…**.
-
 If you upgraded from an earlier version that had the removed legacy battery
 charge helper installed, you can remove it manually in Terminal (without
-affecting your battery history or the fan helper):
+affecting your battery history):
 
 ```bash
 sudo launchctl bootout system/com.headroom.chargehelper 2>/dev/null || true
@@ -279,6 +282,7 @@ macOS 14 (Sonoma) or later · Apple Silicon. The build is arm64 only.
 | Reading | Source |
 |---|---|
 | Pressure colour | `kern.memorystatus_vm_pressure_level` |
+| Fan count and speeds | `AppleSMC` — `FNum`, `F0Ac`, `F1Ac` (read-only) |
 | Power, voltage, current | `AppleSMC` — keys `PSTR`, `PDTR`, `PPBR`, `VD0R`, `ID0R`, `VP0R` |
 | Battery and adapter | `IOPSCopyPowerSourcesInfo` plus `AppleSmartBattery` |
 | Graphics load | `IOAccelerator` → `PerformanceStatistics` |

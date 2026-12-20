@@ -3,57 +3,106 @@ import XCTest
 @testable import Headroom
 
 final class NavigationTests: XCTestCase {
-    func testDotTargetsWhenClosed() {
-        for current in Metric.allCases {
-            for (cpu, gpu, available, target) in [
-                (80.0, 20.0, true, Metric.cpu), (20, 80, true, .gpu),
-                (50, 50, true, .cpu), (20, 80, false, .cpu)
-            ] {
-                for dot in StatusDot.allCases {
-                    XCTAssertEqual(DotClickRouter.action(
-                        for: dot, isOpen: false, page: .main, current: current,
-                        cpu: cpu, gpu: gpu, gpuAvailable: available
-                    ), .showMain(dot == .ram ? .ram : target))
+    private let cell = StatusDot.cellWidth
+
+    @MainActor
+    func testSwapDotPixels() throws {
+        _ = NSApplication.shared
+        let layout = MenuBarGroupLayout(visibleDots: StatusDot.allCases, showWatts: false,
+                                        showTemperature: false, showBattery: false, showFans: false,
+                                        widths: MenuBarGroupImage.widths, dotGap: 2, height: MenuBarImages.height)
+        for grouped in [false, true] {
+            func bitmap(_ state: SwapState) throws -> NSBitmapImageRep {
+                let colors = DotColors(memory: 95, cpu: 20, gpu: 40, swap: state)
+                let image = grouped
+                    ? MenuBarGroupImage.make(layout: layout, dots: colors, watts: nil,
+                                             temperature: nil, battery: nil, fans: nil)
+                    : StatusDot.image(for: StatusDot.allCases, colors: colors, dotGap: 2)
+                XCTAssertFalse(image.isTemplate)
+                XCTAssertEqual(image.size.width, 33)
+                return try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+            }
+            let solid = try bitmap(.none)
+            let active = try bitmap(.active)
+            let scale = CGFloat(solid.pixelsWide) / 33
+            func pixel(_ bitmap: NSBitmapImageRep, _ offset: CGFloat) throws -> NSColor {
+                try XCTUnwrap(bitmap.colorAt(x: Int((5.5 + offset) * scale),
+                                             y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            }
+            XCTAssertEqual(try pixel(solid, 0).alphaComponent, 1)
+            XCTAssertEqual(try pixel(active, 0).alphaComponent, 0)
+            let rim = try pixel(active, 3.4)
+            XCTAssertEqual(rim.alphaComponent, 1)
+            XCTAssertGreaterThan(rim.redComponent, rim.blueComponent)
+            for x in Int(11 * scale)..<solid.pixelsWide {
+                for y in 0..<solid.pixelsHigh {
+                    XCTAssertEqual(active.colorAt(x: x, y: y), solid.colorAt(x: x, y: y))
                 }
             }
         }
     }
 
-    func testToggleUsesCurrentTabGroupEvenAfterLoadChanges() {
-        func click(_ dot: StatusDot, on current: Metric, page: Page = .main,
-                   gpu: Double = 90) -> DotClickRouter.Action {
-            DotClickRouter.action(for: dot, isOpen: true, page: page, current: current,
-                                  cpu: 50, gpu: gpu, gpuAvailable: true)
+    func testDirectDotRouting() {
+        for dot in StatusDot.allCases {
+            for current in Metric.allCases {
+                for page in [Page.main, .settings, .explanation] {
+                    for open in [true, false] {
+                        let action = DotClickRouter.action(for: dot, isOpen: open, page: page, current: current)
+                        XCTAssertEqual(action, open && page == .main && current == dot.metric
+                                       ? .close : .showMain(dot.metric))
+                    }
+                }
+            }
         }
-        XCTAssertEqual(click(.ram, on: .ram), .close)
-        XCTAssertEqual(click(.cpu, on: .cpu), .close)
-        XCTAssertEqual(click(.cpu, on: .gpu, gpu: 10), .close)
-        XCTAssertEqual(click(.cpu, on: .ram), .showMain(.gpu))
-        XCTAssertEqual(click(.cpu, on: .ram, gpu: 10), .showMain(.cpu))
-        XCTAssertEqual(click(.ram, on: .cpu), .showMain(.ram))
-        XCTAssertEqual(click(.ram, on: .gpu), .showMain(.ram))
-        for page in [Page.settings, .explanation] {
-            XCTAssertEqual(click(.ram, on: .ram, page: page), .showMain(.ram))
-            XCTAssertEqual(click(.cpu, on: .cpu, page: page), .showMain(.gpu))
-            XCTAssertEqual(click(.cpu, on: .gpu, page: page, gpu: 10), .showMain(.cpu))
+    }
+
+    func testSpacingAndDotSubsets() throws {
+        for mask in 1..<8 {
+            let dots = StatusDot.allCases.enumerated().compactMap { mask & (1 << $0.offset) != 0 ? $0.element : nil }
+            for gap in 2...16 {
+                let pitch = CGFloat(9 + gap)
+                let width = pitch * CGFloat(dots.count)
+                let rect = CGRect(x: -1250.5, y: 0, width: width, height: 22)
+                let geometry = DotGeometry(imageRect: rect, visible: dots)
+                for (i, dot) in dots.enumerated() {
+                    let start = rect.minX + CGFloat(i) * pitch
+                    XCTAssertEqual(geometry.center(of: dot), start + pitch / 2)
+                    XCTAssertEqual(geometry.hit(at: start), dot)
+                    XCTAssertEqual(geometry.hit(at: (start + pitch).nextDown), dot)
+                }
+                XCTAssertNil(geometry.hit(at: .nan))
+                for spacing in 2...20 {
+                    let layout = MenuBarGroupLayout(visibleDots: dots, showWatts: true, showTemperature: true,
+                                                    showBattery: true, showFans: true,
+                                                    widths: .init(watts: 29, temperature: 24, battery: 38, fans: 42),
+                                                    dotGap: CGFloat(gap), segmentGap: CGFloat(spacing))
+                    XCTAssertEqual(layout.totalWidth, width + 133 + 4 * CGFloat(spacing))
+                    XCTAssertEqual(layout.frame(for: .watts)?.minX, width + CGFloat(spacing))
+                    for dot in dots {
+                        let x = try XCTUnwrap(geometry.center(of: dot)) - rect.minX
+                        XCTAssertEqual(layout.center(for: dot.metric), x)
+                        XCTAssertEqual(layout.hit(at: x)?.dot, dot)
+                    }
+                }
+            }
         }
     }
 
     func testDotGeometryAcrossDisplays() throws {
         for origin: CGFloat in [4, -1260.5, 1920] {
-            let rect = CGRect(x: origin, y: 0, width: 30, height: 22)
+            let rect = CGRect(x: origin, y: 0, width: 2 * cell, height: 22)
             let pair = DotGeometry(imageRect: rect, visible: [.ram, .cpu])
             let ram = try XCTUnwrap(pair.center(of: .ram))
             let cpu = try XCTUnwrap(pair.center(of: .cpu))
-            XCTAssertEqual(ram, origin + 7.5)
-            XCTAssertEqual(cpu - ram, 15)
+            XCTAssertEqual(ram, origin + cell / 2)
+            XCTAssertEqual(cpu - ram, cell)
             for x in [origin - 4, ram, rect.midX.nextDown] { XCTAssertEqual(pair.hit(at: x), .ram) }
             for x in [rect.midX, cpu, rect.maxX + 4] { XCTAssertEqual(pair.hit(at: x), .cpu) }
             for dot in StatusDot.allCases {
-                let single = DotGeometry(imageRect: CGRect(x: origin, y: 0, width: 15, height: 22), visible: [dot])
-                XCTAssertEqual(single.center(of: dot), origin + 7.5)
+                let single = DotGeometry(imageRect: CGRect(x: origin, y: 0, width: cell, height: 22), visible: [dot])
+                XCTAssertEqual(single.center(of: dot), origin + cell / 2)
                 XCTAssertEqual(single.hit(at: origin - 4), dot)
-                XCTAssertEqual(single.hit(at: origin + 19), dot)
+                XCTAssertEqual(single.hit(at: origin + cell + 4), dot)
             }
             XCTAssertNil(DotGeometry(imageRect: rect, visible: []).hit(at: origin))
         }
@@ -62,25 +111,27 @@ final class NavigationTests: XCTestCase {
     @MainActor
     func testCompositeDotPixels() throws {
         _ = NSApplication.shared
-        let colors = DotColors(memory: 0, compute: 100)
+        let colors = DotColors(memory: 0, cpu: 100, gpu: 20)
         let image = StatusDot.image(for: [.ram, .cpu], colors: colors)
-        XCTAssertEqual(image.size.width, 30)
+        XCTAssertEqual(image.size.width, 2 * cell)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         func pixel(_ x: CGFloat) -> NSColor? {
-            bitmap.colorAt(x: Int(x * CGFloat(bitmap.pixelsWide) / 30), y: bitmap.pixelsHigh / 2)
+            bitmap.colorAt(x: Int(x * CGFloat(bitmap.pixelsWide) / image.size.width), y: bitmap.pixelsHigh / 2)
         }
-        for (x, dot) in [(7.5, StatusDot.ram), (22.5, StatusDot.cpu)] {
+        for (x, dot) in [(cell / 2, StatusDot.ram), (1.5 * cell, StatusDot.cpu)] {
             let single = StatusDot.image(for: [dot], colors: colors)
             let reference = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(single.tiffRepresentation)))
             let expected = try XCTUnwrap(reference.colorAt(x: reference.pixelsWide / 2, y: reference.pixelsHigh / 2))
             XCTAssertEqual(pixel(x), expected)
         }
-        for x in 12...17 { XCTAssertEqual(pixel(CGFloat(x))?.alphaComponent, 0) }
+        for x in Int(cell / 2 + 4.5)..<Int(1.5 * cell - 4.5) { XCTAssertEqual(pixel(CGFloat(x))?.alphaComponent, 0) }
     }
 
     func testDotTabsAndVisibilityKeys() {
         XCTAssertEqual(StatusDot.ram.tabs, [.ram])
-        XCTAssertEqual(StatusDot.cpu.tabs, [.cpu, .gpu])
+        XCTAssertEqual(StatusDot.cpu.tabs, [.cpu])
+        XCTAssertEqual(StatusDot.gpu.tabs, [.gpu])
+        XCTAssertEqual(Metric.dotMetrics, [.ram, .cpu, .gpu])
         XCTAssertEqual(StatusDot.allCases.map(\.metric), Metric.dotMetrics)
         for visible: Set<Metric> in [[.ram], [.cpu], [.ram, .cpu]] {
             let dots = StatusDot.allCases.filter { visible.contains($0.metric) }
@@ -92,10 +143,10 @@ final class NavigationTests: XCTestCase {
     @MainActor
     func testSingleDotRendering() throws {
         _ = NSApplication.shared
-        let colors = DotColors(memory: 0, compute: 100)
+        let colors = DotColors(memory: 0, cpu: 100, gpu: 20)
         for dot in StatusDot.allCases {
             let image = StatusDot.image(for: [dot], colors: colors)
-            XCTAssertEqual(image.size, NSSize(width: 15, height: MenuBarImages.height))
+            XCTAssertEqual(image.size, NSSize(width: cell, height: MenuBarImages.height))
             XCTAssertFalse(image.isTemplate)
             let data = try XCTUnwrap(image.tiffRepresentation)
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
@@ -108,10 +159,24 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testUnavailableGPUIsNeutralAtCustomSpacing() throws {
+        _ = NSApplication.shared
+        let image = StatusDot.image(for: StatusDot.allCases, colors: DotColors(gpu: nil), dotGap: 16)
+        XCTAssertEqual(image.size.width, 75)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        let color = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide * 5 / 6,
+                                                y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(color.alphaComponent, 0)
+        XCTAssertLessThan(color.alphaComponent, 1)
+        XCTAssertEqual(color.redComponent, color.greenComponent, accuracy: 0.03)
+        XCTAssertEqual(color.greenComponent, color.blueComponent, accuracy: 0.03)
+    }
+
+    @MainActor
     func testDotWatchdogChecksWholeWindowOnEachDisplay() {
         let screens = [NSRect(x: 0, y: 0, width: 1440, height: 900),
                        NSRect(x: -1280, y: -100, width: 1280, height: 800)]
-        let dot = NSRect(x: -1280, y: 678, width: 15, height: 22)
+        let dot = NSRect(x: -1280, y: 678, width: cell, height: 22)
         XCTAssertFalse(MenuBarController.dotIsOnScreen(dot, screens: screens, count: 2))
         XCTAssertTrue(MenuBarController.dotIsOnScreen(dot, screens: screens))
         XCTAssertTrue(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: 1500, dy: 200), screens: screens))
@@ -119,6 +184,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.offsetBy(dx: 0, dy: 22), screens: screens))
         XCTAssertFalse(MenuBarController.dotIsOnScreen(dot.insetBy(dx: 1, dy: 0), screens: screens))
         XCTAssertFalse(MenuBarController.dotIsOnScreen(nil, screens: screens))
+        for dots in [[StatusDot.ram], [.cpu], [.gpu], StatusDot.allCases] {
+            for pitch: CGFloat in [11, 13, 25] {
+                let layout = MenuBarGroupLayout(visibleDots: dots, showWatts: true, showTemperature: false,
+                                                showBattery: false, showFans: false, widths: MenuBarGroupImage.widths,
+                                                dotGap: pitch - 9)
+                let frame = layout.dotFrame
+                XCTAssertTrue(MenuBarController.dotIsOnScreen(frame, screens: screens, count: dots.count, dotCellWidth: pitch))
+                XCTAssertFalse(MenuBarController.dotIsOnScreen(frame.insetBy(dx: 1, dy: 0), screens: screens,
+                                                               count: dots.count, dotCellWidth: pitch))
+            }
+        }
     }
 
     @MainActor
@@ -166,27 +242,143 @@ final class NavigationTests: XCTestCase {
         XCTAssertNil(swipe.step(dx: 40, dy: 2, time: 1.2, phase: [], momentum: true))
     }
 
-    func testFanWarningUsesFastestAvailableReadingAndDistinguishesZero() {
-        let sample = FanReading(time: Date(), first: 1220, second: 3000)
-        XCTAssertEqual(sample.readout(threshold: 3000), FanReadout(rpm: 3000, warning: true))
-        XCTAssertEqual(sample.readout(threshold: 3100), FanReadout(rpm: 3000, warning: false))
-        let stopped = FanReading(time: Date(), first: nil, second: 0)
-        XCTAssertEqual(stopped.readout(threshold: 1000), FanReadout(rpm: 0, warning: false))
-        XCTAssertNil(FanReading(time: Date(), first: nil, second: nil).readout(threshold: 1000))
+    @MainActor
+    func testFanMenuImagesAreAlwaysTemplates() {
+        _ = NSApplication.shared
+        for reading: FanReadout in [.off, .running(rpm: 7826, partial: false),
+                                    .running(rpm: 20000, partial: true), .unavailable] {
+            let image = FanImage.image(for: reading)
+            XCTAssertTrue(image.isTemplate)
+            XCTAssertEqual(image.size.width, FanImage.width)
+            XCTAssertNotNil(image.tiffRepresentation)
+        }
+    }
+
+    func testFanReadoutUsesFastestAvailableReadingAndDistinguishesZero() {
+        let sample = FanReading(time: Date(), first: 1220, second: 3000, expectedFanCount: 2)
+        XCTAssertEqual(sample.readout, .running(rpm: 3000, partial: false))
+        let stopped = FanReading(time: Date(), first: 0, second: nil, expectedFanCount: 1)
+        XCTAssertEqual(stopped.readout, .off)
+        XCTAssertEqual(FanReading(time: Date(), first: nil, second: 0).readout, .unavailable)
+        XCTAssertEqual(FanReading(time: Date(), first: nil, second: nil).readout, .unavailable)
     }
 
     func testPreferredPointOverridesSyntheticMidpoint() {
-        let bounds = CGRect(x: 0, y: 0, width: 30, height: 22)
+        let bounds = CGRect(x: 0, y: 0, width: 2 * cell, height: 22)
         let geometry = DotGeometry(imageRect: bounds, visible: [.ram, .cpu])
-        let syntheticMid = CGPoint(x: 15, y: 11)
+        let syntheticMid = CGPoint(x: cell, y: 11)
         // Pointer over left RAM dot must win over synthetic center event.
-        let left = DotGeometry.preferredPoint(pointer: CGPoint(x: 7.5, y: 11), event: syntheticMid, in: bounds)
+        let left = DotGeometry.preferredPoint(pointer: CGPoint(x: cell / 2, y: 11), event: syntheticMid, in: bounds)
         XCTAssertEqual(left.flatMap { geometry.hit(at: $0.x) }, .ram)
-        // Pointer over right CPU/GPU dot selects compute dot.
-        let right = DotGeometry.preferredPoint(pointer: CGPoint(x: 22.5, y: 11), event: syntheticMid, in: bounds)
+        // Pointer over right CPU dot selects CPU.
+        let right = DotGeometry.preferredPoint(pointer: CGPoint(x: 1.5 * cell, y: 11), event: syntheticMid, in: bounds)
         XCTAssertEqual(right.flatMap { geometry.hit(at: $0.x) }, .cpu)
         // Pointer far away falls back to event point inside bounds.
         let fallback = DotGeometry.preferredPoint(pointer: CGPoint(x: 500, y: 500), event: CGPoint(x: 5, y: 11), in: bounds)
         XCTAssertEqual(fallback.flatMap { geometry.hit(at: $0.x) }, .ram)
+    }
+
+    @MainActor
+    func testFixedReadoutWidths() throws {
+        _ = NSApplication.shared
+        func reference(_ text: String, size: CGFloat) -> CGFloat {
+            ceil(MenuBarImages.width(of: text, attributes: [.font: MenuBarImages.font(ofSize: size)]))
+        }
+        let wattsWidth = max(reference("888W", size: 11), reference("—", size: 11))
+        for (input, total): (Int?, Int) in [(nil, 5), (9, 5), (10, 45), (99, 99), (100, 120), (1000, 1234)] {
+            let image = WattsImage.image(for: .init(dcIn: input, systemTotal: total))
+            XCTAssertEqual(image.size.width, wattsWidth)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+            XCTAssertGreaterThan(bitmap.pixelsWide, 0)
+        }
+        let tempWidth = max(reference("888°", size: 11), reference("—", size: 11))
+        for (cpu, gpu): (Int?, Int?) in [(nil, nil), (9, 9), (65, 82), (100, 105), (1000, 1000)] {
+            let image = TemperatureImage.image(for: .init(cpu: cpu, gpu: gpu))
+            XCTAssertEqual(image.size.width, tempWidth)
+            XCTAssertNotNil(image.tiffRepresentation)
+        }
+        for charge in [5, 50, 100] {
+            let image = BatteryImage.image(for: charge, level: .normal)
+            XCTAssertEqual(image.size.width, reference("100%", size: 14))
+            XCTAssertNotNil(image.tiffRepresentation)
+        }
+        XCTAssertEqual(FanImage.width, reference("0000", size: 11) + (MenuBarLayout.compactMenuBar ? 15 : 17))
+    }
+
+    func testGroupVisibilityCentersAndBoundaries() throws {
+        let segments: [MenuBarSegment] = [.ramDot, .cpuDot, .gpuDot, .watts, .temperature, .battery, .fans]
+        let metrics: [Metric] = [.ram, .cpu, .gpu, .energy, .thermal, .battery, .fans]
+        let widths: [CGFloat] = [cell, cell, cell, 29, 24, 38, 42]
+        for mask in 0..<128 {
+            func shown(_ i: Int) -> Bool { mask & (1 << i) != 0 }
+            let dots = StatusDot.allCases.indices.reversed().filter(shown).map { StatusDot.allCases[$0] }
+            let base = MenuBarGroupLayout(visibleDots: dots, showWatts: shown(3), showTemperature: shown(4),
+                                          showBattery: shown(5), showFans: shown(6),
+                                          widths: .init(watts: 29, temperature: 24, battery: 38, fans: 42))
+            let expected = segments.indices.filter(shown).map { segments[$0] }
+            XCTAssertEqual(base.items.map(\.segment), expected)
+            for origin: CGFloat in [-1260.5, 0, 1920] {
+                let layout = base.offsetBy(CGPoint(x: origin, y: 700))
+                var x = origin
+                for i in segments.indices {
+                    guard shown(i) else {
+                        XCTAssertNil(layout.center(for: metrics[i]))
+                        continue
+                    }
+                    if x > origin && i >= 3 { x += 7 }
+                    let center = x + widths[i] / 2
+                    XCTAssertEqual(layout.center(for: metrics[i]), center)
+                    XCTAssertEqual(layout.hit(at: center), segments[i])
+                    x += widths[i]
+                }
+                XCTAssertEqual(layout.totalWidth, x - origin)
+                XCTAssertEqual(layout.hit(at: origin - 100), expected.first)
+                XCTAssertEqual(layout.hit(at: x + 100), expected.last)
+                XCTAssertNil(layout.hit(at: .nan))
+                XCTAssertNil(layout.hit(at: .infinity))
+                for (left, right) in zip(layout.items, layout.items.dropFirst()) {
+                    let split = (left.frame.maxX + right.frame.minX) / 2
+                    XCTAssertEqual(layout.hit(at: split.nextDown), left.segment)
+                    XCTAssertEqual(layout.hit(at: split), right.segment)
+                    XCTAssertEqual(layout.hit(at: right.frame.minX), right.segment)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testGroupBitmapAndSyntheticClicks() throws {
+        _ = NSApplication.shared
+        let widths = MenuBarGroupImage.widths
+        let layout = MenuBarGroupLayout(visibleDots: StatusDot.allCases, showWatts: true, showTemperature: true,
+                                        showBattery: true, showFans: true, widths: widths, height: MenuBarImages.height)
+        let image = MenuBarGroupImage.make(layout: layout, dots: .init(memory: 0, cpu: 100, gpu: 20),
+                                           watts: .init(dcIn: 1000, systemTotal: 1234),
+                                           temperature: .init(cpu: 1000, gpu: 1000),
+                                           battery: .init(charge: 50, flow: .gaining),
+                                           fans: .running(rpm: 20000, partial: true))
+        XCTAssertFalse(image.isTemplate)
+        XCTAssertEqual(image.size.width, layout.totalWidth)
+        let content = 3 * cell + widths.watts + widths.temperature + widths.battery + widths.fans
+        XCTAssertEqual(layout.totalWidth, content + 4 * 7)
+        XCTAssertLessThan(layout.totalWidth, content + 4 * 16)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        let scale = CGFloat(bitmap.pixelsWide) / image.size.width
+        func alpha(_ x: Int, _ y: Int) -> CGFloat {
+            bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0
+        }
+        let bounds = CGRect(origin: .zero, size: image.size)
+        let synthetic = CGPoint(x: bounds.midX, y: bounds.midY)
+        for (segment, frame) in layout.items {
+            let pointer = CGPoint(x: frame.midX, y: frame.midY)
+            let local = try XCTUnwrap(DotGeometry.preferredPoint(pointer: pointer, event: synthetic, in: bounds))
+            XCTAssertEqual(layout.hit(at: local.x), segment)
+            let columns = Int(frame.minX * scale)..<Int(frame.maxX * scale)
+            XCTAssertTrue(columns.contains { x in (0..<bitmap.pixelsHigh).contains { alpha(x, $0) > 0 } })
+        }
+        for x in [cell / 2, 1.5 * cell, 2.5 * cell] {
+            XCTAssertEqual(alpha(Int(x * scale), bitmap.pixelsHigh / 2), 1)
+        }
+        XCTAssertEqual(alpha(Int(cell * scale), bitmap.pixelsHigh / 2), 0)
     }
 }

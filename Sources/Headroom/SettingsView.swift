@@ -22,8 +22,6 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    group("FANS") { FanControls(model: model, showSpeeds: true) }
-
                     group("HISTORY") {
                         SettingRow(
                             title: "Time span",
@@ -48,7 +46,7 @@ struct SettingsView: View {
                         // Umsortieren anders sortiert sind als das, was sie schalten.
                         ForEach(Metric.dotMetrics) { metric in
                             SettingRow(
-                                title: metric == .cpu ? "CPU + GPU dot" : "RAM dot",
+                                title: "\(metric.label) dot",
                                 note: dotNote(for: metric),
                                 divider: true
                             ) {
@@ -76,16 +74,33 @@ struct SettingsView: View {
                         }
                         SettingRow(
                             title: "Chip temperature",
-                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit.",
+                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit. Temperature history continues when hidden.",
                             divider: true
                         ) {
                             Switch(isOn: $model.showTemperature, accent: accent)
                         }
                         SettingRow(
+                            title: "Show fans in menu bar",
+                            note: "Shows the highest available speed. Fan history continues when hidden.",
+                            divider: true
+                        ) {
+                            Switch(isOn: $model.showFans, accent: accent)
+                        }
+                        SettingRow(
                             title: "Battery percentage",
-                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view."
+                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view.",
+                            divider: true
                         ) {
                             Switch(isOn: $model.showBattery, accent: accent)
+                        }
+                        SettingRow(title: "Item spacing",
+                                   note: "Gap between the dots as a group, power, temperature, battery and fans.",
+                                   divider: true) {
+                            spacingSlider($model.menuBarItemSpacing, setting: .item)
+                        }
+                        SettingRow(title: "Dot spacing",
+                                   note: "Edge-to-edge gap between the RAM, CPU and GPU dots.") {
+                            spacingSlider($model.menuBarDotSpacing, setting: .dot)
                         }
                         if model.dotsHidden {
                             // Sagen, statt raten lassen: die Punkte sind nicht abgestürzt,
@@ -95,7 +110,9 @@ struct SettingsView: View {
                         }
 
                         // Eine Geste ohne sichtbaren Griff findet niemand von selbst.
-                        Hint("Swipe sideways to switch tabs. Command-drag menu bar icons to reorder them. Hidden items come last. The CPU + GPU dot opens CPU.")
+                        Hint(MenuBarLayout.compactMenuBar
+                             ? "Each dot opens its own tab. The menu bar order is fixed — RAM, CPU, GPU, power, temperature, battery, then fans."
+                             : "Each dot opens its own tab. Command-drag menu bar items to reorder them.")
                             .padding(.top, 14)
                     }
 
@@ -173,11 +190,22 @@ struct SettingsView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    private func spacingSlider(_ value: Binding<Double>, setting: MenuBarSpacing) -> some View {
+        HStack(spacing: 8) {
+            Slider(value: value, in: setting.range, step: 1)
+                .frame(width: 112)
+                .accessibilityLabel(setting == .item ? "Item spacing" : "Dot spacing")
+            Text("\(Int(value.wrappedValue)) pt")
+                .font(.system(size: 12, design: .monospaced))
+                .frame(width: 40, alignment: .trailing)
+        }
+    }
+
     private func dotNote(for metric: Metric) -> String {
         switch metric {
-        case .ram: return "Wired and compressed memory as a share of RAM. System warnings raise the colour to amber or red."
-        case .cpu: return "The busier of CPU and GPU sets the colour, from cyan through green and yellow to red."
-        case .gpu: return "Graphics load, on the same scale as the processor dot."
+        case .ram: return "Active swapping makes the RAM dot hollow and can raise its colour to amber or red."
+        case .cpu: return "Smoothed CPU load across all cores, from cyan at idle to red at full load."
+        case .gpu: return "Smoothed graphics load. A grey dot means GPU readings are unavailable."
         case .energy, .battery, .thermal, .fans: return ""
         }
     }
@@ -269,50 +297,5 @@ private struct Segments<Value: Hashable>: View {
         }
         .padding(2)
         .background(Color.white.opacity(0.06), in: Capsule())
-    }
-}
-
-struct FanControls: View {
-    @ObservedObject var model: MonitorModel
-    var showSpeeds = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if showSpeeds {
-                let reading = model.fanTrace.last
-                HStack {
-                    Image(systemName: "fanblades.fill")
-                    Text("Fan 1  \(reading?.first.map(String.init) ?? "—") rpm     Fan 2  \(reading?.second.map(String.init) ?? "—") rpm")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Nebula.ink)
-            }
-            FanControlView(model: model, settings: showSpeeds)
-            Rectangle().fill(Nebula.hair).frame(height: 1)
-            if showSpeeds {
-                HStack {
-                    Text("Fan warning only")
-                    Slider(value: Binding(get: { Double(model.fanWarningRPM) },
-                                          set: { model.fanWarningRPM = Int($0) }),
-                           in: 1000...7000, step: 100)
-                        .tint(Nebula.pClusterCurve)
-                        .accessibilityLabel("Fan warning in rpm")
-                    Text("\(String(model.fanWarningRPM)) rpm")
-                        .monospacedDigit()
-                        .foregroundStyle(model.fanWarning ? Nebula.alert : Nebula.pClusterCurve)
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Nebula.ink)
-                .help("The fan icon turns amber at this speed. This warning only changes the display.")
-            }
-            HStack {
-                Text("Show fastest fan in menu bar")
-                Spacer()
-                Switch(isOn: $model.showFans, accent: Nebula.control)
-            }
-            .font(.system(size: 13))
-            .foregroundStyle(Nebula.ink)
-        }
     }
 }

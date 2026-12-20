@@ -31,35 +31,70 @@ final class SnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
 
         _ = NSApplication.shared
-        let model = MonitorModel.shared
-        let service = SimulatedFanService()
-        let fans = FanController(service: service)
-        await fans.tick()?.value
-        XCTAssertEqual(fans.status?.confirmedAuto, true)
-        var controls: some View {
-            FanControlView(model: model, settings: false, fans: fans)
-                .padding().frame(width: 384).background(Color.black)
-                .environment(\.colorScheme, .dark)
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom"
+        let file = support.appendingPathComponent(name).appendingPathComponent("pressure.json")
+        // A fresh isolated home gets ten minutes of simulated points. Preserve
+        // any existing data supplied for a real-history snapshot.
+        let seed = !FileManager.default.fileExists(atPath: file.path)
+        if seed {
+            let start = Date().addingTimeInterval(-604)
+            let points = (0..<150).map { i -> MemorySample in
+                var point = MemorySample(time: start.addingTimeInterval(Double(i * 4)), total: 1024,
+                                         appMemory: 512, wired: 120, compressed: 20, cachedFiles: 50,
+                                         free: 256, fileBacked: 100, swapTotal: 0, swapUsed: 0,
+                                         swapRate: 0, level: .normal)
+                if i == 60 {
+                    let gib: UInt64 = 1 << 30
+                    point.total = 16 * gib
+                    point.free = gib
+                    point.fileBacked = 2 * gib
+                    point.wired = 4 * gib
+                    point.compressed = 3 * gib
+                    point.appMemory = 6 * gib
+                    point.swapTotal = 2 * gib
+                    point.swapUsed = gib
+                    point.swapRate = 24 * 1_048_576
+                    point.level = .critical
+                }
+                point.fan1RPM = (70..<82).contains(i) ? nil : max(0, 3200 - 100 * abs(50 - i))
+                point.fan2RPM = max(0, 4100 - 100 * abs(60 - i))
+                return point
+            }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(points).write(to: file, options: .withoutOverwriting)
         }
-        try render(controls, name: "fans-connected-auto", into: output)
-        service.state = SimulatedFanService.settling(6212)
-        await fans.tick()?.value
-        XCTAssertEqual(fans.status?.confirmedSettling, 6212)
-        XCTAssertTrue(fans.busy)
-        try render(controls, name: "fans-connected-settling", into: output)
-        service.state = SimulatedFanService.snapshot(6212)
-        await fans.tick()?.value
-        XCTAssertEqual(fans.status?.confirmedManual, 6212)
-        try render(controls, name: "fans-connected-manual", into: output)
+        let model = MonitorModel.shared
+        if seed {
+            XCTAssertEqual(model.fanHistory.first?.first, 0)
+            XCTAssertEqual(try XCTUnwrap(model.fanHistory.dropFirst(60).first).second, 4100)
+            XCTAssertNotEqual(model.currentFanReading?.time, model.history.last?.time)
+        }
+        let scenarios: [(String, [(Int?, Int?)])] = [
+            ("off", [(0, 0), (0, 0), (0, 0)]),
+            ("single", [(0, nil), (1200, nil), (0, nil)]),
+            ("mixed", [(0, 0), (1200, 3100), (nil, 2100), (2300, nil), (0, 0)]),
+            ("missing-current", [(0, 0), (2100, 3300), (nil, nil)]),
+            ("unavailable", [(nil, nil), (nil, nil)])
+        ]
+        for (name, speeds) in scenarios {
+            let points = speeds.enumerated().map { index, pair in
+                FanReading(time: Date(timeIntervalSince1970: 1600000000 + Double(index * 32)),
+                           first: pair.0, second: pair.1)
+            }
+            let trace = FanTrace(points: points, historyPointInterval: 32, hoverIndex: .constant(nil),
+                                 marker: name == "mixed" ? 1 : nil, pinned: name == "mixed", togglePin: { _ in })
+                .frame(width: 348, height: 204).padding(18).background(Nebula.void)
+            try render(trace, name: "fans-" + name, into: output)
+        }
 
         model.popoverOpened()
         model.programsExpanded = true
-        settle(4)
+        try await Task.sleep(for: .seconds(4))
 
         var baseline: NSSize?
         for metric in Metric.allCases {
             model.metric = metric
-            settle(metric == .thermal ? 6 : 2)
+            try await Task.sleep(for: .seconds(metric == .thermal ? 6 : 2))
             let size = try render(PopoverView(model: model), name: metric.rawValue, into: output)
             if baseline == nil { baseline = size }
             XCTAssertEqual(size.width, 384)
@@ -67,6 +102,44 @@ final class SnapshotTests: XCTestCase {
             let pinned = try render(PopoverView(model: model, floating: true),
                                     name: "floating-" + metric.rawValue, into: output)
             XCTAssertEqual(pinned, size, "Floating " + metric.rawValue)
+        }
+        if seed {
+            model.metric = .ram
+            model.togglePin(at: 60)
+            let selected = model.history[try XCTUnwrap(model.pinnedIndex)]
+            XCTAssertEqual(selected.used, 13 << 30)
+            XCTAssertNotEqual(selected.used, model.sample.used)
+            XCTAssertEqual(selected.level, .critical)
+            XCTAssertEqual(selected.swapRate, 24 * 1_048_576)
+            // Check the three header lines and the held timestamp over the chart.
+            let ramHeld = try render(PopoverView(model: model), name: "ram-held", into: output)
+            XCTAssertEqual(ramHeld, baseline)
+            model.togglePin(at: nil)
+
+            model.metric = .fans
+            let recorded = model.fanHistory
+            model.togglePin(at: 0)
+            let stopped = try render(PopoverView(model: model), name: "fans-held-off", into: output)
+            XCTAssertEqual(stopped, baseline)
+            model.togglePin(at: nil)
+            model.togglePin(at: 60)
+            XCTAssertEqual(model.pinnedIndex, 60)
+            XCTAssertNil(model.timeline)
+            let held = try render(PopoverView(model: model), name: "fans-held", into: output)
+            XCTAssertEqual(held, baseline)
+            model.togglePin(at: nil)
+            XCTAssertFalse(model.pinned)
+            model.page = .settings
+            model.showFans = true
+            model.showFans = false
+            model.popoverClosed()
+            XCTAssertNil(model.menuBar.fans)
+            model.popoverOpened()
+            model.metric = .ram
+            model.metric = .fans
+            XCTAssertEqual(model.fanHistory, recorded)
+            let saved = try JSONDecoder().decode([MemorySample].self, from: Data(contentsOf: file))
+            XCTAssertEqual(saved.map(\.fanReading), recorded)
         }
         // Deterministische Power-Zustände für die Sichtprüfung und Höhenparität.
         model.metric = .energy

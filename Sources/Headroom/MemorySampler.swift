@@ -30,6 +30,7 @@ struct MemorySample: Identifiable, Codable {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
         case cpuPercent, gpuPercent, thermal
+        case fan1RPM, fan2RPM, fanBreakBefore
         case watts, dcInWatts, batteryPercent, cpuTemperature, gpuTemperature
     }
 
@@ -67,6 +68,14 @@ struct MemorySample: Identifiable, Codable {
     /// Nachzügler — ältere Aufzeichnungen laden unverändert.
     var cpuTemperature: Double?
     var gpuTemperature: Double?
+    var fan1RPM: Int? = nil
+    var fan2RPM: Int? = nil
+    /// First point after launch or wake, even if the interruption was short.
+    var fanBreakBefore: Bool?
+
+    var fanReading: FanReading {
+        FanReading(time: time, first: fan1RPM, second: fan2RPM, breakBefore: fanBreakBefore == true)
+    }
     /// Wärmezustand zum Messzeitpunkt — färbt die CPU- und GPU-Kurve rückwirkend,
     /// so wie `level` die Speicherkurve.
     var thermal: PressureLevel = .normal
@@ -99,6 +108,14 @@ struct MemorySample: Identifiable, Codable {
         batteryPercent = try c.decodeIfPresent(Double.self, forKey: .batteryPercent)
         cpuTemperature = try c.decodeIfPresent(Double.self, forKey: .cpuTemperature)
         gpuTemperature = try c.decodeIfPresent(Double.self, forKey: .gpuTemperature)
+        func rpm(_ key: CodingKeys) -> Int? {
+            guard let value = try? c.decodeIfPresent(Int.self, forKey: key),
+                  (0...20000).contains(value) else { return nil }
+            return value
+        }
+        fan1RPM = rpm(.fan1RPM)
+        fan2RPM = rpm(.fan2RPM)
+        fanBreakBefore = try? c.decodeIfPresent(Bool.self, forKey: .fanBreakBefore)
     }
 
     init(time: Date, total: UInt64, appMemory: UInt64, wired: UInt64, compressed: UInt64,

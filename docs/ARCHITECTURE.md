@@ -190,11 +190,30 @@ The request structure is a raw 80-byte buffer with fixed offsets. Rebuilt as a S
 struct it came to 76 bytes — Swift promises nothing about layout — and the driver
 rejected every call with `kIOReturnBadArgument`.
 
-Monitoring uses a read-only `SMCReader`. Manual fan control runs in the optional
-`HeadroomControlDaemon`. The app and daemon share the XPC protocol in `ControlShared`.
-The build signs the daemon first and records its SHA-256 digest in the app's
-`Info.plist` under `HeadroomControlSHA256`. Developer ID packaging repeats this
-sequence before signing the app so the installer can verify the bundled daemon.
+The app ships without a privileged helper or fan-control protocol. `SMCReader`
+only reads values, key names and metadata. It checks the complete 80-byte reply
+and the driver and SMC results before decoding any value.
+
+`FanTachometers` looks up only `FNum` (one unsigned byte), `F0Ac` and `F1Ac`
+(four-byte float or big-endian `fpe2`). Successful discovery is cached. Missing
+keys retry with exponential delays up to 60 seconds. Physical slots stay fixed.
+Finite readings from 0 through 20,000 RPM are rounded to the nearest integer,
+with a floor of 1 for positive speeds. Only a measured zero means Off. A known
+count of zero hides the item. Unknown counts and counts above two can yield
+partial positive speeds but cannot establish that all fans are off.
+
+The pressure timer takes one fresh reading per retained system sample, after
+the CPU sampler has a baseline. Each `MemorySample` stores its original time
+and independent optional `fan1RPM` and `fan2RPM` fields in `pressure.json`.
+The 450-point limit gives nominal intervals of 2, 4, 8, 16 and 32 seconds.
+The graph breaks at missing values, long gaps and the first point after a
+restart, wake or clock rollback. Short activity between samples can be missed.
+
+The FANS tab and optional menu item share a live reading refreshed about every
+two seconds while visible. A due history point supplies that same live reading.
+Restoring history never populates live state. Closing the panel and hiding the
+item preserve the recorded window. No fan timer, temperature sweep or separate
+persistence path is needed.
 
 Battery figures come from two places because neither is enough: `IOPSCopyPowerSources`
 for charge, source and remaining time (push-based, no polling), `AppleSmartBattery` in

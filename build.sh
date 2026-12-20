@@ -34,13 +34,6 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
 
-# Der Lüfterhelfer wird separat autorisiert. Sein Hash ist Teil der
-# signierten Info.plist. Die Einrichtung prüft die exakten Bytes erneut.
-CONTROL="$APP/Contents/MacOS/HeadroomControlDaemon"
-cp .build/release/HeadroomControlDaemon "$CONTROL"
-codesign --force --options runtime --sign - "$CONTROL"
-CONTROL_SHA256=$(/usr/bin/shasum -a 256 "$CONTROL" | /usr/bin/cut -d ' ' -f 1)
-
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -48,7 +41,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <!-- CFBundleName steuert auch den Ablageort der Aufzeichnungen unter
          ~/Library/Application Support. Deshalb bleibt er kurz und stabil. -->
-    <key>HeadroomControlSHA256</key>    <string>$CONTROL_SHA256</string>
     <key>CFBundleName</key>              <string>Headroom</string>
     <key>CFBundleDisplayName</key>       <string>Headroom</string>
     <key>CFBundleIdentifier</key>        <string>$BUNDLE_ID</string>
@@ -69,9 +61,6 @@ PLIST
 
 # Ad-hoc-Signatur. Reicht für den Eigengebrauch und ist Voraussetzung dafür,
 # dass Mitteilungen und das Anmeldeobjekt funktionieren.
-# Von innen nach außen signieren: der Daemon zuerst, dann das Bundle. Andersherum
-# wird die äußere Signatur durch den nachträglich geänderten Inhalt ungültig.
-# `--deep` ist dafür nicht verlässlich.
 echo "==> Signiere…"
 codesign --force --options runtime --sign - "$APP"
 codesign --verify --deep --strict "$APP"

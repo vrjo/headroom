@@ -34,12 +34,6 @@ VERSION="$VERSION" ./build.sh
 # ausgelieferte DMG enthielt also eine App ohne die vorgesehene Signatur.
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     echo "==> Signiere die App mit Entwickler-ID…"
-    CONTROL="$APP/Contents/MacOS/HeadroomControlDaemon"
-    codesign --force --options runtime --timestamp \
-        --sign "$SIGN_IDENTITY" "$CONTROL"
-    # Die Entwickler-Signatur ändert die Bytes, die der Installer prüft.
-    CONTROL_SHA256=$(/usr/bin/shasum -a 256 "$CONTROL" | /usr/bin/cut -d ' ' -f 1)
-    /usr/bin/plutil -replace HeadroomControlSHA256 -string "$CONTROL_SHA256" "$APP/Contents/Info.plist"
     codesign --force --options runtime --timestamp \
         --sign "$SIGN_IDENTITY" "$APP"
     codesign --verify --deep --strict --verbose=2 "$APP"

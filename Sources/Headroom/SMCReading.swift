@@ -17,9 +17,14 @@ import IOKit
 /// Diese Klasse liest ausschließlich SMC-Werte.
 final class SMCReader {
     private var connection: io_connect_t = 0
-    var available: Bool { connection != 0 }
+    // Inject the same fixed-size buffer interface for transport and decoding tests.
+    typealias Transport = ([UInt8], inout [UInt8], inout Int) -> kern_return_t
+    private let transport: Transport?
+    var available: Bool { connection != 0 || transport != nil }
 
-    init() {
+    init(transport: Transport? = nil) {
+        self.transport = transport
+        guard transport == nil else { return }
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         guard service != 0 else { return }
         defer { IOObjectRelease(service) }
@@ -46,6 +51,24 @@ final class SMCReader {
         let bytes = Array(out[Offset.bytes..<(Offset.bytes + 4)])
         let value = Double(bytes.withUnsafeBytes { $0.loadUnaligned(as: Float.self) })
         return value.isFinite ? value : nil
+    }
+
+    func uint8(_ key: String) -> UInt8? {
+        guard let info = info(key), info.type == "ui8 ", info.size == 1,
+              let out = call(key: fourCC(key), selector: Selector.readKey, size: 1) else { return nil }
+        return out[Offset.bytes]
+    }
+
+    /// Big-endian unsigned fixed point with two fractional bits.
+    func fpe2(_ key: String) -> Double? {
+        guard let info = info(key) else { return nil }
+        return fpe2(key, info: info)
+    }
+
+    func fpe2(_ key: String, info: Info) -> Double? {
+        guard info.type == "fpe2", info.size == 2,
+              let out = call(key: fourCC(key), selector: Selector.readKey, size: 2) else { return nil }
+        return Double(Int(out[Offset.bytes]) * 256 + Int(out[Offset.bytes + 1])) / 4
     }
 
     /// Alle Schlüsselnamen. Teuer — nur beim Start aufrufen, nie im Takt.
@@ -75,7 +98,7 @@ final class SMCReader {
     }
 
     private func call(key: UInt32, selector: UInt8, size: UInt32 = 0, index: UInt32 = 0) -> [UInt8]? {
-        guard connection != 0 else { return nil }
+        guard available else { return nil }
         var input = [UInt8](repeating: 0, count: Offset.total)
         var output = [UInt8](repeating: 0, count: Offset.total)
         write32(&input, Offset.key, key)
@@ -84,16 +107,22 @@ final class SMCReader {
         input[Offset.data8] = selector
 
         var outputSize = Offset.total
-        let result = input.withUnsafeBytes { inputPointer in
-            output.withUnsafeMutableBytes { outputPointer in
-                IOConnectCallStructMethod(
-                    connection, 2,
-                    inputPointer.baseAddress!, Offset.total,
-                    outputPointer.baseAddress!, &outputSize
-                )
+        let result: kern_return_t
+        if let transport {
+            result = transport(input, &output, &outputSize)
+        } else {
+            result = input.withUnsafeBytes { inputPointer in
+                output.withUnsafeMutableBytes { outputPointer in
+                    IOConnectCallStructMethod(
+                        connection, 2,
+                        inputPointer.baseAddress!, Offset.total,
+                        outputPointer.baseAddress!, &outputSize
+                    )
+                }
             }
         }
-        guard result == kIOReturnSuccess, output[Offset.result] == 0 else { return nil }
+        guard result == kIOReturnSuccess, outputSize == Offset.total,
+              output.count == Offset.total, output[Offset.result] == 0 else { return nil }
         return output
     }
 

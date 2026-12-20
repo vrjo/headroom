@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Combine
 
 @main
 struct HeadroomApp: App {
@@ -59,10 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = MonitorModel.shared
         let controller = MenuBarController(model: model)
         Self.menuBar = controller
-        fanObservation = FanController.shared.$indicator.removeDuplicates().sink { [weak self] label in
-            self?.showFanAction(label)
-        }
-        FanController.shared.start()
 
         // Erst außerhalb des laufenden Start-/Layout-Durchgangs in die Systemleiste
         // eingreifen. AppKit baut an dieser Stelle selbst seine Fensterhierarchie auf;
@@ -80,37 +75,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 controller?.anchorScreenX(for: metric)
             }
         }
-    }
-
-    private var fanObservation: AnyCancellable?
-    private var fanAction: NSStatusItem?
-
-    private func showFanAction(_ label: String?) {
-        guard let label else {
-            if let fanAction { NSStatusBar.system.removeStatusItem(fanAction) }
-            fanAction = nil
-            return
-        }
-        if fanAction == nil {
-            fanAction = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        }
-        let button = fanAction?.button
-        button?.title = "\(label) → Auto"
-        button?.toolTip = "Click to restore macOS fan control"
-        button?.target = self
-        button?.action = #selector(restoreFans)
-    }
-
-    @objc private func restoreFans() {
-        FanController.shared.releaseToAuto()
-    }
-
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task {
-            await FanController.shared.shutdown()
-            sender.reply(toApplicationShouldTerminate: true)
-        }
-        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

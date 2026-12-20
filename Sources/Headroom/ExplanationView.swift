@@ -41,11 +41,11 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "What do the two dots mean?",
+                        title: "What do the three dots mean?",
                         text: """
-                        **RAM** shows wired and compressed memory as a share of installed RAM. A system warning or critical pressure raises the colour to amber or red.
+                        **RAM** shows wired and compressed memory as a share of installed RAM. System warnings and active swap can raise the colour to amber or red. A hollow centre means active swap.
 
-                        **CPU + GPU** follows the higher of the two smoothed utilisation readings. Both dots progress from cyan through green and yellow to red. Open the separate tabs for exact readings.
+                        **CPU** and **GPU** show their own smoothed utilisation. Each dot goes from cyan through green and yellow to red. A grey GPU dot means the reading is unavailable. Click a dot to open its tab.
                         """
                     )
 

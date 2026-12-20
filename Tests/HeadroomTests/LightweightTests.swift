@@ -2,15 +2,117 @@ import XCTest
 @testable import Headroom
 
 final class LightweightTests: XCTestCase {
-    func testInterruptionAllowsOneDelayedReadUntilRecovery() throws {
-        var recovery = HelperRecovery()
-        XCTAssertGreaterThanOrEqual(HelperRecovery.delay, 1)
-        let first = try XCTUnwrap(recovery.reserve())
-        for _ in 0..<100 { XCTAssertNil(recovery.reserve()) }
-        XCTAssertEqual(recovery.ticket, first)
-        recovery.reset()
-        XCTAssertNil(recovery.ticket)
-        XCTAssertNotEqual(try XCTUnwrap(recovery.reserve()), first)
+    func testBackgroundTemperatureHistory() {
+        func check(due: Bool, shown: Bool, live: Bool, expectedReads: Int,
+                   cpu: Double? = 65, gpu: Double? = 45, line: UInt = #line) {
+            var fresh = MemorySample(time: .distantPast, total: 0, appMemory: 0, wired: 0, compressed: 0,
+                                     cachedFiles: 0, free: 0, fileBacked: 0, swapTotal: 0, swapUsed: 0,
+                                     swapRate: 0, level: .normal)
+            fresh.cpuTemperature = 70
+            fresh.gpuTemperature = 50
+            var reads = 0
+            TemperatureHistory.fillIfNeeded(&fresh, historyDue: due, showTemperature: shown,
+                                            thermalTimerActive: live) {
+                reads += 1
+                return ThermalSampler.Reading(available: cpu != nil || gpu != nil, cpuMax: cpu, gpuMax: gpu)
+            }
+            XCTAssertEqual(reads, expectedReads, line: line)
+            XCTAssertEqual(fresh.cpuTemperature, expectedReads == 0 ? 70 : cpu, line: line)
+            XCTAssertEqual(fresh.gpuTemperature, expectedReads == 0 ? 50 : gpu, line: line)
+        }
+
+        check(due: false, shown: false, live: false, expectedReads: 0)
+        check(due: true, shown: false, live: false, expectedReads: 1)
+        check(due: true, shown: false, live: false, expectedReads: 1, cpu: nil)
+        check(due: true, shown: false, live: false, expectedReads: 1, gpu: nil)
+        check(due: true, shown: false, live: false, expectedReads: 1, cpu: nil, gpu: nil)
+        for due in [false, true] {
+            check(due: due, shown: true, live: false, expectedReads: 0)
+            check(due: due, shown: false, live: true, expectedReads: 0)
+            check(due: due, shown: true, live: true, expectedReads: 0)
+        }
+    }
+
+    private func thermalSampler(_ values: [String: Float]) -> ThermalSampler {
+        let keys = values.keys.sorted()
+        let smc = SMCReader(transport: { input, output, _ in
+            // SMC key enumeration uses a big-endian count and little-endian FourCCs.
+            if input[42] == 8 {
+                let index = input.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 44, as: UInt32.self) }
+                output[0..<4] = ArraySlice(keys[Int(index)].utf8.reversed())
+                return 0
+            }
+            XCTAssertEqual(input[42], 5)
+            let key = String(decoding: input[0..<4].reversed(), as: UTF8.self)
+            if key == "#KEY" {
+                withUnsafeBytes(of: UInt32(keys.count).bigEndian) { output.replaceSubrange(48..<52, with: $0) }
+            } else if let value = values[key] {
+                withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
+            } else {
+                XCTFail("Unexpected SMC read of \(key)")
+                output[40] = 1
+            }
+            return 0
+        })
+        return ThermalSampler(smc: smc)
+    }
+
+    func testTemperaturesWithoutTCMz() {
+        let sampler = thermalSampler(["Tp01": 62, "Tp02": 79, "Tg01": 55, "Tg02": 49])
+        for detailed in [false, true] {
+            let reading = sampler.sample(detailed: detailed)
+            XCTAssertTrue(reading.available)
+            XCTAssertEqual(reading.cpuMax, 79)
+            XCTAssertEqual(reading.gpuMax, 55)
+        }
+    }
+
+    func testTemperatureAvailabilityDependsOnPlausibleReadings() {
+        let cpu = thermalSampler(["TCMz": 200, "Tp01": 60, "Te01": 67]).sample()
+        XCTAssertTrue(cpu.available)
+        XCTAssertEqual(cpu.cpuMax, 67)
+        XCTAssertNil(cpu.gpuMax)
+
+        let gpu = thermalSampler(["Tg01": 58]).sample()
+        XCTAssertTrue(gpu.available)
+        XCTAssertNil(gpu.cpuMax)
+        XCTAssertEqual(gpu.gpuMax, 58)
+
+        let invalid = thermalSampler(["TCMz": .nan, "Tp01": 10, "Te01": 120, "Tg01": 0]).sample()
+        XCTAssertFalse(invalid.available)
+        XCTAssertNil(invalid.cpuMax)
+        XCTAssertNil(invalid.gpuMax)
+    }
+
+    func testMemoryPressureAndSwap() {
+        var hold = SwapHold()
+        let mib: Double = 1024 * 1024
+        func check(_ seconds: Double, rate: Double = 0,
+                   level: PressureLevel = .normal, pressure: Double = 21,
+                   expected: Int, state: SwapState, line: UInt = #line) {
+            let floor = hold.floor(rate: rate, at: Date(timeIntervalSince1970: seconds))
+            let result = DotColors.memoryAssessment(pressurePercent: pressure, level: level,
+                                                     activeFloor: floor)
+            XCTAssertEqual(result.memory, expected, line: line)
+            XCTAssertEqual(result.swap, state, line: line)
+        }
+
+        check(0, expected: 21, state: .none)
+        check(1, level: .warning, expected: 72, state: .none)
+        check(2, level: .critical, expected: 95, state: .none)
+        check(3, level: .warning, pressure: 89, expected: 89, state: .none)
+        check(4, expected: 21, state: .none)
+        check(5, rate: mib - 1, expected: 21, state: .none)
+        check(6, rate: mib, expected: 72, state: .active)
+        check(7, rate: 16 * mib - 1, expected: 72, state: .active)
+        check(10.99, expected: 72, state: .active)
+        check(11, expected: 21, state: .none)
+        check(12, rate: 16 * mib, expected: 95, state: .active)
+        check(15, expected: 95, state: .active)
+        check(16, expected: 21, state: .none)
+        check(20, rate: mib, level: .critical, expected: 95, state: .active)
+        check(19, expected: 21, state: .none)
+        check(21, expected: 21, state: .none)
     }
 
     func testCPUUsesWholeMachineCapacity() {
@@ -33,13 +135,86 @@ final class LightweightTests: XCTestCase {
         XCTAssertTrue(guardState.permits("C", at: .zero, time: 24))
     }
 
-    func testTwoDotsRepresentThreeDistinctTabs() {
+    func testIndependentDotReadings() {
         XCTAssertEqual(StatusDot.allCases.map(\.metric), Metric.dotMetrics)
         XCTAssertEqual(StatusDot.ram.tabs, [.ram])
-        XCTAssertEqual(StatusDot.cpu.tabs, [.cpu, .gpu])
-        let colors = DotColors(memory: 19, compute: 91)
+        XCTAssertEqual(StatusDot.cpu.tabs, [.cpu])
+        let colors = DotColors(memory: 19, cpu: 91, gpu: 42)
         XCTAssertEqual(StatusDot.ram.level(in: colors), 19)
         XCTAssertEqual(StatusDot.cpu.level(in: colors), 91)
+        XCTAssertEqual(StatusDot.gpu.level(in: colors), 42)
+        XCTAssertNil(StatusDot.gpu.level(in: DotColors(gpu: nil)))
+        XCTAssertEqual(StatusDot.gpu.level(in: DotColors(gpu: 0)), 0)
+    }
+
+    @MainActor
+    func testDotMigration() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let all: Set<Metric> = [.ram, .cpu, .gpu]
+        let cases: [([String]?, Set<Metric>)] = [
+            (nil, all), ([], all), (["fans", "unknown"], all), (["ram", "cpu"], all),
+            (["ram"], [.ram]), (["cpu"], [.cpu]), (["gpu"], [.gpu]),
+            (["gpu", "ram", "thermal"], [.ram, .gpu]), (["cpu", "gpu"], [.cpu, .gpu])
+        ]
+        for (stored, expected) in cases {
+            defaults.removeObject(forKey: "dotSchemaVersion")
+            defaults.set(stored, forKey: "visibleDots")
+            XCTAssertEqual(MonitorModel.loadVisibleDots(from: defaults), expected)
+            XCTAssertEqual(defaults.integer(forKey: "dotSchemaVersion"), 2)
+            XCTAssertEqual(Set(defaults.stringArray(forKey: "visibleDots") ?? []), Set(expected.map(\.rawValue)))
+        }
+        defaults.set(["ram", "cpu"], forKey: "visibleDots")
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(MonitorModel.loadVisibleDots(from: reopened), [.ram, .cpu])
+    }
+
+    @MainActor
+    func testPublishedSpacingAndLastDotProtection() throws {
+        guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil else {
+            throw XCTSkip("Use an isolated CFFIXED_USER_HOME for MonitorModel.")
+        }
+        let model = MonitorModel.shared
+        let original = (model.menuBarItemSpacing, model.menuBarDotSpacing, model.visibleDots)
+        defer {
+            model.menuBarItemSpacing = original.0
+            model.menuBarDotSpacing = original.1
+            model.visibleDots = original.2
+        }
+        model.menuBarItemSpacing = .nan
+        model.menuBarDotSpacing = .infinity
+        XCTAssertEqual(model.menuBarItemSpacing, 7)
+        XCTAssertEqual(model.menuBarDotSpacing, 4)
+        model.menuBarItemSpacing = 25
+        model.menuBarDotSpacing = -1
+        XCTAssertEqual(model.menuBarItemSpacing, 20)
+        XCTAssertEqual(model.menuBarDotSpacing, 2)
+        XCTAssertEqual(UserDefaults.standard.double(forKey: "menuBarItemSpacing"), 20)
+        XCTAssertEqual(UserDefaults.standard.double(forKey: "menuBarDotSpacing"), 2)
+        model.visibleDots = Set(Metric.dotMetrics)
+        model.setDot(.gpu, visible: false)
+        XCTAssertEqual(MonitorModel.loadVisibleDots(from: .standard), [.ram, .cpu])
+        for metric in Metric.dotMetrics {
+            model.visibleDots = [metric]
+            XCTAssertFalse(model.canHideDot(metric))
+            model.setDot(metric, visible: false)
+            XCTAssertEqual(model.visibleDots, [metric])
+        }
+    }
+
+    func testSpacingPreferences() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for (setting, initial, upper) in [(MenuBarSpacing.dot, 4.0, 16.0), (.item, 7.0, 20.0)] {
+            XCTAssertEqual(setting.load(from: defaults), initial)
+            for (input, expected) in [(-1.0, 2.0), (100, upper), (5.6, 6), (.nan, initial), (.infinity, initial)] {
+                defaults.set(input, forKey: setting.rawValue)
+                XCTAssertEqual(setting.load(from: defaults), expected)
+                XCTAssertEqual(setting.normalized(input), expected)
+            }
+        }
     }
 
     func testRealTimesAndGapsHaveMatchingHitTargets() {
