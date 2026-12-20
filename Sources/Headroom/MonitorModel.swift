@@ -11,6 +11,7 @@ enum Page { case main, settings, explanation }
 enum Metric: String, CaseIterable, Identifiable {
     case ram, cpu, gpu, energy, battery, thermal, fans
     var id: String { rawValue }
+    func showsBatteryDetails(available: Bool) -> Bool { self == .battery && available }
     var label: String {
         switch self {
         // „POWER" statt „ENERGY": angezeigt werden Watt, also eine Leistung.
@@ -278,6 +279,7 @@ final class MonitorModel: ObservableObject {
     /// Menüleisten-Fenster denselben Zustand teilen.
     @Published var page: Page = .main {
         didSet {
+            syncChargeLimitVisibility()
             refreshFans()
             syncProcessPowerTracking(refreshIfActive: true)
         }
@@ -286,6 +288,7 @@ final class MonitorModel: ObservableObject {
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
         didSet {
+            syncChargeLimitVisibility()
             if oldValue == .energy && metric != .energy { syncProcessPowerTracking() }
             defaults.set(metric.rawValue, forKey: "metric")
             releaseTimeline()
@@ -311,7 +314,18 @@ final class MonitorModel: ObservableObject {
         historyFile.deletingLastPathComponent().appendingPathComponent("battery.json")
     }
 
-    @Published private(set) var battery = BatterySampler.Reading()
+    let chargeLimit = ChargeLimitController()
+    @Published private(set) var battery = BatterySampler.Reading() {
+        didSet {
+            chargeLimit.updateBattery(battery)
+            if oldValue.available != battery.available { syncChargeLimitVisibility() }
+        }
+    }
+
+    private func syncChargeLimitVisibility() {
+        chargeLimit.setVisible(isPopoverOpen && page == .main && metric.showsBatteryDetails(available: battery.available))
+    }
+
     /// Chiptemperatur. Bei geschlossener Ansicht knapp und im Sekundentakt, bei
     /// offener ausführlich und doppelt so oft — siehe `updateThermalTrace`.
     @Published private(set) var thermalReading = ThermalSampler.Reading()
@@ -755,6 +769,7 @@ final class MonitorModel: ObservableObject {
         // wenn sich etwas ändert — und bis der Ladestand um ein Prozent springt, kann
         // eine Viertelstunde vergehen. Ohne diese Zeile fehlte das Symbol so lange.
         battery = batterySampler.reading
+        chargeLimit.updateBattery(battery)
         updateBatteryReadout()
         // Auch bei geschlossenem Fenster mitschreiben — sonst hätte der Leak-Radar
         // keinen Verlauf und könnte gar nichts erkennen.
@@ -1230,6 +1245,7 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount += 1
         guard openSurfaceCount == 1 else { return }
         isPopoverOpen = true
+        syncChargeLimitVisibility()
         switch sectionStart {
         case .remember: break
         case .collapsed: programsExpanded = false
@@ -1290,6 +1306,7 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount -= 1
         guard openSurfaceCount == 0 else { return }
         isPopoverOpen = false
+        syncChargeLimitVisibility()
         syncProcessPowerTracking()
         quitGuard = QuitGuard()
         sparklines = [:]

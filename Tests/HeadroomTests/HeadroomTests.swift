@@ -1,3 +1,5 @@
+import ChargeLimitCore
+import SwiftUI
 import XCTest
 import Darwin
 @testable import Headroom
@@ -275,5 +277,261 @@ final class ProcessSafetyTests: XCTestCase {
 
         XCTAssertFalse(ProcessScanner().terminate(entry, style: .forced))
         XCTAssertTrue(child.isRunning)
+    }
+}
+
+@MainActor
+private final class LimitClientStub: ChargeLimitClient {
+    var installation: ChargeLimitInstaller.Status = .ready
+    var cancelInstall = false
+    var checks = 0
+    var prompts = 0
+    var reads = 0
+    var writes: [Int?] = []
+    var generations: [UInt64] = []
+    var state = ChargeLimitHelperState(generation: 0, lifecycle: .idle, targetPercent: nil, battLimit: .init())
+    var onApply: ((ChargeLimitHelperReply) async -> ChargeLimitHelperReply)?
+
+    func controller() -> ChargeLimitController {
+        let installer = ChargeLimitInstallation(checkStatus: { await self.check() },
+                                                installOrUpdate: { try await self.install() })
+        return ChargeLimitController(client: self, installer: installer, pollInterval: .milliseconds(10))
+    }
+
+    private func check() -> ChargeLimitInstaller.Status {
+        checks += 1
+        return installation
+    }
+
+    private func install() throws {
+        prompts += 1
+        if cancelInstall { throw CancellationError() }
+        installation = .ready
+    }
+
+    func report(_ lifecycle: JournalLifecycleState, target: Int = 60, actual: Int? = nil,
+                generation: UInt64 = 1, override: Bool = false) {
+        let records = actual.map { [BattLimitRecord(terminated: false, drain: true, isEOC: false,
+            noChargeToFull: true, owner: 0, reason: "manualChargeLimit", soc: $0)] } ?? []
+        state = .init(generation: generation, lifecycle: lifecycle,
+                      targetPercent: lifecycle == .idle ? nil : target,
+                      battLimit: .init(records: records), externalOverrideDetected: override)
+    }
+
+    func readState() async -> ChargeLimitHelperReply {
+        reads += 1
+        return .init(state: state)
+    }
+
+    func applyLimit(percent: Int, generation: UInt64) async -> ChargeLimitHelperReply {
+        writes.append(percent)
+        generations.append(generation)
+        report(.active, target: percent, actual: percent, generation: generation)
+        let reply = ChargeLimitHelperReply(state: state)
+        return await onApply?(reply) ?? reply
+    }
+
+    func disable(generation: UInt64) async -> ChargeLimitHelperReply {
+        writes.append(nil)
+        generations.append(generation)
+        report(.idle, generation: generation)
+        return .init(state: state)
+    }
+}
+
+final class ChargeLimitControllerTests: XCTestCase {
+    func testBatteryDetailsOnlyOnBatteryTabWithHardware() {
+        for metric in Metric.allCases {
+            XCTAssertFalse(metric.showsBatteryDetails(available: false))
+            XCTAssertEqual(metric.showsBatteryDetails(available: true), metric == .battery)
+        }
+    }
+
+    @MainActor
+    func testPassiveOpenAndCancelledEnable() async {
+        let client = LimitClientStub()
+        client.installation = .missing
+        let limit = client.controller()
+        XCTAssertFalse(limit.isEnabled)
+        XCTAssertEqual(limit.targetPercent, 60)
+        XCTAssertEqual(limit.previewPercent, 60)
+        XCTAssertEqual(client.checks, 0)
+        limit.setVisible(true)
+        await limit.operation?.value
+        XCTAssertEqual(client.checks, 1)
+        XCTAssertEqual(limit.status, .off)
+        XCTAssertEqual(client.reads, 0)
+        XCTAssertEqual(client.prompts, 0)
+
+        limit.beginDrag()
+        limit.updatePreview(35)
+        limit.endDrag()
+        XCTAssertEqual(limit.targetPercent, 50)
+        XCTAssertTrue(client.writes.isEmpty)
+        XCTAssertEqual(client.prompts, 0)
+        client.cancelInstall = true
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertFalse(limit.isEnabled)
+        XCTAssertFalse(limit.installing)
+        XCTAssertEqual(limit.status, .off)
+        XCTAssertEqual(client.prompts, 1)
+        XCTAssertTrue(client.writes.isEmpty)
+
+        client.installation = .needsUpdate
+        client.cancelInstall = false
+        limit.refresh()
+        await limit.operation?.value
+        XCTAssertEqual(client.prompts, 1)
+        XCTAssertEqual(client.reads, 0)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(client.prompts, 2)
+        XCTAssertEqual(client.writes, [50])
+        XCTAssertTrue(limit.isEnabled)
+    }
+
+    @MainActor
+    func testDragAndKeyboardSubmitOnlyChangedTargets() async {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        limit.updateBattery(.init(available: true, charge: 70, onAC: true))
+        limit.toggle()
+        XCTAssertEqual(limit.statusText, "Applying…")
+        await limit.operation?.value
+        XCTAssertEqual(limit.status, .draining(targetPercent: 60))
+        limit.beginDrag()
+        for value in 61...75 { limit.adjustTargetFromAccessibility(value) }
+        XCTAssertEqual(limit.previewPercent, 75)
+        XCTAssertEqual(limit.targetPercent, 60)
+        XCTAssertEqual(client.writes, [60])
+        limit.endDrag()
+        await limit.operation?.value
+        XCTAssertEqual(limit.status, .charging(targetPercent: 75))
+        limit.beginDrag()
+        limit.updatePreview(74)
+        limit.updatePreview(75)
+        limit.endDrag()
+        await limit.operation?.value
+        XCTAssertEqual(client.writes, [60, 75])
+
+        client.installation = .needsUpdate
+        limit.adjustTargetFromAccessibility(81)
+        await limit.operation?.value
+        XCTAssertEqual(client.prompts, 1)
+        XCTAssertEqual(limit.previewPercent, 80)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(client.writes, [60, 75, 80, nil])
+        XCTAssertTrue(zip(client.generations, client.generations.dropFirst()).allSatisfy(<))
+        XCTAssertEqual(limit.status, .off)
+        XCTAssertFalse(limit.isEnabled)
+    }
+
+    @MainActor
+    func testStatusAndHeaderRespectVerifiedLimitsOnly() async {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        _ = NSApplication.shared
+        let line = NSHostingView(rootView: EnergyPanel.chargeLimitStatusLine(for: limit).frame(width: 348))
+        func checkLine(_ text: String, lineNumber: UInt = #line) {
+            XCTAssertEqual(limit.statusText, text, line: lineNumber)
+            line.rootView = EnergyPanel.chargeLimitStatusLine(for: limit).frame(width: 348)
+            line.layoutSubtreeIfNeeded()
+            XCTAssertEqual(line.fittingSize, NSSize(width: 348, height: 16), line: lineNumber)
+        }
+        var battery = BatterySampler.Reading(available: true, charge: 70, isCharging: true,
+                                              onAC: true, minutesRemaining: 65, amperage: -200)
+        limit.updateBattery(battery)
+        checkLine("Off")
+        XCTAssertEqual(limit.batterySubtitle(for: battery), "Battery assisting")
+        client.report(.active, actual: 60)
+        limit.refresh()
+        await limit.operation?.value
+        checkLine("Draining to 60 %")
+        XCTAssertEqual(limit.batterySubtitle(for: battery), limit.statusText)
+        XCTAssertEqual(battery.state, "Battery assisting")
+        battery.amperage = 200
+        for (charge, text) in [(55.0, "Charging to 60 %"), (60.0, "Holding at 60 %")] {
+            battery.charge = charge
+            limit.updateBattery(battery)
+            checkLine(text)
+            XCTAssertEqual(limit.batterySubtitle(for: battery), text)
+            XCTAssertEqual(battery.minutesRemaining, 65)
+        }
+        battery.onAC = false
+        battery.isCharging = false
+        limit.updateBattery(battery)
+        checkLine("On battery")
+        XCTAssertEqual(limit.batterySubtitle(for: battery), "Discharging · 1:05 h")
+
+        battery.onAC = true
+        battery.isCharging = true
+        limit.updateBattery(battery)
+        for (lifecycle, text) in [(JournalLifecycleState.applying, "Applying…"), (.active, "Unverified"),
+                                  (.active, "macOS override"), (.restoreFailed, "Restore failed"), (.idle, "Off")] {
+            client.report(lifecycle, override: text == "macOS override")
+            limit.refresh()
+            await limit.operation?.value
+            checkLine(text)
+            XCTAssertEqual(limit.isEnabled, lifecycle != .idle)
+            XCTAssertEqual(limit.batterySubtitle(for: battery), "Charging · 1:05 h")
+            var deficit = battery
+            deficit.amperage = -200
+            XCTAssertEqual(limit.batterySubtitle(for: deficit), "Battery assisting")
+        }
+    }
+
+    @MainActor
+    func testOlderRepliesCannotUndoDisable() async throws {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        var resume: CheckedContinuation<Void, Never>?
+        client.onApply = { reply in
+            await withCheckedContinuation { resume = $0 }
+            return reply
+        }
+        limit.toggle()
+        let pending = limit.operation
+        for _ in 0..<100 where resume == nil { try await Task.sleep(for: .milliseconds(1)) }
+        let continuation = try XCTUnwrap(resume)
+        limit.toggle()
+        await limit.operation?.value
+        continuation.resume()
+        await pending?.value
+        XCTAssertEqual(limit.status, .off)
+        client.report(.active, actual: 60, generation: try XCTUnwrap(client.generations.first))
+        limit.refresh()
+        await limit.operation?.value
+        XCTAssertEqual(limit.status, .off)
+        XCTAssertFalse(limit.isEnabled)
+    }
+
+    @MainActor
+    func testPendingPollStopsOnConfirmationOrHide() async throws {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        limit.updateBattery(.init(available: true, charge: 60, onAC: true))
+        client.report(.applying)
+        limit.setVisible(true)
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "Applying…")
+        client.report(.active, actual: 60)
+        for _ in 0..<100 where client.reads < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(limit.status, .holding(targetPercent: 60))
+        try await Task.sleep(for: .milliseconds(35))
+        XCTAssertEqual(client.reads, 2)
+        client.report(.restoring, actual: 60)
+        limit.refresh()
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "Applying…")
+        limit.setVisible(false)
+        try await Task.sleep(for: .milliseconds(35))
+        XCTAssertEqual(client.reads, 3)
+        client.report(.idle)
+        limit.setVisible(true)
+        await limit.operation?.value
+        XCTAssertEqual(limit.status, .off)
+        XCTAssertEqual(client.prompts, 0)
     }
 }

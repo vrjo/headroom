@@ -87,7 +87,7 @@ struct NebulaSurface: View {
             }
             .padding(.bottom, 12)
 
-            Header(model: model)
+            Header(model: model, chargeLimit: model.chargeLimit)
 
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
@@ -226,6 +226,7 @@ private struct Aurora: View {
 
 private struct Header: View {
     @ObservedObject var model: MonitorModel
+    @ObservedObject var chargeLimit: ChargeLimitController
     /// Nur der flüchtige Zeiger. Der festgehaltene Moment gehört dem Modell — als
     /// `@State` ging er verloren, sobald die Ansicht neu entstand (Einstellungen,
     /// Anheften), während die Liste weiter die Vergangenheit zeigte.
@@ -497,10 +498,7 @@ private struct Header: View {
             return "chip temperature"
         case .battery:
             guard model.battery.charge != nil else { return "battery level unavailable" }
-            // Beim Zuschießen am Netzteil hat die Restzeit von macOS keine Bedeutung.
-            guard let minutes = model.battery.minutesRemaining,
-                  model.battery.state != "Battery assisting" else { return model.battery.state }
-            return "\(model.battery.state) · \(minutes / 60):\(String(format: "%02d", minutes % 60)) h"
+            return chargeLimit.batterySubtitle(for: model.battery)
         case .cpu:
             // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
             // mit Zusammenhang, nicht als große Zahl ohne Bezugsgröße.
@@ -1538,8 +1536,14 @@ private struct Footer: View {
 /// entfallen die letzten beiden Abschnitte vollständig.
 struct EnergyPanel: View {
     @ObservedObject var model: MonitorModel
+    @ObservedObject private var chargeLimit: ChargeLimitController
     @State private var frozenPowerOrder: [ProcessIdentity]?
     @State private var showAllProcesses = false
+
+    init(model: MonitorModel) {
+        self.model = model
+        chargeLimit = model.chargeLimit
+    }
 
     /// Begrenzt die Standardansicht, damit die bestehenden SMC-Werte (`POWER`)
     /// selbst bei Standard-Listenhöhe (280 pt) ohne blindes Scrollen sichtbar bleiben.
@@ -1612,14 +1616,12 @@ struct EnergyPanel: View {
                     .padding(.top, 12)
             }
 
-            if !showsPower {
-                if model.battery.available {
-                    batterySection
-                } else {
-                    Text("This Mac has no battery.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Nebula.mute)
-                }
+            if model.metric.showsBatteryDetails(available: model.battery.available) {
+                batterySection
+            } else if model.metric == .battery {
+                Text("This Mac has no battery.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
             }
         }
     }
@@ -1721,6 +1723,29 @@ struct EnergyPanel: View {
                 }
             }
 
+            section("CHARGE LIMIT") {
+                HStack(spacing: 10) {
+                    Slider(value: Binding(
+                        get: { Double(chargeLimit.previewPercent) },
+                        set: { chargeLimit.adjustTargetFromAccessibility(Int($0.rounded())) }
+                    ), in: 50...80, step: 1) { editing in
+                        if editing { chargeLimit.beginDrag() } else { chargeLimit.endDrag() }
+                    }
+                    .tint(Nebula.control)
+                    .accessibilityLabel("Charge limit")
+                    .accessibilityValue("\(chargeLimit.previewPercent) percent")
+                    Text("\(chargeLimit.previewPercent) %")
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Nebula.ink)
+                        .frame(width: 42, alignment: .trailing)
+                    Button(chargeLimit.isEnabled ? "Disable" : "Enable") { chargeLimit.toggle() }
+                        .controlSize(.small)
+                        .frame(width: 68)
+                }
+                .disabled(chargeLimit.installing)
+                Self.chargeLimitStatusLine(for: chargeLimit)
+            }
+
             if battery.adapterMaxWatts != nil {
                 section("ADAPTER") {
                     PanelRow(
@@ -1736,6 +1761,16 @@ struct EnergyPanel: View {
                 }
             }
         }
+    }
+
+    static func chargeLimitStatusLine(for limit: ChargeLimitController) -> some View {
+        Text(limit.statusText)
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(limit.statusTint)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 16)
     }
 
     /// Was jetzt fließt gegen das, was das Netzteil könnte. Die linke Zahl kommt aus
