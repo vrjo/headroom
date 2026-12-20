@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// between a settings list and settings someone can actually use.
 struct MetricReorderSession: Equatable {
     private(set) var dragged: Metric?
+    private(set) var dragToken: String?
     private(set) var previewOrder: [Metric]?
     private(set) var hoveredTarget: Metric?
 
@@ -21,14 +22,23 @@ struct MetricReorderSession: Equatable {
         dragged == metric && hoveredTarget != nil
     }
 
-    mutating func beginDrag(_ metric: Metric, base: [Metric]) {
+    @discardableResult
+    mutating func beginDrag(_ metric: Metric, base: [Metric], token: String = UUID().uuidString) -> String {
         dragged = metric
+        dragToken = token
         hoveredTarget = metric
         previewOrder = base
+        return token
     }
 
-    mutating func enter(target: Metric, base: [Metric]) -> Bool {
+    func matches(token: String?) -> Bool {
+        guard let dragToken, let token else { return false }
+        return dragToken == token
+    }
+
+    mutating func enter(target: Metric, base: [Metric], token: String? = nil) -> Bool {
         guard let source = dragged else { return false }
+        if let token, !matches(token: token) { return false }
         hoveredTarget = target
         let current = previewOrder ?? base
         if source == target {
@@ -46,7 +56,8 @@ struct MetricReorderSession: Equatable {
         previewOrder = nil
     }
 
-    mutating func commitDrop() -> [Metric]? {
+    mutating func commitDrop(token: String? = nil) -> [Metric]? {
+        if let token, !matches(token: token) { return nil }
         let committed = (dragged != nil && hoveredTarget != nil) ? previewOrder : nil
         cancel()
         return committed
@@ -54,6 +65,7 @@ struct MetricReorderSession: Equatable {
 
     mutating func cancel() {
         dragged = nil
+        dragToken = nil
         previewOrder = nil
         hoveredTarget = nil
     }
@@ -135,8 +147,10 @@ struct SettingsView: View {
                                 )
                             }
                             .onDrag {
-                                reorderSession.beginDrag(metric, base: model.canonicalMetricOrder)
-                                return NSItemProvider(object: metric.rawValue as NSString)
+                                let token = reorderSession.beginDrag(metric, base: model.canonicalMetricOrder)
+                                let provider = NSItemProvider(object: metric.rawValue as NSString)
+                                provider.suggestedName = token
+                                return provider
                             }
                             .onDrop(
                                 of: [.text],
@@ -370,9 +384,20 @@ private struct MetricReorderDropDelegate: DropDelegate {
     let baseOrder: () -> [Metric]
     let commit: ([Metric]) -> Void
 
+    private func matchingToken(in info: DropInfo) -> String? {
+        guard let expected = session.dragToken else { return nil }
+        let providers = info.itemProviders(for: [.text])
+        return providers.contains(where: { $0.suggestedName == expected }) ? expected : nil
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        matchingToken(in: info) != nil
+    }
+
     func dropEntered(info: DropInfo) {
+        guard let token = matchingToken(in: info) else { return }
         var next = session
-        let changed = next.enter(target: target, base: baseOrder())
+        let changed = next.enter(target: target, base: baseOrder(), token: token)
         if changed {
             withAnimation(.easeOut(duration: 0.16)) {
                 session = next
@@ -383,17 +408,20 @@ private struct MetricReorderDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .move)
+        guard matchingToken(in: info) != nil else { return DropProposal(operation: .forbidden) }
+        return DropProposal(operation: .move)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        if let finalOrder = session.commitDrop() {
+        guard let token = matchingToken(in: info) else { return false }
+        if let finalOrder = session.commitDrop(token: token) {
             commit(finalOrder)
         }
         return true
     }
 
     func dropExited(info: DropInfo) {
+        guard matchingToken(in: info) != nil else { return }
         session.exit(target: target)
     }
 }

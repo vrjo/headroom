@@ -202,6 +202,11 @@ final class MetricPreferencesTests: XCTestCase {
         XCTAssertFalse(session.isDimmed(.ram))
         XCTAssertNil(session.commitDrop())
 
+        // A foreign plain-text drag after an exit-cancelled drag must NEVER preview or commit.
+        XCTAssertFalse(session.enter(target: .fans, base: base, token: "foreign-drag"))
+        XCTAssertEqual(session.displayedOrder(base: base), base)
+        XCTAssertNil(session.commitDrop(token: "foreign-drag"))
+
         // Moving between rows (enter GPU before exit CPU) keeps the preview and commits cleanly.
         session.beginDrag(.ram, base: base)
         _ = session.enter(target: .cpu, base: base)

@@ -282,9 +282,11 @@ final class ChargeLimitController: ObservableObject {
                 status = .restoreFailed(reason: "Helper unavailable")
                 return
             }
-            if installation != .ready { installing = true }
+            let startedInstall = installation != .ready
+            if startedInstall { installing = true }
             let ready = await ensureHelperReady(installation)
-            if installing { installing = false }
+            if startedInstall && !Task.isCancelled { installing = false }
+            guard !Task.isCancelled else { return }
             guard ready else {
                 if !enable {
                     isEnabled = true
