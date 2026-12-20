@@ -1,0 +1,131 @@
+import XCTest
+@testable import Headroom
+
+final class GPUActivityTests: XCTestCase {
+    private let id = ProcessIdentity(pid: 42, startedAtMicroseconds: 1)
+    private func client(_ registryID: UInt64, _ values: [UInt64], submitted: UInt64 = 10_000_000_000)
+        -> GPUActivitySampler.Client {
+        .init(registryID: registryID, pid: id.pid, queues: values.map {
+            .init(api: "Metal", accumulatedNS: $0, submittedNS: submitted)
+        })
+    }
+
+    func testAGXDictionaryValidation() {
+        func parse(_ value: Any, owner: String = "pid 42, Application") -> GPUActivitySampler.Client? {
+            GPUActivitySampler.decode(registryID: 8, creator: owner, usage: [
+                ["API": "Metal", "accumulatedGPUTime": value, "lastSubmittedTime": 10_000_000_000]
+            ])
+        }
+        XCTAssertEqual(parse(123), client(8, [123]))
+        for value in [true, -1, 1.5, "100", Double.nan, NSNull()] as [Any] {
+            XCTAssertNil(parse(value))
+        }
+        for owner in ["42", "pid -1, x", "pid 0, x", "pid 42x, x", "pid 2147483648, x"] {
+            XCTAssertNil(parse(1, owner: owner))
+        }
+        XCTAssertNil(GPUActivitySampler.decode(registryID: 1, creator: "pid 42, x", usage: []))
+    }
+
+    func testDedupReorderingChurnAndRollback() {
+        var tracker = GPUActivityTracker()
+        let owners = [id.pid: id]
+        let first = client(1, [1, 100])
+        XCTAssertEqual(tracker.update([first, first, client(2, [20])], identities: owners, at: 10).status, .measuring)
+        let next = client(1, [110, 5])
+        let combined = tracker.update([next, next, client(2, [22])], identities: owners, at: 11)
+        XCTAssertEqual(combined.nanoseconds, [id: 16])
+        XCTAssertEqual(combined.intervalSeconds, 1)
+        let changed = tracker.update([client(1, [200], submitted: 12_000_000_000),
+                                      client(2, [30], submitted: 12_000_000_000)], identities: owners, at: 12)
+        XCTAssertEqual(changed.nanoseconds, [id: 8])
+        let reset = tracker.update([client(1, [10]), client(3, [500])], identities: owners, at: 13)
+        XCTAssertEqual(reset.status, .measuring)
+        XCTAssertTrue(reset.nanoseconds.isEmpty)
+        let reused = ProcessIdentity(pid: id.pid, startedAtMicroseconds: 2)
+        XCTAssertTrue(tracker.update([client(1, [30])], identities: [id.pid: reused], at: 14).nanoseconds.isEmpty)
+        XCTAssertEqual(tracker.update([], identities: owners, at: 15).status, .unavailable)
+    }
+
+    func testInvalidUnitsMissingOwnerStaleAndImplausibleTimes() {
+        var tracker = GPUActivityTracker()
+        let owners = [id.pid: id]
+        XCTAssertEqual(tracker.update([client(1, [1])], identities: [:], at: 10).status, .unavailable)
+        XCTAssertEqual(tracker.update([client(1, [1], submitted: .max)], identities: owners, at: 10).status, .unavailable)
+        _ = tracker.update([client(1, [1], submitted: 10_000)], identities: owners, at: 10)
+        XCTAssertTrue(tracker.update([client(1, [2], submitted: 11_000)], identities: owners, at: 11).nanoseconds.isEmpty)
+        let spike = client(1, [2_000_000_002], submitted: 12_000_000_000)
+        XCTAssertTrue(tracker.update([spike], identities: owners, at: 12).nanoseconds.isEmpty)
+        XCTAssertEqual(tracker.update([spike], identities: owners, at: 30).status, .measuring)
+    }
+
+    @MainActor
+    func testScannerOnlyReadsVisibleGPUOrPower() {
+        let scanner = ProcessScanner()
+        scanner.processRecords = { [] }
+        var calls = 0
+        scanner.readGPU = { calls += 1; return [] }
+        for context in [ProcessScanner.ScanContext(), .init(showPower: true, showGPU: true), .init(foreground: true)] {
+            _ = scanner.scan(includeSystem: false, mergeByTeamID: false, context: context)
+            XCTAssertEqual(scanner.lastGPUSnapshot.status, .inactive)
+        }
+        XCTAssertEqual(calls, 0)
+        for context in [ProcessScanner.ScanContext(foreground: true, showGPU: true),
+                        .init(foreground: true, showPower: true)] {
+            _ = scanner.scan(includeSystem: false, mergeByTeamID: false, context: context)
+            XCTAssertEqual(scanner.lastGPUSnapshot.status, .unavailable)
+        }
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testLiveReaderAllowsUnsupportedHardware() {
+        let clients = GPUActivitySampler().read()
+        XCTAssertTrue(clients.allSatisfy { $0.registryID != 0 && $0.pid > 0 && !$0.queues.isEmpty })
+    }
+
+    @MainActor
+    func testScannerSharesOneGroupAcrossAllMetrics() throws {
+        let scanner = ProcessScanner()
+        let pids: [pid_t] = [200_001, 200_002]
+        scanner.processRecords = {
+            pids.map { pid in
+                var record = kinfo_proc()
+                record.kp_proc.p_pid = pid
+                record.kp_proc.p_comm.0 = 120
+                record.kp_eproc.e_ucred.cr_uid = getuid()
+                return record
+            }[...]
+        }
+        var now = 10.0
+        scanner.uptime = { now }
+        scanner.readV6 = { _ in
+            var usage = rusage_info_v6()
+            usage.ri_phys_footprint = 512
+            usage.ri_user_time = UInt64(now * 10_000_000)
+            usage.ri_energy_nj = UInt64(now * 6_000_000)
+            return usage
+        }
+        scanner.readGPU = {
+            pids.map { pid in
+                .init(registryID: UInt64(pid), pid: pid, queues: [
+                    .init(api: "Metal", accumulatedNS: UInt64(now * 100_000_000), submittedNS: UInt64(now * 1e9))
+                ])
+            }
+        }
+        let context = ProcessScanner.ScanContext(foreground: true, showPower: true, systemTotal: 7)
+        _ = scanner.scan(includeSystem: false, mergeByTeamID: false, context: context)
+        now += 1
+        let groups = scanner.scan(includeSystem: false, mergeByTeamID: false, context: context)
+        XCTAssertEqual(groups.count, 1)
+        let group = try XCTUnwrap(groups.first)
+        XCTAssertEqual(group.total, 1024)
+        XCTAssertGreaterThan(group.cpu, 0)
+        XCTAssertEqual(group.gpuTimeNS, 200_000_000)
+        XCTAssertEqual(scanner.lastGPUSnapshot.groups.map(\.id), [group.id])
+        XCTAssertEqual(scanner.lastGPUSnapshot.share(of: group), 1)
+        let power = try XCTUnwrap(scanner.lastPowerSnapshot.rows.first)
+        XCTAssertEqual(power.groupID, group.id)
+        XCTAssertEqual(power.children.map(\.gpuTimeNS), [100_000_000, 100_000_000])
+        XCTAssertEqual(power.children.map(\.energyNJ), [6_000_000, 6_000_000])
+        XCTAssertEqual(power.watts, 4, accuracy: 1e-10)
+    }
+}

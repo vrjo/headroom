@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Security
 import Darwin
+import Combine
 
 // MARK: - Einzelprozess
 
@@ -55,6 +56,9 @@ struct ProcessEntry: Identifiable, Hashable {
     let ppid: pid_t
     /// Nur eigene Prozesse dürfen beendet werden. Fremde (root) sind rein informativ.
     let killable: Bool
+    var gpuTimeNS: UInt64? = nil
+    var executableName: String? = nil
+    var rawName: String { executableName ?? name }
 
     var id: ProcessIdentity { identity }
 }
@@ -85,6 +89,9 @@ struct AppGroup: Identifiable {
     /// Prozessoranteil der Gruppe — anders als beim Speicher eine ehrliche Summe,
     /// CPU-Zeit wird nicht geteilt.
     var cpu: Double { processes.reduce(0) { $0 + $1.cpuPercent } }
+    var gpuTimeNS: UInt64 { processes.reduce(0) { $0 + ($1.gpuTimeNS ?? 0) } }
+    var highCPUSeconds: TimeInterval = 0
+    var isRunaway: Bool { highCPUSeconds >= 180 }
     var largest: UInt64 { processes.map(\.footprint).max() ?? 0 }
     /// Ob **irgendein** Teil beendet werden kann.
     var killable: Bool { processes.contains { $0.killable } }
@@ -108,16 +115,74 @@ struct AppGroup: Identifiable {
     }
 }
 
+struct RunawayTracker {
+    private var starts: [String: (since: Double, identities: Set<ProcessIdentity>)] = [:]
+
+    mutating func update(_ groups: inout [AppGroup], at now: Double) {
+        let previous = starts
+        starts = [:]
+        for index in groups.indices {
+            groups[index].highCPUSeconds = 0
+            guard groups[index].killable, groups[index].cpu >= 95 else { continue }
+            let key = groups[index].id
+            let active = Set(groups[index].processes.filter { $0.cpuPercent > 0 }.map(\.identity))
+            var since = now
+            if let last = previous[key], !active.isDisjoint(with: last.identities) {
+                since = min(last.since, now)
+            }
+            starts[key] = (since, active)
+            groups[index].highCPUSeconds = now - since
+        }
+    }
+}
+
+/// A delayed top result can only enrich the exact executable sampled at launch.
+struct ProcessExecution: Hashable, Sendable {
+    let identity: ProcessIdentity
+    let path: String
+    let rawName: String
+    let uid: uid_t
+
+    init(_ entry: ProcessEntry) {
+        identity = entry.identity
+        path = entry.path
+        rawName = entry.rawName
+        uid = entry.uid
+    }
+}
+
 // MARK: - Scanner
 
 @MainActor
 final class ProcessScanner {
+    private let attribution = ProcessAttribution()
+    private var runaways = RunawayTracker()
     private var energyTracker = ProcessEnergyTracker()
+    private var gpuTracker = GPUActivityTracker()
+    private let followUp = ProcessEnergyFollowUp()
+    private var wakeObserver: AnyCancellable?
     private(set) var lastPowerSnapshot = ProcessPowerSnapshot()
+    private(set) var lastGPUSnapshot = GPUActivitySnapshot()
+    private(set) var lastScanError: Int32?
+    var uptime = { ProcessInfo.processInfo.systemUptime }
+    var readGPU = GPUActivitySampler().read
 
+    // MonitorModel calls this on every non-Power scan, even in the foreground.
+    // Hide the published rows but retain the bounded, identity-keyed CPU window.
     func resetEnergyTracking() {
+        followUp.cancel()
+        lastPowerSnapshot = .init()
+    }
+
+    private func invalidateSamples() {
+        resetEnergyTracking()
         energyTracker.reset()
-        lastPowerSnapshot = ProcessPowerSnapshot()
+        gpuTracker = .init()
+        lastGPUSnapshot = .init()
+        previousCPUTime.removeAll()
+        runaways = .init()
+        systemStats.removeAll()
+        systemStatsTime = -.infinity
     }
 
     // Austauschbar, damit auch auf Macs mit Energiezähler der V4-Rückfall prüfbar ist.
@@ -131,9 +196,6 @@ final class ProcessScanner {
         return result == 0 ? usage : nil
     }
 
-    /// Zuordnung Pfad → Bundle-Angaben. Ein Bundle vom Datenträger zu lesen ist teuer,
-    /// der Pfad eines Prozesses ändert sich aber nie.
-    private var bundleCache: [String: (id: String, name: String, url: URL)] = [:]
     private var teamIDCache: [String: String] = [:]
     /// Signaturprüfungen gehen an `securityd` und können Datenträgerzugriffe
     /// auslösen. AppKit meldet sie deshalb ausdrücklich als Fehler, wenn sie auf dem
@@ -142,28 +204,20 @@ final class ProcessScanner {
     /// jedem Scan erneut Arbeit erzeugt.
     private var missingTeamIDs: Set<String> = []
     private var pendingTeamIDs: Set<String> = []
-    private var groupKeyCache: [ProcessIdentity: String] = [:]
-    /// Eltern-Zuordnung aus der letzten Aufzählung — Grundlage für Stufe 3 der Kaskade.
-    private var parentMap: [pid_t: pid_t] = [:]
-    private var displayNameCache: [ProcessIdentity: String] = [:]
+    private var displayNameCache: [ProcessIdentity: (raw: String, display: String)] = [:]
     private var iconCache: [String: NSImage] = [:]
-    private var customIconCache: [String: Bool] = [:]
     /// Kumulierte CPU-Zeit je Prozess beim letzten Scan — die Differenz geteilt durch
     /// die verstrichene Zeit ist der Prozentwert. Kein zusätzlicher Systemaufruf:
     /// `proc_pid_rusage` liefert die CPU-Zeit ohnehin mit der Speichermessung.
-    private var previousCPUTime: [ProcessIdentity: (stamp: Date, nanoseconds: UInt64, percent: Double)] = [:]
-    /// Dient dazu, einen PID-Wechsel auch aus dem kurzlebigen `top`-Zwischenspeicher
-    /// zu entfernen.
-    private var knownIdentities: [pid_t: ProcessIdentity] = [:]
-
+    private var previousCPUTime: [ProcessIdentity: (stamp: Double, nanoseconds: UInt64, percent: Double)] = [:]
     /// rusage-Zeiten kommen in Mach-Einheiten; einmal umgerechnet, nie wieder.
     private static let timebase: (numer: UInt64, denom: UInt64) = {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
         return (UInt64(info.numer), UInt64(info.denom))
     }()
-    private var systemStats: [pid_t: (memory: UInt64, cpu: Double)] = [:]
-    private var systemStatsTime = Date.distantPast
+    private var systemStats: [ProcessExecution: (memory: UInt64, cpu: Double)] = [:]
+    private var systemStatsTime = -Double.infinity
     private var systemStatsFetchRunning = false
     private let ownUID = getuid()
 
@@ -192,58 +246,112 @@ final class ProcessScanner {
 
     // MARK: Öffentlich
 
-    /// `systemStatsMaxAge`: wie alt die Werte aus `top` höchstens sein dürfen, bevor
-    /// ein neuer Lauf angestoßen wird. Bei geschlossenem Fenster deutlich länger — ein
-    /// `top`-Lauf kostet knapp eine Sekunde Rechenzeit.
-    func scan(includeSystem: Bool, mergeByTeamID: Bool, systemStatsMaxAge: TimeInterval = 10,
-              measureEnergy: Bool = false) -> [AppGroup] {
-        if !measureEnergy && lastPowerSnapshot.status != .inactive { resetEnergyTracking() }
-        var entries = liveProcesses(measureEnergy: measureEnergy)
-
-        if includeSystem {
-            enrichSystemProcesses(&entries, maxAge: systemStatsMaxAge)
-        } else {
-            entries.removeAll { !$0.killable }
-        }
-
-        var groups: [String: AppGroup] = [:]
-        for entry in entries where entry.footprint > 0 {
-            let key = groupKey(for: entry)
-            if groups[key] == nil {
-                let bundle = bundleCache[key]
-                groups[key] = AppGroup(
-                    id: key,
-                    name: bundle?.name ?? entry.name,
-                    bundleURL: bundle?.url,
-                    processes: [],
-                    icon: bundle.flatMap { icon(for: $0.url) }
-                )
-            }
-            groups[key]?.processes.append(entry)
-        }
-
-        var result = Array(groups.values)
-        if mergeByTeamID {
-            result = mergeByVendor(result)
-        }
-        // Nicht mehr entfernen, nur kennzeichnen — welche Ansicht Systemgruppen
-        // zeigt, entscheidet das Modell.
-        for index in result.indices {
-            result[index].isSystem = !result[index].killable || isBackgroundService(result[index])
-            result[index].processes.sort { $0.footprint > $1.footprint }
-        }
-        return result.sorted { $0.total > $1.total }
+    struct ScanContext {
+        var foreground = false
+        var showPower = false
+        var showGPU = false
+        var systemTotal: Double?
+        var refresh: (() -> Void)?
     }
 
-    /// Bringt das Bundle ein eigenes Symbol mit, oder liefert macOS nur das generische
-    /// Programmsymbol? Entscheidet, welches Mitglied einer verschmolzenen Gruppe Name
-    /// und Symbol stellt.
-    private func hasCustomIcon(_ bundleURL: URL) -> Bool {
-        if let cached = customIconCache[bundleURL.path] { return cached }
-        let bundle = Bundle(url: bundleURL)
-        let result = bundle?.object(forInfoDictionaryKey: "CFBundleIconFile") != nil
-            || bundle?.object(forInfoDictionaryKey: "CFBundleIconName") != nil
-        customIconCache[bundleURL.path] = result
+    func scan(includeSystem: Bool, mergeByTeamID: Bool, measureEnergy: Bool = false) -> [AppGroup] {
+        scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID,
+             context: ScanContext(foreground: measureEnergy, showPower: measureEnergy))
+    }
+
+    // MonitorModel passes an explicit open/closed age on every scan. Consult
+    // its existing SMC reading only on foreground scans, never during startup.
+    func scan(includeSystem: Bool, mergeByTeamID: Bool, systemStatsMaxAge: TimeInterval,
+              measureEnergy: Bool = false) -> [AppGroup] {
+        var context = ScanContext(foreground: measureEnergy, showPower: measureEnergy)
+        if systemStatsMaxAge == Tuning.systemStatsMaxAgeOpen {
+            let model = MonitorModel.shared
+            context.foreground = true
+            context.showGPU = model.page == .main && model.metric == .gpu
+            context.systemTotal = model.power.systemTotal
+            context.refresh = { [weak model] in
+                guard let model, model.isMeasuringProcessPower else { return }
+                model.refreshProcesses()
+            }
+        }
+        return scan(includeSystem: includeSystem, mergeByTeamID: mergeByTeamID,
+                    systemStatsMaxAge: systemStatsMaxAge, context: context)
+    }
+
+    func scan(includeSystem: Bool, mergeByTeamID: Bool, systemStatsMaxAge: TimeInterval = 10,
+              context: ScanContext) -> [AppGroup] {
+        let power = context.foreground && context.showPower
+        let gpu = context.foreground && (context.showGPU || power)
+        if !power { resetEnergyTracking() }
+        if !gpu {
+            gpuTracker = .init()
+            lastGPUSnapshot = .init()
+        }
+        if context.foreground && wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+                .sink { [weak self] _ in self?.invalidateSamples() }
+        }
+        lastScanError = nil
+        let records = processRecords()
+        guard lastScanError == nil else {
+            invalidateSamples()
+            if power { lastPowerSnapshot.status = .unavailable }
+            if gpu { lastGPUSnapshot.status = .unavailable }
+            return []
+        }
+        let now = uptime()
+        var readings: [ProcessEnergyTracker.Reading] = []
+        var entries = liveProcesses(records, measureEnergy: context.foreground, readings: &readings, at: now)
+        if includeSystem { enrichSystemProcesses(&entries, maxAge: systemStatsMaxAge) }
+
+        if gpu {
+            let clients = readGPU()
+            let identities = Dictionary(entries.map { ($0.pid, $0.identity) }, uniquingKeysWith: { _, last in last })
+            lastGPUSnapshot = gpuTracker.update(clients, identities: identities, at: uptime())
+            for index in entries.indices {
+                entries[index].gpuTimeNS = lastGPUSnapshot.nanoseconds[entries[index].identity]
+            }
+        }
+
+        let ownPID = getpid()
+        // Keep the entire parent table, but avoid signature/icon lookups for
+        // protected services that contribute to none of the requested metrics.
+        func hasUsage(_ entry: ProcessEntry) -> Bool {
+            entry.pid != ownPID && (entry.killable || includeSystem)
+                && (entry.footprint > 0 || entry.cpuPercent > 0)
+        }
+        let groups = attribution.groups(
+            entries, mergeByTeamID: mergeByTeamID,
+            include: { hasUsage($0) || (power && $0.uid == self.ownUID) || ($0.gpuTimeNS ?? 0) > 0 },
+            responsible: { Self.responsiblePID?($0) ?? 0 }, teamID: teamID, icon: icon
+        )
+        if context.foreground {
+            let result = energyTracker.update(readings: readings, at: now)
+            if power {
+                lastPowerSnapshot = .decompose(result, groups: groups, gpu: lastGPUSnapshot,
+                                               systemTotal: context.systemTotal)
+                if result.status == .measuring, let refresh = context.refresh {
+                    followUp.schedule(refresh)
+                } else {
+                    followUp.cancel()
+                }
+            }
+        }
+        if gpu {
+            lastGPUSnapshot.groups = groups.compactMap { group in
+                var row = group
+                row.processes.removeAll { ($0.gpuTimeNS ?? 0) == 0 }
+                return row.processes.isEmpty ? nil : row
+            }.sorted { $0.gpuTimeNS > $1.gpuTimeNS }
+        }
+        // Never expose Headroom itself as a termination target. Processes with
+        // no footprint can still contribute to the power and GPU rows above.
+        var result = groups.compactMap { group -> AppGroup? in
+            var row = group
+            row.processes.removeAll { !hasUsage($0) }
+            return row.processes.isEmpty ? nil : row
+        }.sorted { $0.total > $1.total }
+        runaways.update(&result, at: now)
         return result
     }
 
@@ -265,58 +373,44 @@ final class ProcessScanner {
         return small
     }
 
-    /// Apples eigene Hintergrunddienste laufen unter der Benutzerkennung und sind
-    /// deshalb nicht über die Rechte auszusortieren — `AppleSpell`, `mediaanalysisd`,
-    /// `corespotlightd` und Dutzende mehr. Zwei Merkmale zusammen erwischen sie
-    /// zuverlässig, ohne eine gepflegte Namensliste zu brauchen:
-    ///
-    /// 1. Die ausführbare Datei liegt unterhalb eines System-Pfads, und
-    /// 2. der Prozess verhält sich nicht wie ein normales Programm — also kein
-    ///    eigener Eintrag im Dock und keine eigene Menüleiste.
-    ///
-    /// Die Pfadbedingung ist der entscheidende Teil: ohne sie flögen auch Stats.app
-    /// und Rectangle Pro raus, die als Menüleisten-Programme ebenfalls keinen
-    /// Dock-Eintrag haben. Und unterhalb der Systempfade trennt die
-    /// Aktivierungsregel sauber Finder, Vorschau und Terminal (alle `.regular`)
-    /// von Dock, Spotlight und PressAndHold.
-    private func isBackgroundService(_ group: AppGroup) -> Bool {
-        let path = group.bundleURL?.path ?? group.processes.first?.path ?? ""
-        guard Self.systemRoots.contains(where: { path.hasPrefix($0) }) else { return false }
-
-        guard let lead = group.leadProcess,
-              let running = NSRunningApplication(processIdentifier: lead.pid) else { return true }
-        return running.activationPolicy != .regular
-    }
-
     // MARK: Prozessliste
 
     /// Aufzählung über `KERN_PROC_ALL`. Bewusst nicht über `proc_pidinfo`: dessen
     /// BSD-Info verweigert bei fremden Prozessen den Dienst (WindowServer läuft
     /// unter uid 88), womit System-Prozesse komplett aus der Liste fielen. Der
     /// sysctl-Weg liefert pid, ppid und uid für ausnahmslos alle Prozesse.
-    var processRecords: () -> ArraySlice<kinfo_proc> = {
+    lazy var processRecords: () -> ArraySlice<kinfo_proc> = { [weak self] in
+        guard let self else { return [] }
+        do {
+            self.lastScanError = nil
+            return try self.readRecords()
+        } catch {
+            self.lastScanError = (error as? POSIXError)?.code.rawValue ?? EIO
+            return []
+        }
+    }
+
+    var readRecords: () throws -> ArraySlice<kinfo_proc> = {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
         var size = 0
-        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0, size > 0 else { return [] }
-
-        // Zwischen den beiden Aufrufen können Prozesse hinzukommen — Reserve einplanen.
+        guard sysctl(&mib, 4, nil, &size, nil, 0) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        if size == 0 { return [] }
         let capacity = size / MemoryLayout<kinfo_proc>.stride + 64
         var records = [kinfo_proc](repeating: kinfo_proc(), count: capacity)
         size = capacity * MemoryLayout<kinfo_proc>.stride
-        guard sysctl(&mib, 4, &records, &size, nil, 0) == 0 else { return [] }
-        let count = min(size / MemoryLayout<kinfo_proc>.stride, capacity)
-
-        return records.prefix(count)
+        guard sysctl(&mib, 4, &records, &size, nil, 0) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return records.prefix(size / MemoryLayout<kinfo_proc>.stride)
     }
 
-    private func liveProcesses(measureEnergy: Bool) -> [ProcessEntry] {
-        let records = processRecords()
-        var readings: [ProcessEnergyTracker.Reading] = []
-        var labels: [ProcessIdentity: (name: String, path: String)] = [:]
+    private func liveProcesses(_ records: ArraySlice<kinfo_proc>, measureEnergy: Bool,
+                               readings: inout [ProcessEnergyTracker.Reading], at now: Double) -> [ProcessEntry] {
         let ownPID = getpid()
         var entries: [ProcessEntry] = []
         entries.reserveCapacity(records.count)
-        parentMap.removeAll(keepingCapacity: true)
 
         for record in records {
             let pid = record.kp_proc.p_pid
@@ -327,17 +421,11 @@ final class ProcessScanner {
 
             let uid = record.kp_eproc.e_ucred.cr_uid
             let identity = ProcessIdentity(record: record)
-            if let previous = knownIdentities[pid], previous != identity {
-                systemStats.removeValue(forKey: pid)
-            }
-            knownIdentities[pid] = identity
-            parentMap[pid] = record.kp_eproc.e_ppid
-
             let path = executablePath(pid)
             let executableName: String
             if path.isEmpty {
                 executableName = withUnsafeBytes(of: record.kp_proc.p_comm) {
-                    String(cString: $0.baseAddress!.assumingMemoryBound(to: CChar.self))
+                    String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
                 }
             } else {
                 executableName = (path as NSString).lastPathComponent
@@ -353,12 +441,9 @@ final class ProcessScanner {
                         identity: identity, energyNJ: counters.energyNJ,
                         cpuNanoseconds: counters.cpuNS, v6Supported: counters.energyNJ != nil
                     ))
-                    labels[identity] = (name, path)
                 }
-                // Headroom darf sich selbst messen, aber nie zum Beenden anbieten.
-                guard pid != ownPID, !executableName.isEmpty else { continue }
                 if counters.valid {
-                    usage = (counters.footprint, cpuPercent(identity, nanoseconds: counters.cpuNS))
+                    usage = (counters.footprint, cpuPercent(identity, nanoseconds: counters.cpuNS, at: now))
                 }
             }
             entries.append(ProcessEntry(
@@ -369,22 +454,16 @@ final class ProcessScanner {
                 cpuPercent: usage.cpuPercent,
                 uid: uid,
                 ppid: record.kp_eproc.e_ppid,
-                killable: mine
+                killable: mine && pid > 1 && pid != ownPID,
+                executableName: executableName.isEmpty ? name : executableName
             ))
         }
-
-        if measureEnergy { updatePower(readings, labels: labels) }
 
         // Beendete Prozesse aus den Zwischenspeichern werfen, sonst wachsen sie
         // über Stunden mit jeder neuen PID weiter.
         let aliveIdentities = Set(entries.map(\.identity))
-        let alivePIDs = Set(entries.map(\.pid))
-        groupKeyCache = groupKeyCache.filter { aliveIdentities.contains($0.key) }
         displayNameCache = displayNameCache.filter { aliveIdentities.contains($0.key) }
         previousCPUTime = previousCPUTime.filter { aliveIdentities.contains($0.key) }
-        knownIdentities = knownIdentities.filter { alivePIDs.contains($0.key) }
-        systemStats = systemStats.filter { alivePIDs.contains($0.key) }
-
         return entries
     }
 
@@ -395,15 +474,15 @@ final class ProcessScanner {
     /// „com.apple.WebKit.WebContent“. Für Electron-Helfer gibt es keinen Eintrag,
     /// deren eigener Name ist aber ohnehin brauchbar.
     private func displayName(identity: ProcessIdentity, executableName: String) -> String {
-        if let cached = displayNameCache[identity] { return cached }
+        guard executableName.hasPrefix("com.") else { return executableName }
+        if let cached = displayNameCache[identity], cached.raw == executableName { return cached.display }
 
         var name = executableName
-        if executableName.hasPrefix("com."),
-           let friendly = NSRunningApplication(processIdentifier: identity.pid)?.localizedName,
+        if let friendly = NSRunningApplication(processIdentifier: identity.pid)?.localizedName,
            !friendly.isEmpty {
             name = friendly
         }
-        displayNameCache[identity] = name
+        displayNameCache[identity] = (executableName, name)
         return name
     }
 
@@ -437,12 +516,11 @@ final class ProcessScanner {
         return (usage.ri_phys_footprint, ticks &* Self.timebase.numer / Self.timebase.denom, nil, true)
     }
 
-    private func cpuPercent(_ identity: ProcessIdentity, nanoseconds: UInt64) -> Double {
-        let now = Date()
+    func cpuPercent(_ identity: ProcessIdentity, nanoseconds: UInt64, at now: Double) -> Double {
 
         var percent = 0.0
         if let previous = previousCPUTime[identity], nanoseconds >= previous.nanoseconds {
-            let elapsed = now.timeIntervalSince(previous.stamp)
+            let elapsed = now - previous.stamp
             // **Zu kurz für eine Messung — dann den letzten Wert behalten und die
             // Basis nicht verschieben.** Zwei Scans kurz hintereinander sind Alltag
             // (Klick auf einen Punkt, Öffnen, nach jedem Beenden). Vorher meldete der
@@ -453,144 +531,6 @@ final class ProcessScanner {
         }
         previousCPUTime[identity] = (now, nanoseconds, percent)
         return percent
-    }
-
-    private func updatePower(_ readings: [ProcessEnergyTracker.Reading],
-                             labels: [ProcessIdentity: (name: String, path: String)]) {
-        let result = energyTracker.update(readings: readings, at: ProcessInfo.processInfo.systemUptime)
-        // Bundle und Symbol erst für sichtbare Einzelprozesse nachschlagen.
-        var rows: [ProcessPowerRow] = []
-        for (identity, watts) in result.rates where watts >= ProcessEnergyFormat.minimumVisibleWatts {
-            guard let label = labels[identity] else { continue }
-            let bundle = bundleKey(forExecutablePath: label.path).flatMap { bundleCache[$0] }
-            rows.append(ProcessPowerRow(
-                identity: identity, name: label.name,
-                appName: bundle?.name == label.name ? nil : bundle?.name,
-                watts: watts, icon: bundle.flatMap { icon(for: $0.url) }
-            ))
-        }
-        rows.sort { $0.watts == $1.watts ? $0.pid < $1.pid : $0.watts > $1.watts }
-        lastPowerSnapshot = ProcessPowerSnapshot(
-            status: result.status, rows: rows, measuredIntervalSeconds: result.intervalSeconds
-        )
-    }
-
-    // MARK: Gruppierungs-Kaskade
-
-    private func groupKey(for entry: ProcessEntry) -> String {
-        if let cached = groupKeyCache[entry.identity] { return cached }
-        let key = resolveGroupKey(for: entry)
-        groupKeyCache[entry.identity] = key
-        return key
-    }
-
-    private func resolveGroupKey(for entry: ProcessEntry) -> String {
-        // 1. Äußerstes App-Bundle im Pfad. Deckt praktisch alle GUI-Programme ab,
-        //    inklusive Electron-Helfern, die selbst in .app-Bundles verpackt sind.
-        if let key = bundleKey(forExecutablePath: entry.path) { return key }
-
-        // 2. macOS' Verantwortlichkeits-Zuordnung.
-        if let lookup = Self.responsiblePID {
-            let responsible = lookup(entry.pid)
-            if responsible > 0, responsible != entry.pid {
-                if let key = bundleKey(forExecutablePath: executablePath(responsible)) { return key }
-            }
-        }
-
-        // 3. Elternkette hochlaufen, bis ein App-Bundle auftaucht.
-        var parent = entry.ppid
-        var hops = 0
-        while parent > 1, hops < 12 {
-            if let key = bundleKey(forExecutablePath: executablePath(parent)) { return key }
-            guard let next = parentMap[parent], next != parent else { break }
-            parent = next
-            hops += 1
-        }
-
-        // 4. Gleichnamige Kommandozeilen-Prozesse zusammenfassen (mehrere node, bun …).
-        return "cmd:" + entry.name
-    }
-
-    /// Läuft den Pfad von vorn ab und nimmt das **erste** `.app` — also das äußerste.
-    /// Genau darin liegt der Trick: `Claude Helper (Renderer).app` ist selbst ein
-    /// Bundle, gehört aber zu `Claude.app`. Und `Codex (Renderer).app` liegt
-    /// innerhalb von `ChatGPT.app` und landet damit automatisch dort.
-    private func bundleKey(forExecutablePath path: String) -> String? {
-        guard !path.isEmpty else { return nil }
-        var accumulated = ""
-        for component in path.split(separator: "/") {
-            accumulated += "/" + component
-            guard component.hasSuffix(".app") else { continue }
-
-            if let cached = bundleCache.first(where: { $0.value.url.path == accumulated }) {
-                return cached.key
-            }
-            let url = URL(fileURLWithPath: accumulated)
-            let bundle = Bundle(url: url)
-            let identifier = bundle?.bundleIdentifier ?? "path:" + accumulated
-            let name = (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? (component.hasSuffix(".app") ? String(component.dropLast(4)) : String(component))
-            bundleCache[identifier] = (identifier, name, url)
-            return identifier
-        }
-        return nil
-    }
-
-    // MARK: Zusammenfassen nach Hersteller
-
-    /// Optionale zweite Ebene: Apps mit identischer Team-ID aus der Code-Signatur
-    /// gehören demselben Entwickler. Fasst z.B. getrennt installierte Programme
-    /// desselben Anbieters zusammen — bewusst abschaltbar, weil es eine Heuristik ist.
-    private func mergeByVendor(_ groups: [AppGroup]) -> [AppGroup] {
-        var byVendor: [String: [AppGroup]] = [:]
-        var untouched: [AppGroup] = []
-
-        for group in groups {
-            guard let url = group.bundleURL, let team = teamID(for: url) else {
-                untouched.append(group)
-                continue
-            }
-            byVendor[team, default: []].append(group)
-        }
-
-        var merged = untouched
-        for (team, members) in byVendor {
-            // **Auch ein einzelnes Mitglied bekommt die Herstellerkennung.** Vorher
-            // entstand `team:` erst ab der zweiten laufenden App desselben Herstellers.
-            // Die Kennung einer Zeile kippte dadurch, sobald eine zweite startete oder
-            // endete: ein falscher Sprung in der Zeitreise, ein neu beginnender
-            // Leak-Verlauf und ein stillschweigend verlorener Schutz.
-            guard members.count > 1 else {
-                var single = members[0]
-                single.memberIDs = [single.id]
-                single.id = "team:" + team
-                merged.append(single)
-                continue
-            }
-            // Der Anker bestimmt Name und Symbol der verschmolzenen Gruppe. Ihn nach
-            // Speichermenge zu wählen war falsch: Claude Code liegt in
-            // „Application Support“, bringt kein eigenes Symbol mit und bekommt
-            // deshalb das generische Programmsymbol — gewann aber gegen Claude.app,
-            // weil es gerade mehr Speicher belegte. Ergebnis war eine Gruppe ohne
-            // erkennbares Logo. Also zuerst nach echtem Symbol, erst dann nach Größe.
-            let anchor = members.max { first, second in
-                let firstHasIcon = first.bundleURL.map(hasCustomIcon) ?? false
-                let secondHasIcon = second.bundleURL.map(hasCustomIcon) ?? false
-                if firstHasIcon != secondHasIcon { return !firstHasIcon }
-                return first.total < second.total
-            }!
-            var group = AppGroup(
-                id: "team:" + team,
-                name: anchor.name,
-                bundleURL: anchor.bundleURL,
-                processes: members.flatMap(\.processes),
-                icon: anchor.icon
-            )
-            group.memberIDs = members.map(\.id)
-            merged.append(group)
-        }
-        return merged
     }
 
     private func teamID(for url: URL) -> String? {
@@ -647,40 +587,35 @@ final class ProcessScanner {
     /// Antwort da ist, stehen Systemprozesse schlicht mit 0 in der Liste und
     /// erscheinen beim nächsten Scan.
     private func enrichSystemProcesses(_ entries: inout [ProcessEntry], maxAge: TimeInterval) {
-        guard entries.contains(where: { !$0.killable }) else { return }
-        refreshSystemStatsIfDue(maxAge: maxAge)
-        // Zu alte Werte gelten als nicht vorhanden. Ohne diese Grenze erschienen beim
-        // Öffnen der CPU-Ansicht die Zahlen von gestern als aktuell, und ein hängendes
-        // `top` hätte die Liste für immer eingefroren. Großzügig über dem Abfrageabstand,
-        // sonst fielen die Systemzeilen bei jedem Hintergrundscan heraus.
-        guard !systemStats.isEmpty,
-              Date().timeIntervalSince(systemStatsTime) < maxAge + 60 else { return }
-
+        guard entries.contains(where: { !$0.killable && $0.pid != getpid() }) else { return }
+        let age = uptime() - systemStatsTime
+        if age > maxAge, !systemStatsFetchRunning {
+            systemStatsFetchRunning = true
+            let executions = entries.filter { !$0.killable }.map(ProcessExecution.init)
+            Task.detached(priority: .utility) { [weak self] in
+                let parsed = Self.fetchTopStats()
+                await self?.finishSystemStats(parsed ?? [:], executions: executions)
+            }
+        }
+        guard !systemStats.isEmpty, age < maxAge + 60 else { return }
         for index in entries.indices where !entries[index].killable {
-            guard let stats = systemStats[entries[index].pid] else { continue }
             let old = entries[index]
+            guard let stats = systemStats[ProcessExecution(old)] else { continue }
             entries[index] = ProcessEntry(
                 identity: old.identity, name: old.name, path: old.path,
                 footprint: stats.memory, cpuPercent: stats.cpu,
-                uid: old.uid, ppid: old.ppid, killable: false
+                uid: old.uid, ppid: old.ppid, killable: false, executableName: old.executableName
             )
         }
     }
 
-    private func refreshSystemStatsIfDue(maxAge: TimeInterval) {
-        guard Date().timeIntervalSince(systemStatsTime) > maxAge, !systemStatsFetchRunning else { return }
-        systemStatsFetchRunning = true
-        Task.detached(priority: .utility) { [weak self] in
-            let parsed = Self.fetchTopStats()
-            await self?.finishSystemStats(parsed)
+    private func finishSystemStats(_ parsed: [pid_t: (memory: UInt64, cpu: Double)],
+                                   executions: [ProcessExecution]) {
+        systemStats.removeAll(keepingCapacity: true)
+        for execution in executions {
+            systemStats[execution] = parsed[execution.identity.pid]
         }
-    }
-
-    private func finishSystemStats(_ parsed: [pid_t: (memory: UInt64, cpu: Double)]?) {
-        // Ein misslungener Lauf löscht die alten Werte, statt sie weiter als frisch
-        // auszugeben — der Zeitstempel sagt dann wirklich, wie alt die Daten sind.
-        systemStats = parsed ?? [:]
-        systemStatsTime = Date()
+        systemStatsTime = uptime()
         systemStatsFetchRunning = false
     }
 
@@ -707,7 +642,7 @@ final class ProcessScanner {
         defer { watchdog.cancel() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
 
         // Beide Runden liegen hintereinander im Text; späteres Vorkommen einer PID
         // überschreibt das frühere — damit gewinnt automatisch die zweite, echte.
@@ -738,7 +673,7 @@ final class ProcessScanner {
             guard let raw = Double(text), raw.isFinite, raw >= 0 else { return nil }
             bytes = raw
         }
-        guard bytes.isFinite, bytes <= Double(UInt64.max) else { return nil }
+        guard bytes.isFinite, bytes < Double(UInt64.max) else { return nil }
         return UInt64(bytes)
     }
 
@@ -801,7 +736,6 @@ final class ProcessScanner {
     @discardableResult
     func terminate(_ entry: ProcessEntry, style: TerminationStyle) -> Bool {
         guard entry.killable, entry.identity.isCurrent(expectedUID: ownUID) else { return false }
-        defer { groupKeyCache.removeValue(forKey: entry.identity) }
         // Eine Programm-App bekommt die Bitte als Apple Event, nicht als SIGTERM.
         // AppKit fängt SIGTERM nicht ab: die App wäre sofort weg, ohne Sicherungsdialog
         // — gemessen, Exit 143, der Delegate wird nie gefragt. Helfer ohne eigene
