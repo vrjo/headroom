@@ -146,16 +146,30 @@ final class MenuBarController: NSObject, ObservableObject {
         }
     }
 
+    static func availability(
+        watts: WattsReadout?,
+        temperature: TemperatureReadout?,
+        battery: BatteryReadout?,
+        fans: FanReadout?
+    ) -> MenuBarAvailability {
+        MenuBarAvailability(
+            hasWatts: watts != nil,
+            hasTemperature: temperature != nil,
+            hasBattery: battery != nil,
+            hasFans: fans != nil && fans != .unavailable
+        )
+    }
+
     private func redrawGroup() {
         let state = model.menuBar
         let resolution = MetricPreferences.resolvedMenuBarMetrics(
             order: model.metricOrder,
             enabled: model.enabledMenuBarMetrics,
-            availability: MenuBarAvailability(
-                hasWatts: state.watts != nil,
-                hasTemperature: state.temperature != nil,
-                hasBattery: state.battery != nil,
-                hasFans: state.fans != nil
+            availability: Self.availability(
+                watts: state.watts,
+                temperature: state.temperature,
+                battery: state.battery,
+                fans: state.fans
             )
         )
         let layout = MenuBarGroupLayout(

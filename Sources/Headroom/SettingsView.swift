@@ -148,12 +148,20 @@ struct SettingsView: View {
                             }
                             .onDrag {
                                 let token = reorderSession.beginDrag(metric, base: model.canonicalMetricOrder)
-                                let provider = NSItemProvider(object: metric.rawValue as NSString)
+                                let provider = NSItemProvider()
+                                let payload = Data(metric.rawValue.utf8)
+                                provider.registerDataRepresentation(
+                                    forTypeIdentifier: MetricReorderDropDelegate.dragType.identifier,
+                                    visibility: .ownProcess
+                                ) { completion in
+                                    completion(payload, nil)
+                                    return nil
+                                }
                                 provider.suggestedName = token
                                 return provider
                             }
                             .onDrop(
-                                of: [.text],
+                                of: [MetricReorderDropDelegate.dragType],
                                 delegate: MetricReorderDropDelegate(
                                     target: metric,
                                     session: $reorderSession,
@@ -378,24 +386,25 @@ private struct MetricOrderRow<Control: View>: View {
     }
 }
 
-private struct MetricReorderDropDelegate: DropDelegate {
+struct MetricReorderDropDelegate: DropDelegate {
+    static let dragType = UTType(filenameExtension: "headroom-metric-reorder", conformingTo: .data) ?? .data
+
     let target: Metric
     @Binding var session: MetricReorderSession
     let baseOrder: () -> [Metric]
     let commit: ([Metric]) -> Void
 
-    private func matchingToken(in info: DropInfo) -> String? {
-        guard let expected = session.dragToken else { return nil }
-        let providers = info.itemProviders(for: [.text])
-        return providers.contains(where: { $0.suggestedName == expected }) ? expected : nil
+    private func acceptsHover(hasConformingItem: Bool) -> Bool {
+        session.dragToken != nil && hasConformingItem
     }
 
-    func validateDrop(info: DropInfo) -> Bool {
-        matchingToken(in: info) != nil
+    func validateHover(hasConformingItem: Bool) -> Bool {
+        acceptsHover(hasConformingItem: hasConformingItem)
     }
 
-    func dropEntered(info: DropInfo) {
-        guard let token = matchingToken(in: info) else { return }
+    func handleHoverEntered(hasConformingItem: Bool) -> Bool {
+        guard acceptsHover(hasConformingItem: hasConformingItem),
+              let token = session.dragToken else { return false }
         var next = session
         let changed = next.enter(target: target, base: baseOrder(), token: token)
         if changed {
@@ -405,24 +414,47 @@ private struct MetricReorderDropDelegate: DropDelegate {
         } else {
             session = next
         }
+        return changed
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard matchingToken(in: info) != nil else { return DropProposal(operation: .forbidden) }
-        return DropProposal(operation: .move)
+    func hoverProposal(hasConformingItem: Bool) -> DropProposal {
+        acceptsHover(hasConformingItem: hasConformingItem)
+            ? DropProposal(operation: .move)
+            : DropProposal(operation: .forbidden)
     }
 
-    func performDrop(info: DropInfo) -> Bool {
-        guard let token = matchingToken(in: info) else { return false }
-        if let finalOrder = session.commitDrop(token: token) {
+    func handleHoverExited(hasConformingItem: Bool) {
+        guard acceptsHover(hasConformingItem: hasConformingItem) else { return }
+        session.exit(target: target)
+    }
+
+    func handlePerformDrop(providers: [NSItemProvider]) -> Bool {
+        guard let expected = session.dragToken,
+              providers.contains(where: { $0.suggestedName == expected }) else { return false }
+        if let finalOrder = session.commitDrop(token: expected) {
             commit(finalOrder)
         }
         return true
     }
 
+    func validateDrop(info: DropInfo) -> Bool {
+        validateHover(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
+    }
+
+    func dropEntered(info: DropInfo) {
+        _ = handleHoverEntered(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        hoverProposal(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        handlePerformDrop(providers: info.itemProviders(for: [Self.dragType]))
+    }
+
     func dropExited(info: DropInfo) {
-        guard matchingToken(in: info) != nil else { return }
-        session.exit(target: target)
+        handleHoverExited(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
     }
 }
 

@@ -197,9 +197,10 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             panel.setContentSize(size)
             panel.setFrameTopLeftPoint(topLeft)
             repositioning = false
-            // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
-            MonitorModel.shared.fitListToScreen()
         }
+        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach —
+        // auch beim ersten Öffnen, wenn die gespeicherte Höhe bereits gesetzt ist.
+        MonitorModel.shared.fitListToScreen()
         if changed && remaining > 0 {
             scheduleFit(remaining: remaining - 1)
         }

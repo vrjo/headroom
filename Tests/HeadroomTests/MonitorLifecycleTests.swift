@@ -229,4 +229,33 @@ final class MonitorLifecycleTests: XCTestCase {
         XCTAssertEqual(model.naturalListHeight(for: .thermal), MonitorModel.maximumListHeight)
         XCTAssertEqual(model.naturalListHeight(for: .fans), MonitorModel.maximumListHeight)
     }
+
+    @MainActor
+    func testReturningFromSettingsToGPUOrEnergyScansExactlyOnce() throws {
+        guard ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil else {
+            throw XCTSkip("Use an isolated CFFIXED_USER_HOME for MonitorModel.")
+        }
+        let model = MonitorModel.shared
+        let originalMetric = model.metric
+        let originalPage = model.page
+        model.popoverOpened()
+        defer {
+            model.page = originalPage
+            model.metric = originalMetric
+            model.popoverClosed()
+            resetSharedScannerAfterTest()
+        }
+
+        for metric: Metric in [.gpu, .energy] {
+            model.metric = metric
+            model.page = .settings
+            let beforeReturn = model.processScanCount
+            model.page = .main
+            XCTAssertEqual(
+                model.processScanCount,
+                beforeReturn + 1,
+                "Returning from Settings to \(metric) must perform exactly one process scan"
+            )
+        }
+    }
 }

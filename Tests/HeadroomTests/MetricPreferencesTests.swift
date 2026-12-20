@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Headroom
 
@@ -216,5 +217,70 @@ final class MetricPreferencesTests: XCTestCase {
         let committed = session.commitDrop()
         XCTAssertEqual(committed?.prefix(3), [.cpu, .gpu, .ram])
         XCTAssertFalse(session.isDimmed(.ram))
+    }
+
+    func testMetricReorderDropDelegateLifecycleDefersItemProvidersToPerformDrop() {
+        let base = MetricPreferences.defaultOrder
+        var session = MetricReorderSession()
+        var committed: [Metric]?
+        let delegate = MetricReorderDropDelegate(
+            target: .cpu,
+            session: Binding(get: { session }, set: { session = $0 }),
+            baseOrder: { base },
+            commit: { committed = $0 }
+        )
+
+        // No active session: reject hover and drop even if a conforming item exists.
+        XCTAssertFalse(delegate.validateHover(hasConformingItem: true))
+        XCTAssertEqual(delegate.hoverProposal(hasConformingItem: true).operation, .forbidden)
+
+        // Start drag: hover validation/enter/update succeed without querying itemProviders.
+        let token = session.beginDrag(.ram, base: base)
+        XCTAssertFalse(delegate.validateHover(hasConformingItem: false))
+        XCTAssertTrue(delegate.validateHover(hasConformingItem: true))
+        XCTAssertEqual(delegate.hoverProposal(hasConformingItem: true).operation, .move)
+        XCTAssertTrue(delegate.handleHoverEntered(hasConformingItem: true))
+        XCTAssertEqual(session.displayedOrder(base: base).prefix(2), [.cpu, .ram])
+
+        // Foreign provider token is rejected at performDrop.
+        let foreign = NSItemProvider()
+        foreign.suggestedName = "other-token"
+        XCTAssertFalse(delegate.handlePerformDrop(providers: [foreign]))
+        XCTAssertNil(committed)
+
+        // Matching session token commits the reordered list.
+        let matching = NSItemProvider()
+        matching.suggestedName = token
+        XCTAssertTrue(delegate.handlePerformDrop(providers: [matching]))
+        XCTAssertEqual(committed?.prefix(2), [.cpu, .ram])
+    }
+
+    @MainActor
+    func testUnavailableFanReadoutTriggersTemporaryRAMFallbackAndRecovers() {
+        let savedEnabled: Set<Metric> = [.fans]
+
+        let unavailable = MenuBarController.availability(
+            watts: nil, temperature: nil, battery: nil, fans: .unavailable
+        )
+        XCTAssertFalse(unavailable.hasFans)
+        let fallback = MetricPreferences.resolvedMenuBarMetrics(
+            order: MetricPreferences.defaultOrder,
+            enabled: savedEnabled,
+            availability: unavailable
+        )
+        XCTAssertTrue(fallback.isFallback)
+        XCTAssertEqual(fallback.metrics, [.ram])
+
+        let recovered = MenuBarController.availability(
+            watts: nil, temperature: nil, battery: nil, fans: .running(rpm: 1800, partial: false)
+        )
+        XCTAssertTrue(recovered.hasFans)
+        let restored = MetricPreferences.resolvedMenuBarMetrics(
+            order: MetricPreferences.defaultOrder,
+            enabled: savedEnabled,
+            availability: recovered
+        )
+        XCTAssertFalse(restored.isFallback)
+        XCTAssertEqual(restored.metrics, [.fans])
     }
 }

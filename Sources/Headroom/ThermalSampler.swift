@@ -43,26 +43,50 @@ final class ThermalSampler {
     }
 
     private let smc: SMCReader
-    /// Einmal beim Start ermittelt: die Namen sind auf einem Gerät fest, und ein
-    /// vollständiger Durchlauf über 2158 Schlüssel gehört in keinen Messtakt.
-    private let gpuSensors: [String]
-    private let pCoreSensors: [String]
-    private let eCoreSensors: [String]
+    private let now: () -> Double
+    /// Einmal beim Start ermittelt (oder nach transientem Fehler mit begrenztem Backoff):
+    /// die Namen sind auf einem Gerät fest, und ein vollständiger Durchlauf über
+    /// 2158 Schlüssel gehört in keinen Messtakt.
+    private var gpuSensors: [String] = []
+    private var pCoreSensors: [String] = []
+    private var eCoreSensors: [String] = []
 
-    private let hasTCMz: Bool
+    private var hasTCMz = false
+    private var enumerated = false
+    private var nextDiscoveryUptime: Double = 0
+    private var discoveryBackoff: Double = 1
+    private static let maxDiscoveryBackoff: Double = 60
 
-    init(smc: SMCReader = SMCReader()) {
+    init(smc: SMCReader = SMCReader(),
+         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         self.smc = smc
-        guard smc.available else {
-            gpuSensors = []; pCoreSensors = []; eCoreSensors = []
-            hasTCMz = false
-            return
-        }
+        self.now = now
+        guard smc.available else { return }
+        discover(at: now())
+    }
+
+    private func discoverIfNeeded() {
+        guard smc.available, !enumerated else { return }
+        let current = now()
+        guard current >= nextDiscoveryUptime else { return }
+        discover(at: current)
+    }
+
+    private func discover(at current: Double) {
         let names = smc.allKeyNames()
-        gpuSensors = names.filter { $0.hasPrefix("Tg") }
-        pCoreSensors = names.filter { $0.hasPrefix("Tp") }
-        eCoreSensors = names.filter { $0.hasPrefix("Te") }
-        hasTCMz = names.contains("TCMz")
+        if !names.isEmpty {
+            gpuSensors = names.filter { $0.hasPrefix("Tg") }
+            pCoreSensors = names.filter { $0.hasPrefix("Tp") }
+            eCoreSensors = names.filter { $0.hasPrefix("Te") }
+            enumerated = true
+            hasTCMz = hasTCMz || names.contains("TCMz")
+        } else {
+            nextDiscoveryUptime = current + discoveryBackoff
+            discoveryBackoff = min(discoveryBackoff * 2, Self.maxDiscoveryBackoff)
+            if !hasTCMz {
+                hasTCMz = Self.plausible(smc.float("TCMz")) != nil
+            }
+        }
     }
 
     /// **Je Wert entschieden, nicht am Grafik-Präfix.** Die Zuordnung der Präfixe ist
@@ -76,6 +100,7 @@ final class ThermalSampler {
     /// Aufschlüsselung im Fenster, und nur solange sie offen ist.
     func sample(detailed: Bool = false) -> Reading {
         var reading = Reading()
+        discoverIfNeeded()
         guard available else { return reading }
 
         // Die 18 Grafiksensoren einmal lesen — Maximum und Mittel stammen dann auch aus

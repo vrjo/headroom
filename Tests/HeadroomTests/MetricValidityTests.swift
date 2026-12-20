@@ -283,4 +283,87 @@ final class MetricValidityTests: XCTestCase {
         }
         XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 172), .losing)
     }
+
+    func testThermalDiscoversTCMzWhenKeyEnumerationFailsAndRetriesWithBackoff() {
+        var now: Double = 100
+        var allowKeyEnum = false
+        var keyEnumCalls = 0
+        var tcmzValue: Float? = 62.5
+        let indexedKeys = ["Tg0a", "Tp01"]
+        let smc = SMCReader { input, output, _ in
+            let selector = input[42]
+            if selector == 8 { // keyFromIndex
+                let idx = Int(input[47])
+                guard idx < indexedKeys.count else { return 1 }
+                output.replaceSubrange(0..<4, with: indexedKeys[idx].utf8.reversed())
+                return 0
+            }
+            let key = String(decoding: input.prefix(4).reversed(), as: UTF8.self)
+            if key == "#KEY" {
+                keyEnumCalls += 1
+                guard allowKeyEnum else { return 1 }
+                var count = UInt32(indexedKeys.count).bigEndian
+                withUnsafeBytes(of: &count) { output.replaceSubrange(48..<52, with: $0) }
+                return 0
+            }
+            if key == "TCMz", let value = tcmzValue {
+                withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
+                return 0
+            }
+            if key == "Tg0a" {
+                var value: Float = 54.0
+                withUnsafeBytes(of: &value) { output.replaceSubrange(48..<52, with: $0) }
+                return 0
+            }
+            return 1
+        }
+
+        // #KEY fails initially, but TCMz is still discovered independently.
+        let thermal = ThermalSampler(smc: smc, now: { now })
+        XCTAssertTrue(thermal.available)
+        XCTAssertEqual(keyEnumCalls, 1)
+        let first = thermal.sample()
+        XCTAssertTrue(first.available)
+        XCTAssertEqual(first.cpuMax, 62.5)
+        XCTAssertNil(first.gpuMax)
+        XCTAssertEqual(keyEnumCalls, 1) // still inside 1s backoff
+
+        // Before backoff elapses, no extra enumeration attempt occurs.
+        now = 100.5
+        _ = thermal.sample()
+        XCTAssertEqual(keyEnumCalls, 1)
+
+        // After 1s backoff elapses and #KEY still fails, backoff doubles to 2s.
+        now = 101.0
+        _ = thermal.sample()
+        XCTAssertEqual(keyEnumCalls, 2)
+        now = 102.5
+        _ = thermal.sample()
+        XCTAssertEqual(keyEnumCalls, 2)
+
+        // Once #KEY recovers after backoff, GPU sensors are discovered and enumeration stops.
+        allowKeyEnum = true
+        now = 103.0
+        let recovered = thermal.sample()
+        XCTAssertEqual(keyEnumCalls, 3)
+        XCTAssertEqual(recovered.cpuMax, 62.5)
+        XCTAssertEqual(recovered.gpuMax, 54.0)
+
+        now = 200.0
+        _ = thermal.sample()
+        XCTAssertEqual(keyEnumCalls, 3)
+
+        // Also verify recovery when both #KEY and TCMz fail initially.
+        allowKeyEnum = false
+        tcmzValue = nil
+        now = 300
+        let initiallyUnavailable = ThermalSampler(smc: smc, now: { now })
+        XCTAssertFalse(initiallyUnavailable.available)
+        XCTAssertFalse(initiallyUnavailable.sample().available)
+        tcmzValue = 58.0
+        now = 301.0
+        let later = initiallyUnavailable.sample()
+        XCTAssertTrue(later.available)
+        XCTAssertEqual(later.cpuMax, 58.0)
+    }
 }

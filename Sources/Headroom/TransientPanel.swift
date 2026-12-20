@@ -236,9 +236,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             panel.setFrameTopLeftPoint(anchor)
             repositioning = false
             lastSize = panel.frame.size
-            // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
-            MonitorModel.shared.fitListToScreen()
         }
+        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach —
+        // auch beim ersten Öffnen, wenn die gespeicherte Höhe bereits gesetzt ist.
+        MonitorModel.shared.fitListToScreen()
         if changed && remaining > 0 {
             scheduleFit(remaining: remaining - 1)
         }

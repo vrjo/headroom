@@ -332,7 +332,7 @@ final class MonitorModel: ObservableObject {
             updateThermalPolling()
             updateProcessPolling()
             refreshFans()
-            syncVisibilityGatedTracking(refreshIfActive: true)
+            syncVisibilityGatedTracking(refreshIfActive: false)
             if page == .main, oldValue != .main, isPopoverOpen {
                 refreshProcesses()
             }
