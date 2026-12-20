@@ -1744,6 +1744,12 @@ struct EnergyPanel: View {
                 }
                 .disabled(chargeLimit.installing)
                 Self.chargeLimitStatusLine(for: chargeLimit)
+                ChargeHealthCurve(
+                    currentCharge: battery.charge,
+                    targetPercent: chargeLimit.previewPercent,
+                    limitEnabled: chargeLimit.isEnabled
+                )
+                .padding(.top, 8)
             }
 
             if battery.adapterMaxWatts != nil {
@@ -1771,6 +1777,166 @@ struct EnergyPanel: View {
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 16)
+    }
+
+    /// Kompakte Orientierungskurve (umgekehrte U-Form) für die Lebensdauer von
+    /// Lithium-Ionen-Zellen: minimaler Alterungsstress um 40–60 % Ladestand, stark
+    /// zunehmender Spannungs- und Tiefentladestress über 80 % und unter 20 %.
+    struct ChargeHealthCurve: View {
+        let currentCharge: Double?
+        let targetPercent: Int
+        let limitEnabled: Bool
+
+        static func healthScore(at percent: Double) -> Double {
+            let clamped = min(100, max(0, percent))
+            let x = clamped / 100.0
+            if x <= 0.50 {
+                let d = (0.50 - x) / 0.50
+                return 0.14 + 0.86 * exp(-2.2 * pow(d, 2.4))
+            } else {
+                let d = (x - 0.50) / 0.50
+                return 0.12 + 0.88 * exp(-2.5 * pow(d, 2.3))
+            }
+        }
+
+        private var currentClamped: Double? {
+            currentCharge.map { min(100, max(0, $0)) }
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text("Battery longevity by charge")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Nebula.mute)
+                    Spacer()
+                    if let current = currentClamped {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Nebula.ink)
+                                .frame(width: 5, height: 5)
+                            Text("Now \(Int(current.rounded())) %")
+                                .font(.system(size: 10).monospacedDigit())
+                                .foregroundStyle(Nebula.body)
+                        }
+                    }
+                    HStack(spacing: 4) {
+                        Circle()
+                            .strokeBorder(limitEnabled ? Nebula.accent(.normal) : Nebula.control, lineWidth: 1.3)
+                            .frame(width: 6, height: 6)
+                        Text("Limit \(targetPercent) %")
+                            .font(.system(size: 10).monospacedDigit())
+                            .foregroundStyle(limitEnabled ? Nebula.accent(.normal) : Nebula.mute)
+                    }
+                }
+                .frame(height: 13)
+
+                Canvas { context, size in
+                    let padX: CGFloat = 4
+                    let padTop: CGFloat = 6
+                    let padBottom: CGFloat = 4
+                    let width = max(1, size.width - padX * 2)
+                    let height = max(1, size.height - padTop - padBottom)
+                    let baselineY = padTop + height
+
+                    func point(for soc: Double) -> CGPoint {
+                        let x = padX + width * CGFloat(soc / 100.0)
+                        let y = padTop + height * CGFloat(1.0 - Self.healthScore(at: soc))
+                        return CGPoint(x: x, y: y)
+                    }
+
+                    // Sweet-spot shading (40–60 % SoC).
+                    var sweetFill = Path()
+                    let firstSweet = point(for: 40)
+                    sweetFill.move(to: CGPoint(x: firstSweet.x, y: baselineY))
+                    for step in 40...60 {
+                        sweetFill.addLine(to: point(for: Double(step)))
+                    }
+                    let lastSweet = point(for: 60)
+                    sweetFill.addLine(to: CGPoint(x: lastSweet.x, y: baselineY))
+                    sweetFill.closeSubpath()
+                    context.fill(
+                        sweetFill,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                Nebula.accent(.normal).opacity(0.20),
+                                Nebula.accent(.normal).opacity(0.02)
+                            ]),
+                            startPoint: CGPoint(x: 0, y: padTop),
+                            endPoint: CGPoint(x: 0, y: baselineY)
+                        )
+                    )
+
+                    // Subtle baseline.
+                    var base = Path()
+                    base.move(to: CGPoint(x: padX, y: baselineY))
+                    base.addLine(to: CGPoint(x: padX + width, y: baselineY))
+                    context.stroke(base, with: .color(Nebula.hair), lineWidth: 1)
+
+                    // Inverted-U curve stroke.
+                    var curve = Path()
+                    for step in 0...100 {
+                        let p = point(for: Double(step))
+                        if step == 0 { curve.move(to: p) } else { curve.addLine(to: p) }
+                    }
+                    context.stroke(
+                        curve,
+                        with: .linearGradient(
+                            Gradient(stops: [
+                                .init(color: Nebula.alert.opacity(0.75), location: 0.00),
+                                .init(color: Nebula.accent(.warning).opacity(0.85), location: 0.20),
+                                .init(color: Nebula.accent(.normal).opacity(0.95), location: 0.42),
+                                .init(color: Nebula.accent(.normal).opacity(0.95), location: 0.58),
+                                .init(color: Nebula.accent(.warning).opacity(0.85), location: 0.80),
+                                .init(color: Nebula.alert.opacity(0.80), location: 1.00)
+                            ]),
+                            startPoint: CGPoint(x: padX, y: 0),
+                            endPoint: CGPoint(x: padX + width, y: 0)
+                        ),
+                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                    )
+
+                    // Target limit vertical guide & ring marker.
+                    let targetPoint = point(for: Double(targetPercent))
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: targetPoint.x, y: targetPoint.y + 3.5))
+                    guide.addLine(to: CGPoint(x: targetPoint.x, y: baselineY))
+                    let targetColor = limitEnabled ? Nebula.accent(.normal) : Nebula.control
+                    context.stroke(
+                        guide,
+                        with: .color(targetColor.opacity(0.55)),
+                        style: StrokeStyle(lineWidth: 1, dash: [2, 2])
+                    )
+                    let targetRing = CGRect(x: targetPoint.x - 3.5, y: targetPoint.y - 3.5, width: 7, height: 7)
+                    context.fill(Path(ellipseIn: targetRing), with: .color(Nebula.void))
+                    context.stroke(Path(ellipseIn: targetRing), with: .color(targetColor), lineWidth: 1.5)
+
+                    // Current battery level dot.
+                    if let current = currentClamped {
+                        let nowPoint = point(for: current)
+                        let halo = CGRect(x: nowPoint.x - 5.5, y: nowPoint.y - 5.5, width: 11, height: 11)
+                        context.fill(Path(ellipseIn: halo), with: .color(Nebula.ink.opacity(0.22)))
+                        let dot = CGRect(x: nowPoint.x - 3, y: nowPoint.y - 3, width: 6, height: 6)
+                        context.fill(Path(ellipseIn: dot), with: .color(Nebula.ink))
+                    }
+                }
+                .frame(height: 44)
+
+                HStack {
+                    Text("0 %")
+                    Spacer()
+                    Text("40–60 % optimal")
+                        .foregroundStyle(Nebula.accent(.normal).opacity(0.85))
+                    Spacer()
+                    Text("100 %")
+                }
+                .font(.system(size: 9).monospacedDigit())
+                .foregroundStyle(Nebula.mute)
+                .frame(height: 11)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Battery longevity curve, optimal between 40 and 60 percent")
+        }
     }
 
     /// Was jetzt fließt gegen das, was das Netzteil könnte. Die linke Zahl kommt aus

@@ -534,4 +534,14 @@ final class ChargeLimitControllerTests: XCTestCase {
         XCTAssertEqual(limit.status, .off)
         XCTAssertEqual(client.prompts, 0)
     }
+
+    func testChargeHealthCurvePeaksInSweetSpotAndDropsAtExtremes() {
+        let peak = EnergyPanel.ChargeHealthCurve.healthScore(at: 50)
+        XCTAssertEqual(peak, 1.0, accuracy: 0.001)
+        XCTAssertGreaterThan(EnergyPanel.ChargeHealthCurve.healthScore(at: 40), 0.94)
+        XCTAssertGreaterThan(EnergyPanel.ChargeHealthCurve.healthScore(at: 60), 0.94)
+        XCTAssertLessThan(EnergyPanel.ChargeHealthCurve.healthScore(at: 80), 0.60)
+        XCTAssertLessThan(EnergyPanel.ChargeHealthCurve.healthScore(at: 100), 0.25)
+        XCTAssertLessThan(EnergyPanel.ChargeHealthCurve.healthScore(at: 0), 0.25)
+    }
 }
