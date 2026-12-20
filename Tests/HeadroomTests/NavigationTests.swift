@@ -381,4 +381,185 @@ final class NavigationTests: XCTestCase {
         }
         XCTAssertEqual(alpha(Int(cell * scale), bitmap.pixelsHigh / 2), 0)
     }
+
+    @MainActor
+    func testInterleavedDotAndReadoutLayoutAndRendering() throws {
+        _ = NSApplication.shared
+        let widths = MenuBarGroupLayout.Widths(watts: 29, temperature: 24, battery: 38, fans: 42)
+        // Interleave dots and readouts: RAM, Power, CPU, GPU (adjacent dots!), Fans, Battery, Temp.
+        let order: [Metric] = [.ram, .energy, .cpu, .gpu, .fans, .battery, .thermal]
+        let gap: CGFloat = 8
+        let dotGap: CGFloat = 4
+        let dotWidth = StatusDot.diameter + dotGap
+        let layout = MenuBarGroupLayout(
+            metrics: order,
+            widths: widths,
+            dotGap: dotGap,
+            segmentGap: gap,
+            height: MenuBarImages.height
+        )
+
+        XCTAssertEqual(layout.items.map(\.segment.metric), order)
+        // Expected gaps:
+        // RAM->Power (8), Power->CPU (8), CPU->GPU (0, both dots!), GPU->Fans (8), Fans->Battery (8), Battery->Temp (8)
+        let expectedTotal = 3 * dotWidth + widths.watts + widths.fans + widths.battery + widths.temperature + 5 * gap
+        XCTAssertEqual(layout.totalWidth, expectedTotal)
+        XCTAssertEqual(layout.fullFrame, CGRect(x: 0, y: 0, width: expectedTotal, height: MenuBarImages.height))
+
+        let cpuFrame = try XCTUnwrap(layout.frame(for: .cpuDot))
+        let gpuFrame = try XCTUnwrap(layout.frame(for: .gpuDot))
+        let wattsFrame = try XCTUnwrap(layout.frame(for: .watts))
+        let ramFrame = try XCTUnwrap(layout.frame(for: .ramDot))
+        XCTAssertEqual(wattsFrame.minX - ramFrame.maxX, gap)
+        XCTAssertEqual(cpuFrame.minX - wattsFrame.maxX, gap)
+        XCTAssertEqual(gpuFrame.minX - cpuFrame.maxX, 0)
+
+        for (segment, frame) in layout.items {
+            XCTAssertEqual(layout.center(for: segment.metric), frame.midX)
+            XCTAssertEqual(layout.hit(at: frame.midX), segment)
+        }
+
+        // Verify bitmap renders pixels inside every interleaved segment frame.
+        let image = MenuBarGroupImage.make(
+            layout: layout,
+            dots: .init(memory: 25, cpu: 60, gpu: 80),
+            watts: .init(dcIn: 60, systemTotal: 25),
+            temperature: .init(cpu: 55, gpu: 48),
+            battery: .init(charge: 88, flow: .gaining),
+            fans: .off
+        )
+        XCTAssertEqual(image.size.width, layout.totalWidth)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        let scale = CGFloat(bitmap.pixelsWide) / image.size.width
+        for (_, frame) in layout.items {
+            let columns = Int(frame.minX * scale)..<Int(frame.maxX * scale)
+            XCTAssertTrue(columns.contains { x in
+                (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0 }
+            })
+        }
+    }
+
+    @MainActor
+    func testUnifiedOrderDrivesGroupLayoutSwipeAndAccessibility() throws {
+        let customOrder: [Metric] = [.fans, .ram, .energy, .battery, .cpu, .thermal, .gpu]
+        let layout = MenuBarGroupLayout(metrics: customOrder, widths: MenuBarGroupImage.widths)
+
+        // Menu bar segment order matches canonical metricOrder.
+        XCTAssertEqual(layout.items.map(\.segment.metric), customOrder)
+
+        // TabSwipe steps through the exact same order.
+        for index in customOrder.indices.dropLast() {
+            XCTAssertEqual(TabSwipe.target(from: customOrder[index], order: customOrder, step: 1), customOrder[index + 1])
+            XCTAssertEqual(TabSwipe.target(from: customOrder[index + 1], order: customOrder, step: -1), customOrder[index])
+        }
+
+        // VoiceOver accessibility label enumerates segments in the exact same order.
+        let label = MenuBarController.groupAccessibilityLabel(
+            layout: layout,
+            dots: .init(memory: 40, cpu: 20, gpu: 10),
+            watts: .init(dcIn: 45, systemTotal: 15),
+            temperature: .init(cpu: 61, gpu: 52),
+            battery: .init(charge: 90, flow: .gaining),
+            fans: .off
+        )
+        let tokens = [
+            "Fans off",
+            "RAM pressure indicator 40%",
+            "45 watt in, 15 watt system",
+            "battery 90 %",
+            "CPU 20%",
+            "processor 61 degrees, graphics 52 degrees",
+            "GPU 10%"
+        ]
+        var cursor = label.startIndex
+        for token in tokens {
+            let range = try XCTUnwrap(label.range(of: token, range: cursor..<label.endIndex),
+                                      "Expected '\(token)' after previous segment in '\(label)'")
+            cursor = range.upperBound
+        }
+    }
+
+    @MainActor
+    func testCompactFanImageCentersOffTightlyWithoutWidthOscillation() throws {
+        _ = NSApplication.shared
+        let rect = CGRect(x: 0, y: 0, width: FanImage.width, height: MenuBarImages.height)
+
+        // Width stays identical across all readings (no width oscillation).
+        let readings: [FanReadout] = [.off, .running(rpm: 1200, partial: false),
+                                      .running(rpm: 7826, partial: false),
+                                      .running(rpm: 20000, partial: true), .unavailable]
+        for reading in readings {
+            XCTAssertEqual(FanImage.image(for: reading).size.width, FanImage.width)
+        }
+
+        // For `.off`, symbol and `"Off"` sit tightly together with `symbolGap` and are centered in `rect`.
+        let (symbolFrame, textFrame) = FanImage.layout(for: .off, in: rect)
+        XCTAssertEqual(textFrame.minX - symbolFrame.maxX, FanImage.symbolGap, accuracy: 0.01)
+        let leftMargin = symbolFrame.minX - rect.minX
+        let rightMargin = rect.maxX - textFrame.maxX
+        XCTAssertEqual(leftMargin, rightMargin, accuracy: 0.5)
+        XCTAssertGreaterThan(leftMargin, 1, "Short 'Off' unit should be centered with symmetric margins")
+        XCTAssertLessThanOrEqual(textFrame.maxX, rect.maxX + 0.01)
+
+        // Verify rendered `.off` bitmap has pixels in both symbolFrame and textFrame,
+        // and does not leave an excessive blank gap between them.
+        let image = FanImage.image(for: .off)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+        let scale = CGFloat(bitmap.pixelsWide) / image.size.width
+        func hasInk(in xRange: Range<Int>) -> Bool {
+            xRange.contains { x in
+                (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0 }
+            }
+        }
+        let symbolColumns = Int(symbolFrame.minX * scale)..<Int(symbolFrame.maxX * scale)
+        let textColumns = Int(textFrame.minX * scale)..<Int(textFrame.maxX * scale)
+        XCTAssertTrue(hasInk(in: symbolColumns))
+        XCTAssertTrue(hasInk(in: textColumns))
+
+        // Measure actual inked gap between rightmost symbol pixel and leftmost text pixel.
+        let lastSymbolInk = symbolColumns.last { x in
+            (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0 }
+        }
+        let firstTextInk = textColumns.first { x in
+            (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0 }
+        }
+        let unwrappedFirstText = try XCTUnwrap(firstTextInk)
+        let unwrappedLastSymbol = try XCTUnwrap(lastSymbolInk)
+        let gapPt = CGFloat(unwrappedFirstText - unwrappedLastSymbol) / scale
+        XCTAssertLessThan(gapPt, 6, "Fan glyph and 'Off' should sit tightly together without a wide empty gap")
+    }
+
+    @MainActor
+    func testCompactItemOnScreenCheckAcrossDisplayChanges() {
+        let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let external = NSRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let dualScreens = [primary, external]
+
+        // Full compact item (even with readouts-only, no dots) fits on primary and external displays.
+        let readoutOnlyLayout = MenuBarGroupLayout(
+            metrics: [.energy, .battery, .fans],
+            widths: MenuBarGroupImage.widths
+        )
+        let expectedWidth = readoutOnlyLayout.totalWidth
+        let onPrimary = NSRect(x: 1100, y: 878, width: expectedWidth, height: 22)
+        let onExternal = NSRect(x: -400, y: 1058, width: expectedWidth, height: 22)
+
+        XCTAssertTrue(MenuBarController.compactItemIsOnScreen(onPrimary, expectedWidth: expectedWidth, screens: dualScreens))
+        XCTAssertTrue(MenuBarController.compactItemIsOnScreen(onExternal, expectedWidth: expectedWidth, screens: dualScreens))
+
+        // After disconnecting the external display, the item positioned there is no longer on-screen.
+        XCTAssertFalse(MenuBarController.compactItemIsOnScreen(onExternal, expectedWidth: expectedWidth, screens: [primary]))
+
+        // Partially clipped right edge (e.g. behind notch or off-screen) fails the full-item check.
+        let clippedRight = NSRect(x: primary.maxX - expectedWidth + 4, y: 878, width: expectedWidth, height: 22)
+        XCTAssertFalse(MenuBarController.compactItemIsOnScreen(clippedRight, expectedWidth: expectedWidth, screens: dualScreens))
+
+        // Clipped width (macOS shrunk status item) fails.
+        let shrunk = NSRect(x: 1100, y: 878, width: expectedWidth - 2, height: 22)
+        XCTAssertFalse(MenuBarController.compactItemIsOnScreen(shrunk, expectedWidth: expectedWidth, screens: dualScreens))
+
+        // Nil frame or zero expected width fails.
+        XCTAssertFalse(MenuBarController.compactItemIsOnScreen(nil, expectedWidth: expectedWidth, screens: dualScreens))
+        XCTAssertFalse(MenuBarController.compactItemIsOnScreen(onPrimary, expectedWidth: 0, screens: dualScreens))
+    }
 }

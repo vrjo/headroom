@@ -218,20 +218,34 @@ enum BatteryImage {
 @MainActor
 enum FanImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
-    private static let symbolGap: CGFloat = MenuBarLayout.compactMenuBar ? 1 : 3
+    static let symbolSize: CGFloat = 14
+    static let symbolGap: CGFloat = MenuBarLayout.compactMenuBar ? 1 : 3
     private static let textWidth = ceil(MenuBarImages.width(of: "0000", attributes: [.font: font]))
-    static let width = textWidth + symbolGap + 14
+    static let width = textWidth + symbolGap + symbolSize
+
+    /// Computes centered symbol and text frames within `rect` so short states like
+    /// `"Off"` or `"—"` sit tightly next to the fan glyph as a compact centered unit
+    /// while preserving a fixed overall width across all RPM values.
+    static func layout(for reading: FanReadout, in rect: CGRect) -> (symbolFrame: CGRect, textFrame: CGRect) {
+        let measured = MenuBarImages.width(of: reading.text, attributes: [.font: font])
+        let renderedTextWidth = min(textWidth, measured)
+        let unitWidth = symbolSize + symbolGap + renderedTextWidth
+        let startX = rect.minX + max(0, (rect.width - unitWidth) / 2)
+        let symbolFrame = CGRect(x: startX, y: rect.midY - symbolSize / 2, width: symbolSize, height: symbolSize)
+        let textFrame = CGRect(x: symbolFrame.maxX + symbolGap, y: rect.minY, width: renderedTextWidth, height: rect.height)
+        return (symbolFrame, textFrame)
+    }
 
     static func image(for reading: FanReadout) -> NSImage {
         MenuBarImages.canvas(width: width) { draw(reading, in: $0, color: .black) }
     }
 
     static func draw(_ reading: FanReadout, in rect: CGRect, color: NSColor) {
+        let (symbolFrame, textFrame) = layout(for: reading, in: rect)
         let symbol = NSImage(systemSymbolName: "fanblades.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [color]))
-        symbol?.draw(in: CGRect(x: rect.minX, y: rect.midY - 7, width: 14, height: 14))
-        let text = rect.divided(atDistance: textWidth, from: .maxXEdge).slice
-        MenuBarImages.drawFitted(reading.text, in: text, baseline: rect.midY - font.capHeight / 2,
+        symbol?.draw(in: symbolFrame)
+        MenuBarImages.drawFitted(reading.text, in: textFrame, baseline: rect.midY - font.capHeight / 2,
                                  font: font, color: color)
     }
 }
