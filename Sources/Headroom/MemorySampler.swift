@@ -37,6 +37,9 @@ struct MemorySample: Identifiable, Codable {
     let id = UUID()
     var time: Date
 
+    /// Ohne gültige VM-Daten bleibt der gemeinsame Messpunkt für die anderen
+    /// Kurven erhalten. Ein Mac mit null Byte physischem RAM existiert nicht.
+    var vmAvailable: Bool { total > 0 }
     var total: UInt64
     var appMemory: UInt64
     var wired: UInt64
@@ -61,8 +64,13 @@ struct MemorySample: Identifiable, Codable {
     /// eingeführt: eine ältere `pressure.json` lädt unverändert weiter, ihre Punkte
     /// tragen nur keinen Wert. Die Kurve beginnt dann ehrlich lückig, statt Nullen zu
     /// zeigen, die nie gemessen wurden.
-    var watts: Double?
-    var dcInWatts: Double?
+    // chartTop wird für die Achsenbeschriftung in Int umgewandelt.
+    var watts: Double? {
+        didSet { watts = PowerSampler.validated(watts, for: "PSTR") }
+    }
+    var dcInWatts: Double? {
+        didSet { dcInWatts = PowerSampler.validated(dcInWatts, for: "PDTR") }
+    }
     var batteryPercent: Double?
     /// Heißester Kern und heißeste Stelle der Grafik. Optional wie die übrigen
     /// Nachzügler — ältere Aufzeichnungen laden unverändert.
@@ -96,18 +104,19 @@ struct MemorySample: Identifiable, Codable {
         swapUsed = try c.decode(UInt64.self, forKey: .swapUsed)
         swapRate = try c.decode(Double.self, forKey: .swapRate)
         level = try c.decode(PressureLevel.self, forKey: .level)
-        cpuPercent = try c.decodeIfPresent(Double.self, forKey: .cpuPercent) ?? 0
-        gpuPercent = try c.decodeIfPresent(Double.self, forKey: .gpuPercent) ?? 0
+        func number(_ key: CodingKeys) -> Double? {
+            try? c.decodeIfPresent(Double.self, forKey: key)
+        }
+        cpuPercent = Band.validPercent(number(.cpuPercent)) ?? 0
+        gpuPercent = Band.validPercent(number(.gpuPercent)) ?? 0
         thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
-        // Diese fünf standen zwar in der Datei, wurden aber nie zurückgelesen — der
-        // Decoder ist von Hand geschrieben, und beim Nachrüsten der Felder blieb er
-        // stehen. Sichtbar war es als Loch: nach einem Neustart begann die Watt-Kurve
-        // bei null, obwohl `pressure.json` die Werte enthielt.
-        watts = try c.decodeIfPresent(Double.self, forKey: .watts)
-        dcInWatts = try c.decodeIfPresent(Double.self, forKey: .dcInWatts)
-        batteryPercent = try c.decodeIfPresent(Double.self, forKey: .batteryPercent)
-        cpuTemperature = try c.decodeIfPresent(Double.self, forKey: .cpuTemperature)
-        gpuTemperature = try c.decodeIfPresent(Double.self, forKey: .gpuTemperature)
+        // Beim Initialisieren laufen didSet-Beobachter nicht. Fehlerhafte
+        // Einzelwerte dürfen weder die Skala noch den übrigen Verlauf zerstören.
+        watts = PowerSampler.validated(number(.watts), for: "PSTR")
+        dcInWatts = PowerSampler.validated(number(.dcInWatts), for: "PDTR")
+        batteryPercent = Band.validPercent(number(.batteryPercent))
+        cpuTemperature = ThermalSampler.plausible(number(.cpuTemperature))
+        gpuTemperature = ThermalSampler.plausible(number(.gpuTemperature))
         func rpm(_ key: CodingKeys) -> Int? {
             guard let value = try? c.decodeIfPresent(Int.self, forKey: key),
                   (0...20000).contains(value) else { return nil }
@@ -133,8 +142,8 @@ struct MemorySample: Identifiable, Codable {
     /// freien und dateigestützten Seiten als belegt — das trifft ihren Wert auf
     /// 0,1 % genau.
     var used: UInt64 {
-        let reclaimable = free &+ fileBacked
-        return total > reclaimable ? total - reclaimable : 0
+        guard free < total, fileBacked < total - free else { return 0 }
+        return total - free - fileBacked
     }
 
     /// Höhe des Druck-Graphen. Nicht auslagerbarer (wired) plus komprimierter
@@ -142,7 +151,7 @@ struct MemorySample: Identifiable, Codable {
     /// System nicht mehr durch Wegwerfen von Datei-Caches zurückholen kann.
     var pressurePercent: Double {
         guard total > 0 else { return 0 }
-        return Double(wired &+ compressed) / Double(total) * 100
+        return min(100, (Double(wired) + Double(compressed)) / Double(total) * 100)
     }
 
     /// Anteil des belegten Speichers. Liegt regelmäßig weit über dem Druck — 12 von
@@ -176,20 +185,31 @@ private func sysctlValue<T: FixedWidthInteger>(_ name: String, _ fallback: T) ->
 /// Liest die Speicherstatistik des Systems. Alle Aufrufe sind reine Kernel-Abfragen
 /// ohne Prozessstart und kosten praktisch nichts.
 final class MemorySampler {
-    private var pageSize: UInt64
+    private let pageSize: UInt64
     private var lastSwapEvents: UInt64?
     private var lastSwapTime: Date?
 
     init() {
         var size: vm_size_t = 0
-        host_page_size(mach_host_self(), &size)
-        pageSize = UInt64(size)
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        pageSize = host_page_size(host, &size) == KERN_SUCCESS ? UInt64(size) : UInt64(vm_page_size)
     }
 
     func sample() -> MemorySample {
-        let vm = vmStatistics()
-        let total = sysctlValue("hw.memsize", UInt64(0))
-        let now = Date()
+        sample(vm: vmStatistics(), total: sysctlValue("hw.memsize", UInt64(0)), now: Date())
+    }
+
+    func sample(vm: vm_statistics64?, total: UInt64, now: Date) -> MemorySample {
+        let rawLevel = sysctlValue("kern.memorystatus_vm_pressure_level", Int32(1))
+        let level = PressureLevel(rawValue: Int(rawLevel)) ?? .normal
+        let swap = swapUsage()
+        // Den letzten gültigen Zähler UND Zeitpunkt über die Lücke behalten.
+        guard let vm, total > 0, pageSize > 0 else {
+            return MemorySample(time: now, total: 0, appMemory: 0, wired: 0, compressed: 0,
+                                cachedFiles: 0, free: 0, fileBacked: 0, swapTotal: swap.total,
+                                swapUsed: swap.used, swapRate: 0, level: level)
+        }
 
         // Die Seitenzähler sind teils 32-, teils 64-bittig — daher generisch.
         func bytes<T: BinaryInteger>(_ pages: T) -> UInt64 { UInt64(pages) &* pageSize }
@@ -213,14 +233,11 @@ final class MemorySampler {
         if let previous = lastSwapEvents, let previousTime = lastSwapTime {
             let elapsed = now.timeIntervalSince(previousTime)
             if elapsed > 0.1, swapEvents >= previous {
-                swapRate = Double((swapEvents - previous) &* pageSize) / elapsed
+                swapRate = Double(swapEvents - previous) * Double(pageSize) / elapsed
             }
         }
         lastSwapEvents = swapEvents
         lastSwapTime = now
-
-        let swap = swapUsage()
-        let rawLevel = sysctlValue("kern.memorystatus_vm_pressure_level", Int32(1))
 
         return MemorySample(
             time: now,
@@ -234,21 +251,24 @@ final class MemorySampler {
             swapTotal: swap.total,
             swapUsed: swap.used,
             swapRate: swapRate,
-            level: PressureLevel(rawValue: Int(rawLevel)) ?? .normal
+            level: level
         )
     }
 
-    private func vmStatistics() -> vm_statistics64 {
+    private func vmStatistics() -> vm_statistics64? {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
         var stats = vm_statistics64()
-        var count = mach_msg_type_number_t(
+        let expected = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size
         )
+        var count = expected
         let result = withUnsafeMutablePointer(to: &stats) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { reboundPointer in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, reboundPointer, &count)
+                host_statistics64(host, HOST_VM_INFO64, reboundPointer, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return vm_statistics64() }
+        guard result == KERN_SUCCESS, count == expected else { return nil }
         return stats
     }
 

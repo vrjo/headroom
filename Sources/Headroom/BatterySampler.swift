@@ -1,6 +1,7 @@
 import Foundation
 import IOKit
 import IOKit.ps
+import os
 
 /// Liest den Akku aus zwei Quellen, weil keine allein reicht.
 ///
@@ -65,6 +66,21 @@ final class BatterySampler {
         var reallyCharging: Bool { isCharging && (amperage ?? 1) >= 0 }
     }
 
+    // Auch bei ausgeblendeter Anzeige kann das Kabel zwischen zwei Aufrufen
+    // des Trackers ab- und wieder angesteckt werden.
+    struct SourceClock: Sendable {
+        private let generation = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
+
+        func reset() { generation.withLock { $0 = ($0 ?? 0) &+ 1 } }
+
+        func sample() -> (generation: UInt64, uptime: TimeInterval)? {
+            guard let current = generation.withLock({ $0 }) else { return nil }
+            return (current, ProcessInfo.processInfo.systemUptime)
+        }
+    }
+
+    nonisolated static let sourceClock = SourceClock()
+
     private(set) var reading = Reading()
     private var notificationSource: CFRunLoopSource?
     private var onChange: (() -> Void)?
@@ -73,6 +89,7 @@ final class BatterySampler {
     /// kann die Anzeige auffrischen.
     func start(onChange: @escaping () -> Void) {
         self.onChange = onChange
+        Self.sourceClock.reset()
         refresh()
 
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -96,6 +113,9 @@ final class BatterySampler {
         var fresh = Reading()
         readPowerSources(into: &fresh)
         if fresh.available { readSmartBattery(into: &fresh) }
+        if onChange != nil, reading.available != fresh.available || reading.onAC != fresh.onAC {
+            Self.sourceClock.reset()
+        }
         reading = fresh
     }
 

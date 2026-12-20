@@ -83,13 +83,19 @@ final class ThermalSampler {
         let gpu = values(of: gpuSensors)
         reading.gpuMax = gpu.max()
 
-        let hottestCore = hasTCMz ? plausible(smc.float("TCMz")) : nil
-        if detailed || hottestCore == nil {
-            reading.pCoreMax = maximum(of: pCoreSensors)
-            reading.eCoreMax = maximum(of: eCoreSensors)
+        let hottestCore = hasTCMz ? Self.plausible(smc.float("TCMz")) : nil
+        reading.cpuMax = hottestCore
+        let hasClusters = ClusterTopology.current != nil
+        if (detailed && hasClusters) || hottestCore == nil {
+            let p = maximum(of: pCoreSensors)
+            let e = maximum(of: eCoreSensors)
+            // Das Maximum benötigt keine Zuordnung zu einem Cluster.
+            reading.cpuMax = hottestCore ?? [p, e].compactMap { $0 }.max()
+            if hasClusters {
+                reading.pCoreMax = p
+                reading.eCoreMax = e
+            }
         }
-        // Ohne `TCMz` gilt der heißeste Einzelkern.
-        reading.cpuMax = hottestCore ?? [reading.pCoreMax, reading.eCoreMax].compactMap { $0 }.max()
 
         if detailed {
             reading.gpuMean = gpu.isEmpty ? nil : gpu.reduce(0, +) / Double(gpu.count)
@@ -103,13 +109,13 @@ final class ThermalSampler {
     /// Ein Sensor, der 0 oder 200 meldet, misst nichts — er ist abgeschaltet oder
     /// gehört zu einem Teil, den es auf diesem Gerät nicht gibt. Solche Werte fließen
     /// nicht in ein Maximum ein, sonst führte ein einziger Ausreißer die Anzeige.
-    private func plausible(_ value: Double?) -> Double? {
-        guard let value, value > 10, value < 120 else { return nil }
+    static func plausible(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 10, value < 120 else { return nil }
         return value
     }
 
     private func values(of keys: [String]) -> [Double] {
-        keys.compactMap { plausible(smc.float($0)) }
+        keys.compactMap { Self.plausible(smc.float($0)) }
     }
 
     private func maximum(of keys: [String]) -> Double? {

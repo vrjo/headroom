@@ -1,0 +1,266 @@
+import Darwin
+import XCTest
+@testable import Headroom
+
+final class MetricValidityTests: XCTestCase {
+    func testHostSendRightsStayBalancedAcrossInitializationAndSampling() {
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        func references() -> mach_port_urefs_t {
+            var count: mach_port_urefs_t = 0
+            let status = mach_port_get_refs(mach_task_self_, host, mach_port_right_t(MACH_PORT_RIGHT_SEND), &count)
+            XCTAssertEqual(status, KERN_SUCCESS)
+            return count
+        }
+        let cpu = CPUSampler()
+        _ = cpu.sample()
+        _ = MemorySampler().sample()
+        let before = references()
+        for _ in 0..<32 { _ = MemorySampler().sample() }
+        XCTAssertEqual(references(), before)
+        for _ in 0..<32 { _ = cpu.sample() }
+        XCTAssertEqual(references(), before)
+    }
+
+    func testVMFailurePreservesBothSwapBaselinesAndSurvivesPersistence() throws {
+        let sampler = MemorySampler()
+        let page = UInt64(vm_page_size)
+        let start = Date(timeIntervalSince1970: 100)
+        func sample(_ vm: vm_statistics64?, _ offset: Double) -> MemorySample {
+            sampler.sample(vm: vm, total: page * 100, now: start.addingTimeInterval(offset))
+        }
+        XCTAssertFalse(sample(nil, 0).vmAvailable)
+        var vm = vm_statistics64()
+        vm.free_count = 15
+        vm.external_page_count = 20
+        vm.swapins = 400
+        vm.swapouts = 200
+        let first = sample(vm, 1)
+        XCTAssertTrue(first.vmAvailable)
+        XCTAssertEqual(first.usedPercent, 65)
+        XCTAssertEqual(first.swapRate, 0)
+        let missed = sample(nil, 2)
+        XCTAssertFalse(missed.vmAvailable)
+        XCTAssertEqual(missed.used, 0)
+        XCTAssertLessThan(missed.usedPercent, 100)
+        XCTAssertEqual(missed.swapRate, 0)
+        let data = try JSONEncoder().encode(missed)
+        XCTAssertFalse(try JSONDecoder().decode(MemorySample.self, from: data).vmAvailable)
+        vm.swapouts += 2
+        XCTAssertFalse(sampler.sample(vm: vm, total: 0, now: start.addingTimeInterval(3)).vmAvailable)
+        vm.swapins += 6
+        XCTAssertEqual(sample(vm, 5).swapRate, 2 * Double(page))
+        vm.swapins = 0
+        XCTAssertEqual(sample(vm, 6).swapRate, 0)
+    }
+
+    func testMissingAndInvalidGPUStatisticsAreDistinctFromIdle() {
+        var gpu = GPUSampler.Reading()
+        gpu.include([:])
+        gpu.include(["Renderer Utilization %": 91])
+        for bad: Any in [true, "34", -1, 100.01, Double.nan, Double.infinity, -Double.infinity] {
+            gpu.include(["Device Utilization %": bad])
+            XCTAssertFalse(gpu.available)
+            XCTAssertNil(gpu.devicePercent)
+        }
+        gpu.include(["Device Utilization %": 0, "Renderer Utilization %": -2, "Tiler Utilization %": 110])
+        XCTAssertTrue(gpu.available)
+        XCTAssertEqual(gpu.devicePercent, 0)
+        XCTAssertNil(gpu.rendererPercent)
+        XCTAssertNil(gpu.tilerPercent)
+        gpu.include(["Device Utilization %": 100, "Renderer Utilization %": 13.5, "Tiler Utilization %": 0])
+        gpu.include(["Device Utilization %": 36, "Renderer Utilization %": 9, "Tiler Utilization %": 22])
+        XCTAssertEqual(gpu.utilization, 100)
+        XCTAssertEqual(gpu.rendererPercent, 13.5)
+        XCTAssertEqual(gpu.tilerPercent, 22)
+    }
+
+    func testGPUBytesRejectLossyConversionAndSaturateAcrossDevices() {
+        var gpu = GPUSampler.Reading()
+        func include(_ used: Any, _ allocated: Any) {
+            gpu.include(["Device Utilization %": 50, "In use system memory": used,
+                         "Alloc system memory": allocated])
+        }
+        for bad: Any in [-1, 0.5, true, Double(UInt64.max), Double.nan, Double.infinity] {
+            include(bad, UInt64.max)
+            include(1, bad)
+        }
+        include(1024, 1)
+        XCTAssertEqual(gpu.memoryUsed, 0)
+        XCTAssertEqual(gpu.memoryAllocated, 0)
+        include(1024.0, 2048)
+        XCTAssertEqual(gpu.memoryUsed, 1024)
+        XCTAssertEqual(gpu.memoryAllocated, 2048)
+        include(UInt64.max - 1, UInt64.max)
+        XCTAssertEqual(gpu.memoryUsed, .max)
+        XCTAssertEqual(gpu.memoryAllocated, .max)
+    }
+
+    func testPowerChannelLimitsAndDetailedSampling() {
+        for (key, limit) in ["PSTR": 2000.0, "PDTR": 300, "PPBR": 300, "VD0R": 60, "VP0R": 16, "ID0R": 15] {
+            XCTAssertEqual(PowerSampler.validated(0, for: key), 0)
+            XCTAssertEqual(PowerSampler.validated(limit, for: key), limit)
+            for value in [-0.01, limit.nextUp, .nan, .infinity, -.infinity] {
+                XCTAssertNil(PowerSampler.validated(value, for: key))
+            }
+        }
+        var values: [String: Float] = ["PSTR": 34, "PDTR": 39, "PPBR": -1,
+                                       "VD0R": 20, "VP0R": 121, "ID0R": .infinity]
+        let smc = SMCReader { input, output, _ in
+            let key = String(decoding: input.prefix(4).reversed(), as: UTF8.self)
+            guard let value = values[key] else { return 1 }
+            if input[42] == 9 {
+                output[28] = 4
+                output.replaceSubrange(32..<36, with: "flt ".utf8.reversed())
+            } else {
+                withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
+            }
+            return 0
+        }
+        let power = PowerSampler(smc: smc)
+        XCTAssertNil(power.sample().dcInVolts)
+        let reading = power.sample(detailed: true)
+        XCTAssertTrue(reading.available)
+        XCTAssertEqual(reading.systemTotal, 34)
+        XCTAssertEqual(reading.dcIn, 39)
+        XCTAssertEqual(reading.dcInVolts, 20)
+        XCTAssertNil(reading.railVolts)
+        XCTAssertNil(reading.dcInAmps)
+        XCTAssertNil(reading.battery)
+        for spike: Float in [.nan, -.infinity, -1, 1e10] {
+            values["PSTR"] = spike
+            XCTAssertFalse(power.sample().available)
+            XCTAssertNil(power.sample().systemTotal)
+        }
+    }
+
+    func testMalformedHistoryCannotOverflowChartScaleOrDiscardOtherFields() throws {
+        var point = MemorySampler().sample(vm: nil, total: 0, now: Date())
+        point.cpuPercent = 45
+        point.watts = 27.5
+        point.dcInWatts = 30
+        let data = try JSONEncoder().encode(point)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(
+            positiveInfinity: "Inf", negativeInfinity: "-Inf", nan: "NaN")
+        for bad: Any in ["NaN", "Inf", "-Inf", "oops", [1], -10, 9999, Double(Int.max), Double.greatestFiniteMagnitude] {
+            for key in ["watts", "dcInWatts", "cpuTemperature", "gpuTemperature", "batteryPercent"] {
+                json[key] = bad
+            }
+            let restored = try decoder.decode(MemorySample.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertNil(restored.watts)
+            XCTAssertNil(restored.dcInWatts)
+            XCTAssertNil(restored.cpuTemperature)
+            XCTAssertNil(restored.gpuTemperature)
+            XCTAssertNil(restored.batteryPercent)
+            XCTAssertEqual(restored.cpuPercent, 45)
+        }
+        XCTAssertEqual(try decoder.decode(MemorySample.self, from: data).watts, 27.5)
+        for bad: Double in [.infinity, .nan, Double(Int.max), -1] {
+            point.watts = bad
+            XCTAssertNil(point.watts)
+        }
+    }
+
+    func testDwellMeasuresElapsedTimeAndResetsOnACChangeOrGap() {
+        var tracker = PowerDirection.Tracker()
+        func flow(_ time: Double, ac: Bool = true, dc: Double? = 10) -> PowerFlow {
+            tracker.flow(charging: true, onAC: ac, dcIn: dc, systemTotal: 15, now: time)
+        }
+        for _ in 0..<100 { XCTAssertEqual(flow(50), .gaining) }
+        XCTAssertEqual(flow(59.99), .gaining)
+        XCTAssertEqual(flow(60), .losing)
+        XCTAssertEqual(flow(61, ac: false), .losing)
+        XCTAssertEqual(flow(62), .gaining)
+        XCTAssertEqual(flow(71), .gaining)
+        XCTAssertEqual(flow(72), .losing)
+        XCTAssertEqual(flow(73, dc: nil), .gaining)
+        XCTAssertEqual(flow(80), .gaining)
+        XCTAssertEqual(flow(90, dc: 14), .gaining)
+        XCTAssertEqual(flow(100), .gaining)
+        XCTAssertEqual(flow(110, dc: .nan), .gaining)
+        XCTAssertEqual(flow(120), .gaining)
+        XCTAssertEqual(flow(119), .gaining)
+        XCTAssertEqual(flow(129), .losing)
+    }
+
+    func testLiveNotificationsDoNotAdvanceTimeOrCarryDwellAcrossUnobservedACChanges() {
+        let clock = BatterySampler.SourceClock()
+        clock.reset()
+        var tracker = PowerDirection.Tracker(clock: clock)
+        func live() -> PowerFlow {
+            tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20)
+        }
+        for _ in 0..<100 { XCTAssertEqual(live(), .gaining) }
+        _ = tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20,
+                         now: ProcessInfo.processInfo.systemUptime - 11)
+        XCTAssertEqual(live(), .losing)
+        clock.reset()
+        clock.reset()
+        XCTAssertEqual(live(), .gaining)
+    }
+
+    func testOnlyVerifiedPerformanceEfficiencyTopologyIsAccepted() {
+        func topology(_ first: String? = "Performance", _ second: String? = "Efficiency",
+                      levels: Int = 2, p: Int = 4, e: Int = 6, total: Int = 10) -> ClusterTopology? {
+            ClusterTopology(levels: levels, first: first, second: second, performance: p, efficiency: e, total: total)
+        }
+        XCTAssertEqual(topology()?.performance, 4)
+        XCTAssertEqual(topology()?.efficiency, 6)
+        XCTAssertNil(topology("Super", "Performance", p: 6, e: 12, total: 18))
+        XCTAssertNil(topology("Efficiency", "Performance"))
+        XCTAssertNil(topology(nil, nil))
+        XCTAssertNil(topology(levels: 3))
+        XCTAssertNil(topology(total: 9))
+        XCTAssertNil(topology(total: 11))
+        XCTAssertNil(topology(p: 0, e: 10))
+        XCTAssertNil(topology(p: 10, e: 0))
+        XCTAssertNil(topology(p: .max, e: .max))
+        if ClusterTopology.current == nil {
+            XCTAssertFalse(FrequencySampler().available)
+        }
+    }
+
+    func testFrequencyRequiresExactAlignmentAndValidResidencies() {
+        func unexpected(_ index: Int) -> Int64 {
+            XCTFail("Unaligned channel must not be read")
+            return 1
+        }
+        for (e, p) in [(-1, 2), (0, 2), (1, 2), (3, 2), (2, 1), (2, 3)] {
+            let result = FrequencySampler.reading(e: [1, 2], p: [3, 4], eCount: e, pCount: p,
+                                                  eResidency: unexpected, pResidency: unexpected)
+            XCTAssertFalse(result.available)
+            XCTAssertNil(result.eCluster)
+            XCTAssertNil(result.pCluster)
+        }
+        let valid = FrequencySampler.reading(e: [1, 2], p: [3, 4], eCount: 2, pCount: 2,
+                                             eResidency: { [1, 3][$0] }, pResidency: { [2, 0][$0] })
+        XCTAssertTrue(valid.available)
+        XCTAssertEqual(valid.eCluster, 1.75)
+        XCTAssertEqual(valid.pCluster, 3)
+        let invalid = FrequencySampler.reading(e: [1, 2], p: [3, 4], eCount: 2, pCount: 2,
+                                               eResidency: { _ in 0 }, pResidency: { [-1, 3][$0] })
+        XCTAssertFalse(invalid.available)
+        for value: Double in [.nan, .infinity, -1, 0, 11] {
+            let result = FrequencySampler.reading(e: [value], p: [3], eCount: 1, pCount: 1,
+                                                  eResidency: { _ in 1 }, pResidency: { _ in 0 })
+            XCTAssertFalse(result.available)
+        }
+        for raw: [UInt32] in [[], [0, 800_000], [600_000, 600_000], [900_000, 800_000],
+                              [600_000, 2_000_000_000], [600_000, 11_000_000]] {
+            XCTAssertTrue(FrequencySampler.gigahertz(raw).isEmpty)
+        }
+    }
+
+    func testTemperatureAndUtilizationBounds() {
+        XCTAssertNil(ThermalSampler.plausible(nil))
+        for value: Double in [.nan, .infinity, -.infinity, 10, 120, 500] {
+            XCTAssertNil(ThermalSampler.plausible(value))
+        }
+        XCTAssertEqual(ThermalSampler.plausible(93.75), 93.75)
+        for value: Double in [.nan, .infinity, -.infinity, -1, 101] {
+            XCTAssertEqual(Band.level(for: value, current: .warning), .warning)
+        }
+    }
+}

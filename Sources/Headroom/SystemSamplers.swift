@@ -4,6 +4,42 @@ import IOKit
 
 // MARK: - CPU
 
+/// Zwei Leistungsstufen allein reichen nicht: Mac17,9 meldet „Super“ und
+/// „Performance“. Dafür wären sowohl die E/P-Namen als auch die Zuordnung falsch.
+struct ClusterTopology {
+    let performance: Int
+    let efficiency: Int
+
+    init?(levels: Int, first: String?, second: String?, performance: Int, efficiency: Int, total: Int) {
+        guard levels == 2, first == "Performance", second == "Efficiency",
+              performance > 0, efficiency > 0, performance < total,
+              efficiency == total - performance else { return nil }
+        self.performance = performance
+        self.efficiency = efficiency
+    }
+
+    static let current: ClusterTopology? = {
+        func count(_ name: String) -> Int {
+            var value: Int32 = 0
+            var size = MemoryLayout<Int32>.size
+            guard sysctlbyname(name, &value, &size, nil, 0) == 0,
+                  size == MemoryLayout<Int32>.size else { return 0 }
+            return Int(value)
+        }
+        func label(_ name: String) -> String? {
+            var bytes = [UInt8](repeating: 0, count: 64)
+            var size = bytes.count
+            guard sysctlbyname(name, &bytes, &size, nil, 0) == 0,
+                  size > 1, size <= bytes.count, bytes[size - 1] == 0 else { return nil }
+            return String(bytes: bytes.prefix(size - 1), encoding: .utf8)
+        }
+        return ClusterTopology(levels: count("hw.nperflevels"),
+                               first: label("hw.perflevel0.name"), second: label("hw.perflevel1.name"),
+                               performance: count("hw.perflevel0.logicalcpu"),
+                               efficiency: count("hw.perflevel1.logicalcpu"), total: count("hw.logicalcpu"))
+    }()
+}
+
 /// Liest die Gesamtauslastung des Prozessors. Ein Aufruf von `host_processor_info`
 /// je Messung — dieselbe Kostenklasse wie die Speicherabfrage, praktisch gratis.
 final class CPUSampler {
@@ -27,17 +63,6 @@ final class CPUSampler {
 
     private var previousTicks: [UInt32] = []
 
-    private static func sysctlInt(_ name: String) -> Int {
-        var value: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return 0 }
-        return Int(value)
-    }
-
-    private let performanceCores = CPUSampler.sysctlInt("hw.perflevel0.logicalcpu")
-    private let efficiencyCores = CPUSampler.sysctlInt("hw.perflevel1.logicalcpu")
-    private var hasTwoClusters: Bool { efficiencyCores > 0 && performanceCores > 0 }
-
     /// **Gemessen, nicht angenommen** (16. August 2026, M4, 4 P- + 6 E-Kerne):
     /// Im Array von `host_processor_info` stehen die **E-Kerne vorn** — Indizes
     /// 0 … `efficiencyCores - 1` —, die P-Kerne dahinter.
@@ -52,24 +77,19 @@ final class CPUSampler {
 
     func sample() -> Reading {
         var reading = Reading()
-        reading.performanceCores = performanceCores
-        reading.efficiencyCores = efficiencyCores
 
         var loads = [Double](repeating: 0, count: 3)
-        if getloadavg(&loads, 3) > 0 { reading.load = loads[0] }
+        if getloadavg(&loads, 3) > 0, loads[0].isFinite, loads[0] >= 0 { reading.load = loads[0] }
 
         var coreCount: natural_t = 0
         var info: processor_info_array_t?
         var count: mach_msg_type_number_t = 0
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
         guard host_processor_info(
-            mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &coreCount, &info, &count
+            host, PROCESSOR_CPU_LOAD_INFO, &coreCount, &info, &count
         ) == KERN_SUCCESS, let info else { return reading }
 
-        reading.coreCount = Int(coreCount)
-
-        // Die Zähler sind kumulativ; die Auslastung ist der Anteil der Nicht-Idle-Ticks
-        // seit der letzten Messung, über alle Kerne zusammen (0–100).
-        let ticks = UnsafeBufferPointer(start: info, count: Int(count)).map { UInt32(bitPattern: $0) }
         defer {
             vm_deallocate(
                 mach_task_self_,
@@ -78,6 +98,15 @@ final class CPUSampler {
             )
         }
 
+        let states = Int(CPU_STATE_MAX)
+        guard coreCount > 0, Int(count) == Int(coreCount) * states else {
+            previousTicks = []
+            return reading
+        }
+        reading.coreCount = Int(coreCount)
+        let topology = ClusterTopology.current
+        let efficiencyCores = topology?.efficiency ?? 0
+        let ticks = UnsafeBufferPointer(start: info, count: Int(count)).map { UInt32(bitPattern: $0) }
         if previousTicks.count == ticks.count {
             var busy: UInt64 = 0
             var total: UInt64 = 0
@@ -86,7 +115,6 @@ final class CPUSampler {
             // die Deltas beider Aufrufer halbieren.
             var clusterBusy = (p: UInt64(0), e: UInt64(0))
             var clusterTotal = (p: UInt64(0), e: UInt64(0))
-            let states = Int(CPU_STATE_MAX)
             for core in 0..<Int(coreCount) {
                 for state in 0..<states {
                     let index = core * states + state
@@ -103,15 +131,14 @@ final class CPUSampler {
                     }
                 }
             }
-            reading.measured = true
+            reading.measured = total > 0
             if total > 0 { reading.usagePercent = Double(busy) / Double(total) * 100 }
-            if hasTwoClusters {
-                if clusterTotal.e > 0 {
-                    reading.eCoreUsagePercent = Double(clusterBusy.e) / Double(clusterTotal.e) * 100
-                }
-                if clusterTotal.p > 0 {
-                    reading.pCoreUsagePercent = Double(clusterBusy.p) / Double(clusterTotal.p) * 100
-                }
+            if let topology, topology.performance + topology.efficiency == reading.coreCount,
+               clusterTotal.e > 0, clusterTotal.p > 0 {
+                reading.performanceCores = topology.performance
+                reading.efficiencyCores = topology.efficiency
+                reading.eCoreUsagePercent = Double(clusterBusy.e) / Double(clusterTotal.e) * 100
+                reading.pCoreUsagePercent = Double(clusterBusy.p) / Double(clusterTotal.p) * 100
             }
         }
         previousTicks = ticks
@@ -130,13 +157,60 @@ final class CPUSampler {
 /// und die Oberfläche sagt das, statt Zahlen zu erfinden.
 final class GPUSampler {
     struct Reading {
+        // Bestehende Anzeigen benötigen endliche Doubles. Nur die optionalen
+        // Rohwerte unterscheiden eine gemessene Null von einem fehlenden Kanal.
         var available = false
         var utilization: Double = 0
         var rendererUtilization: Double = 0
         var tilerUtilization: Double = 0
-        /// Vom Grafiktreiber belegter Teil des gemeinsamen Speichers.
         var memoryUsed: UInt64 = 0
         var memoryAllocated: UInt64 = 0
+
+        var devicePercent: Double? { available ? utilization : nil }
+        private(set) var hasRenderer = false
+        private(set) var hasTiler = false
+        var rendererPercent: Double? { hasRenderer ? rendererUtilization : nil }
+        var tilerPercent: Double? { hasTiler ? tilerUtilization : nil }
+
+        mutating func include(_ statistics: [String: Any]) {
+            func number(_ key: String) -> NSNumber? {
+                guard let value = statistics[key] as? NSNumber,
+                      CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+                return value
+            }
+            func percent(_ key: String) -> Double? {
+                Band.validPercent(number(key)?.doubleValue)
+            }
+            // Keine Umwandlung über Double: UInt64.max würde zu 2^64 gerundet.
+            func bytes(_ key: String) -> UInt64? {
+                guard let value = number(key) else { return nil }
+                return UInt64(exactly: value)
+            }
+            guard let device = percent("Device Utilization %") else { return }
+            available = true
+            utilization = max(utilization, device)
+            if let renderer = percent("Renderer Utilization %") {
+                rendererUtilization = max(rendererUtilization, renderer)
+                hasRenderer = true
+            }
+            if let tiler = percent("Tiler Utilization %") {
+                tilerUtilization = max(tilerUtilization, tiler)
+                hasTiler = true
+            }
+
+            // Nur zusammengehörige Zähler summieren. Der Quotient wird in
+            // der Ansicht als ganzzahliger Prozentwert ausgegeben.
+            if let used = bytes("In use system memory"), let allocated = bytes("Alloc system memory"),
+               used <= allocated {
+                memoryUsed = saturatingAdd(memoryUsed, used)
+                memoryAllocated = saturatingAdd(memoryAllocated, allocated)
+            }
+        }
+
+        private func saturatingAdd(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
+            let (sum, overflow) = lhs.addingReportingOverflow(rhs)
+            return overflow ? UInt64.max : sum
+        }
     }
 
     /// Die Beschleuniger werden **einmal** gesucht und behalten. Die Suche liefert bei
@@ -180,35 +254,7 @@ final class GPUSampler {
                   let statistics = raw.takeRetainedValue() as? [String: Any]
             else { continue }
 
-            func number(_ key: String) -> Double {
-                let value: Double
-                if let raw = statistics[key] as? Double {
-                    value = raw
-                } else if let raw = statistics[key] as? Int {
-                    value = Double(raw)
-                } else {
-                    return 0
-                }
-                return value.isFinite ? value : 0
-            }
-
-            func bytes(_ key: String) -> UInt64 {
-                let value = number(key)
-                guard value >= 0, value <= Double(UInt64.max) else { return 0 }
-                return UInt64(value)
-            }
-
-            reading.available = true
-            // Bei mehreren Beschleunigern zählt der ausgelastetste.
-            reading.utilization = max(reading.utilization, number("Device Utilization %"))
-            reading.rendererUtilization = max(reading.rendererUtilization, number("Renderer Utilization %"))
-            reading.tilerUtilization = max(reading.tilerUtilization, number("Tiler Utilization %"))
-            reading.memoryUsed = saturatingAdd(
-                reading.memoryUsed, bytes("In use system memory")
-            )
-            reading.memoryAllocated = saturatingAdd(
-                reading.memoryAllocated, bytes("Alloc system memory")
-            )
+            reading.include(statistics)
         }
 
         // War nichts lesbar, sind die gemerkten Einträge veraltet — etwa weil ein
@@ -220,11 +266,6 @@ final class GPUSampler {
             searched = false
         }
         return reading
-    }
-
-    private func saturatingAdd(_ lhs: UInt64, _ rhs: UInt64) -> UInt64 {
-        let (sum, overflow) = lhs.addingReportingOverflow(rhs)
-        return overflow ? UInt64.max : sum
     }
 }
 

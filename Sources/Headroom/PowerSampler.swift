@@ -60,6 +60,22 @@ final class PowerSampler {
         return reading
     }
 
+    // Großzügige Obergrenzen einschließlich Desktop-Macs (PSTR) und
+    // leistungsstarker Netzteile. Ausreißer verwerfen, nicht abschneiden.
+    static func validated(_ value: Double?, for key: String) -> Double? {
+        guard let value, value.isFinite, value >= 0 else { return nil }
+        let limit: Double
+        switch key {
+        case "PSTR": limit = 2_000  // W, gesamtes System
+        case "PDTR", "PPBR": limit = 300  // W, Netzteil bzw. Akku
+        case "VD0R": limit = 60     // V
+        case "VP0R": limit = 16     // V, 12-V-Schiene
+        case "ID0R": limit = 15     // A
+        default: return nil
+        }
+        return value <= limit ? value : nil
+    }
+
     private func value(for key: String) -> Double? {
         if !usable.contains(key) {
             guard let info = smc.info(key), info.size == 4, info.type == "flt " else {
@@ -67,6 +83,6 @@ final class PowerSampler {
             }
             usable.insert(key)
         }
-        return smc.float(key)
+        return Self.validated(smc.float(key), for: key)
     }
 }

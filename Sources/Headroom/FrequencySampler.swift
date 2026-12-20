@@ -79,7 +79,8 @@ final class FrequencySampler {
     var pMaximum: Double { pFrequencies.last ?? 0 }
 
     init() {
-        guard let handle = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY) else { return }
+        guard ClusterTopology.current != nil,
+              let handle = dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY) else { return }
         self.handle = handle
 
         func symbol<T>(_ name: String, _ type: T.Type) -> T? {
@@ -135,21 +136,19 @@ final class FrequencySampler {
     /// Der Takt seit der vorigen Messung. Beim ersten Aufruf gibt es noch keine
     /// Differenz — dann bleibt das Ergebnis leer, und ab dem zweiten steht es.
     func sample() -> Reading {
-        var reading = Reading()
-        guard available,
-              let createSamples, let createDelta,
+        guard available, let createSamples, let createDelta, let stateCount, let stateResidency,
               let subscribedChannels,
               let current = createSamples(subscription, subscribedChannels, nil)?.takeRetainedValue()
-        else { return reading }
+        else { reset(); return Reading() }
 
         defer { previousSample = current }
         guard let previous = previousSample,
-              let delta = createDelta(previous, current, nil)?.takeRetainedValue()
-        else { return reading }
+              let delta = createDelta(previous, current, nil)?.takeRetainedValue(),
+              let items = (delta as NSDictionary)["IOReportChannels"] as? [Any]
+        else { return Reading() }
 
-        reading.available = true
-        guard let items = (delta as NSDictionary)["IOReportChannels"] as? [Any] else { return reading }
-
+        var eChannel: CFDictionary?
+        var pChannel: CFDictionary?
         for item in items {
             guard let dictionary = item as? NSDictionary else { continue }
             let channel = dictionary as CFDictionary
@@ -157,30 +156,44 @@ final class FrequencySampler {
             else { continue }
 
             switch channelName?(channel)?.takeUnretainedValue() as String? {
-            case "ECPU": reading.eCluster = average(channel, over: eFrequencies)
-            case "PCPU": reading.pCluster = average(channel, over: pFrequencies)
+            case "ECPU":
+                guard eChannel == nil else { return Reading() }
+                eChannel = channel
+            case "PCPU":
+                guard pChannel == nil else { return Reading() }
+                pChannel = channel
             default: continue
             }
         }
-        return reading
+        guard let eChannel, let pChannel else { return Reading() }
+        return Self.reading(e: eFrequencies, p: pFrequencies,
+                            eCount: Int(stateCount(eChannel)), pCount: Int(stateCount(pChannel)),
+                            eResidency: { stateResidency(eChannel, Int32($0)) },
+                            pResidency: { stateResidency(pChannel, Int32($0)) })
     }
 
-    /// Mit der Verweildauer gewichtetes Mittel über die Stufen.
-    private func average(_ channel: CFDictionary, over frequencies: [Double]) -> Double? {
-        guard let stateCount, let stateResidency else { return nil }
-        let count = Int(stateCount(channel))
-        guard count > 0, count <= frequencies.count else { return nil }
+    /// Eine verkürzte Zustandstabelle kann um eine Stufe versetzt sein.
+    /// Vor dem ersten Zugriff müssen beide Längen exakt stimmen.
+    static func reading(e: [Double], p: [Double], eCount: Int, pCount: Int,
+                        eResidency: (Int) -> Int64, pResidency: (Int) -> Int64) -> Reading {
+        guard eCount == e.count, pCount == p.count, eCount > 0, pCount > 0 else { return Reading() }
+        let eGHz = average(over: e, residency: eResidency)
+        let pGHz = average(over: p, residency: pResidency)
+        return Reading(available: eGHz != nil || pGHz != nil, eCluster: eGHz, pCluster: pGHz)
+    }
 
+    private static func average(over frequencies: [Double], residency: (Int) -> Int64) -> Double? {
         var weighted = 0.0
         var total = 0.0
-        for index in 0..<count {
-            let residency = Double(stateResidency(channel, Int32(index)))
-            guard residency > 0 else { continue }
-            weighted += residency * frequencies[index]
-            total += residency
+        for index in frequencies.indices {
+            let duration = Double(residency(index))
+            guard duration >= 0 else { return nil }
+            weighted += duration * frequencies[index]
+            total += duration
         }
         guard total > 0 else { return nil }
-        return weighted / total
+        let result = weighted / total
+        return result.isFinite && (0.3...10).contains(result) ? result : nil
     }
 
     /// Die Einheit der Tabelle steht nirgends. Gemessen auf M4: Kilohertz — als Hertz
@@ -193,7 +206,8 @@ final class FrequencySampler {
         guard let largest = raw.max(), largest > 0 else { return [] }
         let divisor: Double = largest > 100_000_000 ? 1_000_000_000 : 1_000_000
         let result = raw.map { Double($0) / divisor }
-        guard let top = result.max(), (0.3...10).contains(top) else { return [] }
+        guard result.allSatisfy({ (0.3...10).contains($0) }),
+              zip(result, result.dropFirst()).allSatisfy(<) else { return [] }
         return result
     }
 
@@ -215,7 +229,7 @@ final class FrequencySampler {
 
             guard let data = IORegistryEntryCreateCFProperty(
                 entry, property as CFString, kCFAllocatorDefault, 0
-            )?.takeRetainedValue() as? Data else { return [] }
+            )?.takeRetainedValue() as? Data, data.count.isMultiple(of: 8) else { return [] }
 
             var raw: [UInt32] = []
             var offset = 0

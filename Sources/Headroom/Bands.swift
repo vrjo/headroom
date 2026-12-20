@@ -58,11 +58,16 @@ enum Tuning {
 /// Sekundentakt ist genau das nötig — eine Schwelle, die um ihren Wert pendelt, würde
 /// sonst im Sekundentakt die Farbe wechseln, und das fällt erst am fertigen Symbol auf.
 enum Band {
+    static func validPercent(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, (0...100).contains(value) else { return nil }
+        return value
+    }
+
     /// Aufwärts sofort bei Erreichen der Schwelle, abwärts erst `bandHysteresis`
     /// Punkte darunter. Ein echter Lastwechsel wird dadurch nicht verzögert — nur der
     /// Rückweg verlangt etwas mehr Abstand, damit er etwas bedeutet.
     static func level(for value: Double, current: PressureLevel) -> PressureLevel {
-        guard value.isFinite else { return current }
+        guard validPercent(value) != nil else { return current }
         let yellow = Tuning.bandYellow
         let red = Tuning.bandRed
         let hysteresis = Tuning.bandHysteresis
@@ -133,49 +138,61 @@ enum PowerFlow {
 enum PowerDirection {
     /// Ab diesem Fehlbetrag zählt die Zeit überhaupt erst mit.
     static let deficitThreshold = 1.0
-    /// So viele Ticks — also Sekunden — muss er ununterbrochen anliegen.
+    /// Sekunden ununterbrochenen Fehlbetrags.
     static let deficitDwell = 10
 
-    /// Führt die Zeit mit. Ein Wert je Programmlauf; die Prüfung kommt ohne Uhr aus,
-    /// weil ein Tick eine Sekunde ist.
     struct Tracker {
-        private var deficitTicks = 0
+        private var deficitStart: TimeInterval?
+        private var generation: UInt64?
+        private var replayTime: TimeInterval = 0
+        private let clock: BatterySampler.SourceClock
+
+        init(clock: BatterySampler.SourceClock = BatterySampler.sourceClock) {
+            self.clock = clock
+        }
 
         mutating func flow(
             charging: Bool, onAC: Bool, dcIn: Double?, systemTotal: Double?
         ) -> PowerFlow {
-            // Kein Netzteil: der Akku trägt alles, ganz gleich wie viel das ist.
-            if !onAC {
-                deficitTicks = deficitDwell
+            // Der Live-Sampler läuft schon vor der ersten Anzeige. Meldungen
+            // und Timer können denselben Messwert beliebig oft vorlegen.
+            if let source = clock.sample() {
+                if generation != source.generation {
+                    deficitStart = nil
+                    generation = source.generation
+                }
+                return flow(charging: charging, onAC: onAC, dcIn: dcIn, systemTotal: systemTotal,
+                            now: source.uptime)
+            }
+            // Kompatibilität für eigenständige Folgen von Ein-Sekunden-Proben
+            // ohne gestarteten Live-Sampler. Jede Probe schließt ein Intervall ab.
+            if deficitStart == nil { deficitStart = replayTime }
+            replayTime += Tuning.tickInterval
+            return flow(charging: charging, onAC: onAC, dcIn: dcIn, systemTotal: systemTotal,
+                        now: replayTime)
+        }
+
+        mutating func flow(
+            charging: Bool, onAC: Bool, dcIn: Double?, systemTotal: Double?, now: TimeInterval
+        ) -> PowerFlow {
+            guard onAC else {
+                deficitStart = nil
                 return .losing
             }
-
-            // Ohne beide Messwerte lässt sich am Netz kein Fehlbetrag belegen. Den
-            // letzten Verdacht nicht weiterzählen: eine Messlücke ist keine Energie,
-            // die nachweislich aus dem Akku kommt. Dann — und nur dann — entscheidet
-            // die Meldung des Systems.
-            guard let dcIn, let systemTotal,
-                  dcIn.isFinite, systemTotal.isFinite else {
-                deficitTicks = 0
+            // IOPS meldet selbst dann „lädt“, wenn der Akku am Netz zuschießt.
+            // Nur eine Lücke, ein Quellenwechsel oder ein Ende des Defizits
+            // unterbricht die Messung.
+            guard now.isFinite, let dcIn, let systemTotal,
+                  dcIn.isFinite, dcIn >= 0, systemTotal.isFinite, systemTotal >= 0,
+                  systemTotal - dcIn > deficitThreshold else {
+                deficitStart = nil
                 return .gaining
             }
-
-            // **Die Messung schlägt die Meldung.** macOS meldet „lädt“ auch dann
-            // weiter, wenn die Last über dem liegt, was das Netzteil hergibt, und der
-            // Akku die Differenz trägt — gemessen an einem 30-W-Netzteil: 15 Sekunden
-            // lang 0,4 bis 3 W Fehlbetrag bei `isCharging = true`. Lädt der Akku
-            // wirklich, ist der Zufluss größer als der Verbrauch, und der Fehlbetrag
-            // negativ — dann führt dieselbe Rechnung von selbst zu Grün.
-            _ = charging
-
-            // Ein 35-W-Netzteil deckt eine schwere Last nicht, und die Differenz kommt
-            // aus dem Akku, obwohl das Kabel steckt — aber nur, wenn das anhält.
-            if systemTotal - dcIn > deficitThreshold {
-                deficitTicks = min(deficitTicks + 1, deficitDwell)
-            } else {
-                deficitTicks = 0
+            guard let start = deficitStart, now >= start else {
+                deficitStart = now
+                return .gaining
             }
-            return deficitTicks >= deficitDwell ? .losing : .gaining
+            return now - start >= Double(deficitDwell) ? .losing : .gaining
         }
     }
 }
