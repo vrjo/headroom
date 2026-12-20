@@ -11,6 +11,11 @@ struct SettingsView: View {
     @ObservedObject var model: MonitorModel
     let back: () -> Void
     @State private var draggedMetric: Metric?
+    @State private var dragPreviewOrder: [Metric]?
+
+    private var displayedMetricOrder: [Metric] {
+        dragPreviewOrder ?? model.canonicalMetricOrder
+    }
 
     /// **Bedienung ist kein Zustand.** Die Schalter trugen die Ampelfarbe des
     /// Speicherdrucks — bei angespanntem Speicher stand die ganze Seite in Warngelb, als
@@ -45,19 +50,23 @@ struct SettingsView: View {
                     group("MENU BAR") {
                         // Alle 7 Metriken in der gemeinsamen kanonischen Reihenfolge:
                         // dieselbe Liste steuert Menüleiste, Tabs, Wischen und VoiceOver.
-                        ForEach(model.canonicalMetricOrder) { metric in
+                        ForEach(displayedMetricOrder) { metric in
                             MetricOrderRow(
                                 title: metricTitle(for: metric),
                                 note: metricNote(for: metric),
-                                canMoveUp: model.canMoveMetric(metric, by: -1),
-                                canMoveDown: model.canMoveMetric(metric, by: 1),
+                                canMoveUp: MetricPreferences.canMove(metric, by: -1, in: displayedMetricOrder),
+                                canMoveDown: MetricPreferences.canMove(metric, by: 1, in: displayedMetricOrder),
                                 isDragging: draggedMetric == metric,
                                 moveUp: {
+                                    draggedMetric = nil
+                                    dragPreviewOrder = nil
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         model.moveMetric(metric, by: -1)
                                     }
                                 },
                                 moveDown: {
+                                    draggedMetric = nil
+                                    dragPreviewOrder = nil
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         model.moveMetric(metric, by: 1)
                                     }
@@ -78,6 +87,7 @@ struct SettingsView: View {
                             }
                             .onDrag {
                                 draggedMetric = metric
+                                dragPreviewOrder = model.canonicalMetricOrder
                                 return NSItemProvider(object: metric.rawValue as NSString)
                             }
                             .onDrop(
@@ -85,9 +95,12 @@ struct SettingsView: View {
                                 delegate: MetricReorderDropDelegate(
                                     target: metric,
                                     dragged: $draggedMetric,
-                                    move: { source, target in
-                                        withAnimation(.easeOut(duration: 0.16)) {
-                                            model.moveMetric(source, to: target)
+                                    previewOrder: $dragPreviewOrder,
+                                    baseOrder: { model.canonicalMetricOrder },
+                                    commit: { committed in
+                                        let normalized = MetricPreferences.normalizedOrder(committed)
+                                        if normalized != model.metricOrder {
+                                            model.metricOrder = normalized
                                         }
                                     }
                                 )
@@ -188,6 +201,14 @@ struct SettingsView: View {
         .frame(width: 384, height: 580)
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
+        .onExitCommand {
+            draggedMetric = nil
+            dragPreviewOrder = nil
+        }
+        .onDisappear {
+            draggedMetric = nil
+            dragPreviewOrder = nil
+        }
     }
 
     private func spacingSlider(_ value: Binding<Double>, setting: MenuBarSpacing) -> some View {
@@ -301,11 +322,19 @@ private struct MetricOrderRow<Control: View>: View {
 private struct MetricReorderDropDelegate: DropDelegate {
     let target: Metric
     @Binding var dragged: Metric?
-    let move: (Metric, Metric) -> Void
+    @Binding var previewOrder: [Metric]?
+    let baseOrder: () -> [Metric]
+    let commit: ([Metric]) -> Void
 
     func dropEntered(info: DropInfo) {
         guard let source = dragged, source != target else { return }
-        move(source, target)
+        let current = previewOrder ?? baseOrder()
+        let updated = MetricPreferences.moving(source, to: target, in: current)
+        if updated != current {
+            withAnimation(.easeOut(duration: 0.16)) {
+                previewOrder = updated
+            }
+        }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
@@ -313,8 +342,16 @@ private struct MetricReorderDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
+        if let finalOrder = previewOrder {
+            commit(finalOrder)
+        }
         dragged = nil
+        previewOrder = nil
         return true
+    }
+
+    func dropExited(info: DropInfo) {
+        // Keep preview while moving between rows; cleared on cancel/disappear or drop.
     }
 }
 
