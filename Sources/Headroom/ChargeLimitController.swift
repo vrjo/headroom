@@ -130,7 +130,7 @@ final class ChargeLimitController: ObservableObject {
             defer { installing = false }
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            guard await ensureHelperReady(installation, verifyReachable: true) else { return }
+            guard await ensureHelperReady(installation, applyReadState: true) else { return }
         }
     }
 
@@ -139,7 +139,7 @@ final class ChargeLimitController: ObservableObject {
     /// establish readiness — the helper must answer a live handshake.
     private func ensureHelperReady(
         _ installation: ChargeLimitInstaller.Status,
-        verifyReachable: Bool = false
+        applyReadState: Bool = false
     ) async -> Bool {
         if installation != .ready {
             if onboardingState != .authorizing { onboardingState = .authorizing }
@@ -153,15 +153,14 @@ final class ChargeLimitController: ObservableObject {
                 return false
             }
         }
-        guard verifyReachable else {
-            updateOnboarding(.ready)
-            return true
-        }
         var reply = await client.readState()
         guard !Task.isCancelled else { return false }
         if reply.state == nil && installation == .ready {
             // Matching files on disk without a reachable LaunchDaemon: run an
             // explicit forced repair to re-register the service, then re-verify.
+            let startedInstalling = !installing
+            if startedInstalling { installing = true }
+            defer { if startedInstalling { installing = false } }
             do {
                 try await installer.runRepair()
                 guard await installer.checkStatus() == .ready else {
@@ -176,11 +175,11 @@ final class ChargeLimitController: ObservableObject {
         }
         guard reply.state != nil else {
             onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
-            receive(reply)
+            if applyReadState { receive(reply) }
             return false
         }
         updateOnboarding(.ready)
-        receive(reply)
+        if applyReadState { receive(reply) }
         return true
     }
 

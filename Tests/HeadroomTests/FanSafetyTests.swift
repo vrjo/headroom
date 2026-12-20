@@ -384,5 +384,18 @@ final class ChargeLimitOnboardingTests: XCTestCase {
         XCTAssertEqual(broken.repairPrompts, 1)
         XCTAssertEqual(brokenController.onboardingState, .failed)
         XCTAssertTrue(brokenController.shouldShowOnboarding)
+
+        // Enable (toggle) with matching files and unregistered daemon must also repair before writing.
+        let toggleHelper = OnboardingHelper()
+        defer { UserDefaults.standard.removePersistentDomain(forName: toggleHelper.suite) }
+        toggleHelper.status = .ready
+        toggleHelper.reachable = false
+        let toggleController = toggleHelper.controller()
+        toggleController.toggle()
+        await toggleController.operation?.value
+        XCTAssertEqual(toggleHelper.repairPrompts, 1)
+        XCTAssertEqual(toggleHelper.writes, 1)
+        XCTAssertEqual(toggleController.onboardingState, .ready)
+        XCTAssertTrue(toggleController.isEnabled)
     }
 }
