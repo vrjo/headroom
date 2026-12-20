@@ -254,13 +254,15 @@ struct ResizeGrabber: View {
                             // Vom **Gezeigten** aus, nicht vom gespeicherten Wunsch: lag
                             // der über dem, was gerade hineinpasst, musste die Hand erst
                             // die Differenz zurücklegen, bevor sich etwas bewegte.
-                            model.listHeight = model.effectiveListHeight
-                            startHeight = model.listHeight
+                            let activeMetric = model.metric
+                            let currentHeight = model.effectiveListHeight
+                            model.setListHeight(currentHeight, for: activeMetric)
+                            startHeight = currentHeight
                             startPointerY = NSEvent.mouseLocation.y
                             ceiling = min(
                                 MonitorModel.maximumListHeight,
-                                model.naturalListHeight,
-                                ContentWindow.listCeiling(currentListHeight: model.effectiveListHeight)
+                                model.naturalListHeight(for: activeMetric),
+                                ContentWindow.listCeiling(currentListHeight: currentHeight)
                                     ?? MonitorModel.maximumListHeight
                             )
                             FloatingWindow.shared.beginContentResize()
@@ -275,7 +277,7 @@ struct ResizeGrabber: View {
                         // was hier nie passieren darf.
                         var instant = Transaction()
                         instant.disablesAnimations = true
-                        withTransaction(instant) { model.listHeight = target }
+                        withTransaction(instant) { model.setListHeight(target, for: model.metric) }
                     }
                     .onEnded { _ in
                         startHeight = nil
@@ -285,6 +287,14 @@ struct ResizeGrabber: View {
                         model.persistListHeight()
                     }
             )
+            .onChange(of: model.metric) { _, _ in
+                if startHeight != nil {
+                    startHeight = nil
+                    startPointerY = nil
+                    FloatingWindow.shared.endContentResize()
+                    model.persistListHeight()
+                }
+            }
     }
 }
 

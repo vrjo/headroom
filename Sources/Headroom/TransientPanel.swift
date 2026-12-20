@@ -191,11 +191,8 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
-    /// betrifft — und **nur** dann.
-    ///
-    /// Beobachtet werden die wenigen Zustände, an denen die Höhe wirklich hängt, nicht
-    /// das Modell als Ganzes: das meldet jede Sekunde einen neuen Messwert, und daraus
-    /// würde ein Größenabgleich im Sekundentakt.
+    /// betrifft — und **nur** dann. Weder der Sekundentakt noch 3-s-Prozessscans
+    /// lösen unnötige Layout-Durchläufe aus.
     private func watchContentSize(of model: MonitorModel) {
         contentWatcher = Publishers.MergeMany(
             model.$listHeight.map { _ in () }.eraseToAnyPublisher(),
@@ -205,53 +202,45 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
             model.$expanded.map { _ in () }.eraseToAnyPublisher(),
             model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
-            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
-            // Die Liste selbst: kommt ein Programm hinzu oder fällt weg, ändert sich
-            // die natürliche Höhe und damit womöglich die gezeigte.
-            model.$groups.map { _ in () }.eraseToAnyPublisher()
+            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher()
         )
         // Erst nach dem Durchlauf: `@Published` meldet **vor** der Zuweisung, und die
         // neue Größe entsteht erst, wenn SwiftUI den neuen Zustand gezeichnet hat.
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
-            guard let self, !self.fitScheduled else { return }
-            self.fitToContent()
+            self?.scheduleFit()
         }
     }
 
-    /// Misst den Inhalt und passt das Fenster an — und zwar **mehrfach**.
-    ///
-    /// Ein Durchlauf reicht nicht: `@Published` meldet vor der Zuweisung, und SwiftUI
-    /// baut den neuen Inhalt erst im nächsten Zeichendurchgang auf. Beim ersten Messen
-    /// steht deshalb noch die alte Größe da — die Einstellungsseite öffnete sich in
-    /// einem Fenster alter Höhe, mit genau der leeren Fläche darunter, gegen die
-    /// `sizingOptions` einmal eingeführt wurde.
-    ///
-    /// Also ein paar Anläufe, jeder einen Durchlauf später, und Schluss, sobald die
-    /// Größe steht. Das ist billig — es passiert nur, wenn sich am Inhalt etwas ändert,
-    /// nicht im Messtakt.
     private var fitScheduled = false
 
-    private func fitToContent(remaining: Int = 4) {
+    private func scheduleFit(remaining: Int = 1) {
+        guard !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.fitToContent(remaining: remaining)
+        }
+    }
+
+    private func fitToContent(remaining: Int) {
         fitScheduled = false
         guard let panel, let controller, let anchor else { return }
         controller.view.layoutSubtreeIfNeeded()
         let size = controller.view.intrinsicContentSize
 
-        if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
+        let changed = size.height > 0 && abs(size.height - panel.frame.height) > 0.5
+        if changed {
             repositioning = true
             panel.setContentSize(size)
             panel.setFrameTopLeftPoint(anchor)
             repositioning = false
             lastSize = panel.frame.size
-        } else if remaining <= 0 {
-            return
+            // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
+            MonitorModel.shared.fitListToScreen()
         }
-        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
-        MonitorModel.shared.fitListToScreen()
-        guard remaining > 0, !fitScheduled else { return }
-        fitScheduled = true
-        DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
+        if changed && remaining > 0 {
+            scheduleFit(remaining: remaining - 1)
+        }
     }
 
     // MARK: Position und Pfeil

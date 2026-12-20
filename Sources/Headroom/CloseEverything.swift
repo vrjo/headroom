@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 /// „Alles schließen“ — jedes Programm beenden, auch die von Apple, und danach
 /// Headroom wieder öffnen (und was sonst auf der Wiederöffnen-Liste stand und lief).
@@ -82,38 +83,127 @@ enum CloseEverything {
         }
     }
 
-    private static func targets() -> [NSRunningApplication] {
-        let model = MonitorModel.shared
-        let shielded = Set(
-            model.groups.filter(model.isProtected).flatMap(\.processes).map(\.pid)
-        )
-        let own = ownIdentifier
-        return NSWorkspace.shared.runningApplications.filter { app in
-            // Hintergrunddienste bleiben unangetastet.
-            guard app.activationPolicy != .prohibited else { return false }
-            guard let identifier = app.bundleIdentifier else { return false }
-            guard !protectedIdentifiers.contains(identifier) else { return false }
-            // Die Dock-Erweiterungen tragen wechselnde Kennungen je Programm.
-            guard !identifier.hasPrefix("com.apple.dock") else { return false }
-            // Vom Benutzer geschützt.
-            guard !shielded.contains(app.processIdentifier) else { return false }
-            // Helfer gehen mit ihrem Programm: wer einem anderen Prozess untersteht,
-            // ist dessen Teil, kein eigenes Programm.
-            if let responsible = ProcessScanner.responsiblePID?(app.processIdentifier),
-               responsible > 0, responsible != app.processIdentifier {
-                return false
-            }
-            if app.activationPolicy != .regular, isSystemComponent(app) { return false }
-            // Sich selbst zuletzt, nicht in dieser Runde.
-            return identifier != own
-        }
+    /// Snapshot of a candidate app evaluated against fresh protection state.
+    struct Candidate: Equatable {
+        let pid: pid_t
+        let identity: ProcessIdentity?
+        let bundleIdentifier: String?
+        let bundlePath: String?
+        let activationPolicy: NSApplication.ActivationPolicy
+        let responsiblePID: pid_t?
+        let isTerminated: Bool
     }
 
-    /// Ein Nicht-Programm (Menüleisten-Agent, XPC-Dienst) aus Apples Systempfaden.
-    private static func isSystemComponent(_ app: NSRunningApplication) -> Bool {
-        guard let path = app.bundleURL?.path else { return true }
+    struct ProtectionContext: Equatable {
+        let ownIdentifier: String
+        let shieldedPIDs: Set<pid_t>
+        let protectedBundleIDs: Set<String>
+    }
+
+    private struct CapturedTarget {
+        let app: NSRunningApplication
+        let bundleIdentifier: String
+        let identity: ProcessIdentity?
+    }
+
+    /// Reads the live kernel identity (PID + start time) for `pid` owned by `expectedUID`.
+    static func currentIdentity(for pid: pid_t, expectedUID: uid_t = getuid()) -> ProcessIdentity? {
+        guard pid > 1 else { return nil }
+        var record = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &record, &size, nil, 0) == 0,
+              size >= MemoryLayout<kinfo_proc>.size,
+              record.kp_proc.p_pid == pid,
+              record.kp_eproc.e_ucred.cr_uid == expectedUID
+        else { return nil }
+        return ProcessIdentity(record: record)
+    }
+
+    static func isProtectedIdentifier(_ identifier: String, ownIdentifier: String) -> Bool {
+        if identifier == ownIdentifier { return true }
+        if protectedIdentifiers.contains(identifier) { return true }
+        if identifier.hasPrefix("com.apple.dock") { return true }
+        return false
+    }
+
+    static func isSystemComponentPath(_ path: String?) -> Bool {
+        guard let path else { return true }
         if path.hasSuffix(".xpc") || path.contains("/XPCServices/") { return true }
         return ProcessScanner.systemRoots.contains { path.hasPrefix($0) }
+    }
+
+    static func isEligible(_ candidate: Candidate, protection: ProtectionContext) -> Bool {
+        guard !candidate.isTerminated else { return false }
+        guard candidate.activationPolicy != .prohibited else { return false }
+        guard let identifier = candidate.bundleIdentifier else { return false }
+        guard !isProtectedIdentifier(identifier, ownIdentifier: protection.ownIdentifier) else { return false }
+        guard !protection.shieldedPIDs.contains(candidate.pid) else { return false }
+        guard !protection.protectedBundleIDs.contains(identifier) else { return false }
+        if let responsible = candidate.responsiblePID,
+           responsible > 0, responsible != candidate.pid {
+            return false
+        }
+        if candidate.activationPolicy != .regular, isSystemComponentPath(candidate.bundlePath) {
+            return false
+        }
+        return true
+    }
+
+    /// Fresh revalidation immediately before escalating to `forceTerminate()`.
+    /// Rejects terminated apps, apps that became protected during the grace window,
+    /// and targets whose PID was recycled to a different process.
+    static func shouldEscalate(
+        pid: pid_t,
+        bundleIdentifier: String?,
+        capturedIdentity: ProcessIdentity?,
+        isTerminated: Bool,
+        freshProtection: ProtectionContext,
+        isIdentityCurrent: (ProcessIdentity) -> Bool
+    ) -> Bool {
+        guard !isTerminated else { return false }
+        guard let bundleIdentifier,
+              !isProtectedIdentifier(bundleIdentifier, ownIdentifier: freshProtection.ownIdentifier) else {
+            return false
+        }
+        guard !freshProtection.shieldedPIDs.contains(pid),
+              !freshProtection.protectedBundleIDs.contains(bundleIdentifier) else {
+            return false
+        }
+        guard let capturedIdentity else { return false }
+        return isIdentityCurrent(capturedIdentity)
+    }
+
+    private static func freshProtectionContext() -> ProtectionContext {
+        let model = MonitorModel.shared
+        let protectedGroups = model.groups.filter(model.isProtected)
+        let shieldedPIDs = Set(protectedGroups.flatMap(\.processes).map(\.pid))
+        var protectedBundleIDs = model.protectedGroups
+        for group in protectedGroups {
+            protectedBundleIDs.insert(group.id)
+            protectedBundleIDs.formUnion(group.memberIDs)
+        }
+        return ProtectionContext(
+            ownIdentifier: ownIdentifier,
+            shieldedPIDs: shieldedPIDs,
+            protectedBundleIDs: protectedBundleIDs
+        )
+    }
+
+    private static func targets() -> [NSRunningApplication] {
+        let protection = freshProtectionContext()
+        return NSWorkspace.shared.runningApplications.filter { app in
+            let candidate = Candidate(
+                pid: app.processIdentifier,
+                identity: nil,
+                bundleIdentifier: app.bundleIdentifier,
+                bundlePath: app.bundleURL?.path,
+                activationPolicy: app.activationPolicy,
+                responsiblePID: ProcessScanner.responsiblePID?(app.processIdentifier),
+                isTerminated: app.isTerminated
+            )
+            return isEligible(candidate, protection: protection)
+        }
     }
 
     /// Beendet alles, startet das Wiederöffnen-Skript und geht dann selbst.
@@ -123,7 +213,26 @@ enum CloseEverything {
         let reopen = [ownIdentifier] + extraRelaunchIdentifiers.filter { id in
             running.contains { $0.bundleIdentifier == id && !shieldedOrExcluded($0, from: apps) }
         }
-        for app in apps { app.terminate() }
+        let expectedUID = getuid()
+        var captured: [CapturedTarget] = []
+        captured.reserveCapacity(apps.count)
+
+        for app in apps {
+            guard let identifier = app.bundleIdentifier else { continue }
+            let identity = currentIdentity(for: app.processIdentifier, expectedUID: expectedUID)
+            // Fresh protection check immediately before sending graceful terminate.
+            let fresh = freshProtectionContext()
+            guard shouldEscalate(
+                pid: app.processIdentifier,
+                bundleIdentifier: identifier,
+                capturedIdentity: identity,
+                isTerminated: app.isTerminated,
+                freshProtection: fresh,
+                isIdentityCurrent: { $0.isCurrent(expectedUID: expectedUID) }
+            ) else { continue }
+            captured.append(CapturedTarget(app: app, bundleIdentifier: identifier, identity: identity))
+            app.terminate()
+        }
 
         // Das Skript wird **vor** dem eigenen Ende gestartet und überlebt es: der
         // Kindprozess wird beim Beenden an launchd weitergereicht, nicht mitgenommen.
@@ -132,8 +241,17 @@ enum CloseEverything {
         launchRelaunchScript(reopen)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + graceSeconds) {
-            for app in apps where !app.isTerminated {
-                app.forceTerminate()
+            let fresh = freshProtectionContext()
+            for target in captured {
+                guard shouldEscalate(
+                    pid: target.app.processIdentifier,
+                    bundleIdentifier: target.bundleIdentifier,
+                    capturedIdentity: target.identity,
+                    isTerminated: target.app.isTerminated,
+                    freshProtection: fresh,
+                    isIdentityCurrent: { $0.isCurrent(expectedUID: expectedUID) }
+                ) else { continue }
+                target.app.forceTerminate()
             }
             // Kurz Luft lassen, damit die letzten wirklich weg sind, bevor Headroom
             // geht — sonst stünde das Skript vor einem halb geräumten Feld.
