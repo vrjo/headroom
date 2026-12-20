@@ -92,13 +92,18 @@ final class SnapshotTests: XCTestCase {
         try await Task.sleep(for: .seconds(4))
 
         var baseline: NSSize?
+        var baselineChromeHeight: CGFloat?
         for metric in Metric.allCases {
             model.metric = metric
             try await Task.sleep(for: .seconds(metric == .thermal ? 6 : 2))
             let size = try render(PopoverView(model: model), name: metric.rawValue, into: output)
-            if baseline == nil { baseline = size }
+            let chromeHeight = size.height - model.effectiveListHeight
+            if baseline == nil {
+                baseline = size
+                baselineChromeHeight = chromeHeight
+            }
             XCTAssertEqual(size.width, 384)
-            XCTAssertEqual(size, baseline, metric.rawValue)
+            XCTAssertEqual(chromeHeight, try XCTUnwrap(baselineChromeHeight), accuracy: 0.5, metric.rawValue)
             let pinned = try render(PopoverView(model: model, floating: true),
                                     name: "floating-" + metric.rawValue, into: output)
             XCTAssertEqual(pinned, size, "Floating " + metric.rawValue)
@@ -120,13 +125,15 @@ final class SnapshotTests: XCTestCase {
             let recorded = model.fanHistory
             model.togglePin(at: 0)
             let stopped = try render(PopoverView(model: model), name: "fans-held-off", into: output)
-            XCTAssertEqual(stopped, baseline)
+            XCTAssertEqual(stopped.width, 384)
+            XCTAssertEqual(stopped.height - model.effectiveListHeight, try XCTUnwrap(baselineChromeHeight), accuracy: 0.5)
             model.togglePin(at: nil)
             model.togglePin(at: 60)
             XCTAssertEqual(model.pinnedIndex, 60)
             XCTAssertNil(model.timeline)
             let held = try render(PopoverView(model: model), name: "fans-held", into: output)
-            XCTAssertEqual(held, baseline)
+            XCTAssertEqual(held.width, 384)
+            XCTAssertEqual(held.height - model.effectiveListHeight, try XCTUnwrap(baselineChromeHeight), accuracy: 0.5)
             model.togglePin(at: nil)
             XCTAssertFalse(model.pinned)
             model.page = .settings
@@ -207,13 +214,14 @@ final class SnapshotTests: XCTestCase {
             model.overrideProcessPowerForSnapshots(snapshot)
             let powerSize = try render(PopoverView(model: model), name: shotName, into: output)
             XCTAssertEqual(powerSize.width, 384, shotName)
-            if previousListHeight == 280 {
-                XCTAssertEqual(powerSize, baseline, shotName)
-            }
+            XCTAssertEqual(powerSize.height - model.effectiveListHeight,
+                           try XCTUnwrap(baselineChromeHeight), accuracy: 0.5, shotName)
         }
         model.listHeight = previousListHeight
         let restoredSize = try render(PopoverView(model: model), name: "energy-populated-default", into: output)
-        XCTAssertEqual(restoredSize, baseline, "energy-populated-default")
+        XCTAssertEqual(restoredSize.width, 384, "energy-populated-default")
+        XCTAssertEqual(restoredSize.height - model.effectiveListHeight,
+                       try XCTUnwrap(baselineChromeHeight), accuracy: 0.5, "energy-populated-default")
         model.metric = .ram
         model.page = .settings
         settle(1)

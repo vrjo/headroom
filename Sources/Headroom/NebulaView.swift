@@ -16,6 +16,9 @@ struct NebulaSurface: View {
     /// Titelleiste.
     var floating = false
     let explain: () -> Void
+    @State private var hoverIndex: Int?
+
+    private var inspectedIndex: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
 
     var body: some View {
         content
@@ -87,7 +90,7 @@ struct NebulaSurface: View {
             }
             .padding(.bottom, 12)
 
-            Header(model: model, chargeLimit: model.chargeLimit)
+            Header(model: model, chargeLimit: model.chargeLimit, hoverIndex: $hoverIndex)
 
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
@@ -98,7 +101,14 @@ struct NebulaSurface: View {
             )
             .padding(.top, 10)
             if model.programsExpanded {
-                ProgramList(model: model).padding(.top, 6)
+                ProgramList(
+                    model: model,
+                    inspectedIndex: inspectedIndex,
+                    returnToLive: {
+                        hoverIndex = nil
+                        model.releaseTimeline()
+                    }
+                ).padding(.top, 6)
             }
 
             Footer(model: model, explain: explain).padding(.top, 16)
@@ -230,7 +240,7 @@ private struct Header: View {
     /// Nur der flüchtige Zeiger. Der festgehaltene Moment gehört dem Modell — als
     /// `@State` ging er verloren, sobald die Ansicht neu entstand (Einstellungen,
     /// Anheften), während die Liste weiter die Vergangenheit zeigte.
-    @State private var hoverIndex: Int?
+    @Binding var hoverIndex: Int?
 
     /// Welcher Punkt gerade gilt: festgehalten oder überfahren.
     private var index: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
@@ -903,17 +913,19 @@ private struct FanHistorySummary: View {
 
 private struct ProgramList: View {
     @ObservedObject var model: MonitorModel
+    let inspectedIndex: Int?
+    let returnToLive: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            // Die Zeile bricht um, statt zu kürzen. Alle bisherigen Hinweise passten
-            // in eine Zeile; die Temperaturlegende nicht — und sie endete mit
-            // „cyan t…", also genau dort, wo sie die Farbe erklären sollte.
-            Text(hint)
-                .font(.system(size: 10))
-                .foregroundStyle(Nebula.mute)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(1)
+            HStack(spacing: 6) {
+                hintView
+                Spacer(minLength: 4)
+                if model.pinned {
+                    ReturnToLivePill(action: returnToLive)
+                }
+            }
+            .frame(height: 18)
 
             ScrollView {
                 // Die GPU-Tafel ist Inhalt der Liste, nicht ihr Ersatz. Als eigener
@@ -923,11 +935,15 @@ private struct ProgramList: View {
                 if model.metric == .fans {
                     FanHistorySummary(model: model)
                 } else if model.metric == .gpu {
-                    GPUPanel(model: model)
+                    GPUPanel(model: model, inspectedIndex: inspectedIndex)
                 } else if model.metric == .thermal {
                     ThermalPanel(model: model)
                 } else if model.metric == .energy || model.metric == .battery {
-                    EnergyPanel(model: model)
+                    EnergyPanel(model: model, inspectedIndex: inspectedIndex)
+                } else if model.metric == .cpu,
+                          case let inspection = model.activityInspection(for: .cpu, at: inspectedIndex),
+                          !inspection.allowsQuit {
+                    ActivityHistoryList(metric: .cpu, inspection: inspection)
                 } else {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if let timeline = model.timeline {
@@ -953,11 +969,10 @@ private struct ProgramList: View {
                         let largestBytes = largest
                         ForEach(rows) { group in
                             ProgramRow(model: model, group: group, largest: largestBytes)
-                            // Speicherverläufe gehören in die RAM-Ansicht. In der CPU-Liste
-                            // standen sie unter einer Zeile, die sich dort nicht zuklappen
-                            // lässt.
                             if model.metric == .ram, model.expanded.contains(group.id) {
                                 Detail(model: model, group: group)
+                            } else if model.metric == .cpu, model.expanded.contains(group.id) {
+                                CPUProcessDetail(model: model, group: group)
                             }
                         }
                     }
@@ -1006,6 +1021,39 @@ private struct ProgramList: View {
     /// in der Liste halb so lang.
     private var largest: UInt64 { max(model.visibleGroups.first?.total ?? 1, 1) }
 
+    @ViewBuilder
+    private var hintView: some View {
+        if model.timeline == nil, model.metric == .ram {
+            HStack(spacing: 4) {
+                Text("Trend: \(model.sparklineSpanMinutes) min ·")
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Nebula.alert)
+                Text("growing memory")
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(Nebula.mute)
+            .lineLimit(1)
+        } else if model.metric == .cpu,
+                  model.activityInspection(for: .cpu, at: inspectedIndex).allowsQuit {
+            HStack(spacing: 4) {
+                Text("Total CPU share ·")
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(Nebula.alert)
+                Text("sustained load")
+            }
+            .font(.system(size: 10))
+            .foregroundStyle(Nebula.mute)
+            .lineLimit(1)
+        } else {
+            Text(hint)
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.mute)
+                .lineLimit(1)
+        }
+    }
+
     private var hint: String {
         if let timeline = model.timeline {
             // Liegt der nächste Schnappschuss merklich daneben, sagt die Zeile das,
@@ -1016,10 +1064,10 @@ private struct ProgramList: View {
         switch model.metric {
         case .cpu: return "Share of total CPU capacity · since last scan"
         case .fans: return "Read-only speeds · Hover to inspect, click to hold"
-        case .gpu: return "As reported by the graphics driver"
+        case .gpu: return "Driver stats & active GPU apps · click to expand"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
-        case .energy: return "System from SMC · Processes: est. CPU watts"
-        case .battery: return "Up to 3 recent cycles · Gaps indicate missing readings"
+        case .energy: return "Base + apps = System total · click to expand"
+        case .battery: return "Last \(model.batteryHistorySpan.label) · Gaps indicate missing readings"
         case .thermal: return "CPU & GPU max · Last \(model.historySpan.label)"
         }
     }
@@ -1112,7 +1160,7 @@ private struct ProgramRow: View {
             HStack(spacing: 9) {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(model.metric == .ram ? Nebula.mute : .clear)
+                    .foregroundStyle((model.metric == .ram || model.metric == .cpu) ? Nebula.mute : .clear)
                     .rotationEffect(.degrees(model.expanded.contains(group.id) ? 0 : -90))
                     .frame(width: 9)
 
@@ -1306,29 +1354,30 @@ private struct Detail: View {
 /// Schnittstellen offen, und geratene Zahlen wären schlimmer als keine.
 private struct GPUPanel: View {
     @ObservedObject var model: MonitorModel
+    let inspectedIndex: Int?
 
     var body: some View {
+        let inspection = model.activityInspection(for: .gpu, at: inspectedIndex)
         VStack(alignment: .leading, spacing: 0) {
-            if model.gpu.available {
-                row("Device", percent(model.gpu.utilization), first: true)
-                if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {
-                    row("Renderer", percent(model.gpu.rendererUtilization))
-                    row("Tiler", percent(model.gpu.tilerUtilization))
-                }
-                row("Memory in use", ByteFormat.string(model.gpu.memoryUsed))
-                row("Memory allocated", ByteFormat.string(model.gpu.memoryAllocated))
+            if !inspection.allowsQuit {
+                ActivityHistoryList(metric: .gpu, inspection: inspection)
             } else {
-                Text("This Mac's graphics driver does not publish statistics.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Nebula.mute)
-            }
+                if model.gpu.available {
+                    row("Device", percent(model.gpu.utilization), first: true)
+                    if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {
+                        row("Renderer", percent(model.gpu.rendererUtilization))
+                        row("Tiler", percent(model.gpu.tilerUtilization))
+                    }
+                    row("Memory in use", ByteFormat.string(model.gpu.memoryUsed))
+                    row("Memory allocated", ByteFormat.string(model.gpu.memoryAllocated))
+                } else {
+                    Text("This Mac's graphics driver does not publish statistics.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                }
 
-            Text("macOS does not expose per-process GPU usage through public interfaces, so there is no program list here — a guessed one would be worse than none.")
-                .font(.system(size: 10))
-                .foregroundStyle(Nebula.mute)
-                .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(1)
-                .padding(.top, 12)
+                GPUProcessList(model: model)
+            }
         }
     }
 
@@ -1537,11 +1586,12 @@ private struct Footer: View {
 struct EnergyPanel: View {
     @ObservedObject var model: MonitorModel
     @ObservedObject private var chargeLimit: ChargeLimitController
-    @State private var frozenPowerOrder: [ProcessIdentity]?
+    let inspectedIndex: Int?
     @State private var showAllProcesses = false
 
-    init(model: MonitorModel) {
+    init(model: MonitorModel, inspectedIndex: Int? = nil) {
         self.model = model
+        self.inspectedIndex = inspectedIndex
         chargeLimit = model.chargeLimit
     }
 
@@ -1561,20 +1611,6 @@ struct EnergyPanel: View {
     /// die richtige: wer auf die Watt klickt, will Leistung sehen, und wer auf den
     /// Ladestand klickt, den Akku — nicht jeweils beides und dann scrollen.
     private var showsPower: Bool { model.metric == .energy }
-
-    /// Solange der Zeiger über der Prozessliste steht, bleibt die Reihenfolge ruhig —
-    /// Werte laufen weiter, nur die Plätze springen nicht.
-    private var orderedPowerRows: [ProcessPowerRow] {
-        let live = model.processPower.rows
-        guard let frozenPowerOrder else { return live }
-        var position: [ProcessIdentity: Int] = [:]
-        for (index, id) in frozenPowerOrder.enumerated() { position[id] = index }
-        return live.enumerated().sorted { first, second in
-            let a = position[first.element.id] ?? frozenPowerOrder.count + first.offset
-            let b = position[second.element.id] ?? frozenPowerOrder.count + second.offset
-            return a < b
-        }.map(\.element)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1608,7 +1644,7 @@ struct EnergyPanel: View {
                         .padding(.top, 12)
                 }
 
-                Text("Estimated CPU draw of your own processes from macOS energy counters. Separate from System total, which also includes display, GPU, SSD, fans and protected system services.")
+                Text("System total comes directly from the SMC. Per-app watts transparently split the variable remainder after System / Display / Base using macOS CPU energy and GPU queue counters; click any app to see raw per-process figures.")
                     .font(.system(size: 10))
                     .foregroundStyle(Nebula.mute)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1627,54 +1663,31 @@ struct EnergyPanel: View {
     }
 
     private var processPowerSection: some View {
-        section("PROCESSES · LIVE EST. CPU", first: true) {
-            switch model.processPower.status {
-            case .inactive, .measuring:
-                Text("Measuring your processes…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Nebula.mute)
-                    .padding(.vertical, 6)
-            case .unavailable:
-                Text("Per-process CPU energy is not reported on this Mac.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Nebula.mute)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
-            case .ready:
-                let rows = orderedPowerRows
-                if rows.isEmpty {
-                    Text("No active user processes above 0.01 W.")
+        let inspection = model.activityInspection(for: .energy, at: inspectedIndex)
+        return section(inspection.allowsQuit ? "POWER BREAKDOWN · EST. APPS + BASE" : "POWER HISTORY", first: true) {
+            if !inspection.allowsQuit {
+                ActivityHistoryList(metric: .energy, inspection: inspection)
+            } else {
+                switch model.processPower.status {
+                case .inactive, .measuring:
+                    Text("Measuring active apps…")
                         .font(.system(size: 11))
                         .foregroundStyle(Nebula.mute)
                         .padding(.vertical, 6)
-                } else {
-                    // Maßstab der Balken ist allein der größte Verbraucher dieser Liste,
-                    // niemals `System total`.
-                    let peak = max(model.processPower.rows.first?.watts ?? 0.01, 0.01)
-                    let displayed = showAllProcesses ? rows : Array(rows.prefix(Self.compactProcessLimit))
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(displayed) { row in
-                            ProcessPowerRowView(row: row, share: row.watts / peak)
-                        }
-                        if rows.count > Self.compactProcessLimit {
-                            Button {
-                                showAllProcesses.toggle()
-                            } label: {
-                                Text(showAllProcesses ? "Show top \(Self.compactProcessLimit)" : "Show all \(rows.count) processes")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(Nebula.body)
-                                    .padding(.vertical, 3)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                case .unavailable:
+                    Text("Per-process CPU energy is not reported on this Mac.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Nebula.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 6)
+                case .ready:
+                    PowerBreakdownList(
+                        snapshot: model.processPower,
+                        showAllProcesses: $showAllProcesses,
+                        compactLimit: Self.compactProcessLimit
+                    )
                     .padding(.top, 2)
-                    .onHover { inside in
-                        frozenPowerOrder = inside ? model.processPower.rows.map(\.id) : nil
-                    }
                     .onChange(of: model.metric) { _, _ in
-                        frozenPowerOrder = nil
                         showAllProcesses = false
                     }
                 }
@@ -1724,6 +1737,7 @@ struct EnergyPanel: View {
             }
 
             section("CHARGE LIMIT") {
+                HelperOnboardingBanner(chargeLimit: chargeLimit)
                 HStack(spacing: 10) {
                     Slider(value: Binding(
                         get: { Double(chargeLimit.previewPercent) },

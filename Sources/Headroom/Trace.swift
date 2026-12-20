@@ -16,7 +16,9 @@ struct Trace: View {
         let battery = metric == .battery
         let history = model.history
         let charges = model.chargeHistory
-        let range = battery ? charges.start..<charges.points.count : history.indices
+        let batteryEnd = charges.points.last?.date ?? model.sample.time
+        let batterySlice = charges.slice(model.batteryHistorySpan, endingAt: batteryEnd)
+        let range = battery ? batterySlice.startIndex..<batterySlice.endIndex : history.indices
         let date: (Int) -> Date = { battery ? charges.points[$0].date : history[$0].time }
         let value: (Int) -> Double? = { i in
             switch metric {
@@ -35,17 +37,23 @@ struct Trace: View {
         let tint = metric == .ram ? Nebula.accent(model.stateLevel) :
             (metric == .gpu ? Color(red: 0.73, green: 0.67, blue: 1) : Nebula.pClusterCurve)
         let pinned = model.pinned
-        let axis = ChartAxis(first: range.first.map(date) ?? model.sample.time,
-                             last: range.last.map(date) ?? model.sample.time)
+        let axis = battery
+            ? model.batteryHistorySpan.axis(endingAt: batteryEnd)
+            : ChartAxis(first: range.first.map(date) ?? model.sample.time,
+                        last: range.last.map(date) ?? model.sample.time)
         VStack(spacing: 6) {
             if battery {
-                HStack(spacing: 14) {
-                    key("Charging", Self.charge)
-                    key("Discharging", Self.discharge)
-                    key("Steady", Self.steady)
+                HStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        key("Charging", Self.charge)
+                        key("Discharging", Self.discharge)
+                        key("Steady", Self.steady)
+                    }
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Nebula.body)
+                    Spacer(minLength: 4)
+                    BatterySpanPicker(selection: $model.batteryHistorySpan)
                 }
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Nebula.body)
             }
             GeometryReader { geometry in
                 Canvas { context, size in

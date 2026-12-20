@@ -68,21 +68,32 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "How accurate is power per process?",
+                        title: "How accurate is power per app?",
                         text: """
-                        **System total** comes from the management controller and \
-                        covers the entire machine — screen, graphics, SSD, fans, \
-                        voltage conversion and background services.
+                        **System total** comes straight from the management controller and \
+                        covers the entire machine — display, graphics, SSD, fans, \
+                        voltage conversion and system services.
 
-                        The **Processes** list in the Power view uses macOS's per-process \
-                        CPU energy counter for your own running processes, without \
-                        administrator rights. Unlike simple CPU percentages, it \
-                        reflects the real difference between performance and efficiency \
-                        cores — enough to spot power-hungry processes reliably.
+                        Headroom reserves a clearly marked **System / Display / Base (estimated)** \
+                        row and distributes the remaining variable watts across active apps \
+                        weighted by macOS per-process CPU energy and GPU queue counters, so \
+                        the visible rows plus **Other (estimated)** sum cleanly to **System total**.
 
-                        Protected system services, graphics, display and other shared \
-                        hardware are not part of those rows, and Headroom never scales \
-                        process estimates up to pretend they add up to System total.
+                        Click any app row to inspect its raw measured CPU watts and GPU \
+                        queue time per subprocess.
+                        """
+                    )
+
+                    Topic(
+                        title: "What does the orange ↗ arrow mean?",
+                        text: """
+                        Orange marks sustained growth or load — never a one-second spike.
+
+                        In **RAM**, an orange bar and **↗** flag a program whose memory \
+                        footprint has been climbing steadily over time (possible memory leak).
+
+                        In **CPU**, an orange bar and **↗** flag a program holding sustained \
+                        high processor load.
                         """
                     )
 
