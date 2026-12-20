@@ -39,24 +39,6 @@ enum TemperatureHistory {
     }
 }
 
-/// Ein Punkt der feinen Temperatur-Aufzeichnung.
-///
-/// Bewusst **nicht** in `MemorySample`: die läuft im Sekundentakt, wird auf die Platte
-/// geschrieben und trägt zwanzig Felder, die hier keinen Wert hätten. Hier stehen genau
-/// die fünf Größen, die die Temperatur-Ansicht zeichnet — und weil die Aufzeichnung mit
-/// dem Fenster beginnt und endet, gehört sie auch in keine Datei.
-struct ThermalPoint {
-    let time: Date
-    /// Heißester Kern; die weiße Kurve.
-    var cpu: Double?
-    /// Heißeste Stelle der Grafik. Ohne eigene Kurve — sie steht im Kopf und am Balken.
-    var gpu: Double?
-    var eGHz: Double?
-    var pGHz: Double?
-    /// Für das Ampelband hinter der Kurve.
-    var thermal: PressureLevel
-}
-
 /// Wie weit Diagramm und Aufzeichnung zurückreichen. Vier Stunden sind die
 /// Obergrenze — was älter ist, wird gelöscht, nicht nur ausgeblendet.
 enum HistorySpan: Int, CaseIterable, Identifiable {
@@ -127,7 +109,7 @@ enum MenuBarSpacing: String {
     case dot = "menuBarDotSpacing"
 
     var range: ClosedRange<Double> { self == .item ? 2...20 : 2...16 }
-    var initial: Double { self == .item ? 7 : 4 }
+    var initial: Double { self == .item ? 5 : 2 }
 
     func normalized(_ value: Double) -> Double {
         guard value.isFinite else { return initial }
@@ -136,6 +118,72 @@ enum MenuBarSpacing: String {
 
     func load(from defaults: UserDefaults) -> Double {
         normalized(defaults.object(forKey: rawValue) as? Double ?? initial)
+    }
+}
+
+/// Canonical fresh-install defaults loaded without ever overwriting existing user preferences.
+struct FreshInstallDefaults: Equatable {
+    static let historySpan: HistorySpan = .min60
+    static let batteryHistorySpan: BatteryHistorySpan = .default
+    static let visibleDots: Set<Metric> = Set(Metric.dotMetrics)
+    static let showWatts = true
+    static let showBattery = true
+    static let showTemperature = false
+    static let showFans = false
+    static let dotGap: Double = MenuBarSpacing.dot.initial
+    static let itemGap: Double = MenuBarSpacing.item.initial
+    static let mergeByTeamID = true
+    static let showDetails = true
+    static let programsExpanded = true
+    static let notifyOnPressure = false
+    static let metricOrder: [Metric] = MetricPreferences.defaultOrder
+    static let listHeight: Double = 280
+
+    let historySpan: HistorySpan
+    let batteryHistorySpan: BatteryHistorySpan
+    let visibleDots: Set<Metric>
+    let showWatts: Bool
+    let showBattery: Bool
+    let showTemperature: Bool
+    let showFans: Bool
+    let dotGap: Double
+    let itemGap: Double
+    let mergeByTeamID: Bool
+    let showDetails: Bool
+    let programsExpanded: Bool
+    let notifyOnPressure: Bool
+    let metricOrder: [Metric]
+    let listHeights: [Metric: Double]
+
+    @MainActor
+    static func load(from defaults: UserDefaults) -> FreshInstallDefaults {
+        let showWatts = defaults.object(forKey: "showWatts") as? Bool ?? Self.showWatts
+        let showBattery = defaults.object(forKey: "showBattery") as? Bool ?? Self.showBattery
+        let showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? Self.showTemperature
+        let showFans = defaults.object(forKey: "showFans") as? Bool ?? Self.showFans
+        let visibleDots = MonitorModel.loadVisibleDots(from: defaults)
+        let metricOrder = MetricPreferences.loadOrder(from: defaults)
+        let historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? Self.historySpan
+        let batteryHistorySpan = BatteryHistorySpan(rawValue: defaults.integer(forKey: "batteryHistorySpan"))
+            ?? Self.batteryHistorySpan
+        let listHeights = MonitorModel.loadListHeights(from: defaults)
+        return FreshInstallDefaults(
+            historySpan: historySpan,
+            batteryHistorySpan: batteryHistorySpan,
+            visibleDots: visibleDots,
+            showWatts: showWatts,
+            showBattery: showBattery,
+            showTemperature: showTemperature,
+            showFans: showFans,
+            dotGap: MenuBarSpacing.dot.load(from: defaults),
+            itemGap: MenuBarSpacing.item.load(from: defaults),
+            mergeByTeamID: defaults.object(forKey: "mergeByTeamID") as? Bool ?? Self.mergeByTeamID,
+            showDetails: defaults.object(forKey: "showDetails") as? Bool ?? Self.showDetails,
+            programsExpanded: defaults.object(forKey: "programsExpanded") as? Bool ?? Self.programsExpanded,
+            notifyOnPressure: defaults.object(forKey: "notifyOnPressure") as? Bool ?? Self.notifyOnPressure,
+            metricOrder: metricOrder,
+            listHeights: listHeights
+        )
     }
 }
 
@@ -279,22 +327,30 @@ final class MonitorModel: ObservableObject {
     /// Menüleisten-Fenster denselben Zustand teilen.
     @Published var page: Page = .main {
         didSet {
+            guard !suppressPageSideEffects else { return }
             syncChargeLimitVisibility()
+            updateThermalPolling()
             refreshFans()
-            syncProcessPowerTracking(refreshIfActive: true)
+            syncVisibilityGatedTracking(refreshIfActive: true)
         }
     }
 
     /// Gewählter Messwert, über Sitzungen hinweg gemerkt.
     @Published var metric: Metric {
         didSet {
-            syncChargeLimitVisibility()
-            if oldValue == .energy && metric != .energy { syncProcessPowerTracking() }
             defaults.set(metric.rawValue, forKey: "metric")
+            syncListHeightForActiveMetric()
+            syncChargeLimitVisibility()
             releaseTimeline()
-            refreshProcesses()
-            updateThermalTrace()
+            updateThermalPolling()
             refreshFans()
+            if isMainSurfaceVisible {
+                syncVisibilityGatedTracking(refreshIfActive: false)
+                refreshProcesses()
+            } else {
+                updateVisibleGroups(from: groups)
+                syncVisibilityGatedTracking(refreshIfActive: false)
+            }
         }
     }
 
@@ -310,6 +366,12 @@ final class MonitorModel: ObservableObject {
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
     private(set) var chargeHistory = ChargeHistory()
+    /// In-memory 450-slot activity ring for CPU, GPU, and Power hover/pin inspection.
+    private(set) var activityHistory = ActivityHistory()
+    /// Selected Battery chart timeframe (default 24h), persisted across launches.
+    @Published var batteryHistorySpan: BatteryHistorySpan {
+        didSet { defaults.set(batteryHistorySpan.rawValue, forKey: "batteryHistorySpan") }
+    }
     private static var chargeFile: URL {
         historyFile.deletingLastPathComponent().appendingPathComponent("battery.json")
     }
@@ -323,19 +385,16 @@ final class MonitorModel: ObservableObject {
     }
 
     private func syncChargeLimitVisibility() {
-        chargeLimit.setVisible(isPopoverOpen && page == .main && metric.showsBatteryDetails(available: battery.available))
+        chargeLimit.setVisible(isShowingBatteryDetails)
     }
 
     /// Chiptemperatur. Bei geschlossener Ansicht knapp und im Sekundentakt, bei
-    /// offener ausführlich und doppelt so oft — siehe `updateThermalTrace`.
+    /// offener ausführlich und doppelt so oft — siehe `updateThermalPolling`.
     @Published private(set) var thermalReading = ThermalSampler.Reading()
     /// Mittlerer Takt beider Cluster. Aus IOReport, siehe `FrequencySampler`. Wird
     /// **nur** bei offener Temperatur-Ansicht gemessen und ist sonst leer: er steht
     /// nirgends sonst, und eine stehengebliebene Zahl wäre schlechter als keine.
     @Published private(set) var frequency = FrequencySampler.Reading()
-    /// Die feine Aufzeichnung der Temperatur-Ansicht. Beginnt bei jedem Öffnen von
-    /// vorn und läuft nur, solange die Ansicht offen ist.
-    @Published private(set) var thermalTrace: [ThermalPoint] = []
     /// Programme, die seit mindestens drei Minuten ununterbrochen einen vollen Kern
     /// auslasten — das CPU-Gegenstück zum Leak-Radar. Wert: Dauer in Sekunden.
     @Published private(set) var runaways: [String: TimeInterval] = [:]
@@ -426,7 +485,11 @@ final class MonitorModel: ObservableObject {
     /// getrennte Sortierungen hätten genau einen Effekt — der Pfeil zeigte irgendwann
     /// auf den falschen Punkt.
     @Published var metricOrder: [Metric] {
-        didSet { defaults.set(metricOrder.map(\.rawValue), forKey: "metricOrder") }
+        didSet {
+            let normalized = MetricPreferences.normalizedOrder(metricOrder)
+            if normalized != metricOrder { metricOrder = normalized; return }
+            MetricPreferences.saveOrder(normalized, to: defaults)
+        }
     }
 
     /// Wahr, wenn macOS unser Punkte-Item ausblendet, weil in der Menüleiste kein
@@ -441,10 +504,19 @@ final class MonitorModel: ObservableObject {
     }
 
     static func loadVisibleDots(from defaults: UserDefaults) -> Set<Metric> {
-        let stored = defaults.stringArray(forKey: "visibleDots") ?? []
+        let rawStored = defaults.stringArray(forKey: "visibleDots")
+        let stored = rawStored ?? []
         var dots = Set(stored.compactMap(Metric.init(rawValue:))).intersection(Metric.dotMetrics)
         let migrating = defaults.integer(forKey: "dotSchemaVersion") < 2
-        if dots.isEmpty || (migrating && dots == [.ram, .cpu]) {
+        let hasOtherEnabledReadout: Bool = {
+            let watts = defaults.object(forKey: "showWatts") as? Bool ?? FreshInstallDefaults.showWatts
+            let battery = defaults.object(forKey: "showBattery") as? Bool ?? FreshInstallDefaults.showBattery
+            let temp = defaults.object(forKey: "showTemperature") as? Bool ?? FreshInstallDefaults.showTemperature
+            let fans = defaults.object(forKey: "showFans") as? Bool ?? FreshInstallDefaults.showFans
+            return watts || battery || temp || fans
+        }()
+        let explicitlyEmpty = !migrating && rawStored != nil && stored.isEmpty && hasOtherEnabledReadout
+        if !explicitlyEmpty && (dots.isEmpty || (migrating && dots == [.ram, .cpu])) {
             dots = Set(Metric.dotMetrics)
         }
         if migrating {
@@ -485,9 +557,11 @@ final class MonitorModel: ObservableObject {
     private var nextFanPointStartsSegment = true
     @Published private(set) var currentFanReading: FanReading?
     var fanHistory: [FanReading] { history.map(\.fanReading) }
+    var fanCapabilities: [FanCapabilities] { currentFanReading?.capabilities ?? fanTachometers.capabilities }
+    var fanControlPolicy: FanControlPolicy { FanControlSafetyGate.controlPolicy }
 
     private func refreshFans(at time: Date = Date(), historyDue: Bool = false) {
-        let live = showFans || (isPopoverOpen && page == .main && metric == .fans)
+        let live = isMeasuringFansLive
         if let reading = fanTachometers.refresh(at: time, current: currentFanReading,
                                                historyDue: historyDue, live: live) {
             currentFanReading = reading
@@ -541,13 +615,75 @@ final class MonitorModel: ObservableObject {
     @Published var programsExpanded: Bool {
         didSet { defaults.set(programsExpanded, forKey: "programsExpanded") }
     }
-    /// Höhe der Programmliste, per Griff am unteren Rand zu ziehen. Bewusst ohne
-    /// `didSet`: während des Ziehens ändert sie sich mit jedem Bild, und sie dabei
-    /// jedes Mal zu sichern wäre reine Schreiblast ohne Nutzen.
-    @Published var listHeight: Double
+    /// Höhe der Programmliste für die aktuell aktive Ansicht, per Griff am unteren Rand
+    /// zu ziehen. Bewusst ohne persistierendes `didSet`: während des Ziehens ändert sie
+    /// sich mit jedem Bild, und gesichert wird erst am Ende über `persistListHeight()`.
+    @Published var listHeight: Double {
+        didSet {
+            guard !syncingListHeight else { return }
+            let clamped = Self.clampListHeight(listHeight)
+            if clamped != listHeight {
+                syncingListHeight = true
+                listHeight = clamped
+                syncingListHeight = false
+            }
+            metricListHeights[metric] = clamped
+        }
+    }
+
+    @Published private(set) var metricListHeights: [Metric: Double]
+    private var syncingListHeight = false
+
+    static func clampListHeight(_ value: Double) -> Double {
+        guard value.isFinite else { return FreshInstallDefaults.listHeight }
+        return min(maximumListHeight, max(minimumListHeight, value))
+    }
+
+    static func loadListHeights(from defaults: UserDefaults) -> [Metric: Double] {
+        var heights: [Metric: Double] = [:]
+        if let stored = defaults.dictionary(forKey: "listHeightsByMetric") as? [String: Double] {
+            for (raw, value) in stored {
+                if let metric = Metric(rawValue: raw) {
+                    heights[metric] = clampListHeight(value)
+                }
+            }
+        }
+        if heights[.ram] == nil, let legacy = defaults.object(forKey: "listHeight") as? Double {
+            heights[.ram] = clampListHeight(legacy)
+        }
+        return heights
+    }
+
+    func listHeight(for target: Metric) -> Double {
+        metricListHeights[target] ?? FreshInstallDefaults.listHeight
+    }
+
+    func setListHeight(_ height: Double, for target: Metric) {
+        let clamped = Self.clampListHeight(height)
+        metricListHeights[target] = clamped
+        if target == metric && listHeight != clamped {
+            syncingListHeight = true
+            listHeight = clamped
+            syncingListHeight = false
+        }
+    }
+
+    private func syncListHeightForActiveMetric() {
+        let target = listHeight(for: metric)
+        guard listHeight != target else { return }
+        syncingListHeight = true
+        listHeight = target
+        syncingListHeight = false
+    }
 
     func persistListHeight() {
-        defaults.set(listHeight, forKey: "listHeight")
+        metricListHeights[metric] = Self.clampListHeight(listHeight)
+        var encoded: [String: Double] = [:]
+        for (key, value) in metricListHeights {
+            encoded[key.rawValue] = value
+        }
+        defaults.set(encoded, forKey: "listHeightsByMetric")
+        defaults.set(listHeight(for: .ram), forKey: "listHeight")
     }
 
     static let minimumListHeight: Double = 140
@@ -575,13 +711,34 @@ final class MonitorModel: ObservableObject {
     private let scanner = ProcessScanner()
     private var wakeObserver: NSObjectProtocol?
     @Published private(set) var processPower = ProcessPowerSnapshot()
+    @Published private(set) var gpuActivity = GPUActivitySnapshot()
+    private(set) var processScanCount = 0
+    private var hasScannedProcesses = false
+    private var suppressPageSideEffects = false
 
-    var isMeasuringProcessPower: Bool {
-        isPopoverOpen && page == .main && metric == .energy
+    // MARK: Centralized Demand Visibility
+
+    var isMainSurfaceVisible: Bool { isPopoverOpen && page == .main }
+
+    func isShowingMetric(_ target: Metric) -> Bool {
+        isMainSurfaceVisible && metric == target
     }
+
+    var isMeasuringProcessPower: Bool { isShowingMetric(.energy) }
+    var isMeasuringGPUActivity: Bool { isShowingMetric(.gpu) || isShowingMetric(.energy) }
+    var isMeasuringThermalLive: Bool { isShowingMetric(.thermal) }
+    var isThermalTimerActive: Bool { thermalTimer != nil }
+    var isShowingBatteryDetails: Bool { isMainSurfaceVisible && metric.showsBatteryDetails(available: battery.available) }
+    var isShowingEnergyOrBattery: Bool { isMainSurfaceVisible && (metric == .energy || metric == .battery) }
+    var isMeasuringFansLive: Bool { showFans || isShowingMetric(.fans) }
+    var needsSystemProcesses: Bool { showEverything || isShowingMetric(.cpu) }
 
     func overrideProcessPowerForSnapshots(_ snapshot: ProcessPowerSnapshot) {
         processPower = snapshot
+    }
+
+    func overrideGPUActivityForSnapshots(_ snapshot: GPUActivitySnapshot) {
+        gpuActivity = snapshot
     }
 
     private func resetProcessPowerTracking(rescanIfVisible: Bool = false) {
@@ -593,10 +750,20 @@ final class MonitorModel: ObservableObject {
         }
     }
 
-    private func syncProcessPowerTracking(refreshIfActive: Bool = false) {
+    private func resetGPUActivityTracking() {
+        if gpuActivity.status != .inactive || !gpuActivity.groups.isEmpty || !gpuActivity.nanoseconds.isEmpty {
+            gpuActivity = GPUActivitySnapshot()
+        }
+    }
+
+    private func syncVisibilityGatedTracking(refreshIfActive: Bool = false) {
         if !isMeasuringProcessPower {
             resetProcessPowerTracking()
-        } else if refreshIfActive {
+        }
+        if !isMeasuringGPUActivity {
+            resetGPUActivityTracking()
+        }
+        if refreshIfActive && (isMeasuringProcessPower || isMeasuringGPUActivity) {
             refreshProcesses()
         }
     }
@@ -676,9 +843,10 @@ final class MonitorModel: ObservableObject {
 
         Self.adoptLegacySettings()
 
-        notifyOnPressure = defaults.bool(forKey: "notifyOnPressure")
+        let loaded = FreshInstallDefaults.load(from: defaults)
+        notifyOnPressure = loaded.notifyOnPressure
         showEverything = defaults.bool(forKey: "showEverything")
-        mergeByTeamID = defaults.bool(forKey: "mergeByTeamID")
+        mergeByTeamID = loaded.mergeByTeamID
         protectedGroups = Set(defaults.stringArray(forKey: "protectedGroups") ?? [])
         // **Der Wunsch zählt, nicht der Zufall.** Vorher spiegelte der Schalter nur,
         // was das System gerade meldet — wer ihn einschaltete, während die Anmeldung
@@ -689,31 +857,22 @@ final class MonitorModel: ObservableObject {
         launchAtLogin = defaults.object(forKey: "launchAtLogin") as? Bool
             ?? (SMAppService.mainApp.status == .enabled)
         sectionStart = SectionStart(rawValue: defaults.string(forKey: "sectionStart") ?? "") ?? .remember
-        visibleDots = Self.loadVisibleDots(from: defaults)
-        menuBarItemSpacing = MenuBarSpacing.item.load(from: defaults)
-        menuBarDotSpacing = MenuBarSpacing.dot.load(from: defaults)
-        // Die gespeicherte Reihenfolge wird nicht geglaubt, sondern geprüft:
-        // Unbekanntes und Doppeltes fällt weg, Fehlendes kommt hinten an. Eine später
-        // hinzukommende siebte Ansicht erscheint dadurch von selbst, statt an einer
-        // alten Liste hängenzubleiben — und eine von Hand verdorbene Ablage kann keine
-        // Ansicht verschwinden lassen.
-        var order: [Metric] = []
-        for metric in (defaults.array(forKey: "metricOrder") as? [String] ?? [])
-            .compactMap(Metric.init(rawValue:)) where !order.contains(metric) {
-            order.append(metric)
-        }
-        metricOrder = order + Metric.allCases.filter { !order.contains($0) }
-        showWatts = defaults.object(forKey: "showWatts") as? Bool ?? true
-        showBattery = defaults.object(forKey: "showBattery") as? Bool ?? true
-        showFans = defaults.bool(forKey: "showFans")
-        showTemperature = defaults.object(forKey: "showTemperature") as? Bool ?? true
-        historySpan = HistorySpan(rawValue: defaults.integer(forKey: "historySpan")) ?? .min30
-        // Beim allerersten Start: Programme offen, Details zu. Sobald jemand selbst
-        // auf- oder zuklappt, wird der Wert geschrieben und gewinnt ab dann.
-        showDetails = defaults.bool(forKey: "showDetails")
-        programsExpanded = defaults.object(forKey: "programsExpanded") as? Bool ?? true
-        listHeight = defaults.object(forKey: "listHeight") as? Double ?? 280
-        metric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
+        visibleDots = loaded.visibleDots
+        menuBarItemSpacing = loaded.itemGap
+        menuBarDotSpacing = loaded.dotGap
+        metricOrder = loaded.metricOrder
+        showWatts = loaded.showWatts
+        showBattery = loaded.showBattery
+        showFans = loaded.showFans
+        showTemperature = loaded.showTemperature
+        historySpan = loaded.historySpan
+        batteryHistorySpan = loaded.batteryHistorySpan
+        showDetails = loaded.showDetails
+        programsExpanded = loaded.programsExpanded
+        let initialMetric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
+        metric = initialMetric
+        metricListHeights = loaded.listHeights
+        listHeight = loaded.listHeights[initialMetric] ?? FreshInstallDefaults.listHeight
 
         sample = sampler.sample()
         history = Self.loadHistory()
@@ -744,6 +903,7 @@ final class MonitorModel: ObservableObject {
                 self.nextFanPointStartsSegment = true
                 self.currentFanReading = nil
                 self.refreshFans()
+                self.resetGPUActivityTracking()
                 self.resetProcessPowerTracking(rescanIfVisible: true)
             }
         }
@@ -795,7 +955,8 @@ final class MonitorModel: ObservableObject {
         let cpuReading = cpuSampler.sample()
         let gpuReading = gpuSampler.sample()
         fresh.cpuPercent = cpuReading.usagePercent
-        fresh.gpuPercent = gpuReading.utilization
+        // Preserve previous valid GPU reading in chart history instead of fabricating 0% on a failed read.
+        fresh.gpuPercent = gpuReading.devicePercent ?? (gpu.available ? gpu.utilization : 0)
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
@@ -803,7 +964,7 @@ final class MonitorModel: ObservableObject {
         // Spannung, Strom und die Registry des Akkus nur, solange jemand hinsieht:
         // sie stehen ausschließlich in der Energie-Ansicht. Die drei Leistungswerte
         // laufen immer mit, weil sie in die Menüleiste gehören.
-        let showingEnergy = isPopoverOpen && (metric == .energy || metric == .battery)
+        let showingEnergy = isShowingEnergyOrBattery
         power = powerSampler.sample(detailed: showingEnergy)
         if showingEnergy {
             batterySampler.refresh()
@@ -856,6 +1017,12 @@ final class MonitorModel: ObservableObject {
             fresh.fanBreakBefore = nextFanPointStartsSegment ? true : nil
             nextFanPointStartsSegment = false
             history.append(fresh)
+            activityHistory.record(
+                at: fresh.time,
+                cpu: hasScannedProcesses ? groups.filter { $0.cpu >= 0.5 } : nil,
+                gpu: isMeasuringGPUActivity ? gpuActivity : nil,
+                power: isMeasuringProcessPower ? processPower : nil
+            )
             trimHistory(at: fresh.time)
         }
         sample = fresh
@@ -866,7 +1033,7 @@ final class MonitorModel: ObservableObject {
         // nur dort gemessen. Ist sie offen, misst ihr eigener, feinerer Takt beides,
         // und hier wäre es doppelt.
         if cpuReading.measured {
-            updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.utilization)
+            updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.devicePercent)
         }
         updateMenuBar(ram: fresh.level)
         updateWatts()
@@ -887,11 +1054,13 @@ final class MonitorModel: ObservableObject {
         )
     }
 
-    // MARK: Die feine Aufzeichnung der Temperatur-Ansicht
+    // MARK: Live-Messung der Temperatur-Ansicht
 
-    /// Der schnelle Takt versorgt die Live-Anzeige, unabhängig vom gespeicherten Verlauf.
-    private func updateThermalTrace() {
-        let wanted = isPopoverOpen && metric == .thermal
+    /// Der schnelle Takt versorgt ausschließlich die sichtbare Temperatur-Ansicht
+    /// auf der Hauptseite und stoppt sofort auf versteckten Seiten (Settings/Help)
+    /// oder beim Schließen des Fensters.
+    private func updateThermalPolling() {
+        let wanted = isMeasuringThermalLive
         guard wanted != (thermalTimer != nil) else { return }
 
         guard wanted else {
@@ -903,7 +1072,6 @@ final class MonitorModel: ObservableObject {
             return
         }
 
-        thermalTrace.removeAll()
         frequencySampler.reset()
         let timer = Timer(timeInterval: Tuning.thermalTraceInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -916,23 +1084,13 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickThermal() {
+        guard isMeasuringThermalLive else {
+            updateThermalPolling()
+            return
+        }
         thermalReading = thermalSampler.sample(detailed: true)
         frequency = frequencySampler.sample()
         updateTemperatureReadout()
-
-        let now = Date()
-        thermalTrace.append(ThermalPoint(
-            time: now,
-            cpu: thermalReading.cpuMax,
-            gpu: thermalReading.gpuMax,
-            eGHz: frequency.eCluster,
-            pGHz: frequency.pCluster,
-            thermal: thermal
-        ))
-        let cutoff = now.addingTimeInterval(-Tuning.thermalTraceWindow)
-        if let first = thermalTrace.first, first.time < cutoff {
-            thermalTrace.removeAll { $0.time < cutoff }
-        }
     }
 
     // MARK: Glättung und Bänder
@@ -949,15 +1107,18 @@ final class MonitorModel: ObservableObject {
     /// abliest, sollen nicht zittern.
     @Published private(set) var displayCPU: Double = 0
     @Published private(set) var displayGPU: Double = 0
+    var gpuPercentAvailable: Bool { gpu.devicePercent != nil }
 
-    private func updateSmoothedReadings(cpu: Double, gpu: Double) {
+    private func updateSmoothedReadings(cpu: Double, gpu: Double?) {
         func push(_ value: Double, into buffer: inout [Double]) -> Double {
             buffer.append(value)
             if buffer.count > Tuning.smoothingTicks { buffer.removeFirst() }
             return buffer.reduce(0, +) / Double(buffer.count)
         }
         displayCPU = push(cpu, into: &recentCPU)
-        displayGPU = push(gpu, into: &recentGPU)
+        if let gpu {
+            displayGPU = push(gpu, into: &recentGPU)
+        }
     }
 
     /// Der Wärmezustand fließt bewusst **nicht** mehr in die Menüleiste ein. Bis v1.1
@@ -968,11 +1129,12 @@ final class MonitorModel: ObservableObject {
 
     private func updateMenuBar(ram: PressureLevel) {
         let floor = swapHold.floor(rate: sample.swapRate, at: sample.time)
-        let assessment = DotColors.memoryAssessment(pressurePercent: sample.pressurePercent, level: ram,
+        let pressurePercent = sample.vmAvailable ? sample.pressurePercent : 0
+        let assessment = DotColors.memoryAssessment(pressurePercent: pressurePercent, level: ram,
                                                     activeFloor: floor)
         let next = DotColors(memory: assessment.memory,
                              cpu: DotColors.intensity(displayCPU),
-                             gpu: gpu.available ? DotColors.intensity(displayGPU) : nil,
+                             gpu: gpu.devicePercent != nil ? DotColors.intensity(displayGPU) : nil,
                              swap: assessment.swap)
         if menuBar.dots != next {
             menuBar.dots = next
@@ -1042,34 +1204,54 @@ final class MonitorModel: ObservableObject {
     /// Unter welchen Bedingungen gruppiert wurde. Schnappschüsse aus verschiedenen
     /// Kontexten sind nicht vergleichbar.
     private var groupingContext: String {
-        let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
-        return "system:\(includeSystem)-team:\(mergeByTeamID)"
+        "system:\(needsSystemProcesses)-team:\(mergeByTeamID)"
     }
 
     private var radarContext: String { "team:\(mergeByTeamID)" }
 
-    func refreshProcesses() {
-        // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
-        // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
-        // immer, sobald das Fenster offen ist.
-        let includeSystem = showEverything || (isPopoverOpen && metric == .cpu)
-        let scanned = scanner.scan(
-            includeSystem: includeSystem,
-            mergeByTeamID: mergeByTeamID,
-            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
-            measureEnergy: isMeasuringProcessPower
-        )
-        if isMeasuringProcessPower {
-            processPower = scanner.lastPowerSnapshot
-        } else {
-            syncProcessPowerTracking()
-        }
-        groups = scanned
+    private func updateVisibleGroups(from scanned: [AppGroup]) {
         switch metric {
         case .ram: visibleGroups = showEverything ? scanned : scanned.filter { !$0.isSystem }
         case .cpu: visibleGroups = scanned.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
         default: visibleGroups = []
         }
+    }
+
+    func refreshProcesses() {
+        processScanCount += 1
+        hasScannedProcesses = true
+        // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
+        // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
+        // immer, sobald das Fenster offen ist.
+        let includeSystem = needsSystemProcesses
+        let context = ProcessScanner.ScanContext(
+            foreground: isPopoverOpen,
+            showPower: isMeasuringProcessPower,
+            showGPU: isMeasuringGPUActivity,
+            systemTotal: power.systemTotal,
+            refresh: { [weak self] in
+                guard let self, self.isMeasuringProcessPower else { return }
+                self.refreshProcesses()
+            }
+        )
+        let scanned = scanner.scan(
+            includeSystem: includeSystem,
+            mergeByTeamID: mergeByTeamID,
+            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
+            context: context
+        )
+        if isMeasuringProcessPower {
+            processPower = scanner.lastPowerSnapshot
+        } else {
+            resetProcessPowerTracking()
+        }
+        if isMeasuringGPUActivity {
+            gpuActivity = scanner.lastGPUSnapshot
+        } else {
+            resetGPUActivityTracking()
+        }
+        groups = scanned
+        updateVisibleGroups(from: scanned)
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
         let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
@@ -1177,9 +1359,7 @@ final class MonitorModel: ObservableObject {
 
     /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
     func inspect(index: Int?) {
-        // Die Zeitreise-Liste ist eine Speicheraufzeichnung; in den anderen
-        // Ansichten zeigt das Überfahren nur die Werte im Kopf.
-        guard metric == .ram || metric == .thermal else { return }
+        guard metric != .battery else { return }
         let time = index.flatMap { history.indices.contains($0) ? history[$0].time : nil }
         guard !pinned, inspectedTime != time else { return }
         inspectedTime = time
@@ -1188,7 +1368,7 @@ final class MonitorModel: ObservableObject {
 
     /// Klick auf das Diagramm hält den Zeitpunkt fest, erneuter Klick löst ihn.
     func togglePin(at index: Int?) {
-        guard metric == .ram || metric == .fans || metric == .thermal else { return }
+        guard metric != .battery else { return }
         if pinned {
             releaseTimeline()
         } else if let index, history.indices.contains(index) {
@@ -1199,6 +1379,18 @@ final class MonitorModel: ObservableObject {
             programsExpanded = true
             refreshTimeline()
         }
+    }
+
+    /// Multi-metric hover/pin lookup for CPU, GPU, and Power rows without falling back to live.
+    func activityInspection(for target: Metric, at index: Int?) -> Inspection<[ActivityHistory.Row]> {
+        guard let index else { return .live }
+        guard history.indices.contains(index) else { return .live }
+        return activityHistory.inspection(for: target, at: history[index].time)
+    }
+
+    /// Battery charge history sliced to the user's selected `batteryHistorySpan`.
+    func batteryHistorySlice(endingAt end: Date = Date()) -> ArraySlice<ChargeHistory.Point> {
+        chargeHistory.slice(batteryHistorySpan, endingAt: end)
     }
 
     func releaseTimeline() {
@@ -1245,6 +1437,7 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount += 1
         guard openSurfaceCount == 1 else { return }
         isPopoverOpen = true
+        syncListHeightForActiveMetric()
         syncChargeLimitVisibility()
         switch sectionStart {
         case .remember: break
@@ -1253,7 +1446,7 @@ final class MonitorModel: ObservableObject {
         }
         scheduleProcessTimer(interval: foregroundScanInterval)
         refreshProcesses()
-        updateThermalTrace()
+        updateThermalPolling()
         refreshFans()
     }
 
@@ -1306,17 +1499,19 @@ final class MonitorModel: ObservableObject {
         openSurfaceCount -= 1
         guard openSurfaceCount == 0 else { return }
         isPopoverOpen = false
+        suppressPageSideEffects = true
+        page = .main
+        suppressPageSideEffects = false
         syncChargeLimitVisibility()
-        syncProcessPowerTracking()
+        syncVisibilityGatedTracking()
         quitGuard = QuitGuard()
         sparklines = [:]
         detailSeries = [:]
-        page = .main
         confirmingQuitAll = false
         // Ein Scharfschalten gilt nur, solange man hinsieht. Stunden später war der
         // nächste Klick sonst ein SIGKILL, obwohl er wie ein normales Beenden aussah.
         disarmAll()
-        updateThermalTrace()
+        updateThermalPolling()
         releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
         Self.saveHistory(history)
@@ -1387,23 +1582,28 @@ final class MonitorModel: ObservableObject {
     var traceFloor: Double { Self.thermalScale(for: history).lowerBound }
     var traceTop: Double { Self.thermalScale(for: history).upperBound }
 
-    /// So hoch ist die Liste, wenn alles hineinpasst. Weiter zu ziehen hätte nur
-    /// leere Fläche unter dem letzten Programm erzeugt.
-    var naturalListHeight: Double {
-        // Bewusst aus der RAM-Liste berechnet, egal welche Ansicht gerade gewählt
-        // ist: die Region hat in allen drei Ansichten dieselbe Höhe, sonst springt
-        // das Fenster bei jedem Wechsel — genau das Zittern, das auffiel.
-        let rows = Double((showEverything ? groups : groups.filter { !$0.isSystem }).count) * 36
-        let details = expanded.reduce(0.0) { total, id in
-            guard let group = groups.first(where: { $0.id == id }) else { return total }
-            // Gemessen, nicht geschätzt: eine Prozesszeile trägt den Beenden-Knopf mit
-            // 26 Punkten Trefferfläche und ist damit 34 hoch, nicht 18. Mit dem alten
-            // Wert ließ sich ein aufgeklappter Browser nie ganz aufziehen.
-            let processes = group.processes.count > 1
-                ? Double(group.processes.count) * Self.detailProcessRowHeight : 0
-            return total + Self.detailChartBlockHeight + processes
+    /// So hoch ist die Region der jeweiligen Ansicht, wenn alles hineinpasst.
+    /// Nicht mehr an die RAM-Liste gekoppelt: jede Ansicht behält ihre eigene Höhe.
+    var naturalListHeight: Double { naturalListHeight(for: metric) }
+
+    func naturalListHeight(for target: Metric) -> Double {
+        switch target {
+        case .ram:
+            let rows = Double((showEverything ? groups : groups.filter { !$0.isSystem }).count) * 36
+            let details = expanded.reduce(0.0) { total, id in
+                guard let group = groups.first(where: { $0.id == id }) else { return total }
+                let processes = group.processes.count > 1
+                    ? Double(group.processes.count) * Self.detailProcessRowHeight : 0
+                return total + Self.detailChartBlockHeight + processes
+            }
+            let metricsBlock: Double = showDetails ? 160 : 0
+            return max(rows + details + metricsBlock, Self.minimumListHeight)
+        case .cpu:
+            let rows = Double(groups.filter { $0.cpu >= 0.5 }.count) * 36
+            return max(rows, Self.minimumListHeight)
+        case .gpu, .energy, .battery, .thermal, .fans:
+            return Self.maximumListHeight
         }
-        return max(rows + details, Self.minimumListHeight)
     }
 
     /// Höhe des Verlaufs in einer aufgeklappten Zeile, samt Rändern.

@@ -152,8 +152,8 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     /// Passt die Fenstergröße an, wenn sich am Inhalt etwas ändert, das die Höhe
-    /// betrifft. Beobachtet werden nur diese wenigen Zustände — das Modell als Ganzes
-    /// meldet jede Sekunde einen Messwert, und daraus würde ein Abgleich im Sekundentakt.
+    /// betrifft. Beobachtet werden nur diese wenigen Zustände — weder der Sekundentakt
+    /// noch die 3-s-Prozessscans lösen eine unnötige Vermessung aus.
     private func watchContentSize(of model: MonitorModel) {
         contentWatcher = Publishers.MergeMany(
             model.$listHeight.map { _ in () }.eraseToAnyPublisher(),
@@ -163,13 +163,19 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             model.$showDetails.map { _ in () }.eraseToAnyPublisher(),
             model.$expanded.map { _ in () }.eraseToAnyPublisher(),
             model.$confirmingQuitAll.map { _ in () }.eraseToAnyPublisher(),
-            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher(),
-            model.$groups.map { _ in () }.eraseToAnyPublisher()
+            model.$screenListCeiling.map { _ in () }.eraseToAnyPublisher()
         )
         .receive(on: DispatchQueue.main)
         .sink { [weak self] in
-            guard let self, !self.fitScheduled else { return }
-            self.fitToContent()
+            self?.scheduleFit()
+        }
+    }
+
+    private func scheduleFit(remaining: Int = 1) {
+        guard !fitScheduled else { return }
+        fitScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.fitToContent(remaining: remaining)
         }
     }
 
@@ -177,24 +183,25 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// Fenster darf verschoben werden, und nach dem Verschieben gehört die Lage dem
     /// Benutzer. AppKit hielte bei einer Größenänderung die untere Kante fest, das
     /// Fenster wüchse also nach oben.
-    private func fitToContent(remaining: Int = 4) {
+    private func fitToContent(remaining: Int) {
         fitScheduled = false
         guard let panel, let controller else { return }
         controller.view.layoutSubtreeIfNeeded()
         let size = controller.view.intrinsicContentSize
 
-        if size.height > 0, abs(size.height - panel.frame.height) > 0.5 {
+        let changed = size.height > 0 && abs(size.height - panel.frame.height) > 0.5
+        if changed {
             let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
             repositioning = true
             panel.setContentSize(size)
             panel.setFrameTopLeftPoint(topLeft)
             repositioning = false
+            // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
+            MonitorModel.shared.fitListToScreen()
         }
-        // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach.
-        MonitorModel.shared.fitListToScreen()
-        guard remaining > 0, !fitScheduled else { return }
-        fitScheduled = true
-        DispatchQueue.main.async { [weak self] in self?.fitToContent(remaining: remaining - 1) }
+        if changed && remaining > 0 {
+            scheduleFit(remaining: remaining - 1)
+        }
     }
 
     private func place(_ panel: NSPanel, at point: NSPoint) {

@@ -22,10 +22,49 @@ struct HeadroomApp: App {
     }
 }
 
+/// Deterministic single-instance ownership: a newer launch takes over from
+/// older peers, and simultaneous launches break ties by higher PID so two
+/// copies never terminate each other or stay alive side-by-side.
+enum SingleInstanceOwnership {
+    struct Candidate: Equatable {
+        let pid: pid_t
+        let launchDate: Date?
+    }
+
+    enum Decision: Equatable {
+        case takeOwnership(terminatePIDs: [pid_t])
+        case yieldToNewer(ownerPID: pid_t)
+    }
+
+    static func isNewer(_ lhs: Candidate, than rhs: Candidate) -> Bool {
+        switch (lhs.launchDate, rhs.launchDate) {
+        case let (l?, r?) where l != r:
+            return l > r
+        case (_?, nil):
+            return true
+        case (nil, _?):
+            return false
+        default:
+            return lhs.pid > rhs.pid
+        }
+    }
+
+    static func evaluate(current: Candidate, peers: [Candidate]) -> Decision {
+        let others = peers.filter { $0.pid != current.pid }
+        if let owner = others
+            .filter({ isNewer($0, than: current) })
+            .max(by: { isNewer($1, than: $0) }) {
+            return .yieldToNewer(ownerPID: owner.pid)
+        }
+        return .takeOwnership(terminatePIDs: others.map(\.pid))
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Die Menüleiste gehört dem Controller. Der Delegat startet nur.
     private(set) static var menuBar: MenuBarController?
+    private var ownsInstance = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // **Nur eine Instanz, die neue gewinnt.** macOS verhindert Doppelstarts nur für
@@ -35,21 +74,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Die ältere Instanz wird gebeten zu gehen; sie sichert dabei ihren Verlauf
         // selbst, denn sie geht durch ihren regulären Beenden-Pfad.
         //
-        // **Nur ältere Instanzen**, und erst weiter, wenn sie fort sind. Vorher lud die
-        // neue ihren Verlauf, während die alte noch sicherte — und überschrieb dann
-        // deren letzte Minuten. Zwei fast gleichzeitig gestartete Kopien beendeten
-        // sich außerdem gegenseitig; mit dem Startzeitpunkt als Regel bleibt eine.
+        // Deterministische Eigentumsprüfung: bei zeitgleichem Start entscheidet die
+        // höhere PID, und eine ältere Kopie tritt sofort zurück, statt doppelt zu starten.
         let mine = NSRunningApplication.current
-        let older = NSRunningApplication.runningApplications(
+        let running = NSRunningApplication.runningApplications(
             withBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.headroom.app"
-        ).filter { other in
-            other.processIdentifier != mine.processIdentifier
-                && (other.launchDate ?? .distantPast) <= (mine.launchDate ?? .distantFuture)
+        )
+        let currentCandidate = SingleInstanceOwnership.Candidate(
+            pid: mine.processIdentifier,
+            launchDate: mine.launchDate
+        )
+        let peerCandidates = running.map {
+            SingleInstanceOwnership.Candidate(pid: $0.processIdentifier, launchDate: $0.launchDate)
         }
-        for other in older { other.terminate() }
-        let deadline = Date().addingTimeInterval(2)
-        while older.contains(where: { !$0.isTerminated }), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+
+        switch SingleInstanceOwnership.evaluate(current: currentCandidate, peers: peerCandidates) {
+        case .yieldToNewer:
+            ownsInstance = false
+            NSApp.terminate(nil)
+            return
+        case .takeOwnership(let terminatePIDs):
+            let terminateSet = Set(terminatePIDs)
+            let older = running.filter { terminateSet.contains($0.processIdentifier) }
+            for other in older { other.terminate() }
+            let deadline = Date().addingTimeInterval(2)
+            while older.contains(where: { !$0.isTerminated }), Date() < deadline {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            }
+            ownsInstance = true
         }
 
         // Reines Menüleisten-Programm: kein Dock-Symbol, kein Programmmenü.
@@ -78,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guard ownsInstance else { return }
         // Auch Abmelden, System-Neustart und das Beenden einer doppelten Instanz gehen
         // durch diesen Pfad. Nur der sichtbare Quit-Knopf abzudecken ließ dort die
         // jüngsten Verlaufsdaten liegen.

@@ -184,8 +184,8 @@ final class LightweightTests: XCTestCase {
         }
         model.menuBarItemSpacing = .nan
         model.menuBarDotSpacing = .infinity
-        XCTAssertEqual(model.menuBarItemSpacing, 7)
-        XCTAssertEqual(model.menuBarDotSpacing, 4)
+        XCTAssertEqual(model.menuBarItemSpacing, 5)
+        XCTAssertEqual(model.menuBarDotSpacing, 2)
         model.menuBarItemSpacing = 25
         model.menuBarDotSpacing = -1
         XCTAssertEqual(model.menuBarItemSpacing, 20)
@@ -207,7 +207,7 @@ final class LightweightTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        for (setting, initial, upper) in [(MenuBarSpacing.dot, 4.0, 16.0), (.item, 7.0, 20.0)] {
+        for (setting, initial, upper) in [(MenuBarSpacing.dot, 2.0, 16.0), (.item, 5.0, 20.0)] {
             XCTAssertEqual(setting.load(from: defaults), initial)
             for (input, expected) in [(-1.0, 2.0), (100, upper), (5.6, 6), (.nan, initial), (.infinity, initial)] {
                 defaults.set(input, forKey: setting.rawValue)
@@ -215,6 +215,82 @@ final class LightweightTests: XCTestCase {
                 XCTAssertEqual(setting.normalized(input), expected)
             }
         }
+    }
+
+    @MainActor
+    func testFreshInstallDefaultsAndPreservationOfExistingPreferences() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let fresh = FreshInstallDefaults.load(from: defaults)
+        XCTAssertEqual(fresh.historySpan, .min60)
+        XCTAssertEqual(fresh.batteryHistorySpan, .hours24)
+        XCTAssertEqual(fresh.visibleDots, [.ram, .cpu, .gpu])
+        XCTAssertTrue(fresh.showWatts)
+        XCTAssertTrue(fresh.showBattery)
+        XCTAssertFalse(fresh.showTemperature)
+        XCTAssertFalse(fresh.showFans)
+        XCTAssertEqual(fresh.dotGap, 2)
+        XCTAssertEqual(fresh.itemGap, 5)
+        XCTAssertTrue(fresh.mergeByTeamID)
+        XCTAssertTrue(fresh.showDetails)
+        XCTAssertTrue(fresh.programsExpanded)
+        XCTAssertFalse(fresh.notifyOnPressure)
+        XCTAssertEqual(fresh.metricOrder, MetricPreferences.defaultOrder)
+
+        // Existing keys must never be overwritten by fresh-install defaults.
+        defaults.set(HistorySpan.min15.rawValue, forKey: "historySpan")
+        defaults.set(BatteryHistorySpan.days7.rawValue, forKey: "batteryHistorySpan")
+        defaults.set(false, forKey: "showWatts")
+        defaults.set(false, forKey: "showBattery")
+        defaults.set(true, forKey: "showTemperature")
+        defaults.set(true, forKey: "showFans")
+        defaults.set(6.0, forKey: MenuBarSpacing.dot.rawValue)
+        defaults.set(11.0, forKey: MenuBarSpacing.item.rawValue)
+        defaults.set(false, forKey: "mergeByTeamID")
+        defaults.set(false, forKey: "showDetails")
+        defaults.set(false, forKey: "programsExpanded")
+        defaults.set(true, forKey: "notifyOnPressure")
+        defaults.set(["fans", "ram"], forKey: MetricPreferences.orderKey)
+
+        let existing = FreshInstallDefaults.load(from: defaults)
+        XCTAssertEqual(existing.historySpan, .min15)
+        XCTAssertEqual(existing.batteryHistorySpan, .days7)
+        XCTAssertFalse(existing.showWatts)
+        XCTAssertFalse(existing.showBattery)
+        XCTAssertTrue(existing.showTemperature)
+        XCTAssertTrue(existing.showFans)
+        XCTAssertEqual(existing.dotGap, 6)
+        XCTAssertEqual(existing.itemGap, 11)
+        XCTAssertFalse(existing.mergeByTeamID)
+        XCTAssertFalse(existing.showDetails)
+        XCTAssertFalse(existing.programsExpanded)
+        XCTAssertTrue(existing.notifyOnPressure)
+        XCTAssertEqual(existing.metricOrder.prefix(2), [.fans, .ram])
+        XCTAssertEqual(existing.metricOrder.count, Metric.allCases.count)
+    }
+
+    @MainActor
+    func testReadoutOnlyEmptyDotsPersistsAcrossRelaunch() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Simulate post-migration state where user disabled all 3 dots while keeping Power enabled.
+        defaults.set(2, forKey: "dotSchemaVersion")
+        defaults.set([String](), forKey: "visibleDots")
+        defaults.set(true, forKey: "showWatts")
+        defaults.set(false, forKey: "showBattery")
+        defaults.set(false, forKey: "showTemperature")
+        defaults.set(false, forKey: "showFans")
+
+        let reloaded = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(MonitorModel.loadVisibleDots(from: reloaded), [])
+
+        // If ALL readouts are also disabled, fall back to the 3 dots so the app stays reachable.
+        defaults.set(false, forKey: "showWatts")
+        XCTAssertEqual(MonitorModel.loadVisibleDots(from: reloaded), [.ram, .cpu, .gpu])
     }
 
     func testRealTimesAndGapsHaveMatchingHitTargets() {
