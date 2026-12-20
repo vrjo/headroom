@@ -62,6 +62,18 @@ enum MenuBarSegment: Equatable {
         }
     }
 
+    var metric: Metric {
+        switch self {
+        case .ramDot: return .ram
+        case .cpuDot: return .cpu
+        case .gpuDot: return .gpu
+        case .watts: return .energy
+        case .temperature: return .thermal
+        case .battery: return .battery
+        case .fans: return .fans
+        }
+    }
+
     init(_ metric: Metric) {
         switch metric {
         case .ram: self = .ramDot
@@ -83,28 +95,65 @@ struct MenuBarGroupLayout {
     private(set) var items: [(segment: MenuBarSegment, frame: CGRect)] = []
     private(set) var totalWidth: CGFloat = 0
 
+    /// Builds a compact group layout in the exact caller-supplied order,
+    /// supporting arbitrary dot/readout interleaving.
+    /// Adjacent dots share `dotGap` via their cell width (0 extra gap);
+    /// every boundary involving a readout uses `segmentGap`.
+    init(segments: [MenuBarSegment], widths: Widths,
+         dotCellWidth: CGFloat? = nil, dotGap: CGFloat = 4, segmentGap: CGFloat = 7,
+         height: CGFloat = 22) {
+        let resolvedDotWidth = dotCellWidth ?? (StatusDot.diameter + dotGap)
+        for segment in segments {
+            let width: CGFloat
+            switch segment {
+            case .ramDot, .cpuDot, .gpuDot: width = resolvedDotWidth
+            case .watts: width = widths.watts
+            case .temperature: width = widths.temperature
+            case .battery: width = widths.battery
+            case .fans: width = widths.fans
+            }
+            if let previous = items.last?.segment {
+                let bothDots = previous.dot != nil && segment.dot != nil
+                totalWidth += bothDots ? 0 : segmentGap
+            }
+            items.append((segment, CGRect(x: totalWidth, y: 0, width: width, height: height)))
+            totalWidth += width
+        }
+    }
+
+    init(metrics: [Metric], widths: Widths,
+         dotCellWidth: CGFloat? = nil, dotGap: CGFloat = 4, segmentGap: CGFloat = 7,
+         height: CGFloat = 22) {
+        self.init(segments: metrics.map(MenuBarSegment.init), widths: widths,
+                  dotCellWidth: dotCellWidth, dotGap: dotGap, segmentGap: segmentGap,
+                  height: height)
+    }
+
     init(visibleDots: [StatusDot], showWatts: Bool, showTemperature: Bool,
          showBattery: Bool, showFans: Bool, widths: Widths,
          dotCellWidth: CGFloat? = nil, dotGap: CGFloat = 4, segmentGap: CGFloat = 7,
          height: CGFloat = 22) {
-        func append(_ segment: MenuBarSegment, width: CGFloat, gap: CGFloat) {
-            if !items.isEmpty { totalWidth += gap }
-            items.append((segment, CGRect(x: totalWidth, y: 0, width: width, height: height)))
-            totalWidth += width
-        }
+        var segments: [MenuBarSegment] = []
         for dot in StatusDot.allCases where visibleDots.contains(dot) {
-            append(MenuBarSegment(dot.metric), width: dotCellWidth ?? (StatusDot.diameter + dotGap), gap: 0)
+            segments.append(MenuBarSegment(dot.metric))
         }
-        if showWatts { append(.watts, width: widths.watts, gap: segmentGap) }
-        if showTemperature { append(.temperature, width: widths.temperature, gap: segmentGap) }
-        if showBattery { append(.battery, width: widths.battery, gap: segmentGap) }
-        if showFans { append(.fans, width: widths.fans, gap: segmentGap) }
+        if showWatts { segments.append(.watts) }
+        if showTemperature { segments.append(.temperature) }
+        if showBattery { segments.append(.battery) }
+        if showFans { segments.append(.fans) }
+        self.init(segments: segments, widths: widths,
+                  dotCellWidth: dotCellWidth, dotGap: dotGap, segmentGap: segmentGap,
+                  height: height)
     }
 
     func offsetBy(_ origin: CGPoint) -> Self {
         var result = self
         result.items = items.map { ($0.segment, $0.frame.offsetBy(dx: origin.x, dy: origin.y)) }
         return result
+    }
+
+    var fullFrame: CGRect {
+        items.reduce(CGRect.null) { $0.union($1.frame) }
     }
 
     var dotFrame: CGRect {

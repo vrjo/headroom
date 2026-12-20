@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings, in the program's own visual language rather than a system menu.
 ///
@@ -9,6 +10,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var model: MonitorModel
     let back: () -> Void
+    @State private var draggedMetric: Metric?
 
     /// **Bedienung ist kein Zustand.** Die Schalter trugen die Ampelfarbe des
     /// Speicherdrucks — bei angespanntem Speicher stand die ganze Seite in Warngelb, als
@@ -41,77 +43,75 @@ struct SettingsView: View {
                     }
 
                     group("MENU BAR") {
-                        // In der Reihenfolge, in der die Punkte tatsächlich stehen —
-                        // eine feste Liste hier hieße, dass die Schalter nach dem
-                        // Umsortieren anders sortiert sind als das, was sie schalten.
-                        ForEach(Metric.dotMetrics) { metric in
-                            SettingRow(
-                                title: "\(metric.label) dot",
-                                note: dotNote(for: metric),
-                                divider: true
+                        // Alle 7 Metriken in der gemeinsamen kanonischen Reihenfolge:
+                        // dieselbe Liste steuert Menüleiste, Tabs, Wischen und VoiceOver.
+                        ForEach(model.canonicalMetricOrder) { metric in
+                            MetricOrderRow(
+                                title: metricTitle(for: metric),
+                                note: metricNote(for: metric),
+                                canMoveUp: model.canMoveMetric(metric, by: -1),
+                                canMoveDown: model.canMoveMetric(metric, by: 1),
+                                isDragging: draggedMetric == metric,
+                                moveUp: {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        model.moveMetric(metric, by: -1)
+                                    }
+                                },
+                                moveDown: {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        model.moveMetric(metric, by: 1)
+                                    }
+                                }
                             ) {
                                 Switch(
                                     isOn: Binding(
-                                        get: { model.showsDot(for: metric) },
-                                        set: { model.setDot(metric, visible: $0) }
+                                        get: { model.showsInMenuBar(metric) },
+                                        set: { model.setMenuBarMetric(metric, visible: $0) }
                                     ),
                                     accent: accent,
-                                    // Der letzte verbliebene Punkt bleibt an: ohne Item
-                                    // in der Menüleiste wäre das Programm nicht mehr
-                                    // erreichbar.
-                                    enabled: model.showsDot(for: metric)
-                                        ? model.canHideDot(metric)
+                                    // Mindestens eine Metrik bleibt aktiv, damit das
+                                    // Programm in der Menüleiste erreichbar bleibt.
+                                    enabled: model.showsInMenuBar(metric)
+                                        ? model.canDisableMenuBarMetric(metric)
                                         : true
                                 )
                             }
-                        }
-                        SettingRow(
-                            title: "Power readout",
-                            note: "Two lines of watts: what the adapter delivers, and what the system draws. Only on Macs whose controller reports it.",
-                            divider: true
-                        ) {
-                            Switch(isOn: $model.showWatts, accent: accent)
-                        }
-                        SettingRow(
-                            title: "Chip temperature",
-                            note: "Two lines: the hottest processor core over the hottest spot of the graphics unit. Temperature history continues when hidden.",
-                            divider: true
-                        ) {
-                            Switch(isOn: $model.showTemperature, accent: accent)
-                        }
-                        SettingRow(
-                            title: "Show fans in menu bar",
-                            note: "Shows the highest available speed. Fan history continues when hidden.",
-                            divider: true
-                        ) {
-                            Switch(isOn: $model.showFans, accent: accent)
-                        }
-                        SettingRow(
-                            title: "Battery percentage",
-                            note: "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view.",
-                            divider: true
-                        ) {
-                            Switch(isOn: $model.showBattery, accent: accent)
+                            .onDrag {
+                                draggedMetric = metric
+                                return NSItemProvider(object: metric.rawValue as NSString)
+                            }
+                            .onDrop(
+                                of: [.text],
+                                delegate: MetricReorderDropDelegate(
+                                    target: metric,
+                                    dragged: $draggedMetric,
+                                    move: { source, target in
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            model.moveMetric(source, to: target)
+                                        }
+                                    }
+                                )
+                            )
                         }
                         SettingRow(title: "Item spacing",
-                                   note: "Gap between the dots as a group, power, temperature, battery and fans.",
+                                   note: "Gap between readouts and dots in the menu bar.",
                                    divider: true) {
                             spacingSlider($model.menuBarItemSpacing, setting: .item)
                         }
                         SettingRow(title: "Dot spacing",
-                                   note: "Edge-to-edge gap between the RAM, CPU and GPU dots.") {
+                                   note: "Edge-to-edge gap between adjacent dots.") {
                             spacingSlider($model.menuBarDotSpacing, setting: .dot)
                         }
                         if model.dotsHidden {
-                            // Sagen, statt raten lassen: die Punkte sind nicht abgestürzt,
-                            // sie haben keinen Platz mehr.
-                            Hint("macOS is hiding the dots right now — the menu bar is full. Close another icon up there, or switch off one of Headroom's readouts to make room.")
+                            // Sagen, statt raten lassen: das Menüleisten-Item ist nicht abgestürzt,
+                            // es hat keinen Platz mehr.
+                            Hint("macOS is hiding Headroom's menu bar item right now — the menu bar is full. Close another icon up there, or switch off one of Headroom's readouts to make room.")
                                 .padding(.top, 14)
                         }
 
                         // Eine Geste ohne sichtbaren Griff findet niemand von selbst.
                         Hint(MenuBarLayout.compactMenuBar
-                             ? "Each dot opens its own tab. The menu bar order is fixed — RAM, CPU, GPU, power, temperature, battery, then fans."
+                             ? "Drag rows or use the arrows to reorder. The same order drives the menu bar and tabs. If every enabled item is temporarily unavailable, a temporary RAM dot appears."
                              : "Each dot opens its own tab. Command-drag menu bar items to reorder them.")
                             .padding(.top, 14)
                     }
@@ -201,12 +201,27 @@ struct SettingsView: View {
         }
     }
 
-    private func dotNote(for metric: Metric) -> String {
+    private func metricTitle(for metric: Metric) -> String {
+        switch metric {
+        case .ram: return "RAM dot"
+        case .cpu: return "CPU dot"
+        case .gpu: return "GPU dot"
+        case .energy: return "Power readout"
+        case .battery: return "Battery percentage"
+        case .thermal: return "Chip temperature"
+        case .fans: return "Fan speed"
+        }
+    }
+
+    private func metricNote(for metric: Metric) -> String {
         switch metric {
         case .ram: return "Active swapping makes the RAM dot hollow and can raise its colour to amber or red."
         case .cpu: return "Smoothed CPU load across all cores, from cyan at idle to red at full load."
         case .gpu: return "Smoothed graphics load. A grey dot means GPU readings are unavailable."
-        case .energy, .battery, .thermal, .fans: return ""
+        case .energy: return "Two lines of watts: what the adapter delivers, and what the system draws. Only on Macs whose controller reports it."
+        case .battery: return "The charge as a plain figure, coloured by whether the battery gains or pays. Clicking it opens the battery view."
+        case .thermal: return "Two lines: the hottest processor core over the hottest spot of the graphics unit. Temperature history continues when hidden."
+        case .fans: return "Shows the highest available speed. Fan history continues when hidden."
         }
     }
 
@@ -222,6 +237,86 @@ struct SettingsView: View {
 }
 
 // MARK: - Bausteine
+
+private struct MetricOrderRow<Control: View>: View {
+    let title: String
+    let note: String
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let isDragging: Bool
+    let moveUp: () -> Void
+    let moveDown: () -> Void
+    @ViewBuilder let control: Control
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Nebula.mute)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Nebula.ink)
+                Spacer(minLength: 6)
+                HStack(spacing: 2) {
+                    Button(action: moveUp) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(canMoveUp ? Nebula.body : Nebula.mute.opacity(0.35))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveUp)
+                    .accessibilityLabel("Move \(title) up")
+
+                    Button(action: moveDown) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(canMoveDown ? Nebula.body : Nebula.mute.opacity(0.35))
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveDown)
+                    .accessibilityLabel("Move \(title) down")
+                }
+                control
+            }
+            Text(note)
+                .font(.system(size: 12))
+                .foregroundStyle(Nebula.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(1)
+                .padding(.top, 3)
+                .padding(.leading, 19)
+                .padding(.trailing, 40)
+            Rectangle().fill(Nebula.hair).frame(height: 1).padding(.vertical, 11)
+        }
+        .opacity(isDragging ? 0.55 : 1)
+    }
+}
+
+private struct MetricReorderDropDelegate: DropDelegate {
+    let target: Metric
+    @Binding var dragged: Metric?
+    let move: (Metric, Metric) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let source = dragged, source != target else { return }
+        move(source, target)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragged = nil
+        return true
+    }
+}
 
 /// Titel links, Bedienelement rechts, darunter die Folge in einer Zeile.
 private struct SettingRow<Control: View>: View {
