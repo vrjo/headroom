@@ -165,7 +165,7 @@ final class ChargeLimitController: ObservableObject {
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
             if installation != .ready {
-                guard enable else {
+                guard enable || installation == .needsUpdate else {
                     status = .restoreFailed(reason: "Helper unavailable")
                     return
                 }
@@ -174,8 +174,13 @@ final class ChargeLimitController: ObservableObject {
                 do {
                     try await installer.installOrUpdate()
                 } catch {
-                    isEnabled = wasEnabled
-                    status = wasEnabled ? .unverified(targetPercent: targetPercent, reason: "Installation failed") : .off
+                    if !enable {
+                        isEnabled = true
+                        status = .restoreFailed(reason: "Helper update failed")
+                    } else {
+                        isEnabled = wasEnabled
+                        status = wasEnabled ? .unverified(targetPercent: targetPercent, reason: "Installation failed") : .off
+                    }
                     return
                 }
             }
