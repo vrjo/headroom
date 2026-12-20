@@ -101,6 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             while older.contains(where: { !$0.isTerminated }), Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             }
+            if older.contains(where: { !$0.isTerminated }) {
+                ownsInstance = false
+                NSApp.terminate(nil)
+                return
+            }
             ownsInstance = true
         }
 

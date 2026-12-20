@@ -149,6 +149,7 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
         }
 
         watchContentSize(of: model)
+        model.fitListToScreen()
         updateArrow(anchorScreenX: anchorScreenX, animated: false)
         installMonitors()
 

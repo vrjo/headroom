@@ -124,6 +124,7 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
 
         self.panel = panel
         watchContentSize(of: model)
+        model.fitListToScreen()
         isOpen = true
         if !counted {
             counted = true

@@ -330,8 +330,12 @@ final class MonitorModel: ObservableObject {
             guard !suppressPageSideEffects else { return }
             syncChargeLimitVisibility()
             updateThermalPolling()
+            updateProcessPolling()
             refreshFans()
             syncVisibilityGatedTracking(refreshIfActive: true)
+            if page == .main, oldValue != .main, isPopoverOpen {
+                refreshProcesses()
+            }
         }
     }
 
@@ -713,7 +717,9 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var processPower = ProcessPowerSnapshot()
     @Published private(set) var gpuActivity = GPUActivitySnapshot()
     private(set) var processScanCount = 0
-    private var hasScannedProcesses = false
+    private var lastProcessScanGeneration: UInt64 = 0
+    private var lastRecordedCPUGeneration: UInt64 = 0
+    private var lastSuccessfulProcessScanAt: Date?
     private var suppressPageSideEffects = false
 
     // MARK: Centralized Demand Visibility
@@ -1017,9 +1023,20 @@ final class MonitorModel: ObservableObject {
             fresh.fanBreakBefore = nextFanPointStartsSegment ? true : nil
             nextFanPointStartsSegment = false
             history.append(fresh)
+            let hasFreshCPUObservation: Bool = {
+                guard scanner.lastScanError == nil,
+                      lastProcessScanGeneration > lastRecordedCPUGeneration,
+                      let scanAt = lastSuccessfulProcessScanAt,
+                      abs(fresh.time.timeIntervalSince(scanAt)) <= max(historyPointInterval, foregroundScanInterval)
+                else { return false }
+                return true
+            }()
+            if hasFreshCPUObservation {
+                lastRecordedCPUGeneration = lastProcessScanGeneration
+            }
             activityHistory.record(
                 at: fresh.time,
-                cpu: hasScannedProcesses ? groups.filter { $0.cpu >= 0.5 } : nil,
+                cpu: hasFreshCPUObservation ? groups.filter { $0.cpu >= 0.5 } : nil,
                 gpu: isMeasuringGPUActivity ? gpuActivity : nil,
                 power: isMeasuringProcessPower ? processPower : nil
             )
@@ -1217,15 +1234,19 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    private func updateProcessPolling() {
+        scheduleProcessTimer(interval: isMainSurfaceVisible ? foregroundScanInterval : backgroundScanInterval)
+    }
+
     func refreshProcesses() {
         processScanCount += 1
-        hasScannedProcesses = true
         // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
         // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
         // immer, sobald das Fenster offen ist.
         let includeSystem = needsSystemProcesses
+        let foreground = isMainSurfaceVisible
         let context = ProcessScanner.ScanContext(
-            foreground: isPopoverOpen,
+            foreground: foreground,
             showPower: isMeasuringProcessPower,
             showGPU: isMeasuringGPUActivity,
             systemTotal: power.systemTotal,
@@ -1237,9 +1258,13 @@ final class MonitorModel: ObservableObject {
         let scanned = scanner.scan(
             includeSystem: includeSystem,
             mergeByTeamID: mergeByTeamID,
-            systemStatsMaxAge: isPopoverOpen ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
+            systemStatsMaxAge: foreground ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
             context: context
         )
+        if scanner.lastScanError == nil {
+            lastProcessScanGeneration &+= 1
+            lastSuccessfulProcessScanAt = Date()
+        }
         if isMeasuringProcessPower {
             processPower = scanner.lastPowerSnapshot
         } else {
@@ -1444,8 +1469,10 @@ final class MonitorModel: ObservableObject {
         case .collapsed: programsExpanded = false
         case .expanded: programsExpanded = true
         }
-        scheduleProcessTimer(interval: foregroundScanInterval)
-        refreshProcesses()
+        updateProcessPolling()
+        if isMainSurfaceVisible {
+            refreshProcesses()
+        }
         updateThermalPolling()
         refreshFans()
     }
