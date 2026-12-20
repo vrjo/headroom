@@ -37,11 +37,18 @@ final class SMCReader {
 
     /// Größe und Typ eines Schlüssels. Beides ändert sich auf einem Gerät nie, deshalb
     /// merken sich die Aufrufer das Ergebnis.
-    struct Info { let size: UInt32; let type: String }
+    struct Info {
+        let size: UInt32
+        let type: String
+        var attributes: UInt8 = 0
+        var isWritable: Bool { (attributes & 0x40) != 0 }
+    }
 
     func info(_ key: String) -> Info? {
         guard let out = call(key: fourCC(key), selector: Selector.keyInfo) else { return nil }
-        return Info(size: read32(out, Offset.keyInfoSize), type: fourCCString(read32(out, Offset.keyInfoType)))
+        return Info(size: read32(out, Offset.keyInfoSize),
+                    type: fourCCString(read32(out, Offset.keyInfoType)),
+                    attributes: out[Offset.keyInfoAttributes])
     }
 
     /// Vierbyte-Fließkommawert — das Format aller Temperatur- und Leistungswerte.
@@ -87,7 +94,7 @@ final class SMCReader {
     // MARK: Verkehr
 
     private enum Offset {
-        static let key = 0, keyInfoSize = 28, keyInfoType = 32
+        static let key = 0, keyInfoSize = 28, keyInfoType = 32, keyInfoAttributes = 36
         static let result = 40, data8 = 42, data32 = 44, bytes = 48, total = 80
     }
 

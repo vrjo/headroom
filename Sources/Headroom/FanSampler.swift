@@ -1,20 +1,104 @@
 import Foundation
 
+enum FanControlPolicy { case readOnlyAutoManaged }
+
+/// A writable mode or target is never evidence of a safe automatic floor.
+/// Static key metadata alone cannot verify Apple's thermal ramp.
+enum FanControlSafetyGate {
+    static func supportsSafeAutoFloor(minimum: SMCReader.Info?, autoMode: Bool?,
+                                      verifiedAppleRamp: Bool = false) -> Bool {
+        minimum?.isWritable == true && autoMode == true && verifiedAppleRamp
+    }
+
+    static let controlPolicy: FanControlPolicy = .readOnlyAutoManaged
+}
+
+/// One physical channel, captured at discovery. Missing endpoints never borrow
+/// values from the other fan. The mode is a snapshot, not a control setting.
+struct FanCapabilities: Equatable {
+    let minRPM: Int?
+    let maxRPM: Int?
+    let autoMode: Bool?
+    let supportsSafeAutoFloor: Bool
+    var controlPolicy: FanControlPolicy { FanControlSafetyGate.controlPolicy }
+
+    init(reader: SMCReader, index: Int) {
+        let prefix = "F\(index)"
+        let minimum = reader.rpmInfo(prefix + "Mn")
+        let maximum = reader.rpmInfo(prefix + "Mx")
+        let low = minimum.flatMap { reader.rpm(prefix + "Mn", info: $0) }
+        let high = maximum.flatMap { reader.rpm(prefix + "Mx", info: $0) }
+        if let low, let high, low < high {
+            minRPM = low
+            maxRPM = high
+        } else {
+            minRPM = nil
+            maxRPM = nil
+        }
+        switch reader.uint8(prefix + "md") {
+        case 0: autoMode = true
+        case 1: autoMode = false
+        default: autoMode = nil
+        }
+        supportsSafeAutoFloor = FanControlSafetyGate.supportsSafeAutoFloor(
+            minimum: minimum, autoMode: autoMode)
+    }
+}
+
+private extension SMCReader {
+    func rpmInfo(_ key: String) -> Info? {
+        guard let info = info(key) else { return nil }
+        switch (info.type, info.size) {
+        case ("flt ", 4), ("fpe2", 2): return info
+        default: return nil
+        }
+    }
+
+    func rpm(_ key: String, info: Info) -> Int? {
+        let raw = info.type == "flt " ? float(key) : fpe2(key, info: info)
+        guard let raw, raw.isFinite, (0...20000).contains(raw) else { return nil }
+        // A spinning fan may coast below its rated minimum. Only raw zero is Off.
+        return raw == 0 ? 0 : max(1, Int(raw.rounded()))
+    }
+}
+
 struct FanReading: Equatable {
     let time: Date
     let first: Int?
     let second: Int?
     var expectedFanCount: Int? = nil
     var breakBefore = false
+    var capabilities: [FanCapabilities] = []
 
-    var peak: Int? { [first, second].compactMap { $0 }.max() }
+    var peak: Int? {
+        guard let first else { return second }
+        return max(first, second ?? first)
+    }
+
+    var isPartial: Bool {
+        guard expectedFanCount != 0, peak != nil else { return false }
+        switch expectedFanCount {
+        case 1: return first == nil
+        case 2: return first == nil || second == nil
+        default: return true
+        }
+    }
+
+    // Pair the displayed speed with the range of that same physical channel.
+    var peakChannel: Int { (second ?? -1) > (first ?? -1) ? 1 : 0 }
+    private var selected: FanCapabilities? {
+        capabilities.indices.contains(peakChannel) ? capabilities[peakChannel] : nil
+    }
+    var minRPM: Int? { selected?.minRPM }
+    var maxRPM: Int? { selected?.maxRPM }
+    var autoMode: Bool? { selected?.autoMode }
+    var controlPolicy: FanControlPolicy { FanControlSafetyGate.controlPolicy }
 
     var readout: FanReadout? {
         guard expectedFanCount != 0 else { return nil }
-        let complete = first != nil && (expectedFanCount == 1 || (expectedFanCount == 2 && second != nil))
         guard let peak else { return .unavailable }
-        if peak == 0 { return complete ? .off : .unavailable }
-        return .running(rpm: peak, partial: !complete)
+        if peak == 0 { return isPartial ? .unavailable : .off }
+        return .running(rpm: peak, partial: isPartial)
     }
 
     static func label(_ rpm: Int?) -> String {
@@ -47,7 +131,7 @@ enum FanReadout: Equatable {
     }
 }
 
-/// Only FNum and the first two physical tachometers. Unknown counts can
+/// Monitor the first two physical fans. Unknown counts can
 /// yield useful speeds, but cannot establish that every fan is stopped.
 final class FanTachometers {
     private struct Discovery<Value> {
@@ -77,6 +161,8 @@ final class FanTachometers {
     private var reader: SMCReader
     private var count = Discovery<Int>()
     private var channels = [Discovery<SMCReader.Info>(), Discovery<SMCReader.Info>()]
+    private(set) var capabilities: [FanCapabilities] = []
+    private var channelFailures = [0, 0]
     private var failures = 0
 
     init(makeReader: @escaping () -> SMCReader = { SMCReader() }) {
@@ -88,6 +174,8 @@ final class FanTachometers {
         reader = makeReader()
         count = Discovery()
         channels = [Discovery(), Discovery()]
+        capabilities = []
+        channelFailures = [0, 0]
         failures = 0
     }
 
@@ -108,24 +196,26 @@ final class FanTachometers {
         }
         let reader = self.reader
         let expected = count.get(at: time) { reader.uint8("FNum").map(Int.init) }
+        if let expected, capabilities.isEmpty, expected > 0 {
+            capabilities = (0..<min(2, expected)).map { FanCapabilities(reader: reader, index: $0) }
+        }
         var attempted = false
         func speed(_ index: Int) -> Int? {
             if let expected, index >= expected { return nil }
             let key = "F\(index)Ac"
-            let info = channels[index].get(at: time) {
-                guard let info = reader.info(key) else { return nil }
-                switch (info.type, info.size) {
-                case ("flt ", 4), ("fpe2", 2): return info
-                default: return nil
-                }
-            }
-            guard let info else { return nil }
+            guard let info = channels[index].get(at: time, read: { reader.rpmInfo(key) }) else { return nil }
             attempted = true
-            let raw = info.type == "flt " ? reader.float(key) : reader.fpe2(key, info: info)
-            guard let raw, raw.isFinite, (0...20000).contains(raw) else { return nil }
-            return raw == 0 ? 0 : max(1, Int(raw.rounded()))
+            let rpm = reader.rpm(key, info: info)
+            // Rediscover a failing channel even if its sibling is still healthy.
+            channelFailures[index] = rpm == nil ? channelFailures[index] + 1 : 0
+            if channelFailures[index] >= 3 {
+                channels[index] = Discovery()
+                channelFailures[index] = 0
+            }
+            return rpm
         }
-        let reading = FanReading(time: time, first: speed(0), second: speed(1), expectedFanCount: expected)
+        let reading = FanReading(time: time, first: speed(0), second: speed(1),
+                                 expectedFanCount: expected, capabilities: capabilities)
         if attempted {
             failures = reading.peak == nil ? failures + 1 : 0
             if failures >= 3 { reset() }

@@ -55,6 +55,13 @@ struct ChargeLimitInstallation: Sendable {
 
 @MainActor
 final class ChargeLimitController: ObservableObject {
+    enum OnboardingState { case checking, available, authorizing, failed, dismissed, ready }
+
+    @Published private(set) var onboardingState: OnboardingState
+    var shouldShowOnboarding: Bool {
+        onboardingState == .available || onboardingState == .failed
+    }
+
     @Published private(set) var isEnabled = false
     @Published private(set) var previewPercent = ChargeLimitPolicy.defaultPercent
     @Published private(set) var status: ChargeLimitStatus = .off
@@ -63,6 +70,10 @@ final class ChargeLimitController: ObservableObject {
 
     private let client: any ChargeLimitClient
     private let installer: ChargeLimitInstallation
+    // Persist presentation only. Authorization always comes from the signed
+    // installation check, including on the first visit after a reboot.
+    private static let onboardingKey = "chargeLimitHelperOnboardingCompleted"
+    private let defaults: UserDefaults
     private let pollInterval: Duration
     private var battery = BatterySampler.Reading()
     private var confirmed: ChargeLimitHelperState?
@@ -74,10 +85,64 @@ final class ChargeLimitController: ObservableObject {
     private var polling: Task<Void, Never>?
 
     init(client: (any ChargeLimitClient)? = nil, installer: ChargeLimitInstallation = .init(),
-         pollInterval: Duration = .seconds(3)) {
+         pollInterval: Duration = .seconds(3), defaults: UserDefaults = .standard) {
         self.client = client ?? LiveChargeLimitClient()
         self.installer = installer
         self.pollInterval = pollInterval
+        self.defaults = defaults
+        onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .checking
+    }
+
+    func dismissOnboarding() {
+        guard onboardingState != .ready, !installing else { return }
+        defaults.set(true, forKey: Self.onboardingKey)
+        onboardingState = .dismissed
+    }
+
+    private func updateOnboarding(_ installation: ChargeLimitInstaller.Status) {
+        if installation == .ready {
+            if !defaults.bool(forKey: Self.onboardingKey) {
+                defaults.set(true, forKey: Self.onboardingKey)
+            }
+            if onboardingState != .ready { onboardingState = .ready }
+        } else {
+            onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .available
+        }
+    }
+
+    /// Explicit authorization only. Never apply a limit as a side effect.
+    func authorizeHelperInOneStep() {
+        guard !installing, !writing, onboardingState != .ready else { return }
+        operation?.cancel()
+        polling?.cancel()
+        installing = true
+        onboardingState = .authorizing
+        operation = Task {
+            defer { installing = false }
+            let installation = await installer.checkStatus()
+            guard !Task.isCancelled else { return }
+            guard await ensureHelperReady(installation) else { return }
+            receive(await client.readState())
+        }
+    }
+
+    /// Shared by onboarding and the existing Enable/Disable actions. A
+    /// successful administrator dialog alone doesn't establish readiness.
+    private func ensureHelperReady(_ installation: ChargeLimitInstaller.Status) async -> Bool {
+        if installation != .ready {
+            if onboardingState != .authorizing { onboardingState = .authorizing }
+            do {
+                try await installer.installOrUpdate()
+                guard await installer.checkStatus() == .ready else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+            } catch {
+                onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
+                return false
+            }
+        }
+        updateOnboarding(.ready)
+        return true
     }
 
     func setVisible(_ visible: Bool) {
@@ -105,12 +170,13 @@ final class ChargeLimitController: ObservableObject {
     }
 
     func refresh() {
-        guard !writing else { return }
+        guard !writing, !installing else { return }
         operation?.cancel()
         polling?.cancel()
         operation = Task {
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
+            updateOnboarding(installation)
             switch installation {
             case .missing:
                 confirmed = nil
@@ -169,25 +235,23 @@ final class ChargeLimitController: ObservableObject {
             defer { if !Task.isCancelled { writing = false } }
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            if installation != .ready {
-                guard enable || installation == .needsUpdate else {
-                    status = .restoreFailed(reason: "Helper unavailable")
-                    return
+            guard enable || installation != .missing else {
+                updateOnboarding(installation)
+                status = .restoreFailed(reason: "Helper unavailable")
+                return
+            }
+            if installation != .ready { installing = true }
+            let ready = await ensureHelperReady(installation)
+            if installing { installing = false }
+            guard ready else {
+                if !enable {
+                    isEnabled = true
+                    status = .restoreFailed(reason: "Helper update failed")
+                } else {
+                    isEnabled = wasEnabled
+                    status = wasEnabled ? .unverified(targetPercent: targetPercent, reason: "Installation failed") : .off
                 }
-                installing = true
-                defer { installing = false }
-                do {
-                    try await installer.installOrUpdate()
-                } catch {
-                    if !enable {
-                        isEnabled = true
-                        status = .restoreFailed(reason: "Helper update failed")
-                    } else {
-                        isEnabled = wasEnabled
-                        status = wasEnabled ? .unverified(targetPercent: targetPercent, reason: "Installation failed") : .off
-                    }
-                    return
-                }
+                return
             }
 
             // The helper keeps its generation across app launches, until it exits.
@@ -265,6 +329,11 @@ final class ChargeLimitController: ObservableObject {
     }
 
     var statusText: String {
+        if shouldShowOnboarding && !isEnabled {
+            if onboardingState == .failed { return "Helper not authorized · Enable to retry" }
+            if case .unverified = status { return "Unverified · Enable to update the helper" }
+            return "Enable to authorize the charge limit helper once"
+        }
         switch status {
         case .off: return "Off"
         case .applying(let target): return "Applying \(target) % (macOS ~1 min)…"

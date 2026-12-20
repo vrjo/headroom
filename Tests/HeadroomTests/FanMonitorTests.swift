@@ -3,8 +3,10 @@ import XCTest
 
 /// Fake the driver, so fixtures exercise the production selectors, offsets,
 /// response checks, type discovery and decoders together.
-private final class FanDriver {
+final class FanDriver {
     var values: [String: (String, [UInt8])] = [:]
+    var attributes: [String: UInt8] = [:]
+    var failedReads: Set<String> = []
     var requests: [String] = []
     var length = 80
     var status: Int32 = 0
@@ -25,7 +27,7 @@ private final class FanDriver {
         opens += 1
         return SMCReader { [self] input, output, size in
             let key = String(decoding: input.prefix(4).reversed(), as: UTF8.self)
-            XCTAssertTrue(["FNum", "F0Ac", "F1Ac"].contains(key))
+            XCTAssertTrue(["FNum", "F0Ac", "F1Ac", "F0Mn", "F1Mn", "F0Mx", "F1Mx", "F0md", "F1md"].contains(key))
             let selector = input[42]
             XCTAssertTrue([5, 9].contains(selector))
             requests.append("\(selector) \(key)")
@@ -33,8 +35,10 @@ private final class FanDriver {
             if selector == 9 {
                 output[28] = UInt8(bytes.count)
                 output.replaceSubrange(32..<36, with: type.utf8.reversed())
+                output[36] = attributes[key] ?? 0
                 return 0
             }
+            if failedReads.contains(key) { return 1 }
             XCTAssertEqual(Int(input[28]), bytes.count)
             output.replaceSubrange(48..<(48 + bytes.count), with: bytes)
             output[40] = result
@@ -48,6 +52,48 @@ private final class FanDriver {
 
 final class FanMonitorTests: XCTestCase {
     let start = Date(timeIntervalSince1970: 1700000000)
+
+    func testOneFailedChannelNeverHidesItsSiblingOrImpliesOff() {
+        for failed in ["F0Ac", "F1Ac"] {
+            let driver = FanDriver()
+            let good = failed == "F0Ac" ? "F1Ac" : "F0Ac"
+            let sampler = driver.sampler()
+            driver.failedReads = [failed]
+            let stopped = sampler.sample()
+            XCTAssertTrue(stopped.isPartial)
+            XCTAssertEqual(stopped.readout, .unavailable)
+            driver.float(good, 3120)
+            for _ in 0..<4 {
+                let reading = sampler.sample()
+                XCTAssertEqual(reading.first, failed == "F0Ac" ? nil : 3120)
+                XCTAssertEqual(reading.second, failed == "F1Ac" ? nil : 3120)
+                XCTAssertEqual(reading.readout, .running(rpm: 3120, partial: true))
+                XCTAssertTrue(reading.isPartial)
+            }
+            XCTAssertEqual(driver.opens, 1)
+            XCTAssertEqual(driver.requests.filter { $0 == "9 " + good }.count, 1)
+            XCTAssertEqual(driver.requests.filter { $0 == "9 " + failed }.count, 2)
+            driver.failedReads.removeAll()
+            driver.float(failed, 4200)
+            let recovered = sampler.sample()
+            XCTAssertFalse(recovered.isPartial)
+            XCTAssertEqual(recovered.readout, .running(rpm: 4200, partial: false))
+        }
+    }
+
+    func testInvalidTachometerDoesNotCorruptFixedPointSibling() {
+        let driver = FanDriver()
+        driver.values["F0Ac"] = ("fpe2", [0x30, 0x3e])
+        let sampler = driver.sampler()
+        for invalid: Float in [.nan, -.infinity, .infinity, -1, 20001] {
+            driver.float("F1Ac", invalid)
+            let reading = sampler.sample()
+            XCTAssertEqual(reading.first, 3088)
+            XCTAssertNil(reading.second)
+            XCTAssertEqual(reading.readout, .running(rpm: 3088, partial: true))
+        }
+        XCTAssertEqual(driver.opens, 1)
+    }
 
     func testPhysicalCountsAndUnknownCount() {
         let none = FanDriver(count: 0)
