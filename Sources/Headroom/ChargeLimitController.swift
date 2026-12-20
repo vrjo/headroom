@@ -95,8 +95,13 @@ final class ChargeLimitController: ObservableObject {
     }
 
     func updateBattery(_ reading: BatterySampler.Reading) {
+        let previousCharge = battery.charge
         battery = reading
-        if let confirmed { deriveStatus(from: confirmed) }
+        if let confirmed {
+            deriveStatus(from: confirmed)
+        } else if visible, !writing, case .applying = status, previousCharge != reading.charge {
+            refresh()
+        }
     }
 
     func refresh() {
@@ -247,7 +252,7 @@ final class ChargeLimitController: ObservableObject {
     private func poll() {
         polling?.cancel()
         polling = Task { [weak self, pollInterval] in
-            for _ in 0..<25 {
+            for _ in 0..<60 {
                 do { try await Task.sleep(for: pollInterval) } catch { return }
                 guard let self, self.visible else { return }
                 let reply = await self.client.readState()
@@ -262,7 +267,7 @@ final class ChargeLimitController: ObservableObject {
     var statusText: String {
         switch status {
         case .off: return "Off"
-        case .applying: return "Applying…"
+        case .applying(let target): return "Applying \(target) % (macOS ~1 min)…"
         case .draining(let target): return "Draining to \(target) %"
         case .charging(let target): return "Charging to \(target) %"
         case .holding(let target): return "Holding at \(target) %"

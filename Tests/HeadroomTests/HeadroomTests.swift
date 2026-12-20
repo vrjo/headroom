@@ -397,7 +397,7 @@ final class ChargeLimitControllerTests: XCTestCase {
         let limit = client.controller()
         limit.updateBattery(.init(available: true, charge: 70, onAC: true))
         limit.toggle()
-        XCTAssertEqual(limit.statusText, "Applying…")
+        XCTAssertEqual(limit.statusText, "Applying 60 % (macOS ~1 min)…")
         await limit.operation?.value
         XCTAssertEqual(limit.status, .draining(targetPercent: 60))
         limit.beginDrag()
@@ -468,7 +468,7 @@ final class ChargeLimitControllerTests: XCTestCase {
         battery.onAC = true
         battery.isCharging = true
         limit.updateBattery(battery)
-        for (lifecycle, text) in [(JournalLifecycleState.applying, "Applying…"), (.active, "Unverified"),
+        for (lifecycle, text) in [(JournalLifecycleState.applying, "Applying 60 % (macOS ~1 min)…"), (.active, "Unverified"),
                                   (.active, "macOS override"), (.restoreFailed, "Restore failed"), (.idle, "Off")] {
             client.report(lifecycle, override: text == "macOS override")
             limit.refresh()
@@ -515,7 +515,7 @@ final class ChargeLimitControllerTests: XCTestCase {
         client.report(.applying)
         limit.setVisible(true)
         await limit.operation?.value
-        XCTAssertEqual(limit.statusText, "Applying…")
+        XCTAssertEqual(limit.statusText, "Applying 60 % (macOS ~1 min)…")
         client.report(.active, actual: 60)
         for _ in 0..<100 where client.reads < 2 { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertEqual(limit.status, .holding(targetPercent: 60))
@@ -524,7 +524,7 @@ final class ChargeLimitControllerTests: XCTestCase {
         client.report(.restoring, actual: 60)
         limit.refresh()
         await limit.operation?.value
-        XCTAssertEqual(limit.statusText, "Applying…")
+        XCTAssertEqual(limit.statusText, "Applying 60 % (macOS ~1 min)…")
         limit.setVisible(false)
         try await Task.sleep(for: .milliseconds(35))
         XCTAssertEqual(client.reads, 3)
