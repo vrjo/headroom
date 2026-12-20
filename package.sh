@@ -35,6 +35,8 @@ VERSION="$VERSION" ./build.sh
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     echo "==> Signiere die App mit Entwickler-ID…"
     codesign --force --options runtime --timestamp \
+        --sign "$SIGN_IDENTITY" "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
+    codesign --force --options runtime --timestamp \
         --sign "$SIGN_IDENTITY" "$APP"
     codesign --verify --deep --strict --verbose=2 "$APP"
 fi
@@ -137,6 +139,7 @@ fi
 echo "==> Prüfe App im fertigen Abbild…"
 VERIFY_MOUNT="$(hdiutil attach "$DMG" -readonly -noverify -noautoopen | \
     grep -o '/Volumes/.*' | head -1)"
+codesign --verify --strict --verbose=2 "$VERIFY_MOUNT/$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 codesign --verify --deep --strict --verbose=2 "$VERIFY_MOUNT/$APP"
 hdiutil detach "$VERIFY_MOUNT" >/dev/null
 VERIFY_MOUNT=""

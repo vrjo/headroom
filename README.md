@@ -133,6 +133,14 @@ Charge as plain text beside the watts — green while it holds or rises, amber o
 battery is paying for the load, red below 20 %. The battery view shows health, cycles,
 temperature and the adapter's own figures.
 
+**Battery → Charge Limit** (macOS 27)
+One slider sets the target from 50–80% (default 60%). Choose **Enable** to
+apply it. With power connected, lowering the target from 70% to 60% asks
+macOS to let the battery drain to 60% and hold there. Raise it to 75% to
+request charging again. A single status line shows what Headroom can confirm.
+**Disable** automatically restores the previous Apple setting, whether that
+was an 80% limit or charging to 100%.
+
 **↗ One click to Activity Monitor**
 Opens it on the matching tab — memory, processor or energy — for when you want the
 full tree. Not in the graphics view: Activity Monitor has no GPU tab, so there is
@@ -153,7 +161,7 @@ processes and which views have been opened. These figures are not a budget for t
 | Memory, idle | **25–29 MB** | 80–200 MB |
 | CPU, window closed | **0.7 %** (measured with the Mac under full load) | 1–5 % |
 | Wakeups, window closed | **under one every two seconds** | — |
-| Background processes | **0** | 1–2 helpers |
+| Background processes (monitoring only) | **0** | 1–2 helpers |
 | Third-party dependencies | **0** | Many |
 | Continuous animation | **none** | Common |
 
@@ -260,6 +268,28 @@ sudo rm -f /Library/LaunchDaemons/com.headroom.chargehelper.plist "/Library/Appl
 > obtained from a source you trust — here, this repository's releases page.
 >
 > You only do any of this once.
+
+### Optional Charge Limit helper
+
+Starting Headroom and opening Battery never prompt for administrator access.
+Enable asks for approval when it needs to install `HeadroomLimitHelper` at
+`/Library/PrivilegedHelperTools/com.headroom.limithelper`. The helper saves
+the original settings in an ownership journal before changing the native
+macOS 27 MCL preferences in `com.apple.smartcharging.topoffprotection`.
+It posts `com.apple.smartcharging.defaultschanged` so macOS can act on them.
+
+Quit Headroom first. For standalone recovery, run just the first command.
+For a full uninstall, run the whole block. The commands stop on failure so
+you can retry with the helper and its ownership journal intact.
+
+```bash
+sudo /Library/PrivilegedHelperTools/com.headroom.limithelper --restore-and-exit &&
+{ ! sudo launchctl print system/com.headroom.limithelper >/dev/null 2>&1 || sudo launchctl bootout system/com.headroom.limithelper; } &&
+sudo rm -f /Library/LaunchDaemons/com.headroom.limithelper.plist \
+  /Library/PrivilegedHelperTools/com.headroom.limithelper \
+  "/Library/Application Support/Headroom/charge-limit-journal.json" \
+  "/Library/Application Support/Headroom/limithelper-auth.json"
+```
 
 ### Build from source
 

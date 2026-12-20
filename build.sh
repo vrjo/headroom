@@ -31,6 +31,9 @@ fi
 echo "==> Baue Bundle…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/Library/LaunchServices"
+cp .build/release/HeadroomLimitHelper "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
+chmod 755 "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
 
@@ -62,7 +65,9 @@ PLIST
 # Ad-hoc-Signatur. Reicht für den Eigengebrauch und ist Voraussetzung dafür,
 # dass Mitteilungen und das Anmeldeobjekt funktionieren.
 echo "==> Signiere…"
+codesign --force --options runtime --sign - "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 codesign --force --options runtime --sign - "$APP"
+codesign --verify --strict "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 codesign --verify --deep --strict "$APP"
 
 echo "==> Fertig: $(pwd)/$APP  (Version $VERSION)"

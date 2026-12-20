@@ -190,7 +190,7 @@ The request structure is a raw 80-byte buffer with fixed offsets. Rebuilt as a S
 struct it came to 76 bytes — Swift promises nothing about layout — and the driver
 rejected every call with `kIOReturnBadArgument`.
 
-The app ships without a privileged helper or fan-control protocol. `SMCReader`
+Fan monitoring needs no privileged helper. There is no fan-control protocol. `SMCReader`
 only reads values, key names and metadata. It checks the complete 80-byte reply
 and the driver and SMC results before decoding any value.
 
@@ -230,6 +230,37 @@ only while the Power view is visible, for user-owned processes without root, wit
 fallback to `RUSAGE_INFO_V4` for RAM/CPU if unavailable. Those estimates are shown
 separately and are never scaled to `PSTR` System total, which also includes display, GPU,
 SSD, fans, conversion losses and protected system services.
+
+### Battery → Charge Limit
+
+On macOS 27 the Battery tab has one 50–80% slider (default 60%), an
+Enable/Disable toggle and a single status line. Launching the app and opening
+the tab require no admin prompt. Enable requests admin approval on demand
+to install `HeadroomLimitHelper` from `Contents/Library/LaunchServices` at
+`/Library/PrivilegedHelperTools/com.headroom.limithelper`. Both build scripts
+sign the helper before the app. The app talks to the installed helper over XPC.
+
+Before the first change the helper journals the original `MCLFeatureState`
+and `mclLimitValue` in `com.apple.smartcharging.topoffprotection`. It keeps
+that baseline across slider changes. After writing the native MCL settings
+it posts `com.apple.smartcharging.defaultschanged` and checks
+`pmset -g battlimit`. A confirmed target alone cannot prove current flow.
+macOS controls discharge, charging and holding at the target. Disable
+automatically restores the prior Apple setting (80% or 100%) and clears
+the ownership journal after verification.
+
+Quit Headroom first. For standalone recovery, run just the first command.
+For a full uninstall, run the whole block. The commands stop on failure so
+you can retry with the helper and its ownership journal intact.
+
+```bash
+sudo /Library/PrivilegedHelperTools/com.headroom.limithelper --restore-and-exit &&
+{ ! sudo launchctl print system/com.headroom.limithelper >/dev/null 2>&1 || sudo launchctl bootout system/com.headroom.limithelper; } &&
+sudo rm -f /Library/LaunchDaemons/com.headroom.limithelper.plist \
+  /Library/PrivilegedHelperTools/com.headroom.limithelper \
+  "/Library/Application Support/Headroom/charge-limit-journal.json" \
+  "/Library/Application Support/Headroom/limithelper-auth.json"
+```
 
 ## The one-second tick
 
