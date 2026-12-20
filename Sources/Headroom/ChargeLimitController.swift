@@ -51,6 +51,15 @@ struct ChargeLimitInstallation: Sendable {
     var installOrUpdate: @Sendable () async throws -> Void = {
         try await Task.detached { try ChargeLimitInstaller().installOrUpdate() }.value
     }
+    var repair: (@Sendable () async throws -> Void)? = nil
+
+    func runRepair() async throws {
+        if let repair {
+            try await repair()
+        } else {
+            try await Task.detached { try ChargeLimitInstaller().installOrUpdate(force: true) }.value
+        }
+    }
 }
 
 @MainActor
@@ -121,14 +130,17 @@ final class ChargeLimitController: ObservableObject {
             defer { installing = false }
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            guard await ensureHelperReady(installation) else { return }
-            receive(await client.readState())
+            guard await ensureHelperReady(installation, verifyReachable: true) else { return }
         }
     }
 
     /// Shared by onboarding and the existing Enable/Disable actions. A
-    /// successful administrator dialog alone doesn't establish readiness.
-    private func ensureHelperReady(_ installation: ChargeLimitInstaller.Status) async -> Bool {
+    /// successful administrator dialog or matching files alone doesn't
+    /// establish readiness — the helper must answer a live handshake.
+    private func ensureHelperReady(
+        _ installation: ChargeLimitInstaller.Status,
+        verifyReachable: Bool = false
+    ) async -> Bool {
         if installation != .ready {
             if onboardingState != .authorizing { onboardingState = .authorizing }
             do {
@@ -141,7 +153,34 @@ final class ChargeLimitController: ObservableObject {
                 return false
             }
         }
+        guard verifyReachable else {
+            updateOnboarding(.ready)
+            return true
+        }
+        var reply = await client.readState()
+        guard !Task.isCancelled else { return false }
+        if reply.state == nil && installation == .ready {
+            // Matching files on disk without a reachable LaunchDaemon: run an
+            // explicit forced repair to re-register the service, then re-verify.
+            do {
+                try await installer.runRepair()
+                guard await installer.checkStatus() == .ready else {
+                    throw CocoaError(.fileReadNoPermission)
+                }
+                reply = await client.readState()
+                guard !Task.isCancelled else { return false }
+            } catch {
+                onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
+                return false
+            }
+        }
+        guard reply.state != nil else {
+            onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
+            receive(reply)
+            return false
+        }
         updateOnboarding(.ready)
+        receive(reply)
         return true
     }
 
@@ -176,17 +215,21 @@ final class ChargeLimitController: ObservableObject {
         operation = Task {
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            updateOnboarding(installation)
             switch installation {
             case .missing:
+                updateOnboarding(.missing)
                 confirmed = nil
                 isEnabled = false
                 status = .off
             case .needsUpdate:
+                updateOnboarding(.needsUpdate)
                 confirmed = nil
                 status = .unverified(targetPercent: targetPercent, reason: "Helper update required")
             case .ready:
-                receive(await client.readState())
+                let reply = await client.readState()
+                guard !Task.isCancelled else { return }
+                updateOnboarding(reply.state != nil ? .ready : .needsUpdate)
+                receive(reply)
             }
         }
     }

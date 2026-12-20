@@ -7,14 +7,65 @@ import UniformTypeIdentifiers
 /// like the rest, and a bare list of switches gives no idea what any of them do. Every
 /// row here carries one line explaining the consequence — that is the difference
 /// between a settings list and settings someone can actually use.
+struct MetricReorderSession: Equatable {
+    private(set) var dragged: Metric?
+    private(set) var previewOrder: [Metric]?
+    private(set) var hoveredTarget: Metric?
+
+    func displayedOrder(base: [Metric]) -> [Metric] {
+        guard dragged != nil, hoveredTarget != nil, let previewOrder else { return base }
+        return previewOrder
+    }
+
+    func isDimmed(_ metric: Metric) -> Bool {
+        dragged == metric && hoveredTarget != nil
+    }
+
+    mutating func beginDrag(_ metric: Metric, base: [Metric]) {
+        dragged = metric
+        hoveredTarget = metric
+        previewOrder = base
+    }
+
+    mutating func enter(target: Metric, base: [Metric]) -> Bool {
+        guard let source = dragged else { return false }
+        hoveredTarget = target
+        let current = previewOrder ?? base
+        if source == target {
+            previewOrder = current
+            return false
+        }
+        let updated = MetricPreferences.moving(source, to: target, in: current)
+        previewOrder = updated
+        return updated != current
+    }
+
+    mutating func exit(target: Metric) {
+        guard hoveredTarget == target else { return }
+        hoveredTarget = nil
+        previewOrder = nil
+    }
+
+    mutating func commitDrop() -> [Metric]? {
+        let committed = (dragged != nil && hoveredTarget != nil) ? previewOrder : nil
+        cancel()
+        return committed
+    }
+
+    mutating func cancel() {
+        dragged = nil
+        previewOrder = nil
+        hoveredTarget = nil
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: MonitorModel
     let back: () -> Void
-    @State private var draggedMetric: Metric?
-    @State private var dragPreviewOrder: [Metric]?
+    @State private var reorderSession = MetricReorderSession()
 
     private var displayedMetricOrder: [Metric] {
-        dragPreviewOrder ?? model.canonicalMetricOrder
+        reorderSession.displayedOrder(base: model.canonicalMetricOrder)
     }
 
     /// **Bedienung ist kein Zustand.** Die Schalter trugen die Ampelfarbe des
@@ -56,17 +107,15 @@ struct SettingsView: View {
                                 note: metricNote(for: metric),
                                 canMoveUp: MetricPreferences.canMove(metric, by: -1, in: displayedMetricOrder),
                                 canMoveDown: MetricPreferences.canMove(metric, by: 1, in: displayedMetricOrder),
-                                isDragging: draggedMetric == metric,
+                                isDragging: reorderSession.isDimmed(metric),
                                 moveUp: {
-                                    draggedMetric = nil
-                                    dragPreviewOrder = nil
+                                    reorderSession.cancel()
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         model.moveMetric(metric, by: -1)
                                     }
                                 },
                                 moveDown: {
-                                    draggedMetric = nil
-                                    dragPreviewOrder = nil
+                                    reorderSession.cancel()
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         model.moveMetric(metric, by: 1)
                                     }
@@ -86,16 +135,14 @@ struct SettingsView: View {
                                 )
                             }
                             .onDrag {
-                                draggedMetric = metric
-                                dragPreviewOrder = model.canonicalMetricOrder
+                                reorderSession.beginDrag(metric, base: model.canonicalMetricOrder)
                                 return NSItemProvider(object: metric.rawValue as NSString)
                             }
                             .onDrop(
                                 of: [.text],
                                 delegate: MetricReorderDropDelegate(
                                     target: metric,
-                                    dragged: $draggedMetric,
-                                    previewOrder: $dragPreviewOrder,
+                                    session: $reorderSession,
                                     baseOrder: { model.canonicalMetricOrder },
                                     commit: { committed in
                                         let normalized = MetricPreferences.normalizedOrder(committed)
@@ -202,12 +249,10 @@ struct SettingsView: View {
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
         .onExitCommand {
-            draggedMetric = nil
-            dragPreviewOrder = nil
+            reorderSession.cancel()
         }
         .onDisappear {
-            draggedMetric = nil
-            dragPreviewOrder = nil
+            reorderSession.cancel()
         }
     }
 
@@ -321,19 +366,19 @@ private struct MetricOrderRow<Control: View>: View {
 
 private struct MetricReorderDropDelegate: DropDelegate {
     let target: Metric
-    @Binding var dragged: Metric?
-    @Binding var previewOrder: [Metric]?
+    @Binding var session: MetricReorderSession
     let baseOrder: () -> [Metric]
     let commit: ([Metric]) -> Void
 
     func dropEntered(info: DropInfo) {
-        guard let source = dragged, source != target else { return }
-        let current = previewOrder ?? baseOrder()
-        let updated = MetricPreferences.moving(source, to: target, in: current)
-        if updated != current {
+        var next = session
+        let changed = next.enter(target: target, base: baseOrder())
+        if changed {
             withAnimation(.easeOut(duration: 0.16)) {
-                previewOrder = updated
+                session = next
             }
+        } else {
+            session = next
         }
     }
 
@@ -342,16 +387,14 @@ private struct MetricReorderDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        if let finalOrder = previewOrder {
+        if let finalOrder = session.commitDrop() {
             commit(finalOrder)
         }
-        dragged = nil
-        previewOrder = nil
         return true
     }
 
     func dropExited(info: DropInfo) {
-        // Keep preview while moving between rows; cleared on cancel/disappear or drop.
+        session.exit(target: target)
     }
 }
 

@@ -15,8 +15,9 @@ final class ProcessAttribution {
     ]
 
     // Only cache the OS lookup. Bundle membership of parents and responsible
-    // processes must be resolved against the current process table.
-    private var owners: [ProcessIdentity: (path: String, parent: pid_t, pid: pid_t)] = [:]
+    // processes must be resolved against the current process table, and cached
+    // owners store ProcessIdentity so recycled PIDs can never inherit ownership.
+    private var owners: [ProcessIdentity: (path: String, parent: pid_t, owner: ProcessIdentity?)] = [:]
     /// Zuordnung Pfad → Bundle-Angaben. Ein Bundle vom Datenträger zu lesen ist teuer,
     /// der Pfad eines Prozesses ändert sich aber nie.
     private var bundleCache: [String: (id: String, name: String, url: URL)] = [:]
@@ -43,10 +44,23 @@ final class ProcessAttribution {
             if entry.pid <= 1 || Self.systemRoles[entry.rawName] != nil { return fallback }
             let owner: pid_t
             if let cached = owners[entry.identity], cached.path == entry.path, cached.parent == entry.ppid {
-                owner = cached.pid
+                if let cachedOwner = cached.owner {
+                    if processes[cachedOwner.pid]?.identity == cachedOwner {
+                        owner = cachedOwner.pid
+                    } else {
+                        let resolved = responsible(entry.pid)
+                        let resolvedIdentity = (resolved > 1 && resolved != entry.pid) ? processes[resolved]?.identity : nil
+                        owners[entry.identity] = (entry.path, entry.ppid, resolvedIdentity)
+                        owner = resolvedIdentity?.pid ?? 0
+                    }
+                } else {
+                    owner = 0
+                }
             } else {
-                owner = responsible(entry.pid)
-                owners[entry.identity] = (entry.path, entry.ppid, owner)
+                let resolved = responsible(entry.pid)
+                let resolvedIdentity = (resolved > 1 && resolved != entry.pid) ? processes[resolved]?.identity : nil
+                owners[entry.identity] = (entry.path, entry.ppid, resolvedIdentity)
+                owner = resolvedIdentity?.pid ?? 0
             }
             if owner > 1, owner != entry.pid, let key = bundle(owner) { return key }
             var parent = entry.ppid

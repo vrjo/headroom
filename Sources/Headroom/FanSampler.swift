@@ -20,6 +20,7 @@ struct FanCapabilities: Equatable {
     let maxRPM: Int?
     let autoMode: Bool?
     let supportsSafeAutoFloor: Bool
+    private let hasModeKey: Bool
     var controlPolicy: FanControlPolicy { FanControlSafetyGate.controlPolicy }
 
     init(reader: SMCReader, index: Int) {
@@ -35,13 +36,39 @@ struct FanCapabilities: Equatable {
             minRPM = nil
             maxRPM = nil
         }
-        switch reader.uint8(prefix + "md") {
-        case 0: autoMode = true
-        case 1: autoMode = false
-        default: autoMode = nil
-        }
+        let rawMode = reader.uint8(prefix + "md")
+        hasModeKey = rawMode != nil
+        autoMode = Self.decodeAutoMode(rawMode)
         supportsSafeAutoFloor = FanControlSafetyGate.supportsSafeAutoFloor(
             minimum: minimum, autoMode: autoMode)
+    }
+
+    private init(minRPM: Int?, maxRPM: Int?, autoMode: Bool?, supportsSafeAutoFloor: Bool, hasModeKey: Bool) {
+        self.minRPM = minRPM
+        self.maxRPM = maxRPM
+        self.autoMode = autoMode
+        self.supportsSafeAutoFloor = supportsSafeAutoFloor
+        self.hasModeKey = hasModeKey
+    }
+
+    private static func decodeAutoMode(_ raw: UInt8?) -> Bool? {
+        switch raw {
+        case 0: return true
+        case 1: return false
+        default: return nil
+        }
+    }
+
+    func refreshingMode(reader: SMCReader, index: Int) -> FanCapabilities {
+        guard hasModeKey else { return self }
+        let updatedMode = Self.decodeAutoMode(reader.uint8("F\(index)md"))
+        return FanCapabilities(
+            minRPM: minRPM,
+            maxRPM: maxRPM,
+            autoMode: updatedMode,
+            supportsSafeAutoFloor: supportsSafeAutoFloor && updatedMode == true,
+            hasModeKey: hasModeKey
+        )
     }
 }
 
@@ -185,10 +212,10 @@ final class FanTachometers {
             // Allow timer jitter so every second tick can refresh the display.
             guard age < 0 || (live && age >= 1.8) else { return nil }
         }
-        return sample(at: time)
+        return sample(at: time, refreshMode: live)
     }
 
-    func sample(at time: Date = Date()) -> FanReading {
+    func sample(at time: Date = Date(), refreshMode: Bool = false) -> FanReading {
         // Retry a failed connection on the discovery schedule, including
         // connections that opened but never returned usable metadata.
         if count.retryDue(at: time), channels.allSatisfy({ $0.value == nil }) {
@@ -196,8 +223,14 @@ final class FanTachometers {
         }
         let reader = self.reader
         let expected = count.get(at: time) { reader.uint8("FNum").map(Int.init) }
-        if let expected, capabilities.isEmpty, expected > 0 {
-            capabilities = (0..<min(2, expected)).map { FanCapabilities(reader: reader, index: $0) }
+        if let expected, expected > 0 {
+            if capabilities.isEmpty {
+                capabilities = (0..<min(2, expected)).map { FanCapabilities(reader: reader, index: $0) }
+            } else if refreshMode {
+                capabilities = capabilities.enumerated().map { index, capability in
+                    capability.refreshingMode(reader: reader, index: index)
+                }
+            }
         }
         var attempted = false
         func speed(_ index: Int) -> Int? {

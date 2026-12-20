@@ -91,10 +91,11 @@ struct ChargeLimitInstaller {
     }
 
     // Only call these two entry points from explicit user actions.
-    func installOrUpdate() throws {
+    func installOrUpdate(force: Bool = false) throws {
         // A system LaunchDaemon survives reboot and starts on demand. A stopped
-        // process (or an installation completed by another window) needs no prompt.
-        guard checkStatus() != .ready else { return }
+        // process (or an installation completed by another window) needs no prompt,
+        // unless force is requested to re-register a missing LaunchDaemon.
+        guard force || checkStatus() != .ready else { return }
         try runAdministrator(try Self.installPlan(payload()))
     }
     func uninstall(force: Bool = false) throws { try runAdministrator(Self.uninstallPlan(force: force)) }

@@ -142,7 +142,12 @@ enum PowerDirection {
     static let deficitDwell = 10
 
     struct Tracker {
+        /// Größte erlaubte Lücke zwischen zwei beobachteten Defizit-Proben, bevor die
+        /// zehn Sekunden ununterbrochenen Zuschusses neu beginnen.
+        static let maxObservationGap: TimeInterval = 5
+
         private var deficitStart: TimeInterval?
+        private var lastDeficitAt: TimeInterval?
         private var generation: UInt64?
         private var replayTime: TimeInterval = 0
         private let clock: BatterySampler.SourceClock
@@ -159,6 +164,7 @@ enum PowerDirection {
             if let source = clock.sample() {
                 if generation != source.generation {
                     deficitStart = nil
+                    lastDeficitAt = nil
                     generation = source.generation
                 }
                 return flow(charging: charging, onAC: onAC, dcIn: dcIn, systemTotal: systemTotal,
@@ -166,7 +172,10 @@ enum PowerDirection {
             }
             // Kompatibilität für eigenständige Folgen von Ein-Sekunden-Proben
             // ohne gestarteten Live-Sampler. Jede Probe schließt ein Intervall ab.
-            if deficitStart == nil { deficitStart = replayTime }
+            if deficitStart == nil {
+                deficitStart = replayTime
+                lastDeficitAt = replayTime
+            }
             replayTime += Tuning.tickInterval
             return flow(charging: charging, onAC: onAC, dcIn: dcIn, systemTotal: systemTotal,
                         now: replayTime)
@@ -177,6 +186,7 @@ enum PowerDirection {
         ) -> PowerFlow {
             guard onAC else {
                 deficitStart = nil
+                lastDeficitAt = nil
                 return .losing
             }
             // IOPS meldet selbst dann „lädt“, wenn der Akku am Netz zuschießt.
@@ -186,12 +196,16 @@ enum PowerDirection {
                   dcIn.isFinite, dcIn >= 0, systemTotal.isFinite, systemTotal >= 0,
                   systemTotal - dcIn > deficitThreshold else {
                 deficitStart = nil
+                lastDeficitAt = nil
                 return .gaining
             }
-            guard let start = deficitStart, now >= start else {
+            guard let start = deficitStart, let last = lastDeficitAt,
+                  now >= start, now >= last, now - last <= Self.maxObservationGap else {
                 deficitStart = now
+                lastDeficitAt = now
                 return .gaining
             }
+            lastDeficitAt = now
             return now - start >= Double(deficitDwell) ? .losing : .gaining
         }
     }

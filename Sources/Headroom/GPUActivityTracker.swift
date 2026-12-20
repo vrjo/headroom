@@ -16,8 +16,14 @@ struct GPUActivitySnapshot {
 
 struct GPUActivityTracker {
     typealias Client = GPUActivitySampler.Client
-    private var previous: [UInt64: (identity: ProcessIdentity, client: Client)] = [:]
-    private var timestamp: Double?
+    private struct ClientBaseline {
+        var identity: ProcessIdentity
+        var client: Client
+        var timestamp: Double
+    }
+
+    private var previous: [UInt64: ClientBaseline] = [:]
+    private var lastMeasuredAt: Double?
     private var cached = GPUActivitySnapshot()
 
     mutating func update(_ clients: [Client], identities: [pid_t: ProcessIdentity],
@@ -26,7 +32,6 @@ struct GPUActivityTracker {
             self = GPUActivityTracker()
             return .init(status: .unavailable)
         }
-        let elapsed = now - (timestamp ?? -.infinity)
         var current: [UInt64: (identity: ProcessIdentity, client: Client)] = [:]
         for client in clients {
             guard let identity = identities[client.pid],
@@ -39,48 +44,99 @@ struct GPUActivityTracker {
             self = GPUActivityTracker()
             return .init(status: .unavailable)
         }
-        if elapsed >= 0, elapsed < ProcessEnergyTracker.minimumInterval,
-           current.keys == previous.keys,
-           current.allSatisfy({ previous[$0.key]?.identity == $0.value.identity }) {
-            return cached
+
+        if let last = lastMeasuredAt {
+            let elapsed = now - last
+            if elapsed >= 0, elapsed < ProcessEnergyTracker.minimumInterval {
+                // Keep surviving baselines and cached contributions intact across short
+                // refreshes; baseline newly arrived clients independently and drop departed ones.
+                let survivingIDs = Set(current.keys)
+                let departedIdentities = Set(previous.compactMap { id, baseline in
+                    survivingIDs.contains(id) ? nil : baseline.identity
+                })
+                previous = previous.filter { survivingIDs.contains($0.key) }
+                for (id, sample) in current {
+                    if let existing = previous[id], existing.identity == sample.identity {
+                        continue
+                    }
+                    previous[id] = ClientBaseline(identity: sample.identity, client: sample.client, timestamp: now)
+                }
+                if !departedIdentities.isEmpty {
+                    let activeIdentities = Set(current.values.map(\.identity))
+                    for departed in departedIdentities where !activeIdentities.contains(departed) {
+                        cached.nanoseconds.removeValue(forKey: departed)
+                    }
+                    if cached.nanoseconds.isEmpty && cached.status == .ready {
+                        cached.status = .measuring
+                        cached.intervalSeconds = nil
+                    }
+                }
+                return cached
+            }
         }
-        defer { previous = current; timestamp = now }
-        cached = .init(status: .measuring)
-        guard (ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval).contains(elapsed)
-        else { return cached }
+
+        let windowElapsed = now - (lastMeasuredAt ?? -.infinity)
+        var nextPrevious: [UInt64: ClientBaseline] = [:]
+        var nextSnapshot = GPUActivitySnapshot(status: .measuring)
+        var measuredInterval: Double?
 
         for (id, sample) in current {
-            guard let old = previous[id], old.identity == sample.identity,
-                  let delta = Self.delta(from: old.client, to: sample.client, start: now - elapsed,
-                                         interval: elapsed) else { continue }
-            let (total, overflow) = (cached.nanoseconds[sample.identity] ?? 0).addingReportingOverflow(delta)
-            if !overflow { cached.nanoseconds[sample.identity] = total }
+            nextPrevious[id] = ClientBaseline(identity: sample.identity, client: sample.client, timestamp: now)
+            guard let old = previous[id], old.identity == sample.identity else { continue }
+            let clientElapsed = now - old.timestamp
+            guard (ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval).contains(clientElapsed),
+                  let delta = Self.delta(from: old.client, to: sample.client, start: old.timestamp,
+                                         interval: clientElapsed) else { continue }
+            let (total, overflow) = (nextSnapshot.nanoseconds[sample.identity] ?? 0).addingReportingOverflow(delta)
+            if !overflow { nextSnapshot.nanoseconds[sample.identity] = total }
+            measuredInterval = measuredInterval.map { max($0, clientElapsed) } ?? clientElapsed
         }
-        if !cached.nanoseconds.isEmpty {
-            cached.status = .ready
-            cached.intervalSeconds = elapsed
+
+        previous = nextPrevious
+        lastMeasuredAt = now
+        if !nextSnapshot.nanoseconds.isEmpty,
+           let interval = measuredInterval ?? ((ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval).contains(windowElapsed) ? windowElapsed : nil) {
+            nextSnapshot.status = .ready
+            nextSnapshot.intervalSeconds = interval
         }
+        cached = nextSnapshot
         return cached
     }
 
-    // No persistent queue IDs. Reordering cannot change the sum. Rebaseline only
-    // the affected client on queue churn, counter reset or an unknown time scale.
+    // No persistent queue IDs. Match unchanged queues before pairing advancing
+    // queues so an active queue overtaking an idle queue is never mispaired.
     private static func delta(from old: Client, to new: Client, start: Double, interval: Double) -> UInt64? {
         guard old.queues.count == new.queues.count else { return nil }
-        func ordered(_ queues: [GPUActivitySampler.Queue]) -> [GPUActivitySampler.Queue] {
-            queues.sorted { ($0.api, $0.accumulatedNS) < ($1.api, $1.accumulatedNS) }
-        }
+        let oldByAPI = Dictionary(grouping: old.queues, by: \.api)
+        let newByAPI = Dictionary(grouping: new.queues, by: \.api)
+        guard oldByAPI.keys == newByAPI.keys else { return nil }
+
         var total: UInt64 = 0
-        for (a, b) in zip(ordered(old.queues), ordered(new.queues)) {
-            guard a.api == b.api, b.accumulatedNS >= a.accumulatedNS else { return nil }
-            let delta = b.accumulatedNS - a.accumulatedNS
-            // lastSubmittedTime must be in the uptime nanosecond domain for
-            // active work. A single queue cannot accrue multiple seconds per second.
-            guard delta == 0 || (Double(b.submittedNS) >= (start - 0.1) * 1e9 &&
-                                 Double(delta) <= (interval + 0.1) * 1e9) else { return nil }
-            let (sum, overflow) = total.addingReportingOverflow(delta)
-            guard !overflow else { return nil }
-            total = sum
+        for (api, oldQueues) in oldByAPI {
+            guard var remainingNew = newByAPI[api], oldQueues.count == remainingNew.count else { return nil }
+            var remainingOld: [GPUActivitySampler.Queue] = []
+            for queue in oldQueues {
+                if let exactIndex = remainingNew.firstIndex(where: {
+                    $0.accumulatedNS == queue.accumulatedNS && $0.submittedNS == queue.submittedNS
+                }) {
+                    remainingNew.remove(at: exactIndex)
+                } else {
+                    remainingOld.append(queue)
+                }
+            }
+            let sortedOld = remainingOld.sorted { ($0.accumulatedNS, $0.submittedNS) < ($1.accumulatedNS, $1.submittedNS) }
+            let sortedNew = remainingNew.sorted { ($0.accumulatedNS, $0.submittedNS) < ($1.accumulatedNS, $1.submittedNS) }
+            for (a, b) in zip(sortedOld, sortedNew) {
+                guard b.accumulatedNS >= a.accumulatedNS else { return nil }
+                let delta = b.accumulatedNS - a.accumulatedNS
+                // lastSubmittedTime must be in the uptime nanosecond domain for
+                // active work. A single queue cannot accrue multiple seconds per second.
+                guard delta == 0 || (Double(b.submittedNS) >= (start - 0.1) * 1e9 &&
+                                     Double(delta) <= (interval + 0.1) * 1e9) else { return nil }
+                let (sum, overflow) = total.addingReportingOverflow(delta)
+                guard !overflow else { return nil }
+                total = sum
+            }
         }
         return total
     }

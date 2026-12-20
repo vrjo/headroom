@@ -71,6 +71,25 @@ final class FanSafetyTests: XCTestCase {
         XCTAssertEqual(updated.controlPolicy, .readOnlyAutoManaged)
     }
 
+    func testLiveFanRefreshUpdatesMutableModeAndTreatsFailedReadAsUnknown() {
+        let driver = mac179()
+        driver.float("F0Ac", 2800)
+        let sampler = driver.sampler()
+        let t0 = Date(timeIntervalSinceReferenceDate: 1_000)
+        let initial = sampler.sample(at: t0)
+        XCTAssertEqual(initial.autoMode, true)
+
+        // Another utility switches fan 0 to manual control: live refresh must reflect it.
+        driver.values["F0md"] = ("ui8 ", [1])
+        let manual = sampler.refresh(at: t0.addingTimeInterval(2), current: initial, historyDue: false, live: true)
+        XCTAssertEqual(manual?.autoMode, false)
+
+        // Failed mode read must report unknown (nil), never stale "Apple Auto".
+        driver.failedReads.insert("F0md")
+        let unknown = sampler.refresh(at: t0.addingTimeInterval(4), current: manual, historyDue: false, live: true)
+        XCTAssertNil(unknown?.autoMode)
+    }
+
     @MainActor
     func testCurveUsesLiveChannelsOwnRangeAndMode() {
         let driver = mac179()
@@ -141,14 +160,20 @@ private final class OnboardingHelper: ChargeLimitClient {
     var status: ChargeLimitInstaller.Status = .missing
     var cancelled = false
     var completesInstall = true
+    var reachable = true
+    var repairsReachability = true
     var prompts = 0
+    var repairPrompts = 0
     var reads = 0
     var writes = 0
     let suite = "Headroom.OnboardingTests.\(UUID().uuidString)"
 
     func controller() -> ChargeLimitController {
-        let installation = ChargeLimitInstallation(checkStatus: { await self.status },
-                                                    installOrUpdate: { try await self.install() })
+        let installation = ChargeLimitInstallation(
+            checkStatus: { await self.status },
+            installOrUpdate: { try await self.install() },
+            repair: { try await self.repair() }
+        )
         return ChargeLimitController(client: self, installer: installation,
                                      defaults: UserDefaults(suiteName: suite)!)
     }
@@ -159,8 +184,16 @@ private final class OnboardingHelper: ChargeLimitClient {
         if completesInstall { status = .ready }
     }
 
+    private func repair() throws {
+        repairPrompts += 1
+        prompts += 1
+        if cancelled { throw CancellationError() }
+        if repairsReachability { reachable = true }
+    }
+
     func readState() async -> ChargeLimitHelperReply {
         reads += 1
+        guard reachable else { return .init(error: .operationFailed) }
         return .init(state: .init(generation: 0, lifecycle: .idle, targetPercent: nil, battLimit: .init()))
     }
 
@@ -316,5 +349,40 @@ final class ChargeLimitOnboardingTests: XCTestCase {
         XCTAssertFalse(restarted.shouldShowOnboarding)
         XCTAssertEqual(helper.reads, 1)
         XCTAssertEqual(helper.prompts, 0)
+    }
+
+    @MainActor
+    func testMatchingFilesWithUnregisteredDaemonRepairsBeforeMarkingReady() async {
+        let helper = OnboardingHelper()
+        defer { UserDefaults.standard.removePersistentDomain(forName: helper.suite) }
+        // Files match on disk, but LaunchDaemon was never registered (XPC unreachable).
+        helper.status = .ready
+        helper.reachable = false
+        let controller = helper.controller()
+        controller.refresh()
+        await controller.operation?.value
+        // Refresh must NOT mark onboarding ready while XPC is unreachable.
+        XCTAssertEqual(controller.onboardingState, .available)
+        XCTAssertTrue(controller.shouldShowOnboarding)
+
+        // Explicit authorization repairs the missing service and verifies handshake.
+        controller.authorizeHelperInOneStep()
+        await controller.operation?.value
+        XCTAssertEqual(helper.repairPrompts, 1)
+        XCTAssertEqual(controller.onboardingState, .ready)
+        XCTAssertFalse(controller.shouldShowOnboarding)
+
+        // If repair still leaves the daemon unreachable, onboarding must stay failed.
+        let broken = OnboardingHelper()
+        defer { UserDefaults.standard.removePersistentDomain(forName: broken.suite) }
+        broken.status = .ready
+        broken.reachable = false
+        broken.repairsReachability = false
+        let brokenController = broken.controller()
+        brokenController.authorizeHelperInOneStep()
+        await brokenController.operation?.value
+        XCTAssertEqual(broken.repairPrompts, 1)
+        XCTAssertEqual(brokenController.onboardingState, .failed)
+        XCTAssertTrue(brokenController.shouldShowOnboarding)
     }
 }

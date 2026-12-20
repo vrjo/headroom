@@ -169,10 +169,12 @@ final class MetricValidityTests: XCTestCase {
             tracker.flow(charging: true, onAC: ac, dcIn: dc, systemTotal: 15, now: time)
         }
         for _ in 0..<100 { XCTAssertEqual(flow(50), .gaining) }
+        XCTAssertEqual(flow(55), .gaining)
         XCTAssertEqual(flow(59.99), .gaining)
         XCTAssertEqual(flow(60), .losing)
         XCTAssertEqual(flow(61, ac: false), .losing)
         XCTAssertEqual(flow(62), .gaining)
+        XCTAssertEqual(flow(67), .gaining)
         XCTAssertEqual(flow(71), .gaining)
         XCTAssertEqual(flow(72), .losing)
         XCTAssertEqual(flow(73, dc: nil), .gaining)
@@ -182,6 +184,7 @@ final class MetricValidityTests: XCTestCase {
         XCTAssertEqual(flow(110, dc: .nan), .gaining)
         XCTAssertEqual(flow(120), .gaining)
         XCTAssertEqual(flow(119), .gaining)
+        XCTAssertEqual(flow(124), .gaining)
         XCTAssertEqual(flow(129), .losing)
     }
 
@@ -193,8 +196,10 @@ final class MetricValidityTests: XCTestCase {
             tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20)
         }
         for _ in 0..<100 { XCTAssertEqual(live(), .gaining) }
-        _ = tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20,
-                         now: ProcessInfo.processInfo.systemUptime - 11)
+        let now = ProcessInfo.processInfo.systemUptime
+        _ = tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20, now: now - 11)
+        _ = tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20, now: now - 7)
+        _ = tracker.flow(charging: true, onAC: true, dcIn: 10, systemTotal: 20, now: now - 3)
         XCTAssertEqual(live(), .losing)
         clock.reset()
         clock.reset()
@@ -262,5 +267,20 @@ final class MetricValidityTests: XCTestCase {
         for value: Double in [.nan, .infinity, -.infinity, -1, 101] {
             XCTAssertEqual(Band.level(for: value, current: .warning), .warning)
         }
+    }
+
+    func testPowerDirectionRestartsDwellAfterSamplingGap() {
+        var tracker = PowerDirection.Tracker()
+        // Short deficit at t=100..102
+        XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 100), .gaining)
+        XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 102), .gaining)
+        // Unobserved 60-second gap (e.g., battery item hidden), then another brief deficit
+        XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 162), .gaining)
+        XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 165), .gaining)
+        // Only a continuous uninterrupted 10s deficit turns .losing
+        for t in stride(from: 166.0, through: 171.0, by: 1.0) {
+            XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: t), .gaining)
+        }
+        XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 172), .losing)
     }
 }

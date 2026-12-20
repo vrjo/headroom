@@ -50,9 +50,15 @@ final class ProcessAttributionTests: XCTestCase {
             XCTAssertTrue(role.name.contains(" "))
         }
         let helper = entry(9, "worker")
-        let app = entry(8, "Owner", path: "/Apps/Owner.app/Contents/MacOS/Owner")
+        let app = entry(8, "Owner", path: "/Apps/Owner.app/Contents/MacOS/Owner", start: 10)
         XCTAssertEqual(pipeline.groups([helper, app], mergeByTeamID: false, responsible: { _ in 8 }).count, 1)
         XCTAssertEqual(pipeline.groups([helper], mergeByTeamID: false).first?.id, "cmd:worker")
+        // PID 8 is recycled for a completely different app after Owner exits: helper must NOT inherit it.
+        let recycled = entry(8, "Other", path: "/Apps/Other.app/Contents/MacOS/Other", start: 99)
+        let afterReuse = pipeline.groups([helper, recycled], mergeByTeamID: false, responsible: { _ in 0 })
+        XCTAssertEqual(afterReuse.count, 2)
+        XCTAssertTrue(afterReuse.contains { $0.id == "cmd:worker" })
+        XCTAssertTrue(afterReuse.contains { $0.name == "Other" && $0.processes.map(\.pid) == [8] })
     }
 
     @MainActor

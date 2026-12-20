@@ -184,4 +184,32 @@ final class MetricPreferencesTests: XCTestCase {
         XCTAssertTrue(model.showWatts)
         XCTAssertEqual(model.enabledMenuBarMetrics, [.energy])
     }
+
+    func testMetricReorderSessionClearsPreviewWhenDroppingOutsideRows() {
+        let base = MetricPreferences.defaultOrder
+        var session = MetricReorderSession()
+        session.beginDrag(.ram, base: base)
+        XCTAssertTrue(session.isDimmed(.ram))
+
+        // Dragging RAM over CPU updates the preview order without committing.
+        XCTAssertTrue(session.enter(target: .cpu, base: base))
+        XCTAssertEqual(session.displayedOrder(base: base).prefix(2), [.cpu, .ram])
+        XCTAssertTrue(session.isDimmed(.ram))
+
+        // Exiting the row list (e.g. dropping over Item spacing) immediately reverts display & dimming.
+        session.exit(target: .cpu)
+        XCTAssertEqual(session.displayedOrder(base: base), base)
+        XCTAssertFalse(session.isDimmed(.ram))
+        XCTAssertNil(session.commitDrop())
+
+        // Moving between rows (enter GPU before exit CPU) keeps the preview and commits cleanly.
+        session.beginDrag(.ram, base: base)
+        _ = session.enter(target: .cpu, base: base)
+        _ = session.enter(target: .gpu, base: base)
+        session.exit(target: .cpu)
+        XCTAssertTrue(session.isDimmed(.ram))
+        let committed = session.commitDrop()
+        XCTAssertEqual(committed?.prefix(3), [.cpu, .gpu, .ram])
+        XCTAssertFalse(session.isDimmed(.ram))
+    }
 }

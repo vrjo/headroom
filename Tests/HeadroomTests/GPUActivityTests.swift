@@ -128,4 +128,54 @@ final class GPUActivityTests: XCTestCase {
         XCTAssertEqual(power.children.map(\.energyNJ), [6_000_000, 6_000_000])
         XCTAssertEqual(power.watts, 4, accuracy: 1e-10)
     }
+
+    func testActiveQueueOvertakingIdleQueueMeasuresExactDelta() {
+        var tracker = GPUActivityTracker()
+        let identity = ProcessIdentity(pid: 42, startedAtMicroseconds: 1_000)
+        let identities: [pid_t: ProcessIdentity] = [42: identity]
+        // Queue A at 100ms (active), Queue B at 200ms (idle, older submission at 5s)
+        let t1 = GPUActivitySampler.Client(registryID: 1, pid: 42, queues: [
+            .init(api: "Metal", accumulatedNS: 100_000_000, submittedNS: 10_000_000_000),
+            .init(api: "Metal", accumulatedNS: 200_000_000, submittedNS: 5_000_000_000)
+        ])
+        XCTAssertEqual(tracker.update([t1], identities: identities, at: 10).status, .measuring)
+        // Queue A overtakes Queue B to 300ms (submitted at 11s); Queue B stays idle at 200ms (submitted at 5s)
+        let t2 = GPUActivitySampler.Client(registryID: 1, pid: 42, queues: [
+            .init(api: "Metal", accumulatedNS: 300_000_000, submittedNS: 11_000_000_000),
+            .init(api: "Metal", accumulatedNS: 200_000_000, submittedNS: 5_000_000_000)
+        ])
+        let ready = tracker.update([t2], identities: identities, at: 11)
+        XCTAssertEqual(ready.status, .ready)
+        XCTAssertEqual(ready.nanoseconds[identity], 200_000_000)
+    }
+
+    func testShortRefreshWithClientArrivalAndDeparturePreservesSurvivingMeasurement() {
+        var tracker = GPUActivityTracker()
+        let idA = ProcessIdentity(pid: 10, startedAtMicroseconds: 100)
+        let idB = ProcessIdentity(pid: 20, startedAtMicroseconds: 200)
+        let identities: [pid_t: ProcessIdentity] = [10: idA, 20: idB]
+        let clientA1 = GPUActivitySampler.Client(registryID: 1, pid: 10, queues: [
+            .init(api: "Metal", accumulatedNS: 100_000_000, submittedNS: 10_000_000_000)
+        ])
+        let clientA2 = GPUActivitySampler.Client(registryID: 1, pid: 10, queues: [
+            .init(api: "Metal", accumulatedNS: 300_000_000, submittedNS: 11_000_000_000)
+        ])
+        let clientB1 = GPUActivitySampler.Client(registryID: 2, pid: 20, queues: [
+            .init(api: "Metal", accumulatedNS: 50_000_000, submittedNS: 11_200_000_000)
+        ])
+        _ = tracker.update([clientA1], identities: identities, at: 10)
+        let ready = tracker.update([clientA2], identities: identities, at: 11)
+        XCTAssertEqual(ready.status, .ready)
+        XCTAssertEqual(ready.nanoseconds[idA], 200_000_000)
+
+        // 200ms later a new client B arrives: cached measurement for A must be preserved.
+        let arrived = tracker.update([clientA2, clientB1], identities: identities, at: 11.2)
+        XCTAssertEqual(arrived.status, .ready)
+        XCTAssertEqual(arrived.nanoseconds[idA], 200_000_000)
+
+        // 100ms later client B departs: cached measurement for A must still be preserved.
+        let departed = tracker.update([clientA2], identities: identities, at: 11.3)
+        XCTAssertEqual(departed.status, .ready)
+        XCTAssertEqual(departed.nanoseconds[idA], 200_000_000)
+    }
 }
