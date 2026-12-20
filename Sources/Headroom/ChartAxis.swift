@@ -14,11 +14,7 @@ struct ChartAxis {
                  date: (Int) -> Date) -> Int? {
         guard width > 0, !range.isEmpty else { return nil }
         let target = first.addingTimeInterval(duration * x / width)
-        var a = range.lowerBound, b = range.upperBound
-        while a < b {
-            let m = a + (b - a) / 2
-            if date(m) < target { a = m + 1 } else { b = m }
-        }
+        let a = Self.lowerBound(target, range: range, date: date)
         if a == range.lowerBound { return a }
         if a == range.upperBound { return a - 1 }
         let left = target.timeIntervalSince(date(a - 1))
@@ -67,5 +63,44 @@ struct ChartAxis {
             context.fill(Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2)),
                          with: .color(c))
         }
+    }
+}
+
+extension ChartAxis {
+    /// Resolve a pointer once against the plotted series. Preserve a miss as a
+    /// gap, so moving through a sleep interval never switches back to live.
+    func inspection(_ x: CGFloat?, width: CGFloat, range: Range<Int>, gap: TimeInterval,
+                    date: (Int) -> Date) -> Inspection<Int> {
+        guard let x else { return .live }
+        guard width.isFinite, width > 0, x.isFinite, duration >= 0 else {
+            return .unobserved(first)
+        }
+        let target = first.addingTimeInterval(duration * x / width)
+        guard (0...width).contains(x),
+              let i = nearest(x, width: width, range: range, gap: gap, date: date) else {
+            return .unobserved(target)
+        }
+        let time = date(i)
+        let distance = abs(time.timeIntervalSince(target))
+        guard time >= first, time <= last,
+              distance <= gap || distance * width <= duration * 4 else {
+            return .unobserved(target)
+        }
+        return .historical(time, i)
+    }
+
+    /// Rebind held timestamps to any sorted chart series without snapping to a neighbor.
+    static func index(at time: Date, range: Range<Int>, date: (Int) -> Date) -> Int? {
+        let i = lowerBound(time, range: range, date: date)
+        return i < range.upperBound && date(i) == time ? i : nil
+    }
+
+    static func lowerBound(_ time: Date, range: Range<Int>, date: (Int) -> Date) -> Int {
+        var low = range.lowerBound, high = range.upperBound
+        while low < high {
+            let mid = low + (high - low) / 2
+            if date(mid) < time { low = mid + 1 } else { high = mid }
+        }
+        return low
     }
 }

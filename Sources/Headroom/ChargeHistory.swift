@@ -15,6 +15,15 @@ struct ChargeHistory {
     private(set) var points: [Point] = []
     private(set) var start = 0
     private var dirty = false
+    private var protectedFile: URL?
+
+    func slice(_ span: BatteryHistorySpan = .default, endingAt end: Date) -> ArraySlice<Point> {
+        let axis = span.axis(endingAt: end)
+        let lower = ChartAxis.lowerBound(axis.first, range: points.indices) { points[$0].date }
+        let upper = ChartAxis.lowerBound(end, range: lower..<points.count) { points[$0].date }
+        let includeEnd = upper < points.count && points[upper].date == end
+        return points[lower..<(includeEnd ? upper + 1 : upper)]
+    }
 
     var floor: Double {
         let minimum = points[start...].reduce(100.0) { min($0, $1.p) }
@@ -22,9 +31,15 @@ struct ChargeHistory {
     }
 
     mutating func restore(file: URL, history: [MemorySample], now: Date = Date()) {
-        let stored = (try? Data(contentsOf: file)).flatMap {
-            try? JSONDecoder().decode([Point].self, from: $0)
-        } ?? []
+        let stored: [Point]
+        do {
+            stored = try HistoryFile.read([Point].self, from: file) ?? []
+            protectedFile = nil
+        } catch {
+            protectedFile = file
+            stored = []
+        }
+        points.removeAll()
         let until = now.timeIntervalSince1970
         let seed = history.compactMap { sample in
             sample.batteryPercent.map { Point(t: sample.time.timeIntervalSince1970, p: $0) }
@@ -82,12 +97,49 @@ struct ChargeHistory {
     }
 
     mutating func save(to file: URL) {
-        guard dirty else { return }
+        guard dirty, protectedFile != file else { return }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
             try JSONEncoder().encode(points).write(to: file, options: .atomic)
             dirty = false
         } catch { /* Retry at the next ordinary persistence pass. */ }
+    }
+}
+
+enum BatteryHistorySpan: Int, CaseIterable, Identifiable {
+    case hours12 = 12, hours24 = 24, days3 = 72, days7 = 168
+
+    static let `default` = Self.hours24
+    var id: Int { rawValue }
+    var seconds: TimeInterval { Double(rawValue) * 3600 }
+    var label: String { rawValue <= 24 ? "\(rawValue)h" : "\(rawValue / 24)d" }
+
+    func axis(endingAt end: Date) -> ChartAxis {
+        ChartAxis(first: end.addingTimeInterval(-seconds), last: end)
+    }
+}
+
+/// A missing file is normal. Any other I/O error must inhibit replacement
+/// until the original has been read or successfully moved aside.
+enum HistoryFile {
+    static func read<T: Decodable>(_ type: T.Type, from file: URL) throws -> T? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch {
+            let manager = FileManager.default
+            var backup = file.appendingPathExtension("corrupt")
+            if manager.fileExists(atPath: backup.path) {
+                backup = backup.appendingPathExtension(UUID().uuidString)
+            }
+            try manager.moveItem(at: file, to: backup)
+            return nil
+        }
     }
 }

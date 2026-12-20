@@ -84,7 +84,13 @@ final class TimelineRecorder {
     var events: [TimelineEvent] { detected }
 
     /// Liegt neben den übrigen Aufzeichnungen und folgt demselben Zeitfenster.
+    private var canSave = true
+    private let customURL: URL?
+
+    init(fileURL: URL? = nil) { customURL = fileURL }
+
     private var fileURL: URL {
+        if let customURL { return customURL }
         let support = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom"
@@ -98,8 +104,16 @@ final class TimelineRecorder {
     /// Zeigen auf das Diagramm bliebe wirkungslos, bis sich der Recorder neu gefüllt
     /// hat. Beide Aufzeichnungen brauchen denselben Lebenszyklus.
     func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let store = try? JSONDecoder().decode(Store.self, from: data) else { return }
+        let store: Store
+        do {
+            let loaded = try Self.saveQueue.sync { try HistoryFile.read(Store.self, from: fileURL) }
+            canSave = true
+            guard let loaded else { return }
+            store = loaded
+        } catch {
+            canSave = false
+            return
+        }
         snapshots = store.snapshots
         identities = store.names.mapValues { Identity(name: $0, icon: nil) }
         // Die Benutzereinstellung wird erst direkt nach `load()` ins Objekt übernommen.
@@ -114,6 +128,7 @@ final class TimelineRecorder {
     /// an. Beim Beenden synchron, damit nichts verloren geht — `sync` wartet dabei auch
     /// einen noch laufenden Schreibvorgang ab.
     func save(synchronously: Bool = false) {
+        guard canSave else { return }
         let store = Store(
             snapshots: snapshots,
             names: identities.mapValues(\.name)
@@ -234,6 +249,15 @@ final class TimelineRecorder {
     }
 
     // MARK: Lesen
+
+    /// Exact chart inspection. Legacy state(at:) retains its nearest-scan behavior.
+    func inspection(at time: Date?, liveIDs: Set<String>, liveContext: String) -> Inspection<TimelineState> {
+        guard let time else { return .live }
+        guard let state = state(at: time, liveIDs: liveIDs, liveContext: liveContext),
+              state.time == time else { return .unobserved(time) }
+        return .historical(time, state)
+    }
+
 
     /// Der Zustand zum gewünschten Zeitpunkt. `liveIDs` dient nur dazu, inzwischen
     /// beendete Programme als solche zu kennzeichnen.
