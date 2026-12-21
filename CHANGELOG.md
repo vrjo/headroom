@@ -14,6 +14,7 @@
 
 ### Earlier unreleased work (included in 1.4.0)
 
+- **Upgrade note for 1.3.x users:** Manual fan control, its privileged helper, recovery item, and RPM warning settings have been removed in favour of read-only fan telemetry and a thermal/RPM orientation curve. If you installed the previous fan helper on a 1.3.x build, remove it with that previous version before upgrading to 1.4.0.
 - Keep read-only fan speeds in system history, even with the panel closed. Inspect individual samples, observed peaks and last running times in FANS.
 - Move the optional fan readout to Menu Bar settings. It distinguishes stopped fans, partial readings and unavailable sensors.
 

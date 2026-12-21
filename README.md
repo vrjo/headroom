@@ -354,16 +354,20 @@ combined.
 </details>
 
 <details>
-<summary><b>Why is there no power figure per program?</b></summary><br>
+<summary><b>How are per-program power figures calculated?</b></summary><br>
 
-Because macOS does not publish one. Power is measured at the machine, not per
-process, and nothing public divides it up. Activity Monitor's *Energy Impact* is not
-watts either — it is a score built from processor time, wakeups and similar, on a
-scale Apple has never documented. Reprinting a number like that beside real
-measurements would suggest a precision that does not exist.
+macOS measures total machine power at the SMC (`PSTR`), not per process. Headroom
+decomposes that real System total transparently: a fixed **System / Display Base**
+row accounts for display, platform and idle draw, while the remaining variable budget
+is attributed across active apps weighted by their measured CPU energy
+(`ri_energy_nj` from `proc_pid_rusage`) and active Apple Silicon GPU queue share
+(`AGXDeviceUserClient`). Every app row plus the base row sums cleanly to the actual
+System total, and expanding any app reveals its exact raw measured CPU watts and
+per-subprocess GPU queue time.
 
-Separate processor and graphics wattage is missing for the same kind of reason: this
-Mac's management controller carries 2158 keys and not one of them reports it.
+Separate processor and graphics SMC wattage is still not exposed by the controller,
+so per-app watts are clearly marked as estimated attribution rather than separate
+hardware rails.
 </details>
 
 <details>

@@ -45,8 +45,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
           rm -f /tmp/cert.p12
 
-      # Die Tests laufen hier mit dem Compiler des Runners — dem ältesten, den das
-      # Paket zusagt. Ein grüner lokaler Lauf unter neuerem Swift beweist das nicht.
+      # Die Tests laufen auf macos-15 (dem ältesten noch verfügbaren GitHub-Runner
+      # nach dem Rückzug von macos-14). `Package.swift` setzt weiterhin macOS 14+ als
+      # Mindestziel; bei Bedarf kann hier eine ältere Xcode-Toolchain gewählt werden.
       - name: Tests
         run: swift test
 
