@@ -45,9 +45,18 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
           rm -f /tmp/cert.p12
 
-      # Die Tests laufen auf macos-15 (dem ältesten noch verfügbaren GitHub-Runner
-      # nach dem Rückzug von macos-14). `Package.swift` setzt weiterhin macOS 14+ als
-      # Mindestziel; bei Bedarf kann hier eine ältere Xcode-Toolchain gewählt werden.
+      # Die Tests und der Bau laufen mit der ältesten auf macos-15 verfügbaren
+      # Xcode-Toolchain (macos-14 wurde von GitHub eingestellt), im Swift-5-Modus
+      # gemäß swift-tools-version:5.9.
+      - name: Älteste verfügbare Xcode-Toolchain wählen
+        run: |
+          OLDEST_XCODE="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | head -n 1 || true)"
+          if [ -n "$OLDEST_XCODE" ]; then
+            echo "Verwende $OLDEST_XCODE"
+            sudo xcode-select -s "$OLDEST_XCODE/Contents/Developer"
+          fi
+          swift --version
+
       - name: Tests
         run: swift test
 
