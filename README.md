@@ -37,11 +37,7 @@ menu bar position as CPU and has its own chart.
 ## Features
 
 **🎛 Memory, processor, graphics, power, battery, temperature and fans in one window**
-The tabs follow the icons from left to right. Command-drag the icons in macOS to
-reorder them. Tabs without a visible icon come last. Scroll to the bottom of the
-RAM program list to see the optional memory breakdown. Swipe horizontally
-to follow the tab order. The panel stays put as you switch and the pointer
-tracks the corresponding menu bar item.
+The tabs follow the icons from left to right. Reorder them directly in **Settings → Menu Bar** (or Command-drag in macOS) and the tab strip stays in sync. Tabs without a visible icon come last. Expand any app row in RAM, CPU, GPU or Power to inspect its subprocesses, and swipe horizontally to follow the tab order. The panel stays put at a fixed 384 pt width as you switch and the pointer tracks the corresponding menu bar item.
 
 **Fan history**
 
@@ -71,16 +67,12 @@ use slightly different time windows.
 
 **Battery history**
 The battery chart follows recent charging and discharging phases separately from
-the shorter system charts. These are changes in charge, not the battery's lifetime
+the shorter system charts, with **12h**, **24h**, **3d** and **7d** timeframe pills
+directly above the graph. These are changes in charge, not the battery's lifetime
 cycle count. The local record is bounded to 14 days and 4,096 observations.
 
-**⚡ Watts, measured not estimated**
-What the adapter delivers and what the system draws — in the menu bar, where the
-battery percentage beside them turns amber once the battery has been covering the
-difference for ten seconds, and in a view of its own — with voltage, current, battery health, cycles, temperature and the
-adapter's own figures. Read from the system management controller, the same chip
-Stats and iStat Menus read, with no administrator rights. Which key means what was
-verified against voltage times current before a single number reached the screen.
+**⚡ Transparent Power breakdown & rootless GPU processes**
+What the adapter delivers and what the system draws — read directly from the SMC with no administrator rights — decomposed into a fixed **System / Display Base** row plus variable app-attributed watts weighted by measured CPU energy (`ri_energy_nj`) and active GPU share, summing cleanly to the actual System total. Expand any row for exact raw CPU watts and per-process GPU queue time (read rootlessly from Apple Silicon `AGXDeviceUserClient` without spawning `ioreg`).
 
 **System pressure alerts**
 Headroom reads the normal, warning and critical states from `kern.memorystatus_vm_pressure_level`. The chart separately shows the share of wired and compressed memory.
@@ -101,10 +93,10 @@ grow *steadily* rather than fluctuate get flagged: *743 MB → 1.03 GB in 3 h*. 
 view has its own counterpart: a program holding a full core for three minutes without
 pause is flagged as a runaway.
 
-**⏱ Scrub back in time**
-Hover the chart and the list below reorders itself to the state at that moment —
-including programs that have since quit. Click to hold it. Nothing else on macOS does
-this.
+**⏱ Scrub back in time across RAM, CPU, GPU and Power**
+Hover any chart and the list below reorders itself to the exact state at that moment —
+including programs that have since quit, marked accordingly. Click to hold it, and click
+**Return to Live** when done. Nothing else on macOS does this.
 
 **⚡️ Two-stage quit**
 Quit a whole app group or a single helper. The first click asks every app in the row

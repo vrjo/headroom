@@ -1,8 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-21)
 
-- Remove manual fan control, its privileged helper, recovery item and RPM warning settings. Remove any installed fan helper with the previous version before upgrading.
+### Highlights
+
+- **Transparent Power breakdown & instant warm display:** Decomposes live SMC System power into a fixed System / Display Base row plus variable app-attributed watts weighted by measured CPU energy (`ri_energy_nj`) and active GPU share, summing cleanly to the actual System total. Expand any app row for raw measured CPU energy and per-subprocess GPU time.
+- **Rootless Apple Silicon GPU process list:** Reads per-process GPU queue time directly from IOKit `AGXDeviceUserClient` without admin rights or `ioreg` subprocesses, gated strictly to visible GPU and Power tabs.
+- **Unified app grouping & click-to-expand across RAM, CPU, GPU and Power:** Single process attribution pipeline resolving outermost `.app` bundles, responsible PIDs, parent chains, optional vendor merges, and plain-language macOS system roles (`WindowServer`, `kernel_task`, etc.).
+- **Multi-metric chart hover inspection & Battery timeframe selector:** Hover or pin any timestamp on RAM, CPU, GPU and Power charts to inspect historical per-app rankings (with explicit gap views and a **Return to Live** pill). Switch the Battery chart directly between **12h**, **24h**, **3d** and **7d**.
+- **Synced menu bar & tab ordering with Settings drag reorder:** Reorder menu bar items directly in Settings with immediate tab sync and a compact fan **Off** indicator.
+- **Fail-safe cooling & 1-step optional helper onboarding:** Read-only fan telemetry with a thermal/RPM orientation curve on unsupported hardware, strictly fail-safe boost policy, and single-step helper setup with live reachability verification.
+- **Ultra-lightweight & hardened:** Fixed Mach port leaks, monotonic CPU/runaway timing, PID-identity validation on quit and cache lookups, hidden-surface polling suspension, and 182 automated tests.
+
+### Earlier unreleased work (included in 1.4.0)
+
 - Keep read-only fan speeds in system history, even with the panel closed. Inspect individual samples, observed peaks and last running times in FANS.
 - Move the optional fan readout to Menu Bar settings. It distinguishes stopped fans, partial readings and unavailable sensors.
 
