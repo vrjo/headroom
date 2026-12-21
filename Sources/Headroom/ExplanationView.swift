@@ -169,9 +169,10 @@ struct ExplanationView: View {
                         pause: short bursts are normal, a stuck loop is not.
 
                         **GPU** is the device utilisation the graphics driver itself \
-                        reports. There is no per-program list here, deliberately — \
-                        macOS only exposes per-process GPU usage through private \
-                        interfaces, and a guessed list would be worse than none.
+                        reports. On Apple Silicon, Headroom also reads per-process GPU \
+                        queue time directly from the graphics accelerator without admin \
+                        rights, grouping apps in ms/s with expandable subprocesses — \
+                        or showing a plain fallback if the hardware exposes no counters.
                         """
                     )
 

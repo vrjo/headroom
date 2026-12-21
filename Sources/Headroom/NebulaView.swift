@@ -1310,6 +1310,19 @@ private struct Detail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let verdict = model.verdicts[group.id] {
+                let rate = ByteFormat.string(UInt64(max(0, verdict.slopePerHour.rounded())))
+                HStack(spacing: 6) {
+                    Text(verdict.summary)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text("≈ +\(rate)/h")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Nebula.alert)
+            }
+
             DetailChart(
                 points: model.detailSeries[group.id] ?? [],
                 color: model.verdicts[group.id] != nil ? Nebula.alert : .white
@@ -1349,9 +1362,8 @@ private struct Detail: View {
 
 // MARK: - GPU
 
-/// Was es über die Grafikeinheit ehrlich zu wissen gibt. Eine Liste je Programm gibt
-/// es bewusst nicht: macOS legt die Grafiklast einzelner Prozesse nur über private
-/// Schnittstellen offen, und geratene Zahlen wären schlimmer als keine.
+/// Grafikauslastung des Treibers sowie auf Apple Silicon die gemessene
+/// GPU-Queue-Zeit je App und Teilprozess (ohne Admin-Rechte).
 private struct GPUPanel: View {
     @ObservedObject var model: MonitorModel
     let inspectedIndex: Int?
