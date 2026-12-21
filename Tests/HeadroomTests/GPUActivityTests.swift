@@ -149,6 +149,33 @@ final class GPUActivityTests: XCTestCase {
         XCTAssertEqual(ready.nanoseconds[identity], 200_000_000)
     }
 
+    func testShortRefreshNormalizesEqualClientRatesToEqualShares() {
+        var tracker = GPUActivityTracker()
+        let other = ProcessIdentity(pid: 43, startedAtMicroseconds: 1)
+        let owners = [id.pid: id, other.pid: other]
+        func sample(_ owner: ProcessIdentity, _ ns: UInt64, at time: Double) -> GPUActivitySampler.Client {
+            .init(registryID: UInt64(owner.pid), pid: owner.pid, queues: [
+                .init(api: "Metal", accumulatedNS: ns, submittedNS: UInt64(time * 1e9))
+            ])
+        }
+
+        _ = tracker.update([sample(id, 0, at: 11)], identities: owners, at: 11)
+        _ = tracker.update([sample(id, 200_000_000, at: 11.4), sample(other, 0, at: 11.4)],
+                           identities: owners, at: 11.4)
+        let snapshot = tracker.update([sample(id, 500_000_000, at: 12), sample(other, 300_000_000, at: 12)],
+                                      identities: owners, at: 12)
+        XCTAssertEqual(snapshot.status, .ready)
+        XCTAssertEqual(snapshot.intervalSeconds, 1)
+        XCTAssertEqual(snapshot.nanoseconds, [id: 500_000_000, other: 500_000_000])
+        for owner in [id, other] {
+            let name = String(owner.pid)
+            let entry = ProcessEntry(identity: owner, name: name, path: "", footprint: 0, cpuPercent: 0,
+                                     uid: 0, ppid: 0, killable: false, gpuTimeNS: snapshot.nanoseconds[owner])
+            let group = AppGroup(id: name, name: name, processes: [entry])
+            XCTAssertEqual(snapshot.share(of: group), 0.5)
+        }
+    }
+
     func testShortRefreshWithClientArrivalAndDeparturePreservesSurvivingMeasurement() {
         var tracker = GPUActivityTracker()
         let idA = ProcessIdentity(pid: 10, startedAtMicroseconds: 100)

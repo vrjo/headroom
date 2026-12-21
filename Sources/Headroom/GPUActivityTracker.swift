@@ -78,26 +78,37 @@ struct GPUActivityTracker {
         let windowElapsed = now - (lastMeasuredAt ?? -.infinity)
         var nextPrevious: [UInt64: ClientBaseline] = [:]
         var nextSnapshot = GPUActivitySnapshot(status: .measuring)
-        var measuredInterval: Double?
+        var measurements: [(identity: ProcessIdentity, delta: UInt64, clientElapsed: Double)] = []
+        let validIntervals = ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval
 
         for (id, sample) in current {
             nextPrevious[id] = ClientBaseline(identity: sample.identity, client: sample.client, timestamp: now)
             guard let old = previous[id], old.identity == sample.identity else { continue }
             let clientElapsed = now - old.timestamp
-            guard (ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval).contains(clientElapsed),
+            guard validIntervals.contains(clientElapsed),
                   let delta = Self.delta(from: old.client, to: sample.client, start: old.timestamp,
                                          interval: clientElapsed) else { continue }
-            let (total, overflow) = (nextSnapshot.nanoseconds[sample.identity] ?? 0).addingReportingOverflow(delta)
-            if !overflow { nextSnapshot.nanoseconds[sample.identity] = total }
-            measuredInterval = measuredInterval.map { max($0, clientElapsed) } ?? clientElapsed
+            measurements.append((sample.identity, delta, clientElapsed))
         }
 
         previous = nextPrevious
         lastMeasuredAt = now
-        if !nextSnapshot.nanoseconds.isEmpty,
-           let interval = measuredInterval ?? ((ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval).contains(windowElapsed) ? windowElapsed : nil) {
-            nextSnapshot.status = .ready
-            nextSnapshot.intervalSeconds = interval
+        let measuredInterval = measurements.lazy.map(\.clientElapsed).max()
+        if let interval = measuredInterval ?? (validIntervals.contains(windowElapsed) ? windowElapsed : nil) {
+            // Clients arriving during a short refresh need the same time basis as survivors.
+            for (identity, delta, clientElapsed) in measurements {
+                var normalized = delta
+                if clientElapsed != interval {
+                    guard let scaled = UInt64(exactly: (Double(delta) * (interval / clientElapsed)).rounded()) else { continue }
+                    normalized = scaled
+                }
+                let (total, overflow) = (nextSnapshot.nanoseconds[identity] ?? 0).addingReportingOverflow(normalized)
+                if !overflow { nextSnapshot.nanoseconds[identity] = total }
+            }
+            if !nextSnapshot.nanoseconds.isEmpty {
+                nextSnapshot.status = .ready
+                nextSnapshot.intervalSeconds = interval
+            }
         }
         cached = nextSnapshot
         return cached
