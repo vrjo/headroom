@@ -174,23 +174,7 @@ How Headroom stays light:
 > [!IMPORTANT]
 > **Upgrading from a version with a fan helper installed?** Before replacing the old app, use that version to confirm automatic cooling for both fans and choose **Settings -> FANS -> Remove fan helper...**. If recovery is pending or removal fails, keep the old app and its recovery records until resolved. This release has no fan controls and cannot remove a previously installed service.
 
-### Homebrew
-
-```bash
-brew install --cask vrjo/tap/headroom
-```
-
-Homebrew installs the same build as the manual download below, so macOS shows the same Gatekeeper prompt on first launch (follow the steps below once). The cask lives in [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
-
-If you upgraded from an earlier version that installed the removed legacy battery charge helper, you can remove it manually without affecting your battery history:
-
-```bash
-sudo launchctl bootout system/com.headroom.chargehelper 2>/dev/null || true
-sudo rm -f /Library/LaunchDaemons/com.headroom.chargehelper.plist \
-  "/Library/Application Support/Headroom/HeadroomChargeDaemon"
-```
-
-### Manual Download
+### Download
 
 1. Download the latest **[`Headroom.dmg`](../../releases/latest)**.
 2. Open the disk image and drag **Headroom** to **Applications**.
