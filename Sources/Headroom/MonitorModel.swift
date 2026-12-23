@@ -167,7 +167,8 @@ enum MenuBarSpacing: String {
 
 enum DotHoverAnimation {
     static let key = "dotHoverAnimationDuration"
-    static let range: ClosedRange<Double> = 0.05...0.50
+    static let enabledKey = "dotHoverPreviewEnabled"
+    static let range: ClosedRange<Double> = 0.00...0.50
     static let step: Double = 0.05
     static let initial: Double = 0.10
 
@@ -194,13 +195,14 @@ struct FreshInstallDefaults: Equatable {
     static let showFans = false
     static let dotGap: Double = MenuBarSpacing.dot.initial
     static let itemGap: Double = MenuBarSpacing.item.initial
+    static let dotHoverPreviewEnabled = true
     static let dotHoverAnimationDuration: Double = DotHoverAnimation.initial
     static let mergeByTeamID = true
     static let showDetails = true
     static let programsExpanded = true
     static let notifyOnPressure = false
     static let metricOrder: [Metric] = MetricPreferences.defaultOrder
-    static let listHeight: Double = 280
+    static let listHeight: Double = 360
 
     let historySpan: HistorySpan
     let batteryHistorySpan: BatteryHistorySpan
@@ -211,6 +213,7 @@ struct FreshInstallDefaults: Equatable {
     let showFans: Bool
     let dotGap: Double
     let itemGap: Double
+    let dotHoverPreviewEnabled: Bool
     let dotHoverAnimationDuration: Double
     let mergeByTeamID: Bool
     let showDetails: Bool
@@ -241,6 +244,8 @@ struct FreshInstallDefaults: Equatable {
             showFans: showFans,
             dotGap: MenuBarSpacing.dot.load(from: defaults),
             itemGap: MenuBarSpacing.item.load(from: defaults),
+            dotHoverPreviewEnabled: defaults.object(forKey: DotHoverAnimation.enabledKey) as? Bool
+                ?? Self.dotHoverPreviewEnabled,
             dotHoverAnimationDuration: DotHoverAnimation.load(from: defaults),
             mergeByTeamID: defaults.object(forKey: "mergeByTeamID") as? Bool ?? Self.mergeByTeamID,
             showDetails: defaults.object(forKey: "showDetails") as? Bool ?? Self.showDetails,
@@ -634,6 +639,10 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    @Published var dotHoverPreviewEnabled: Bool {
+        didSet { defaults.set(dotHoverPreviewEnabled, forKey: DotHoverAnimation.enabledKey) }
+    }
+
     @Published var dotHoverAnimationDuration: Double {
         didSet {
             let value = DotHoverAnimation.normalized(dotHoverAnimationDuration)
@@ -718,9 +727,8 @@ final class MonitorModel: ObservableObject {
     @Published var programsExpanded: Bool {
         didSet { defaults.set(programsExpanded, forKey: "programsExpanded") }
     }
-    /// Höhe der Programmliste für die aktuell aktive Ansicht, per Griff am unteren Rand
-    /// zu ziehen. Bewusst ohne persistierendes `didSet`: während des Ziehens ändert sie
-    /// sich mit jedem Bild, und gesichert wird erst am Ende über `persistListHeight()`.
+    /// Einheitliche Höhe der unteren Inhaltsregion über alle 7 Ansichten, damit
+    /// das Fenster beim Tab-Wechsel nie in der Höhe springt.
     @Published var listHeight: Double {
         didSet {
             guard !syncingListHeight else { return }
@@ -730,7 +738,7 @@ final class MonitorModel: ObservableObject {
                 listHeight = clamped
                 syncingListHeight = false
             }
-            metricListHeights[metric] = clamped
+            for tab in Metric.allCases { metricListHeights[tab] = clamped }
         }
     }
 
@@ -758,13 +766,13 @@ final class MonitorModel: ObservableObject {
     }
 
     func listHeight(for target: Metric) -> Double {
-        metricListHeights[target] ?? FreshInstallDefaults.listHeight
+        listHeight
     }
 
     func setListHeight(_ height: Double, for target: Metric) {
         let clamped = Self.clampListHeight(height)
-        metricListHeights[target] = clamped
-        if target == metric && listHeight != clamped {
+        for tab in Metric.allCases { metricListHeights[tab] = clamped }
+        if listHeight != clamped {
             syncingListHeight = true
             listHeight = clamped
             syncingListHeight = false
@@ -772,21 +780,18 @@ final class MonitorModel: ObservableObject {
     }
 
     private func syncListHeightForActiveMetric() {
-        let target = listHeight(for: metric)
-        guard listHeight != target else { return }
-        syncingListHeight = true
-        listHeight = target
-        syncingListHeight = false
+        // Unified height across all 7 tabs: never resize when switching metrics.
     }
 
     func persistListHeight() {
-        metricListHeights[metric] = Self.clampListHeight(listHeight)
+        let clamped = Self.clampListHeight(listHeight)
         var encoded: [String: Double] = [:]
-        for (key, value) in metricListHeights {
-            encoded[key.rawValue] = value
+        for tab in Metric.allCases {
+            metricListHeights[tab] = clamped
+            encoded[tab.rawValue] = clamped
         }
         defaults.set(encoded, forKey: "listHeightsByMetric")
-        defaults.set(listHeight(for: .ram), forKey: "listHeight")
+        defaults.set(clamped, forKey: "listHeight")
     }
 
     static let minimumListHeight: Double = 140
@@ -964,6 +969,7 @@ final class MonitorModel: ObservableObject {
         visibleDots = loaded.visibleDots
         menuBarItemSpacing = loaded.itemGap
         menuBarDotSpacing = loaded.dotGap
+        dotHoverPreviewEnabled = loaded.dotHoverPreviewEnabled
         dotHoverAnimationDuration = loaded.dotHoverAnimationDuration
         metricOrder = loaded.metricOrder
         showWatts = loaded.showWatts
@@ -976,8 +982,11 @@ final class MonitorModel: ObservableObject {
         programsExpanded = loaded.programsExpanded
         let initialMetric = Metric(rawValue: defaults.string(forKey: "metric") ?? "") ?? .ram
         metric = initialMetric
-        metricListHeights = loaded.listHeights
-        listHeight = loaded.listHeights[initialMetric] ?? FreshInstallDefaults.listHeight
+        let sharedHeight = (defaults.object(forKey: "listHeight") as? Double).map(Self.clampListHeight)
+            ?? loaded.listHeights[.ram]
+            ?? FreshInstallDefaults.listHeight
+        metricListHeights = Dictionary(uniqueKeysWithValues: Metric.allCases.map { ($0, sharedHeight) })
+        listHeight = sharedHeight
 
         sample = sampler.sample()
         history = Self.loadHistory()

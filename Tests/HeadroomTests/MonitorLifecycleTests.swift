@@ -214,21 +214,15 @@ final class MonitorLifecycleTests: XCTestCase {
         // P5: Read-only fan control policy exposed cleanly.
         XCTAssertEqual(model.fanControlPolicy, .readOnlyAutoManaged)
 
-        // Per-metric ResizeGrabber heights stay independent across tabs.
+        // Unified ResizeGrabber height stays constant across all tabs.
         model.metric = .ram
-        model.setListHeight(310, for: .ram)
-        model.metric = .battery
-        model.setListHeight(490, for: .battery)
-        model.metric = .thermal
-        model.setListHeight(410, for: .thermal)
+        model.setListHeight(360, for: .ram)
         model.persistListHeight()
 
-        model.metric = .ram
-        XCTAssertEqual(model.listHeight, 310)
-        model.metric = .battery
-        XCTAssertEqual(model.listHeight, 490)
-        model.metric = .thermal
-        XCTAssertEqual(model.listHeight, 410)
+        for tab in Metric.allCases {
+            model.metric = tab
+            XCTAssertEqual(model.listHeight, 360)
+        }
 
         // Non-RAM panels are not artificially capped by RAM row count.
         XCTAssertEqual(model.naturalListHeight(for: .battery), MonitorModel.maximumListHeight)

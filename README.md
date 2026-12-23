@@ -94,9 +94,9 @@ How Headroom stays light:
 ### CPU & Rootless GPU Monitoring
 
 <p align="center">
-  <img src="assets/screenshots/cpu.png" width="320" alt="Headroom CPU view with one-hour load chart and per-program share">
-  &nbsp;&nbsp;
-  <img src="assets/screenshots/gpu.png" width="320" alt="Headroom GPU view with driver statistics and rootless active GPU apps">
+  <img src="assets/screenshots/cpu.png" width="340" alt="Headroom CPU view with one-hour load chart and per-program share">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/gpu.png" width="340" alt="Headroom GPU view with driver statistics and rootless active GPU apps">
 </p>
 
 - **Consistent CPU percentages:** Per-program CPU usage is measured against all logical cores. On an 18-core Mac, one fully saturated core contributes roughly 5.6%.
@@ -133,9 +133,9 @@ How Headroom stays light:
 ### Chip Temperature & Read-Only Fan Telemetry
 
 <p align="center">
-  <img src="assets/screenshots/thermal.png" width="320" alt="Headroom Temperature view showing CPU and GPU maximum temperature curves">
-  &nbsp;&nbsp;
-  <img src="assets/screenshots/fans.png" width="320" alt="Headroom Fans view showing dual fan RPM history and observed peaks">
+  <img src="assets/screenshots/thermal.png" width="340" alt="Headroom Temperature view showing CPU and GPU maximum temperature curves">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/fans.png" width="340" alt="Headroom Fans view showing dual fan RPM history and observed peaks">
 </p>
 
 - **CPU & GPU maximums:** The menu bar displays the hottest CPU core above the hottest GPU sensor; the chart tracks both maxima over your chosen 15-minute to 4-hour window with type-validated SMC sensor discovery.

@@ -247,17 +247,26 @@ struct SettingsView: View {
                                    divider: true) {
                             spacingSlider($model.menuBarDotSpacing, setting: .dot)
                         }
-                        SettingRow(title: "Hover animation",
-                                   note: "Speed of the drop-down load preview when hovering over the dots.") {
-                            HStack(spacing: 8) {
-                                Slider(value: $model.dotHoverAnimationDuration,
-                                       in: DotHoverAnimation.range,
-                                       step: DotHoverAnimation.step)
-                                    .frame(width: 112)
-                                    .accessibilityLabel("Hover animation")
-                                Text(String(format: "%.2f s", model.dotHoverAnimationDuration))
-                                    .font(.system(size: 12, design: .monospaced))
-                                    .frame(width: 44, alignment: .trailing)
+                        SettingRow(title: "Hover load preview",
+                                   note: "Shows vertical 0–100% load axes when hovering over the menu bar dots.",
+                                   divider: model.dotHoverPreviewEnabled) {
+                            Switch(isOn: $model.dotHoverPreviewEnabled, accent: accent)
+                        }
+                        if model.dotHoverPreviewEnabled {
+                            SettingRow(title: "Hover animation",
+                                       note: "Drop speed for the vertical load preview. Set to Off for instant display.") {
+                                HStack(spacing: 8) {
+                                    Slider(value: $model.dotHoverAnimationDuration,
+                                           in: DotHoverAnimation.range,
+                                           step: DotHoverAnimation.step)
+                                        .frame(width: 112)
+                                        .accessibilityLabel("Hover animation")
+                                    Text(model.dotHoverAnimationDuration <= 0.001
+                                         ? "Off"
+                                         : String(format: "%.2f s", model.dotHoverAnimationDuration))
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .frame(width: 44, alignment: .trailing)
+                                }
                             }
                         }
                         if model.dotsHidden {

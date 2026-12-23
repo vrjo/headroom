@@ -207,8 +207,12 @@ private struct DotHoverGaugeView: View {
         .animation(.easeOut(duration: 0.12), value: session.hoveredDot)
         .onAppear {
             guard !session.isDropped else { return }
-            withAnimation(.easeOut(duration: session.animationDuration)) {
+            if session.animationDuration <= 0.001 {
                 session.isDropped = true
+            } else {
+                withAnimation(.easeOut(duration: session.animationDuration)) {
+                    session.isDropped = true
+                }
             }
         }
     }
@@ -374,6 +378,10 @@ final class DotHoverPreviewController {
     private var panelOpen: Bool { TransientPanel.shared.isOpen || FloatingWindow.shared.isOpen }
 
     func buttonPointerChanged(inside: Bool) {
+        guard model.dotHoverPreviewEnabled else {
+            if session != nil { teardownNow() }
+            return
+        }
         if inside {
             apply(machine.pointerEnteredOrMoved(overEligibleDot: eligible(), panelOpen: panelOpen))
             updateHoveredDotFromPointer()
@@ -475,6 +483,10 @@ final class DotHoverPreviewController {
         }
         retractWork?.cancel()
         let duration = model.dotHoverAnimationDuration
+        guard duration > 0.001 else {
+            teardownNow()
+            return
+        }
         withAnimation(.easeIn(duration: duration)) {
             state.isDropped = false
             state.hoveredDot = nil
