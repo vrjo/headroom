@@ -238,6 +238,25 @@ final class SnapshotTests: XCTestCase {
             XCTAssertEqual(model.fanHistory, recorded)
             let saved = try JSONDecoder().decode([MemorySample].self, from: Data(contentsOf: file))
             XCTAssertEqual(saved.map(\.fanReading), recorded)
+        } else if environment["HEADROOM_REAL_SCRUB"] == "1", model.history.count >= 30 {
+            model.metric = .ram
+            let total = model.history.count
+            let startIdx = max(0, total - 3)
+            let endIdx = max(0, total / 8)
+            let steps = 19
+            for step in 0..<steps {
+                let frac = Double(step) / Double(steps - 1)
+                let idx = Int(round(Double(startIdx) - frac * Double(startIdx - endIdx)))
+                model.togglePin(at: idx)
+                _ = try render(PopoverView(model: model), name: String(format: "ram-real-scrub-%02d", step), into: output)
+                model.togglePin(at: nil)
+            }
+            // Pick the highest-pressure moment in the middle of real history for ram-history.png
+            let searchRange = (total / 6)..<(total - total / 6)
+            let peakIdx = searchRange.max(by: { model.history[$0].used < model.history[$1].used }) ?? (total / 2)
+            model.togglePin(at: peakIdx)
+            _ = try render(PopoverView(model: model), name: "ram-real-held", into: output)
+            model.togglePin(at: nil)
         }
         // Deterministische Power-Zustände für die Sichtprüfung und Höhenparität.
         model.metric = .energy
