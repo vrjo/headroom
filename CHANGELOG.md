@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Vertical dot hover preview:** Hovering over the menu bar dots detaches them seamlessly onto aligned vertical 0–100% load axes underneath, with a subtle bar-and-dot hover highlight, bottom metric label (`RAM`, `CPU`, `GPU`), smooth opacity ramp in both directions, reverse retract animation on exit, and a configurable speed slider (`0.05 s–0.50 s`, default `0.20 s`) in Settings — without triggering background process scans.
+- **Optically balanced menu bar spacing:** Measures gaps between visible edges, sizes readouts by digit class with a 5-second shrink hold to prevent jitter, and rounds status item length to backing pixels.
+- **Smooth Settings reorder & native scrollbars:** Replaces hover-oscillating drag-and-drop with a direct drag gesture and static insertion line, adds native macOS scroll indicators with trailing content padding, and updates fresh-install defaults (order: Power, RAM, CPU, GPU, Battery, Temp, Fans; item spacing `7 pt`; dot spacing `2 pt`; battery history `3d`).
+- **Honest chart states across all 7 tabs:** Permanently reserves axis space and gridlines, shows `Live · collecting first reading` / `Building history` on fresh start, hides numeric Y scales until known, never bridges restart gaps, and distinguishes `Not available on this Mac` from `Sensor not responding`.
+- **Hardened & verified:** 236 automated unit tests; updated README with measured lightweight metrics and clean repository layout.
+
 ## 1.4.0 (2026-12-21)
 
 ### Highlights

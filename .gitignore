@@ -1,6 +1,10 @@
 .build/
+.swiftpm/
+.agent-runs/
 dist/
 *.app/
+*.xcuserstate
+xcuserdata/
 assets/makeicon
 assets/Headroom.iconset/
 .DS_Store
