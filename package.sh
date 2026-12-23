@@ -121,7 +121,11 @@ if [ -n "${SIGN_IDENTITY:-}" ]; then
 
     if [ -n "${NOTARY_PROFILE:-}" ]; then
         echo "==> Beglaubige bei Apple (dauert ein paar Minuten)…"
-        xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+        NOTARY_ARGS=(submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait)
+        if [ -n "${NOTARY_KEYCHAIN:-}" ]; then
+            NOTARY_ARGS+=(--keychain "$NOTARY_KEYCHAIN")
+        fi
+        xcrun notarytool "${NOTARY_ARGS[@]}"
         # Das Ticket ins Abbild heften, damit es auch offline anerkannt wird.
         xcrun stapler staple "$DMG"
         echo "==> Prüfung:"
@@ -141,6 +145,10 @@ VERIFY_MOUNT="$(hdiutil attach "$DMG" -readonly -noverify -noautoopen | \
     grep -o '/Volumes/.*' | head -1)"
 codesign --verify --strict --verbose=2 "$VERIFY_MOUNT/$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 codesign --verify --deep --strict --verbose=2 "$VERIFY_MOUNT/$APP"
+cmp -s LICENSE "$VERIFY_MOUNT/$APP/Contents/Resources/LICENSE" || {
+    echo "Fehler: LICENSE fehlt oder weicht im App-Bundle ab." >&2
+    exit 1
+}
 hdiutil detach "$VERIFY_MOUNT" >/dev/null
 VERIFY_MOUNT=""
 

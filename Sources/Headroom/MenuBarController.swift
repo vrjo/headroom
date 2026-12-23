@@ -338,6 +338,28 @@ final class MenuBarController: NSObject, ObservableObject {
                 battery: state.battery,
                 fans: state.fans
             ))
+            button.setAccessibilityCustomActions(layout.items.map { item in
+                let metric: Metric = switch item.segment {
+                case .ramDot: .ram
+                case .cpuDot: .cpu
+                case .gpuDot: .gpu
+                case .watts: .energy
+                case .temperature: .thermal
+                case .battery: .battery
+                case .fans: .fans
+                }
+                return NSAccessibilityCustomAction(name: "Open \(metric.label)") { [weak self] in
+                    guard let self else { return false }
+                    MainActor.assumeIsolated {
+                        if let dot = item.segment.dot {
+                            self.select(dot: dot)
+                        } else {
+                            self.select(metric: metric)
+                        }
+                    }
+                    return true
+                }
+            })
             button.toolTip = state.fans?.accessibilityLabel
         }
         pendingGroupAccessibility = work

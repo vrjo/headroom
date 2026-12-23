@@ -166,6 +166,11 @@ final class GPUSampler {
         var memoryUsed: UInt64 = 0
         var memoryAllocated: UInt64 = 0
 
+        var memoryPercent: Double? {
+            guard memoryAllocated > 0, memoryUsed <= memoryAllocated else { return nil }
+            return Double(memoryUsed) / Double(memoryAllocated) * 100
+        }
+
         var devicePercent: Double? { available ? utilization : nil }
         private(set) var hasRenderer = false
         private(set) var hasTiler = false
@@ -186,6 +191,13 @@ final class GPUSampler {
                 guard let value = number(key) else { return nil }
                 return UInt64(exactly: value)
             }
+            // Nur zusammengehörige Zähler summieren. Der Quotient wird in
+            // der Ansicht als ganzzahliger Prozentwert ausgegeben.
+            if let used = bytes("In use system memory"), let allocated = bytes("Alloc system memory"),
+               used <= allocated {
+                memoryUsed = saturatingAdd(memoryUsed, used)
+                memoryAllocated = saturatingAdd(memoryAllocated, allocated)
+            }
             guard let device = percent("Device Utilization %") else { return }
             available = true
             utilization = max(utilization, device)
@@ -196,14 +208,6 @@ final class GPUSampler {
             if let tiler = percent("Tiler Utilization %") {
                 tilerUtilization = max(tilerUtilization, tiler)
                 hasTiler = true
-            }
-
-            // Nur zusammengehörige Zähler summieren. Der Quotient wird in
-            // der Ansicht als ganzzahliger Prozentwert ausgegeben.
-            if let used = bytes("In use system memory"), let allocated = bytes("Alloc system memory"),
-               used <= allocated {
-                memoryUsed = saturatingAdd(memoryUsed, used)
-                memoryAllocated = saturatingAdd(memoryAllocated, allocated)
             }
         }
 

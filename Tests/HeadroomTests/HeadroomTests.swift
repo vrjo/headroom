@@ -4,6 +4,16 @@ import XCTest
 import Darwin
 @testable import Headroom
 
+// Each renderer can run first, or on its own, in a fresh test home.
+extension SnapshotTests {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        if let output = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] {
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+        }
+    }
+}
+
 final class DisplayLogicTests: XCTestCase {
     @MainActor
     func testTemperatureHistoryRoundTripAndScale() throws {
@@ -280,6 +290,14 @@ final class ProcessSafetyTests: XCTestCase {
     }
 }
 
+// The existing onboarding fixture supplies a simulated installer and client.
+// Give it an explicit supported OS even on pre-27 test hosts.
+extension ChargeLimitController {
+    convenience init(client: any ChargeLimitClient, installer: ChargeLimitInstallation, defaults: UserDefaults) {
+        self.init(client: client, installer: installer, defaults: defaults, supportsActivation: true)
+    }
+}
+
 @MainActor
 private final class LimitClientStub: ChargeLimitClient {
     var installation: ChargeLimitInstaller.Status = .ready
@@ -292,11 +310,27 @@ private final class LimitClientStub: ChargeLimitClient {
     var state = ChargeLimitHelperState(generation: 0, lifecycle: .idle, targetPercent: nil, battLimit: .init())
     var onApply: ((ChargeLimitHelperReply) async -> ChargeLimitHelperReply)?
 
-    func controller() -> ChargeLimitController {
+    var notifyChange: (@MainActor @Sendable () -> Void)?
+    var unreachable = false
+    var pendingRestore = false
+    var standaloneRestores = 0
+    var onRead: (() -> Void)?
+    let defaults = UserDefaults(suiteName: "Headroom.LimitTests." + UUID().uuidString)!
+
+    func controller(supported: Bool = true, revalidation: Duration = .seconds(60)) -> ChargeLimitController {
         let installer = ChargeLimitInstallation(checkStatus: { await self.check() },
-                                                installOrUpdate: { try await self.install() })
-        return ChargeLimitController(client: self, installer: installer, pollInterval: .milliseconds(10))
+                                                installOrUpdate: { try await self.install() },
+                                                repair: { try await self.install() },
+                                                restoreExisting: { await self.restoreStandalone() })
+        return ChargeLimitController(client: self, installer: installer, pollInterval: .milliseconds(10),
+                                     defaults: defaults, supportsActivation: supported,
+                                     revalidationInterval: revalidation) { [weak self] handler in
+            self?.notifyChange = handler
+            return { [weak self] in self?.notifyChange = nil }
+        }
     }
+
+    private func restoreStandalone() { standaloneRestores += 1 }
 
     private func check() -> ChargeLimitInstaller.Status {
         checks += 1
@@ -307,6 +341,7 @@ private final class LimitClientStub: ChargeLimitClient {
         prompts += 1
         if cancelInstall { throw CancellationError() }
         installation = .ready
+        unreachable = false
     }
 
     func report(_ lifecycle: JournalLifecycleState, target: Int = 60, actual: Int? = nil,
@@ -320,6 +355,8 @@ private final class LimitClientStub: ChargeLimitClient {
 
     func readState() async -> ChargeLimitHelperReply {
         reads += 1
+        onRead?()
+        if unreachable { return .init(error: .operationFailed) }
         return .init(state: state)
     }
 
@@ -334,7 +371,7 @@ private final class LimitClientStub: ChargeLimitClient {
     func disable(generation: UInt64) async -> ChargeLimitHelperReply {
         writes.append(nil)
         generations.append(generation)
-        report(.idle, generation: generation)
+        report(pendingRestore ? .restoring : .idle, generation: generation)
         return .init(state: state)
     }
 }
@@ -345,6 +382,241 @@ final class ChargeLimitControllerTests: XCTestCase {
             XCTAssertFalse(metric.showsBatteryDetails(available: false))
             XCTAssertEqual(metric.showsBatteryDetails(available: true), metric == .battery)
         }
+    }
+
+    @MainActor
+    func testUnsupportedOSBlocksSetupAndEditsButCanDisable() async {
+        let client = LimitClientStub()
+        client.installation = .missing
+        let limit = client.controller(supported: false)
+        limit.setVisible(true)
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "Requires macOS 27")
+        XCTAssertFalse(limit.shouldShowOnboarding)
+        XCTAssertFalse(limit.canRestore)
+        XCTAssertFalse(limit.canEdit)
+        limit.authorizeHelperInOneStep()
+        limit.adjustTargetFromAccessibility(77)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(limit.previewPercent, 60)
+        XCTAssertTrue(client.writes.isEmpty)
+        client.report(.active, target: 80, actual: 80)
+        client.installation = .ready
+        limit.refresh()
+        await limit.operation?.value
+        XCTAssertTrue(limit.canRestore)
+        limit.adjustTargetFromAccessibility(55)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(client.writes, [nil])
+        XCTAssertFalse(limit.isEnabled)
+        client.installation = .needsUpdate
+        limit.refresh()
+        await limit.operation?.value
+        limit.authorizeHelperInOneStep()
+        XCTAssertTrue(limit.canRestore)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(client.standaloneRestores, 1)
+        XCTAssertEqual(client.prompts, 0)
+        XCTAssertFalse(limit.canRestore)
+    }
+
+    @MainActor
+    func testUpdateAndEnableAdoptExistingLimitAndPersistOnlyReadback() async {
+        for installation in [ChargeLimitInstaller.Status.needsUpdate, .ready] {
+            let client = LimitClientStub()
+            client.installation = installation
+            client.report(.active, target: 80, actual: 80, generation: 101)
+            let limit = client.controller()
+            if installation == .needsUpdate {
+                limit.refresh()
+                await limit.operation?.value
+                XCTAssertEqual(limit.statusText, "Helper update required")
+                limit.authorizeHelperInOneStep()
+            } else {
+                // Enable before passive discovery finishes.
+                limit.toggle()
+            }
+            await limit.operation?.value
+            XCTAssertEqual(client.reads, 1)
+            XCTAssertTrue(client.writes.isEmpty)
+            XCTAssertTrue(limit.isEnabled)
+            XCTAssertEqual(limit.previewPercent, 80)
+            let restarted = client.controller()
+            XCTAssertEqual(restarted.targetPercent, 80)
+            XCTAssertTrue(restarted.isEnabled)
+            restarted.toggle()
+            await restarted.operation?.value
+            XCTAssertEqual(client.writes, [nil])
+            XCTAssertFalse(client.controller().isEnabled)
+            XCTAssertEqual(client.controller().targetPercent, 80)
+        }
+    }
+
+    @MainActor
+    func testInitialEnableWithUnregisteredDaemonAdoptsOwnedTargetAfterRepair() async {
+        let client = LimitClientStub()
+        client.unreachable = true
+        client.report(.active, target: 80, actual: 80)
+        let limit = client.controller()
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(client.prompts, 1)
+        XCTAssertEqual(client.reads, 2)
+        XCTAssertTrue(client.writes.isEmpty)
+        XCTAssertFalse(limit.needsUpdate)
+        XCTAssertTrue(limit.isEnabled)
+        XCTAssertEqual(limit.previewPercent, 80)
+    }
+
+    @MainActor
+    func testRepairAfterLostConnectionRequiresNewApplyAction() async {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        client.report(.active, target: 80, actual: 80)
+        limit.refresh()
+        await limit.operation?.value
+        client.unreachable = true
+        limit.adjustTargetFromAccessibility(70)
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "Helper update required")
+        XCTAssertEqual(client.prompts, 0)
+        XCTAssertTrue(client.writes.isEmpty)
+        limit.authorizeHelperInOneStep()
+        await limit.operation?.value
+        XCTAssertEqual(client.prompts, 1)
+        XCTAssertTrue(client.writes.isEmpty)
+        XCTAssertTrue(limit.hasPendingEdit)
+        XCTAssertEqual(limit.previewPercent, 70)
+        XCTAssertEqual(client.controller().targetPercent, 80)
+        limit.applyEdit()
+        await limit.operation?.value
+        XCTAssertEqual(client.writes, [70])
+        XCTAssertFalse(limit.hasPendingEdit)
+    }
+
+    @MainActor
+    func testRestoreRemainsAvailableOnNeedsUpdateWithoutDefaultsCache() async {
+        let client = LimitClientStub()
+        client.installation = .needsUpdate
+        let limit = client.controller(supported: true)
+        limit.setVisible(true)
+        await limit.operation?.value
+        XCTAssertTrue(limit.needsUpdate)
+        XCTAssertTrue(limit.canRestore)
+        limit.restore()
+        await limit.operation?.value
+        XCTAssertEqual(client.standaloneRestores, 1)
+        XCTAssertFalse(limit.needsUpdate)
+        XCTAssertEqual(limit.status, .off)
+    }
+
+    @MainActor
+    func testExternalDivergenceReReadsAndReleasesWritingLock() async {
+        let client = LimitClientStub()
+        let limit = client.controller(supported: true)
+        client.report(.active, target: 60, actual: 60)
+        limit.setVisible(true)
+        await limit.operation?.value
+        let readsBefore = client.reads
+
+        client.onApply = { [weak client] _ in
+            client?.report(.active, target: 60, actual: 75, override: true)
+            return .init(error: .externalDivergence)
+        }
+        limit.beginDrag()
+        limit.updatePreview(70)
+        limit.endDrag()
+        limit.applyEdit()
+        await limit.operation?.value
+
+        XCTAssertGreaterThan(client.reads, readsBefore)
+        XCTAssertNotNil(client.notifyChange)
+        // `writing` was released cleanly, so `hasPendingEdit` is true and a subsequent edit succeeds.
+        XCTAssertTrue(limit.hasPendingEdit)
+        client.onApply = nil
+        limit.beginDrag()
+        limit.updatePreview(75)
+        limit.endDrag()
+        await limit.operation?.value
+        XCTAssertEqual(client.writes, [70, 75])
+        XCTAssertFalse(limit.hasPendingEdit)
+    }
+
+    @MainActor
+    func testRestorationCannotBeCancelledBySliderOrAccessibility() async {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        limit.toggle()
+        await limit.operation?.value
+        client.pendingRestore = true
+        limit.beginDrag()
+        limit.toggle()
+        XCTAssertTrue(limit.isRestoring)
+        limit.adjustTargetFromAccessibility(71)
+        limit.endDrag()
+        await limit.operation?.value
+        XCTAssertTrue(limit.isRestoring)
+        XCTAssertFalse(limit.desiredEnabled)
+        XCTAssertTrue(limit.isEnabled)
+        limit.beginDrag()
+        limit.updatePreview(77)
+        limit.endDrag()
+        limit.adjustTargetFromAccessibility(75)
+        limit.toggle()
+        await limit.operation?.value
+        XCTAssertEqual(limit.previewPercent, 60)
+        XCTAssertEqual(client.writes, [60, nil])
+        client.report(.idle, generation: client.state.generation)
+        limit.refresh()
+        await limit.operation?.value
+        XCTAssertFalse(limit.isRestoring)
+        XCTAssertFalse(limit.isEnabled)
+    }
+
+    @MainActor
+    func testVisibleChangesAndFallbackRevalidateOnlyActiveLimit() async {
+        let client = LimitClientStub()
+        let limit = client.controller()
+        client.report(.active, actual: 60)
+        limit.setVisible(true)
+        await limit.operation?.value
+        client.report(.active, actual: 75, override: true)
+        XCTAssertNotNil(client.notifyChange)
+        client.notifyChange?()
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "macOS override")
+        client.report(.active, actual: 60)
+        limit.updateBattery(.init(available: true, charge: 60, onAC: true))
+        await limit.operation?.value
+        XCTAssertEqual(limit.statusText, "Holding at 60 %")
+        let delayed = client.notifyChange
+        limit.setVisible(false)
+        XCTAssertNil(client.notifyChange)
+        delayed?()
+        limit.updateBattery(.init(available: true, charge: 60, onAC: false))
+        await limit.operation?.value
+        XCTAssertEqual(client.reads, 3)
+
+        let fallback = client.controller(revalidation: .zero)
+        let reread = expectation(description: "visible fallback")
+        client.onRead = { [weak client] in
+            if client?.reads == 5 {
+                client?.report(.idle)
+                reread.fulfill()
+            }
+        }
+        fallback.setVisible(true)
+        await fulfillment(of: [reread], timeout: 2)
+        await fallback.operation?.value
+        XCTAssertEqual(fallback.status, .off)
+        XCTAssertNil(client.notifyChange)
+        fallback.updateBattery(.init(available: true, charge: 60, onAC: true))
+        await fallback.operation?.value
+        XCTAssertEqual(client.reads, 5)
+        XCTAssertTrue(client.writes.isEmpty)
     }
 
     @MainActor
@@ -387,6 +659,10 @@ final class ChargeLimitControllerTests: XCTestCase {
         limit.toggle()
         await limit.operation?.value
         XCTAssertEqual(client.prompts, 2)
+        XCTAssertTrue(client.writes.isEmpty)
+        XCTAssertFalse(limit.isEnabled)
+        limit.toggle()
+        await limit.operation?.value
         XCTAssertEqual(client.writes, [50])
         XCTAssertTrue(limit.isEnabled)
     }
@@ -418,7 +694,15 @@ final class ChargeLimitControllerTests: XCTestCase {
         client.installation = .needsUpdate
         limit.adjustTargetFromAccessibility(81)
         await limit.operation?.value
+        XCTAssertEqual(client.prompts, 0)
+        XCTAssertTrue(limit.needsUpdate)
+        limit.authorizeHelperInOneStep()
+        await limit.operation?.value
         XCTAssertEqual(client.prompts, 1)
+        XCTAssertEqual(client.writes, [60, 75])
+        XCTAssertTrue(limit.hasPendingEdit)
+        limit.applyEdit()
+        await limit.operation?.value
         XCTAssertEqual(limit.previewPercent, 80)
         limit.toggle()
         await limit.operation?.value
@@ -524,7 +808,7 @@ final class ChargeLimitControllerTests: XCTestCase {
         client.report(.restoring, actual: 60)
         limit.refresh()
         await limit.operation?.value
-        XCTAssertEqual(limit.statusText, "Applying 60 % (macOS ~1 min)…")
+        XCTAssertEqual(limit.statusText, "Restoring…")
         limit.setVisible(false)
         try await Task.sleep(for: .milliseconds(35))
         XCTAssertEqual(client.reads, 3)

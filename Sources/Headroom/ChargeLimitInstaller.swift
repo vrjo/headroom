@@ -73,9 +73,13 @@ struct ChargeLimitInstaller {
     var metadata: (String) -> Metadata? = Metadata.inspect
     var contents: (String) throws -> Data = { try Data(contentsOf: URL(fileURLWithPath: $0)) }
     var runAdministrator: (String) throws -> Void = execute
+    var supportsActivation = ChargeLimitPolicy.supportsActivation
 
     func checkStatus() -> Status {
-        guard let binary = metadata(Paths.binaryPath) else { return .missing }
+        guard let binary = metadata(Paths.binaryPath) else {
+            // A partial uninstall can leave an owned journal behind.
+            return metadata(Paths.journalPath) == nil ? .missing : .needsUpdate
+        }
         guard binary.matches(S_IFREG | 0o755),
               metadata(Paths.plistPath)?.matches(S_IFREG | 0o644) == true,
               metadata(Paths.supportDirectory)?.matches(S_IFDIR | 0o755) == true,
@@ -96,8 +100,19 @@ struct ChargeLimitInstaller {
         // process (or an installation completed by another window) needs no prompt,
         // unless force is requested to re-register a missing LaunchDaemon.
         guard force || checkStatus() != .ready else { return }
+        guard supportsActivation else { throw CocoaError(.featureUnsupported) }
         try runAdministrator(try Self.installPlan(payload()))
     }
+
+    // After an app update the old daemon may reject the new signing identity.
+    // Run only the signed restore command, without installing or registering a service.
+    func restoreExisting() throws {
+        guard metadata(Paths.journalPath)?.matches(S_IFREG | 0o600) == true else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        try runAdministrator(try Self.restorePlan(payload()))
+    }
+
     func uninstall(force: Bool = false) throws { try runAdministrator(Self.uninstallPlan(force: force)) }
 
     private static func execute(_ script: String) throws {
@@ -146,13 +161,8 @@ struct ChargeLimitInstaller {
         fi
         """
 
-    static func installPlan(_ payload: Payload) throws -> String {
-        let policy = try payload.policyData().base64EncodedString()
-        let plist = try payload.plist().base64EncodedString()
-        return """
-            \(preamble)
-            [ -d /Library/PrivilegedHelperTools ] || /usr/bin/install -d -o root -g wheel -m 0755 /Library/PrivilegedHelperTools
-            /usr/bin/install -d -o root -g wheel -m 0755 "$support"
+    private static func stageHelper(_ payload: Payload) -> String {
+        """
             stage=$(/usr/bin/mktemp -d "$support/.install.XXXXXXXX")
             trap '/bin/rm -rf "$stage"' EXIT
             source=\(quote(payload.source))
@@ -161,6 +171,26 @@ struct ChargeLimitInstaller {
             hash=$(/usr/bin/shasum -a 256 < "$stage/helper")
             [ "${hash%% *}" = "\(payload.digest(payload.binary))" ] || exit 1
             /usr/bin/codesign --verify --strict "$stage/helper"
+        """
+    }
+
+    static func restorePlan(_ payload: Payload) -> String {
+        """
+            \(preamble)
+            [ -f "$journal" ] && [ "$(/usr/bin/stat -f '%OLp' "$journal")" = 600 ] || exit 1
+            \(stageHelper(payload))
+            "$stage/helper" --restore-and-exit
+        """
+    }
+
+    static func installPlan(_ payload: Payload) throws -> String {
+        let policy = try payload.policyData().base64EncodedString()
+        let plist = try payload.plist().base64EncodedString()
+        return """
+            \(preamble)
+            [ -d /Library/PrivilegedHelperTools ] || /usr/bin/install -d -o root -g wheel -m 0755 /Library/PrivilegedHelperTools
+            /usr/bin/install -d -o root -g wheel -m 0755 "$support"
+            \(stageHelper(payload))
             printf %s '\(policy)' | /usr/bin/base64 -D > "$stage/policy"
             printf %s '\(plist)' | /usr/bin/base64 -D > "$stage/plist"
             /usr/bin/plutil -lint "$stage/plist"

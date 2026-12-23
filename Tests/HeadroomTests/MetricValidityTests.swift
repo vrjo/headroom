@@ -3,6 +3,66 @@ import XCTest
 @testable import Headroom
 
 final class MetricValidityTests: XCTestCase {
+    func testGPUMemoryRequiresAValidPairIndependentOfDeviceLoad() {
+        var gpu = GPUSampler.Reading()
+        gpu.include(["Device Utilization %": 0, "Alloc system memory": 128])
+        XCTAssertNil(gpu.memoryPercent)
+        gpu.include(["In use system memory": 0, "Alloc system memory": 0])
+        XCTAssertNil(gpu.memoryPercent)
+        gpu.include(["In use system memory": 129, "Alloc system memory": 128])
+        XCTAssertNil(gpu.memoryPercent)
+        gpu.include(["In use system memory": 0, "Alloc system memory": 128])
+        XCTAssertEqual(gpu.memoryPercent, 0)
+        var memoryOnly = GPUSampler.Reading()
+        memoryOnly.include(["In use system memory": 64, "Alloc system memory": 128])
+        XCTAssertNil(memoryOnly.devicePercent)
+        XCTAssertEqual(memoryOnly.memoryPercent, 50)
+    }
+
+    @MainActor
+    func testSharedHistoryAndMenuValuesSurviveMissingCPU() throws {
+        try withIsolatedMonitor { model, _ in
+            var point = model.sample
+            point.time = max(point.time, model.history.last?.time ?? .distantPast)
+            point.total = 1024
+            point.wired = 0
+            point.compressed = 0
+            point.level = .normal
+            point.swapRate = 0
+            @MainActor func tick(_ cpu: CPUSampler.Reading, _ gpu: GPUSampler.Reading) {
+                point.time.addTimeInterval(model.historyPointInterval + 5)
+                model.tickPressure(memory: point, cpu: cpu, gpu: gpu)
+            }
+            tick(.init(usagePercent: 80, measured: true), .init())
+            tick(.init(), .init(available: true, utilization: 45, memoryUsed: 0, memoryAllocated: 128))
+            let latest = try XCTUnwrap(model.history.last)
+            XCTAssertEqual(latest.time, point.time)
+            XCTAssertTrue(latest.vmAvailable)
+            XCTAssertNil(latest.cpuPercent)
+            XCTAssertEqual(latest.chartGPUPercent, 45)
+            XCTAssertEqual(latest.gpuMemoryPercent, 0)
+            let saved = try JSONEncoder().encode(latest)
+            XCTAssertEqual(try JSONDecoder().decode(MemorySample.self, from: saved).gpuMemoryPercent, 0)
+            XCTAssertNil(model.displayCPU)
+            XCTAssertEqual(model.displayGPU, 45)
+            XCTAssertEqual(model.sensorAvailability.missedIntervals(for: .cpu), 1)
+            XCTAssertEqual(StatusDot.ram.level(in: model.menuBar.dots), 0)
+            XCTAssertNil(StatusDot.cpu.level(in: model.menuBar.dots))
+            point.total = 0
+            tick(.init(usagePercent: 0, measured: true), .init())
+            XCTAssertNil(StatusDot.ram.level(in: model.menuBar.dots))
+            XCTAssertEqual(StatusDot.cpu.level(in: model.menuBar.dots), 0)
+            XCTAssertNil(model.displayGPU)
+            XCTAssertEqual(model.sensorAvailability.missedIntervals(for: .cpu), 0)
+            for percent: Double? in [nil, 0, 37, 101] {
+                point.cpuPercent = percent
+                let data = try JSONEncoder().encode(point)
+                let decoded = try JSONDecoder().decode(ChartHistoryPoint.self, from: data)
+                XCTAssertEqual(decoded.sample.cpuPercent, Band.validPercent(percent))
+            }
+        }
+    }
+
     func testHostSendRightsStayBalancedAcrossInitializationAndSampling() {
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }

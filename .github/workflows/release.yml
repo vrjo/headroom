@@ -15,14 +15,25 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Version aus dem Tag ableiten
+      - name: Version aus dem Tag ableiten und prüfen
         id: version
         run: |
-          # Bei einem Tag die Version daraus, bei manuellem Start ein Rückfallwert.
+          # Bei jedem Tag muss der Tag exakt refs/tags/v<VERSION> entsprechen.
+          FILE_VERSION="$(cat VERSION)"
           case "$GITHUB_REF" in
-            refs/tags/v*) echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT" ;;
-            *)            echo "value=$(cat VERSION)-dev" >> "$GITHUB_OUTPUT" ;;
+            refs/tags/*)
+              if [ "$GITHUB_REF" != "refs/tags/v${FILE_VERSION}" ]; then
+                echo "Fehler: Tag $GITHUB_REF stimmt nicht mit VERSION ($FILE_VERSION) überein (erwartet refs/tags/v${FILE_VERSION})." >&2
+                exit 1
+              fi
+              echo "value=$FILE_VERSION" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "value=${FILE_VERSION}-dev" >> "$GITHUB_OUTPUT"
+              ;;
           esac
 
       # Fehlt das Zertifikat, wird unbeglaubigt gebaut. Die Prüfung steht im Skript und
@@ -32,18 +43,39 @@ jobs:
         env:
           CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/build.keychain-db
         run: |
           [ -n "$CERTIFICATE" ] || { echo "Kein Zertifikat – unsigniert"; exit 0; }
           echo "$CERTIFICATE" | base64 --decode > /tmp/cert.p12
-          security create-keychain -p runner build.keychain
-          security default-keychain -s build.keychain
+          security create-keychain -p runner "$NOTARY_KEYCHAIN"
+          security default-keychain -s "$NOTARY_KEYCHAIN"
           # Ohne Suchliste findet codesign die Identität im neuen Schlüsselbund nicht.
-          security list-keychains -d user -s build.keychain login.keychain
-          security unlock-keychain -p runner build.keychain
-          security import /tmp/cert.p12 -k build.keychain \
+          security list-keychains -d user -s "$NOTARY_KEYCHAIN" login.keychain
+          security unlock-keychain -p runner "$NOTARY_KEYCHAIN"
+          security import /tmp/cert.p12 -k "$NOTARY_KEYCHAIN" \
               -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
+          security set-key-partition-list -S apple-tool:,apple: -s -k runner "$NOTARY_KEYCHAIN"
           rm -f /tmp/cert.p12
+
+      - name: Notarisierungs-Profil anlegen
+        env:
+          SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
+          NOTARY_PROFILE: ${{ secrets.NOTARY_PROFILE }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/build.keychain-db
+        run: |
+          [ -n "$NOTARY_PROFILE" ] || { echo "Kein Notarisierungs-Profil konfiguriert"; exit 0; }
+          if [ -z "$SIGN_IDENTITY" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$NOTARY_PASSWORD" ]; then
+            echo "Fehler: NOTARY_PROFILE gesetzt, aber SIGN_IDENTITY / APPLE_ID / APPLE_TEAM_ID / NOTARY_PASSWORD fehlen." >&2
+            exit 1
+          fi
+          xcrun notarytool store-credentials "$NOTARY_PROFILE" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$NOTARY_PASSWORD" \
+            --keychain "$NOTARY_KEYCHAIN"
 
       # Die Tests und der Bau laufen mit der ältesten auf macos-15 verfügbaren
       # Xcode-Toolchain (macos-14 wurde von GitHub eingestellt), im Swift-5-Modus
@@ -57,14 +89,25 @@ jobs:
           fi
           swift --version
 
-      - name: Tests
-        run: swift test
+      - name: Tests (isoliertes Home, keine übersprungenen Lifecycle-Tests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          TEST_HOME="$(mktemp -d)"
+          trap 'rm -rf "$TEST_HOME"' EXIT
+          HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" HEADROOM_SNAPSHOTS="$TEST_HOME/shots" \
+            swift test 2>&1 | tee /tmp/swift-test.log
+          if grep -E "Test Case '-\[HeadroomTests\.(MonitorLifecycleTests|HistoryPipelineTests|LightweightTests|MetricPreferencesTests|ProcessEnergyTests).*skipped" /tmp/swift-test.log; then
+            echo "Fehler: Erforderliche Lifecycle-/Verlaufs-Tests wurden übersprungen." >&2
+            exit 1
+          fi
 
       - name: Abbild bauen
         env:
           VERSION: ${{ steps.version.outputs.value }}
           SIGN_IDENTITY: ${{ secrets.SIGN_IDENTITY }}
           NOTARY_PROFILE: ${{ secrets.NOTARY_PROFILE }}
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/build.keychain-db
         run: ./package.sh
 
       - name: Prüfsumme
@@ -78,10 +121,10 @@ jobs:
           awk -v v="$VERSION" 'index($0, "## " v) == 1 {f=1; next} /^## /{f=0} f' \
               CHANGELOG.md > dist/NOTES.md
 
-      # Nur bei einem Tag: ein manueller Lauf prüft Bau und Paket, veröffentlicht aber
-      # nichts — GitHub-Releases verlangen einen Tag.
+      # Nur bei einem validierten Release-Tag: ein manueller Lauf auf einem Branch prüft
+      # Bau und Paket, veröffentlicht aber nichts — GitHub-Releases verlangen einen Tag.
       - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: |
             dist/*.dmg

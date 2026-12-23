@@ -33,7 +33,7 @@ struct Trace: View {
         }
         let inset: CGFloat = battery ? 34 : 5
         let top = model.chartTop
-        let bottom = battery ? charges.floor : 0
+        let bottom = battery ? ChargeHistory.floor(for: batterySlice) : 0
         let gap = battery ? ChargeHistory.gap : max(8, 3 * model.historyPointInterval)
         let tint = metric == .ram ? Nebula.accent(model.stateLevel) :
             (metric == .gpu ? Color(red: 0.73, green: 0.67, blue: 1) : Nebula.pClusterCurve)
@@ -45,7 +45,7 @@ struct Trace: View {
         let axis = samples.axis(endingAt: range.last.map(date) ?? model.sample.time,
                                 span: battery ? model.batteryHistorySpan.seconds : model.historySpan.seconds,
                                 date: date)
-        let breaks = battery ? model.chargeBreaks : []
+        let breaks = battery ? charges.breaks : []
         VStack(spacing: 6) {
             if battery {
                 HStack(spacing: 6) {

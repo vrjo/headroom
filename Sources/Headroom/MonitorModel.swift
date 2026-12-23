@@ -153,7 +153,7 @@ enum MenuBarSpacing: String {
     case dot = "menuBarDotSpacing"
 
     var range: ClosedRange<Double> { self == .item ? 2...20 : 2...16 }
-    var initial: Double { self == .item ? 7 : 2 }
+    var initial: Double { self == .item ? 10 : 2 }
 
     func normalized(_ value: Double) -> Double {
         guard value.isFinite else { return initial }
@@ -278,8 +278,8 @@ struct SwapHold {
 }
 
 struct DotColors: Equatable {
-    var memory = 0
-    var cpu = 0
+    var memory: Int?
+    var cpu: Int?
     var gpu: Int? = nil
     var swap: SwapState = .none
 
@@ -299,6 +299,32 @@ struct DotColors: Equatable {
 enum LoadScale {
     static func machine(_ percent: Double, cores: Int) -> Double {
         min(100, max(0, percent / Double(max(1, cores))))
+    }
+}
+
+struct QuitConfirmation {
+    let identities: Set<ProcessIdentity>
+    let armedAt: ContinuousClock.Instant
+
+    func isFresh(at now: ContinuousClock.Instant = .now) -> Bool {
+        let age = armedAt.duration(to: now)
+        return age >= .zero && age < .seconds(Tuning.forceArmWindow)
+    }
+}
+
+enum QuitIntent {
+    case graceful, confirmedForce, explicitForce
+
+    // nil means a graceful request. An empty set authorizes no signals.
+    func forceTargets(current: Set<ProcessIdentity>, confirmation: QuitConfirmation?,
+                      now: ContinuousClock.Instant = .now) -> Set<ProcessIdentity>? {
+        switch self {
+        case .graceful: return nil
+        case .explicitForce: return current
+        case .confirmedForce:
+            guard let confirmation, confirmation.isFresh(at: now) else { return nil }
+            return current.intersection(confirmation.identities)
+        }
     }
 }
 
@@ -390,6 +416,7 @@ final class MonitorModel: ObservableObject {
     /// Verlaufskurve je Gruppe, fertig auf 0…1 normiert. Einmal pro Messung berechnet
     /// statt bei jedem Bildaufbau.
     @Published private(set) var sparklines: [String: [Double]] = [:]
+    var detailSampleInterval: TimeInterval { radar.sampleInterval }
     /// Vollständiger Verlauf, aber nur für aufgeklappte Gruppen — für alle 24 auf
     /// Vorrat zu halten wäre Verschwendung.
     @Published private(set) var detailSeries: [String: [HistoryPoint]] = [:]
@@ -446,9 +473,6 @@ final class MonitorModel: ObservableObject {
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
     private(set) var chargeHistory = ChargeHistory()
-    // Charge points have an independent, slower cadence and can precede the
-    // first shared history row after waking.
-    private(set) var chargeBreaks: [Date] = []
     private(set) var activityHistory = ActivityHistory()
     /// Selected Battery chart timeframe (default 24h), persisted across launches.
     @Published var batteryHistorySpan: BatteryHistorySpan {
@@ -565,6 +589,10 @@ final class MonitorModel: ObservableObject {
             applyLaunchAtLogin()
         }
     }
+    @Published private(set) var loginItemProblem: String?
+    @Published private(set) var loginItemNeedsApproval = false
+    /// Optional scroll anchor used by deterministic Settings snapshot capture.
+    var settingsScrollTarget: String?
     @Published var historySpan: HistorySpan {
         didSet {
             defaults.set(historySpan.rawValue, forKey: "historySpan")
@@ -689,7 +717,7 @@ final class MonitorModel: ObservableObject {
             // Gleich einmal messen, sonst erschiene das Item erst mit dem nächsten
             // Temperatur-Tick.
             if showTemperature, thermalTimer == nil { thermalReading = sampleTemperature() }
-            updateTemperatureReadout()
+            updateTemperatureReadout(thermalReading)
         }
     }
     /// Der Ladestand in der Menüleiste.
@@ -877,6 +905,7 @@ final class MonitorModel: ObservableObject {
     }
 
     private let radar = LeakRadar()
+    private var pressureFile = HistoryFile(MonitorModel.historyFile)
     private let recorder = TimelineRecorder()
     private let notifier = Notifier()
     private let defaults = UserDefaults.standard
@@ -989,12 +1018,16 @@ final class MonitorModel: ObservableObject {
         listHeight = sharedHeight
 
         sample = sampler.sample()
-        history = Self.loadHistory()
-        chargeBreaks = history.filter(\.startsChartSegment).map(\.time) + [sample.time]
-        chargeHistory.restore(file: Self.chargeFile, history: history)
+        history = pressureFile.load([ChartHistoryPoint].self)?.map(\.sample) ?? []
+        chargeHistory.restore(file: Self.chargeFile, history: history, now: sample.time)
+        chargeHistory.recordBreak(at: sample.time)
         recorder.load()
         activityHistory.load()
         notifier.allowsTerminateActions = { [weak self] in self?.allowsProcessActions ?? false }
+        notifier.onQuit = { [weak self] identity in
+            guard let self, let entry = self.notificationTarget(for: identity) else { return }
+            self.scanner.terminate(entry, style: .graceful)
+        }
         notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
         if notifyOnPressure { notifier.requestAuthorization() }
@@ -1024,8 +1057,7 @@ final class MonitorModel: ObservableObject {
                 if self.metric == .ram { self.refreshTimeline() }
                 self.fanTachometers.reset()
                 self.nextPointStartsSegment = true
-                self.chargeBreaks.removeAll { now.timeIntervalSince($0) > ChargeHistory.retention }
-                self.chargeBreaks.append(now)
+                self.chargeHistory.recordBreak(at: now)
                 self.currentFanReading = nil
                 self.refreshFans()
                 self.resetGPUActivityTracking()
@@ -1088,16 +1120,20 @@ final class MonitorModel: ObservableObject {
     }
 
     private func tickPressure() {
-        var fresh = sampler.sample()
+        tickPressure(memory: sampler.sample(), cpu: cpuSampler.sample(), gpu: gpuSampler.sample())
+    }
 
+    func tickPressure(memory: MemorySample, cpu cpuReading: CPUSampler.Reading, gpu gpuReading: GPUSampler.Reading) {
+        var fresh = memory
         // Prozessor und Grafik im selben Takt — alle drei Kurven teilen sich damit
         // dieselben Zeitpunkte, und der Zeiger über dem Diagramm trifft immer einen
         // Messwert, egal welche Ansicht gerade gewählt ist.
-        let cpuReading = cpuSampler.sample()
-        let gpuReading = gpuSampler.sample()
-        fresh.cpuPercent = cpuReading.usagePercent
+        fresh.cpuPercent = cpuReading.measured ? Band.validPercent(cpuReading.usagePercent) : nil
+        sensorAvailability.record(.cpu, valid: fresh.cpuPercent != nil)
+        sensorAvailability.record(.ram, valid: fresh.vmAvailable)
         sensorAvailability.record(.gpu, valid: gpuReading.devicePercent != nil)
         fresh.chartGPUPercent = gpuReading.devicePercent
+        fresh.gpuMemoryPercent = gpuReading.memoryPercent
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
@@ -1121,7 +1157,7 @@ final class MonitorModel: ObservableObject {
         if thermalTimer == nil, showTemperature,
            tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
             thermalReading = sampleTemperature()
-            updateTemperatureReadout()
+            updateTemperatureReadout(thermalReading)
         }
 
         sensorAvailability.record(.energy, valid: power.systemTotal != nil,
@@ -1144,9 +1180,7 @@ final class MonitorModel: ObservableObject {
         if fresh.time < sample.time || fresh.time < (history.last?.time ?? .distantPast) {
             handleClockRollback(to: fresh.time)
         }
-        // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters — und nie
-        // die erste Prozessormessung, die mangels Vorwert eine erfundene Null ist.
-        let historyDue = cpuReading.measured && historySpan.due(at: fresh.time, after: history.last?.time)
+        let historyDue = historySpan.due(at: fresh.time, after: history.last?.time)
         refreshFans(at: fresh.time, historyDue: historyDue)
         if historyDue {
             TemperatureHistory.fillIfNeeded(&fresh, historyDue: historyDue,
@@ -1162,14 +1196,7 @@ final class MonitorModel: ObservableObject {
         }
         sample = fresh
 
-        // Bei geschlossener Temperatur-Ansicht bleibt von den teuren Messungen nur die
-        // Temperatur selbst übrig — für Verlauf und Menüleiste. Die Aufschlüsselung
-        // und der Takt stehen ausschließlich in jener Ansicht und werden deshalb auch
-        // nur dort gemessen. Ist sie offen, misst ihr eigener, feinerer Takt beides,
-        // und hier wäre es doppelt.
-        if cpuReading.measured {
-            updateSmoothedReadings(cpu: cpuReading.usagePercent, gpu: gpuReading.devicePercent)
-        }
+        updateSmoothedReadings(cpu: fresh.cpuPercent, gpu: fresh.chartGPUPercent)
         updateMenuBar(ram: fresh.level)
         updateWatts()
         // Auch im Takt, nicht nur bei Systemmeldungen: der Ladestand selbst ändert
@@ -1227,7 +1254,7 @@ final class MonitorModel: ObservableObject {
         }
         thermalReading = sampleTemperature(detailed: true)
         frequency = frequencySampler.sample()
-        updateTemperatureReadout()
+        updateTemperatureReadout(thermalReading)
     }
 
     // MARK: Glättung und Bänder
@@ -1242,20 +1269,21 @@ final class MonitorModel: ObservableObject {
     /// Das **Diagramm** greift weiter auf `sample` zu und zeichnet die ungeglätteten
     /// Sekundenwerte — die Kurve soll die Wahrheit zeigen; nur die Anzeigen, die man
     /// abliest, sollen nicht zittern.
-    @Published private(set) var displayCPU: Double = 0
-    @Published private(set) var displayGPU: Double = 0
-    var gpuPercentAvailable: Bool { gpu.devicePercent != nil }
+    @Published private(set) var displayCPU: Double?
+    @Published private(set) var displayGPU: Double?
 
-    private func updateSmoothedReadings(cpu: Double, gpu: Double?) {
-        func push(_ value: Double, into buffer: inout [Double]) -> Double {
+    private func updateSmoothedReadings(cpu: Double?, gpu: Double?) {
+        func push(_ value: Double?, into buffer: inout [Double]) -> Double? {
+            guard let value else {
+                buffer.removeAll(keepingCapacity: true)
+                return nil
+            }
             buffer.append(value)
             if buffer.count > Tuning.smoothingTicks { buffer.removeFirst() }
             return buffer.reduce(0, +) / Double(buffer.count)
         }
         displayCPU = push(cpu, into: &recentCPU)
-        if let gpu {
-            displayGPU = push(gpu, into: &recentGPU)
-        }
+        displayGPU = push(gpu, into: &recentGPU)
     }
 
     /// Der Wärmezustand fließt bewusst **nicht** mehr in die Menüleiste ein. Bis v1.1
@@ -1266,12 +1294,11 @@ final class MonitorModel: ObservableObject {
 
     private func updateMenuBar(ram: PressureLevel) {
         let floor = swapHold.floor(rate: sample.swapRate, at: sample.time)
-        let pressurePercent = sample.vmAvailable ? sample.pressurePercent : 0
-        let assessment = DotColors.memoryAssessment(pressurePercent: pressurePercent, level: ram,
+        let assessment = DotColors.memoryAssessment(pressurePercent: sample.pressurePercent, level: ram,
                                                     activeFloor: floor)
-        let next = DotColors(memory: assessment.memory,
-                             cpu: DotColors.intensity(displayCPU),
-                             gpu: gpu.devicePercent != nil ? DotColors.intensity(displayGPU) : nil,
+        let next = DotColors(memory: sample.vmAvailable ? assessment.memory : nil,
+                             cpu: displayCPU.map(DotColors.intensity),
+                             gpu: displayGPU.map(DotColors.intensity),
                              swap: assessment.swap)
         if menuBar.dots != next {
             menuBar.dots = next
@@ -1299,8 +1326,8 @@ final class MonitorModel: ObservableObject {
     /// **Ein Aussetzer ist keine Abwesenheit.** Jede Zeile hält ihren letzten guten Wert
     /// kurz fest; erst wenn beide dauerhaft schweigen, verschwindet das Item. Siehe
     /// `SensorHold`.
-    private func updateTemperatureReadout() {
-        guard showTemperature, thermalReading.available else {
+    func updateTemperatureReadout(_ thermalReading: ThermalSampler.Reading) {
+        guard showTemperature else {
             if menuBar.temperature != nil { menuBar.temperature = nil }
             return
         }
@@ -1467,23 +1494,16 @@ final class MonitorModel: ObservableObject {
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
         let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
+        let now = ContinuousClock.now
         if !forceArmed.isEmpty {
-            forceArmed = forceArmed.filter { groupID in
-                guard let targets = forceArmedTargets[groupID],
-                      !targets.isDisjoint(with: liveIdentities),
-                      armIsFresh(armedAt[groupID]) else {
-                    forceArmedTargets.removeValue(forKey: groupID)
-                    armedAt.removeValue(forKey: groupID)
-                    return false
-                }
-                return true
+            forceArmed = forceArmed.filter {
+                $0.value.isFresh(at: now) && !$0.value.identities.isDisjoint(with: liveIdentities)
             }
         }
         if !forceArmedProcesses.isEmpty {
             forceArmedProcesses = forceArmedProcesses.filter {
-                liveIdentities.contains($0) && armIsFresh(processArmedAt[$0])
+                liveIdentities.contains($0.key) && $0.value.isFresh(at: now)
             }
-            processArmedAt = processArmedAt.filter { forceArmedProcesses.contains($0.key) }
         }
         // Der Radar-Kontext kennt nur die Zusammenfassung nach Hersteller. Die eigenen
         // Programme werden mit und ohne Systemprozesse gleich gruppiert; trennte man
@@ -1546,7 +1566,7 @@ final class MonitorModel: ObservableObject {
     private func persistIfDue() {
         guard Date().timeIntervalSince(lastPersist) > 60 else { return }
         lastPersist = Date()
-        Self.saveHistory(history)
+        pressureFile.save(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save()
         activityHistory.save()
@@ -1690,14 +1710,13 @@ final class MonitorModel: ObservableObject {
         recorder.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
         activityHistory.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
         trimHistory()
-        Self.saveHistory(history)
+        pressureFile.save(history)
     }
 
     func handleClockRollback(to time: Date) {
         history.removeAll { $0.time > time }
         nextPointStartsSegment = true
-        chargeBreaks.removeAll { $0 > time }
-        chargeBreaks.append(time)
+        chargeHistory.recordBreak(at: time)
         lastPersist = .distantPast
         activityHistory.handleClockRollback(to: time)
         recorder.recordBreak(at: time)
@@ -1730,19 +1749,6 @@ final class MonitorModel: ObservableObject {
             .appendingPathComponent("pressure.json")
     }
 
-    private static func loadHistory() -> [MemorySample] {
-        guard let data = try? Data(contentsOf: historyFile),
-              let samples = try? JSONDecoder().decode([ChartHistoryPoint].self, from: data) else { return [] }
-        return samples.map(\.sample)
-    }
-
-    private static func saveHistory(_ samples: [MemorySample]) {
-        guard let data = try? JSONEncoder().encode(samples) else { return }
-        let file = historyFile
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
-    }
-
     func popoverClosed() {
         guard openSurfaceCount > 0 else { return }
         openSurfaceCount -= 1
@@ -1763,7 +1769,7 @@ final class MonitorModel: ObservableObject {
         updateThermalPolling()
         releaseTimeline()
         scheduleProcessTimer(interval: backgroundScanInterval)
-        Self.saveHistory(history)
+        pressureFile.save(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save()
         activityHistory.save()
@@ -1874,7 +1880,7 @@ final class MonitorModel: ObservableObject {
     /// Von beiden Fenstern nach jedem Anpassen gerufen. Ändert nur etwas, wenn der
     /// Platz wirklich ein anderer ist — sonst stieße jede Anpassung die nächste an.
     func fitListToScreen() {
-        guard programsExpanded,
+        guard page == .main, programsExpanded,
               let ceiling = ContentWindow.listCeiling(currentListHeight: effectiveListHeight)
         else { return }
         if abs(ceiling - screenListCeiling) > 1 { screenListCeiling = ceiling }
@@ -1903,15 +1909,14 @@ final class MonitorModel: ObservableObject {
     }
 
     func toggleExpansion(_ group: AppGroup) {
-        // Die aufgeklappten Verläufe sind Speicherverläufe.
-        guard metric == .ram, allowsProcessActions else { return }
+        guard metric == .ram || metric == .cpu, allowsProcessActions else { return }
         if expanded.contains(group.id) {
             expanded.remove(group.id)
             detailSeries.removeValue(forKey: group.id)
         } else {
             expanded.insert(group.id)
             // Verlauf erst beim Aufklappen holen.
-            detailSeries[group.id] = radar.history(for: group)
+            if metric == .ram { detailSeries[group.id] = radar.history(for: group) }
         }
     }
 
@@ -1919,140 +1924,114 @@ final class MonitorModel: ObservableObject {
         allowsProcessActions && group.killable && !isProtected(group)
     }
 
+    // A notification can outlive a grouping, visibility or protection change.
+    // The scanner rechecks kernel identity and UID immediately before signaling.
+    func notificationTarget(for identity: ProcessIdentity) -> ProcessEntry? {
+        guard let group = groups.first(where: { $0.processes.contains { $0.identity == identity } }),
+              showEverything || !group.isSystem, canTerminate(group),
+              let entry = group.processes.first(where: { $0.identity == identity }),
+              entry.killable, entry.uid == getuid() else { return nil }
+        return entry
+    }
+
     // MARK: Beenden
 
     /// Ob die Bestätigung für „Quit all“ offen steht. Im Modell, weil sie die
     /// Fensterhöhe ändert — siehe `Footer`.
+    private(set) var quitAllSnapshot: CloseEverything.Snapshot?
     @Published var confirmingQuitAll = false {
         didSet {
-            if confirmingQuitAll && !allowsProcessActions { confirmingQuitAll = false }
+            if !confirmingQuitAll || !allowsProcessActions {
+                quitAllSnapshot = nil
+                if confirmingQuitAll { confirmingQuitAll = false }
+            } else if !oldValue {
+                quitAllSnapshot = CloseEverything.snapshot()
+            }
         }
     }
 
-    /// Gruppen, für die bereits freundlich um Beenden gebeten wurde.
-    ///
-    /// Der nächste Druck auf denselben Knopf ist eine ausdrückliche Bestätigung für
-    /// den harten Abschuss — siehe `terminate(_:forced:)`. Der verzögerte Check unten
-    /// räumt den Status auf, falls das Programm inzwischen beendet wurde.
-    @Published private(set) var forceArmed: Set<String> = []
-    @Published private(set) var forceArmedProcesses: Set<ProcessIdentity> = []
-    private var forceArmedTargets: [String: Set<ProcessIdentity>] = [:]
-    /// Wann scharfgeschaltet wurde. **Eine Bestätigung verfällt** — nach
-    /// `Tuning.forceArmWindow` ist der nächste Klick wieder eine freundliche Bitte.
-    private var armedAt: [String: Date] = [:]
-    private var processArmedAt: [ProcessIdentity: Date] = [:]
-
-    private func armIsFresh(_ date: Date?) -> Bool {
-        date.map { Date().timeIntervalSince($0) < Tuning.forceArmWindow } ?? false
+    func confirmQuitAll(_ reviewed: CloseEverything.Snapshot) {
+        guard allowsProcessActions, confirmingQuitAll, quitAllSnapshot == reviewed else { return }
+        confirmingQuitAll = false
+        CloseEverything.run(reviewed)
     }
 
+    @Published private(set) var forceArmed: [String: QuitConfirmation] = [:]
+    @Published private(set) var forceArmedProcesses: [ProcessIdentity: QuitConfirmation] = [:]
+
     func isForceArmed(_ group: AppGroup) -> Bool {
-        forceArmed.contains(group.id) && armIsFresh(armedAt[group.id])
+        guard let confirmation = forceArmed[group.id], confirmation.isFresh() else { return false }
+        return group.processes.contains { confirmation.identities.contains($0.identity) }
     }
 
     func isForceArmed(_ entry: ProcessEntry) -> Bool {
-        forceArmedProcesses.contains(entry.identity) && armIsFresh(processArmedAt[entry.identity])
+        forceArmedProcesses[entry.identity]?.isFresh() == true
     }
 
     private func disarmAll() {
         forceArmed.removeAll()
-        forceArmedTargets.removeAll()
-        armedAt.removeAll()
         forceArmedProcesses.removeAll()
-        processArmedAt.removeAll()
     }
 
-    /// **Erst bitten, dann nachsehen.**
-    ///
-    /// Ein reguläres Beenden ist eine Bitte: die App darf noch fragen, ob gesichert
-    /// werden soll, und manche fragen ewig oder hören gar nicht zu. Bisher endete es
-    /// dann dort — der Knopf sah aus, als hätte er nichts getan.
-    ///
-    /// Der nächste Druck auf denselben Knopf zeigt den harten Weg ausdrücklich an.
-    /// **Von selbst abgeschossen wird nichts** — das kostet ungesicherte Arbeit, und
-    /// diese Entscheidung gehört dem Benutzer. Der spätere Check dient nur dazu, den
-    /// Status aufzuräumen, wenn die normale Beendigung erfolgreich war.
     private var quitGuard = QuitGuard()
     func pointerMovedInList() {
         quitGuard.pointerMoved(to: NSEvent.mouseLocation)
     }
 
-    func clickQuit(_ group: AppGroup, entry: ProcessEntry? = nil, forced: Bool) {
+    func clickQuit(_ group: AppGroup, entry: ProcessEntry? = nil, forced intent: QuitIntent) {
         guard allowsProcessActions else { return }
         let id = entry.map { "pid:\($0.identity)" } ?? "app:\(group.id)"
         guard quitGuard.permits(id, at: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime) else {
             NSSound.beep()
             return
         }
-        if let entry { terminate(entry, in: group, forced: forced) }
-        else { terminate(group, forced: forced) }
+        if let entry { terminate(entry, in: group, intent: intent) }
+        else { terminate(group, intent: intent) }
     }
 
+    // Keep older callers safe. Only an explicit UI intent bypasses confirmation.
     func terminate(_ group: AppGroup, forced: Bool) {
-        guard allowsProcessActions else { return }
-        guard canTerminate(group) else { return }
-        let targets = Set(group.processes.filter(\.killable).map(\.identity))
-        let requested: Int
-        if forced, isForceArmed(group), let armed = forceArmedTargets[group.id] {
-            // Nach einer freundlichen Bitte nur die damals vorgemerkten Prozesse
-            // abschießen. Ein inzwischen neu gestarteter Helfer derselben App ist ein
-            // anderer Prozess und gehört nicht zu dieser Bestätigung.
-            requested = group.processes
-                .filter { armed.contains($0.identity) }
-                .reduce(0) { count, entry in
-                    count + (scanner.terminate(entry, style: .forced) ? 1 : 0)
-                }
-        } else {
-            requested = scanner.terminate(group, style: forced ? .forced : .graceful)
-        }
-        scheduleRefresh()
-
-        guard !forced else {
-            forceArmed.remove(group.id)
-            forceArmedTargets.removeValue(forKey: group.id)
-            armedAt.removeValue(forKey: group.id)
-            return
-        }
-        guard requested > 0 else { return }
-        // Sofort scharfstellen: der zweite Druck ist die bewusste Bestätigung für
-        // SIGKILL. Die App bekommt trotzdem Zeit für Sicherungsdialoge; nur der Nutzer
-        // entscheidet, ob er diese mit dem nächsten Druck übergeht.
-        forceArmed.insert(group.id)
-        forceArmedTargets[group.id] = targets
-        armedAt[group.id] = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-            guard let self else { return }
-            // Nur der exakt vorgemerkte Prozess zählt; eine wiedervergebene PID nicht.
-            guard self.forceArmedTargets[group.id] == targets else { return }
-            let alive = targets.contains { $0.isCurrent(expectedUID: getuid()) }
-            if !alive {
-                self.forceArmed.remove(group.id)
-                self.forceArmedTargets.removeValue(forKey: group.id)
-                self.armedAt.removeValue(forKey: group.id)
-            }
-        }
+        terminate(group, intent: forced ? .confirmedForce : .graceful)
     }
 
     func terminate(_ entry: ProcessEntry, in group: AppGroup, forced: Bool) {
-        guard allowsProcessActions else { return }
-        guard !isProtected(group) else { return }
-        let requested = scanner.terminate(entry, style: forced ? .forced : .graceful)
-        scheduleRefresh()
-        if forced {
-            forceArmedProcesses.remove(entry.identity)
-            processArmedAt.removeValue(forKey: entry.identity)
-        } else if requested {
-            forceArmedProcesses.insert(entry.identity)
-            processArmedAt[entry.identity] = Date()
-            let identity = entry.identity
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-                guard let self else { return }
-                if !identity.isCurrent(expectedUID: getuid()) {
-                    self.forceArmedProcesses.remove(identity)
-                    self.processArmedAt.removeValue(forKey: identity)
-                }
-            }
+        terminate(entry, in: group, intent: forced ? .confirmedForce : .graceful)
+    }
+
+    private func currentGroup(_ displayed: AppGroup) -> AppGroup? {
+        guard canTerminate(displayed), var current = groups.first(where: { $0.id == displayed.id }),
+              canTerminate(current) else { return nil }
+        let reviewed = Set(displayed.processes.filter(\.killable).map(\.identity))
+        current.processes.removeAll { !reviewed.contains($0.identity) || !$0.killable }
+        return current.processes.isEmpty ? nil : current
+    }
+
+    func terminate(_ displayed: AppGroup, intent: QuitIntent) {
+        guard var group = currentGroup(displayed) else { return }
+        let targets = Set(group.processes.map(\.identity))
+        let confirmation = forceArmed.removeValue(forKey: group.id)
+        if let forced = intent.forceTargets(current: targets, confirmation: confirmation) {
+            group.processes.removeAll { !forced.contains($0.identity) }
+            guard !group.processes.isEmpty else { return }
+            scanner.terminate(group, style: .forced)
+        } else if scanner.terminate(group, style: .graceful) > 0 {
+            forceArmed[group.id] = QuitConfirmation(identities: targets, armedAt: .now)
         }
+        scheduleRefresh()
+    }
+
+    func terminate(_ entry: ProcessEntry, in displayed: AppGroup, intent: QuitIntent) {
+        guard let group = currentGroup(displayed),
+              let current = group.processes.first(where: { $0.identity == entry.identity }) else { return }
+        let confirmation = forceArmedProcesses.removeValue(forKey: current.identity)
+        let targets: Set = [current.identity]
+        if let forced = intent.forceTargets(current: targets, confirmation: confirmation) {
+            guard forced.contains(current.identity) else { return }
+            scanner.terminate(current, style: .forced)
+        } else if scanner.terminate(current, style: .graceful) {
+            forceArmedProcesses[current.identity] = QuitConfirmation(identities: targets, armedAt: .now)
+        }
+        scheduleRefresh()
     }
 
     /// Beendete Prozesse brauchen einen Moment, bis sie wirklich weg sind.
@@ -2067,12 +2046,52 @@ final class MonitorModel: ObservableObject {
 
     // MARK: Anmeldeobjekt
 
+    func refreshLoginItemStatus() {
+        updateLoginItemProblem(status: SMAppService.mainApp.status, registrationError: nil)
+    }
+
+    func updateLoginItemProblem(status: SMAppService.Status, registrationError: String?) {
+        guard launchAtLogin else {
+            if let registrationError {
+                loginItemNeedsApproval = true
+                loginItemProblem = "Headroom could not remove the login item (\(registrationError)). Check Login Items in System Settings."
+            } else if status == .enabled || status == .requiresApproval {
+                loginItemNeedsApproval = true
+                loginItemProblem = "Headroom is still registered in macOS Login Items. Disable it in System Settings \u{2192} Login Items."
+            } else {
+                loginItemProblem = nil
+                loginItemNeedsApproval = false
+            }
+            return
+        }
+        switch status {
+        case .enabled:
+            loginItemProblem = nil
+            loginItemNeedsApproval = false
+        case .requiresApproval:
+            loginItemNeedsApproval = true
+            loginItemProblem = "macOS requires your approval in System Settings \u{2192} Login Items before Headroom can launch at login."
+        case .notRegistered, .notFound:
+            loginItemNeedsApproval = true
+            if let registrationError {
+                loginItemProblem = "Headroom could not register as a login item (\(registrationError)). Check Login Items in System Settings."
+            } else {
+                loginItemProblem = "Headroom is not currently enabled in macOS Login Items."
+            }
+        @unknown default:
+            loginItemNeedsApproval = true
+            loginItemProblem = registrationError
+        }
+    }
+
     private func applyLaunchAtLogin() {
+        var registrationError: String?
         do {
             if launchAtLogin {
                 if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
             } else {
-                if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
+                let status = SMAppService.mainApp.status
+                if status == .enabled || status == .requiresApproval { try SMAppService.mainApp.unregister() }
             }
         } catch {
             // Die Anmeldung wurde abgelehnt. Der **Wunsch bleibt stehen** — Schalter wie
@@ -2080,12 +2099,14 @@ final class MonitorModel: ObservableObject {
             // zurückzusetzen hieße doppelt verlieren: `didSet` überschriebe die Ablage,
             // und der Neuversuch beim Start entfiele gleich mit. Genau daran ist der
             // Schalter früher gescheitert — einmal abgelehnt, für immer aus.
+            registrationError = error.localizedDescription
             NSLog("Headroom: Autostart nicht anzumelden: \(error.localizedDescription)")
         }
+        updateLoginItemProblem(status: SMAppService.mainApp.status, registrationError: registrationError)
     }
 
     func flushPersistence() {
-        Self.saveHistory(history)
+        pressureFile.save(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save(synchronously: true)
         activityHistory.save(synchronously: true)

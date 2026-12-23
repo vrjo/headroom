@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 /// Settings, in the program's own visual language rather than a system menu.
@@ -130,8 +131,9 @@ struct SettingsView: View {
                 .padding(.horizontal, 18)
                 .padding(.top, 18)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 22) {
                     group("HISTORY") {
                         SettingRow(
                             title: "Time span",
@@ -180,7 +182,8 @@ struct SettingsView: View {
                                         // Programm in der Menüleiste erreichbar bleibt.
                                         enabled: model.showsInMenuBar(metric)
                                             ? model.canDisableMenuBarMetric(metric)
-                                            : true
+                                            : true,
+                                        label: metricTitle(for: metric)
                                     )
                                 }
                                 .background(
@@ -250,8 +253,9 @@ struct SettingsView: View {
                         SettingRow(title: "Hover load preview",
                                    note: "Shows vertical 0–100% load axes when hovering over the menu bar dots.",
                                    divider: model.dotHoverPreviewEnabled) {
-                            Switch(isOn: $model.dotHoverPreviewEnabled, accent: accent)
+                            Switch(isOn: $model.dotHoverPreviewEnabled, accent: accent, label: "Hover load preview")
                         }
+                        .id("hoverPreview")
                         if model.dotHoverPreviewEnabled {
                             SettingRow(title: "Hover animation",
                                        note: "Drop speed for the vertical load preview. Set to Off for instant display.") {
@@ -265,7 +269,9 @@ struct SettingsView: View {
                                          ? "Off"
                                          : String(format: "%.2f s", model.dotHoverAnimationDuration))
                                         .font(.system(size: 12, design: .monospaced))
-                                        .frame(width: 44, alignment: .trailing)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                        .frame(width: 50, alignment: .trailing)
                                 }
                             }
                         }
@@ -289,21 +295,21 @@ struct SettingsView: View {
                             note: "Memory breakdown at the bottom of the RAM list.",
                             divider: true
                         ) {
-                            Switch(isOn: $model.showDetails, accent: accent)
+                            Switch(isOn: $model.showDetails, accent: accent, label: "Details panel")
                         }
                         SettingRow(
                             title: "System and background services",
                             note: "Apple's own daemons and agents. Most run as root and cannot be quit at all; the ones that belong to your login can, and \u{201C}Quit all\u{201D} includes them on purpose. Hidden by default because the list is long.",
                             divider: true
                         ) {
-                            Switch(isOn: $model.showEverything, accent: accent)
+                            Switch(isOn: $model.showEverything, accent: accent, label: "System and background services")
                         }
                         SettingRow(
                             title: "Group by vendor",
                             note: "Merges programs carrying the same developer signature — Claude and Claude Code become one row.",
                             divider: true
                         ) {
-                            Switch(isOn: $model.mergeByTeamID, accent: accent)
+                            Switch(isOn: $model.mergeByTeamID, accent: accent, label: "Group by vendor")
                         }
                         SettingRow(
                             title: "Program list on open",
@@ -322,7 +328,7 @@ struct SettingsView: View {
                             title: "Notify on elevated pressure",
                             note: "A notification when pressure first turns amber or red, naming the largest consumer. At most once every ten minutes."
                         ) {
-                            Switch(isOn: $model.notifyOnPressure, accent: accent)
+                            Switch(isOn: $model.notifyOnPressure, accent: accent, label: "Notify on elevated pressure")
                         }
                         // Ein Schalter auf „an“, hinter dem macOS jede Mitteilung verwirft,
                         // ist eine Lüge. Der Grund steht deshalb direkt darunter.
@@ -337,8 +343,35 @@ struct SettingsView: View {
                             title: "Launch at login",
                             note: "Registered with macOS once — it then appears under Login Items in System Settings. If registration is refused, Headroom retries at every start instead of silently giving up."
                         ) {
-                            Switch(isOn: $model.launchAtLogin, accent: accent)
+                            Switch(isOn: $model.launchAtLogin, accent: accent, label: "Launch at login")
                         }
+                        if let problem = model.loginItemProblem {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Hint(problem)
+                                Button {
+                                    SMAppService.openSystemSettingsLoginItems()
+                                } label: {
+                                    Text("Open Login Items")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Nebula.void)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(accent.opacity(0.85), in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.top, 10)
+                        }
+                    }
+                    .onAppear { model.refreshLoginItemStatus() }
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                        model.refreshLoginItemStatus()
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                        model.refreshLoginItemStatus()
+                    }
+                    .onHover { inside in
+                        if inside { model.refreshLoginItemStatus() }
                     }
 
                     group("PRIVACY") {
@@ -349,10 +382,16 @@ struct SettingsView: View {
                 .padding(.trailing, 16)
                 .padding(.bottom, 20)
             }
-            .scrollIndicators(.automatic)
-            .scrollIndicatorsFlash(onAppear: true)
+                .scrollIndicators(.automatic)
+                .scrollIndicatorsFlash(onAppear: true)
+                .onAppear {
+                    if let target = model.settingsScrollTarget {
+                        scrollProxy.scrollTo(target, anchor: .center)
+                    }
+                }
+            }
         }
-        .frame(width: 384, height: 580)
+        .frame(width: 384, height: FloatingWindow.clampedSecondaryHeight(preferred: 600))
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
         .onExitCommand {
@@ -534,19 +573,23 @@ private struct Segments<Value: Hashable>: View {
         HStack(spacing: 2) {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 let active = selection == option.1
-                Text(option.0)
-                    .font(.system(size: 12, weight: active ? .semibold : .regular))
-                    .foregroundStyle(active ? Nebula.void : Nebula.body)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        active ? AnyShapeStyle(accent.opacity(0.85)) : AnyShapeStyle(Color.clear),
-                        in: Capsule()
-                    )
-                    .contentShape(Capsule())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.16)) { selection = option.1 }
-                    }
+                Button {
+                    withAnimation(.easeOut(duration: 0.16)) { selection = option.1 }
+                } label: {
+                    Text(option.0)
+                        .font(.system(size: 12, weight: active ? .semibold : .regular))
+                        .foregroundStyle(active ? Nebula.void : Nebula.body)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            active ? AnyShapeStyle(accent.opacity(0.85)) : AnyShapeStyle(Color.clear),
+                            in: Capsule()
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .help("Select \(option.0)")
             }
         }
         .padding(2)

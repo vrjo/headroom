@@ -230,7 +230,7 @@ final class LightweightTests: XCTestCase {
         }
         model.menuBarItemSpacing = .nan
         model.menuBarDotSpacing = .infinity
-        XCTAssertEqual(model.menuBarItemSpacing, 7)
+        XCTAssertEqual(model.menuBarItemSpacing, 10)
         XCTAssertEqual(model.menuBarDotSpacing, 2)
         model.menuBarItemSpacing = 25
         model.menuBarDotSpacing = -1
@@ -253,7 +253,7 @@ final class LightweightTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        for (setting, initial, upper) in [(MenuBarSpacing.dot, 2.0, 16.0), (.item, 7.0, 20.0)] {
+        for (setting, initial, upper) in [(MenuBarSpacing.dot, 2.0, 16.0), (.item, 10.0, 20.0)] {
             XCTAssertEqual(setting.load(from: defaults), initial)
             for (input, expected) in [(-1.0, 2.0), (100, upper), (5.6, 6), (.nan, initial), (.infinity, initial)] {
                 defaults.set(input, forKey: setting.rawValue)
@@ -278,7 +278,7 @@ final class LightweightTests: XCTestCase {
         XCTAssertFalse(fresh.showTemperature)
         XCTAssertFalse(fresh.showFans)
         XCTAssertEqual(fresh.dotGap, 2)
-        XCTAssertEqual(fresh.itemGap, 7)
+        XCTAssertEqual(fresh.itemGap, 10)
         XCTAssertTrue(fresh.dotHoverPreviewEnabled)
         XCTAssertEqual(fresh.dotHoverAnimationDuration, 0.10, accuracy: 0.001)
         XCTAssertEqual(DotHoverAnimation.normalized(0.0), 0.0, accuracy: 0.001)

@@ -428,17 +428,33 @@ final class DotHoverPreviewController {
         panel.setFrame(next.windowFrame, display: true)
     }
 
+    private var effectiveAnimationDuration: Double {
+        Self.effectiveDuration(
+            configured: model.dotHoverAnimationDuration,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+    }
+
+    static func effectiveDuration(configured: Double, reduceMotion: Bool) -> Double {
+        reduceMotion ? 0 : configured
+    }
+
     private func apply(_ action: DotHoverStateMachine.Action, immediate: Bool = false) {
         guard action != .none else { return }
         dismissal?.cancel()
         dismissal = nil
+        let duration = effectiveAnimationDuration
         switch action {
         case .show:
             retractWork?.cancel()
             retractWork = nil
             if let existing = session, panel != nil {
                 if !existing.isDropped {
-                    withAnimation(.easeOut(duration: model.dotHoverAnimationDuration)) {
+                    if duration > 0.001 {
+                        withAnimation(.easeOut(duration: duration)) {
+                            existing.isDropped = true
+                        }
+                    } else {
                         existing.isDropped = true
                     }
                 }
@@ -467,7 +483,11 @@ final class DotHoverPreviewController {
             retractWork?.cancel()
             retractWork = nil
             if let existing = session, !existing.isDropped {
-                withAnimation(.easeOut(duration: model.dotHoverAnimationDuration)) {
+                if duration > 0.001 {
+                    withAnimation(.easeOut(duration: duration)) {
+                        existing.isDropped = true
+                    }
+                } else {
                     existing.isDropped = true
                 }
             }
@@ -482,7 +502,7 @@ final class DotHoverPreviewController {
             return
         }
         retractWork?.cancel()
-        let duration = model.dotHoverAnimationDuration
+        let duration = effectiveAnimationDuration
         guard duration > 0.001 else {
             teardownNow()
             return
@@ -515,7 +535,7 @@ final class DotHoverPreviewController {
         let initialHover = geometry.hit(atLocalX: NSEvent.mouseLocation.x - geometry.frame.minX)
         let state = DotHoverSessionState(snapshot: geometry, dots: model.menuBar.dots,
                                          hoveredDot: initialHover,
-                                         animationDuration: model.dotHoverAnimationDuration)
+                                         animationDuration: effectiveAnimationDuration)
         session = state
         onVisibilityChange(true)
         let window = DotHoverPanel(contentRect: geometry.windowFrame,

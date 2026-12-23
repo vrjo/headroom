@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2 (2026-12-23)
+
+- **Charge Limit safety & macOS 27 gating:** Restricts Charge Limit activation and helper installation to macOS 27+ (showing `Requires macOS 27` on older versions while keeping disable/restore reachable for existing installations). Separates helper updates from limit changes so updating Headroom never overwrites an active target (e.g. 80%) with the default 60%, locks the slider while restoring, and revalidates confirmed limits on external changes while Battery is open.
+- **Hardened Quit & history protection:** Revalidates app protection on the main actor before executing notification-triggered Quit, falls back to graceful termination if a 30-second Force Quit confirmation expires, binds Quit All strictly to the reviewed snapshot of apps, and protects `pressure.json` and `history.json` against corruption and unresolved I/O errors.
+- **Function & telemetry fixes:** Makes CPU rows expandable/collapsible alongside RAM, preserves menu bar temperature across transient single-sample misses via `SensorHold`, decouples shared history recording from CPU counter failures, renders `—` instead of `0%` for unavailable RAM/GPU memory readings, computes Battery Y-axis floor from the full visible slice with persisted restart/wake breaks, and plots expanded RAM detail charts by true timestamp with gap breaks.
+- **Window stability, accessibility & defaults:** Removes transient row-count caps from unified resizing, clamps the floating window to the visible screen frame on page changes, surfaces macOS Login Item approval/error hints with a direct System Settings button, converts switches/segments/headers/rows to accessible controls with tooltips (including Quit), raises muted text contrast to WCAG AA (≥ 4.5:1), honors Reduce Motion for the hover preview, adds a Hover Preview on/off toggle (`Off–0.50 s`), and updates fresh-install spacing defaults (`Item spacing: 10 pt`, `Dot spacing: 2 pt`).
+- **Packaging & Release CI:** Bundles the exact `LICENSE` (`MITNC-1.0`) inside `Headroom.app/Contents/Resources/` with DMG verification, uses full git history (`fetch-depth: 0`) for monotonic build numbers, validates tag-to-`VERSION` parity, runs CI tests with an isolated `CFFIXED_USER_HOME`, and provisions `notarytool` credentials cleanly from secrets.
+
 ## 1.4.1 (2026-12-23)
 
 - **Vertical dot hover preview:** Hovering over the menu bar dots detaches them seamlessly onto aligned vertical 0–100% load axes underneath, with a subtle bar-and-dot hover highlight, bottom metric label (`RAM`, `CPU`, `GPU`), smooth opacity ramp in both directions, reverse retract animation on exit, and a configurable speed slider (`0.05 s–0.50 s`, default `0.10 s`) in Settings — without triggering background process scans.

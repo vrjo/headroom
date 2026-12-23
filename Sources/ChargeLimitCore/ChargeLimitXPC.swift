@@ -26,7 +26,7 @@ public enum ChargeLimitXPCConstants {
 }
 
 public enum ChargeLimitHelperErrorCode: String, Codable, Sendable {
-    case unauthorized, invalidPercent, staleGeneration, externalDivergence
+    case unsupportedOS, unauthorized, invalidPercent, staleGeneration, externalDivergence
     case incompatibleJournal, unsupportedPreferences, operationFailed, restoreFailed
 }
 

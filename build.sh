@@ -36,6 +36,7 @@ cp .build/release/HeadroomLimitHelper "$APP/Contents/Library/LaunchServices/Head
 chmod 755 "$APP/Contents/Library/LaunchServices/HeadroomLimitHelper"
 cp .build/release/Headroom "$APP/Contents/MacOS/Headroom"
 cp assets/Headroom.icns "$APP/Contents/Resources/Headroom.icns"
+cp LICENSE "$APP/Contents/Resources/LICENSE"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

@@ -43,8 +43,8 @@ private final class BatteryFixture: ChargeLimitPreferenceStore, OwnershipJournal
         if failPost { throw HelperFailure.systemError }
     }
 
-    func service() -> HelperService {
-        HelperService(preferences: self, journal: self, notifier: self) { [self] in
+    func service(supported: Bool = true) -> HelperService {
+        HelperService(preferences: self, journal: self, notifier: self, supportsActivation: supported) { [self] in
             if broken { return PMSet.parse("malformed") }
             guard let observed else { return PMSet.parse("No battery level limits set") }
             return PMSet.parse("""
@@ -87,6 +87,42 @@ final class ChargeLimitHelperTests: XCTestCase {
         var received: Data?
         invoke { received = $0 }
         return try JSONDecoder().decode(ChargeLimitHelperReply.self, from: XCTUnwrap(received))
+    }
+
+    func testUnsupportedOSRejectsApplyButRecoversOwnedJournal() throws {
+        let store = BatteryFixture()
+        store.observed = 60
+        XCTAssertEqual(store.service().applyLimit(percent: 60, generation: 1).state?.lifecycle, .active)
+        let endpoint = HelperEndpoint(service: store.service(supported: false), lockDirectory: false) {}
+        let writes = store.writes
+        let saves = store.saves
+        XCTAssertEqual(try decoded { endpoint.applyLimit(percent: 75, generation: 99, reply: $0) }.error, .unsupportedOS)
+        XCTAssertEqual(store.writes, writes)
+        XCTAssertEqual(store.saves, saves)
+        XCTAssertEqual(try decoded(endpoint.readState).state?.targetPercent, 60)
+        XCTAssertEqual(try decoded { endpoint.disable(generation: 2, reply: $0) }.state?.lifecycle, .restoring)
+        store.observed = 80
+        XCTAssertEqual(try decoded(endpoint.readState).state?.lifecycle, .idle)
+        XCTAssertEqual(store.live, enabled(80))
+        XCTAssertNil(store.record)
+    }
+
+    func testUnsupportedInstallerAllowsOnlyStandaloneRecovery() throws {
+        let payload = Installer.Payload(source: "/bundle/HeadroomLimitHelper", binary: Data([42]),
+                                        policy: peer("/bundle/Headroom"))
+        var scripts = [String]()
+        let installer = Installer(payload: { payload }, metadata: { path in
+            path == Paths.journalPath ? .init(uid: 0, gid: 0, mode: S_IFREG | 0o600, links: 1) : nil
+        }, runAdministrator: { scripts.append($0) }, supportsActivation: false)
+        XCTAssertThrowsError(try installer.installOrUpdate())
+        XCTAssertThrowsError(try installer.installOrUpdate(force: true))
+        XCTAssertTrue(scripts.isEmpty)
+        try installer.restoreExisting()
+        let script = try XCTUnwrap(scripts.first)
+        XCTAssertTrue(script.contains("--restore-and-exit"))
+        XCTAssertTrue(script.contains(payload.digest(payload.binary)))
+        XCTAssertFalse(script.contains("launchctl"))
+        XCTAssertFalse(script.contains("install -d"))
     }
 
     func testFreshServiceAndExactSurface() throws {
@@ -366,7 +402,7 @@ extension ChargeLimitHelperTests {
         XCTAssertThrowsError(try journal.save(record))
         XCTAssertThrowsError(try journal.clear())
         let store = BatteryFixture()
-        let service = HelperService(preferences: store, journal: journal, notifier: store, snapshot: { .init() })
+        let service = HelperService(preferences: store, journal: journal, notifier: store, supportsActivation: true, snapshot: { .init() })
         XCTAssertNotNil(service.applyLimit(percent: 60, generation: 1).error)
         XCTAssertTrue(store.writes.isEmpty)
         XCTAssertEqual(try String(contentsOf: victim, encoding: .utf8), "null")
@@ -388,7 +424,7 @@ extension ChargeLimitHelperTests {
         var scripts = [String]()
         let installer = Installer(payload: { payload }, metadata: { path in
             modes[path].map { .init(uid: uid, gid: gid, mode: $0, links: 1) }
-        }, contents: { try XCTUnwrap(installed[$0]) }, runAdministrator: { scripts.append($0) })
+        }, contents: { try XCTUnwrap(installed[$0]) }, runAdministrator: { scripts.append($0) }, supportsActivation: true)
         XCTAssertEqual(installer.checkStatus(), .ready)
         for (path, mode) in modes {
             modes[path] = mode ^ 0o002
@@ -410,6 +446,8 @@ extension ChargeLimitHelperTests {
                                                           policy: peer("/bundle/Headroom", hash: 9)).plist()
         XCTAssertEqual(installer.checkStatus(), .needsUpdate)
         modes.removeValue(forKey: Paths.binaryPath)
+        XCTAssertEqual(installer.checkStatus(), .needsUpdate)
+        modes.removeValue(forKey: Paths.journalPath)
         XCTAssertEqual(installer.checkStatus(), .missing)
         XCTAssertTrue(scripts.isEmpty)
         try installer.installOrUpdate()
@@ -447,7 +485,7 @@ extension ChargeLimitHelperTests {
         let delete = try XCTUnwrap(remove.range(of: "/bin/rm -f"))
         XCTAssertLessThan(restore.upperBound, unload.lowerBound)
         XCTAssertLessThan(unload.upperBound, delete.lowerBound)
-        for script in [install, remove, force] {
+        for script in [install, remove, force, Installer.restorePlan(payload)] {
             XCTAssertFalse(script.contains("com.headroom.chargehelper"))
             let parser = Process()
             parser.executableURL = URL(fileURLWithPath: "/bin/sh")

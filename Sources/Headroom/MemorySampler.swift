@@ -29,7 +29,7 @@ struct MemorySample: Identifiable, Codable {
     private enum CodingKeys: String, CodingKey {
         case time, total, appMemory, wired, compressed, cachedFiles, free
         case fileBacked, swapTotal, swapUsed, swapRate, level
-        case cpuPercent, gpuPercent, thermal
+        case cpuPercent, gpuPercent, gpuMemoryPercent, thermal
         case fan1RPM, fan2RPM, fanBreakBefore
         case watts, dcInWatts, batteryPercent, cpuTemperature, gpuTemperature
     }
@@ -58,8 +58,9 @@ struct MemorySample: Identifiable, Codable {
 
     /// Vom Modell nach der Speichermessung eingetragen — Prozessor und Grafik teilen
     /// sich denselben Messpunkt, damit alle drei Diagramme dieselbe Zeitachse haben.
-    var cpuPercent: Double = 0
+    var cpuPercent: Double?
     var gpuPercent: Double = 0
+    var gpuMemoryPercent: Double?
     /// Leistungsaufnahme, sofern der Mac sie hergibt. Optional und **nachträglich**
     /// eingeführt: eine ältere `pressure.json` lädt unverändert weiter, ihre Punkte
     /// tragen nur keinen Wert. Die Kurve beginnt dann ehrlich lückig, statt Nullen zu
@@ -89,7 +90,7 @@ struct MemorySample: Identifiable, Codable {
     var thermal: PressureLevel = .normal
 
     /// Von Hand, damit `pressure.json` aus der Zeit vor der CPU/GPU-Erweiterung
-    /// lesbar bleibt — den fehlenden Feldern wird 0 unterstellt statt zu scheitern.
+    /// lesbar bleibt. Fehlende CPU-Werte bleiben Lücken.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         time = try c.decode(Date.self, forKey: .time)
@@ -107,8 +108,9 @@ struct MemorySample: Identifiable, Codable {
         func number(_ key: CodingKeys) -> Double? {
             try? c.decodeIfPresent(Double.self, forKey: key)
         }
-        cpuPercent = Band.validPercent(number(.cpuPercent)) ?? 0
+        cpuPercent = Band.validPercent(number(.cpuPercent))
         gpuPercent = Band.validPercent(number(.gpuPercent)) ?? 0
+        gpuMemoryPercent = Band.validPercent(number(.gpuMemoryPercent))
         thermal = try c.decodeIfPresent(PressureLevel.self, forKey: .thermal) ?? .normal
         // Beim Initialisieren laufen didSet-Beobachter nicht. Fehlerhafte
         // Einzelwerte dürfen weder die Skala noch den übrigen Verlauf zerstören.

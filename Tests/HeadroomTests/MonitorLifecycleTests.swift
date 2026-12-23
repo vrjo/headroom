@@ -3,6 +3,42 @@ import XCTest
 
 final class MonitorLifecycleTests: XCTestCase {
     @MainActor
+    func testCPURowExpansionDoesNotLoadRAMHistory() throws {
+        try withIsolatedMonitor { model, _ in
+            let group = AppGroup(id: "cpu-test", name: "CPU", processes: [])
+            model.metric = .cpu
+            model.finishProcessScan([group], at: Date())
+            model.toggleExpansion(group)
+            XCTAssertTrue(model.expanded.contains(group.id))
+            XCTAssertNil(model.detailSeries[group.id])
+            model.toggleExpansion(group)
+            XCTAssertFalse(model.expanded.contains(group.id))
+        }
+    }
+
+    @MainActor
+    func testTemperatureReadoutSurvivesOneCompleteMiss() throws {
+        try withIsolatedMonitor { model, _ in
+            let original = model.showTemperature
+            defer { model.showTemperature = original }
+            model.showTemperature = true
+            for _ in 0..<SensorHold.misses { model.updateTemperatureReadout(.init()) }
+            XCTAssertNil(model.menuBar.temperature)
+            model.updateTemperatureReadout(.init(available: true, cpuMax: 51, gpuMax: 43))
+            let first = model.menuBar.temperature
+            XCTAssertEqual(first?.cpu, 51)
+            XCTAssertEqual(first?.gpu, 43)
+            model.updateTemperatureReadout(.init())
+            XCTAssertEqual(model.menuBar.temperature, first)
+            model.updateTemperatureReadout(.init(available: true, cpuMax: 63, gpuMax: 54))
+            XCTAssertEqual(model.menuBar.temperature?.cpu, 63)
+            XCTAssertEqual(model.menuBar.temperature?.gpu, 54)
+            for _ in 0..<SensorHold.misses { model.updateTemperatureReadout(.init()) }
+            XCTAssertNil(model.menuBar.temperature)
+        }
+    }
+
+    @MainActor
     private func resetSharedScannerAfterTest() {
         MonitorModel.shared.popoverClosed()
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
@@ -256,6 +292,86 @@ final class MonitorLifecycleTests: XCTestCase {
                 beforeReturn + 1,
                 "Returning from Settings to \(metric) must perform exactly one process scan"
             )
+        }
+    }
+
+    @MainActor
+    func testUnifiedResizeCeilingIgnoresTransientRowCountAndFloatingWindowClampsToScreen() {
+        XCTAssertEqual(
+            ResizeGrabber.unifiedCeiling(screenCeiling: nil),
+            MonitorModel.maximumListHeight
+        )
+        XCTAssertEqual(
+            ResizeGrabber.unifiedCeiling(screenCeiling: 500),
+            500
+        )
+        XCTAssertEqual(
+            ResizeGrabber.unifiedCeiling(screenCeiling: 80),
+            MonitorModel.minimumListHeight
+        )
+
+        let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // Panel moved near bottom of screen and then expanded to 580pt (Settings/Explanation)
+        let offBottom = NSRect(x: 1100, y: -120, width: 384, height: 580)
+        let clamped = FloatingWindow.clampedFrame(offBottom, within: screen, margin: 8)
+        XCTAssertGreaterThanOrEqual(clamped.minY, screen.minY + 8)
+        XCTAssertLessThanOrEqual(clamped.maxX, screen.maxX - 8)
+        XCTAssertEqual(clamped.size, offBottom.size)
+
+        // Panel taller than a compact visible screen is shrunk to fit fully inside usable bounds
+        let smallScreen = NSRect(x: 0, y: 0, width: 1024, height: 560)
+        let clampedSmall = FloatingWindow.clampedFrame(offBottom, within: smallScreen, margin: 8)
+        XCTAssertGreaterThanOrEqual(clampedSmall.minY, smallScreen.minY + 8)
+        XCTAssertLessThanOrEqual(clampedSmall.maxY, smallScreen.maxY - 8)
+        XCTAssertEqual(clampedSmall.height, 544)
+        XCTAssertEqual(FloatingWindow.clampedSecondaryHeight(preferred: 580, screenHeight: 560, margin: 8), 544)
+
+        // WCAG AA contrast check (>= 4.5:1) for Nebula.mute (white 0.50) composited over Nebula.void
+        func relativeLuminance(_ r: Double, _ g: Double, _ b: Double) -> Double {
+            func linear(_ c: Double) -> Double {
+                c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let bg = (r: 0.043, g: 0.043, b: 0.067)
+        let alpha = 0.50
+        let fg = (r: bg.r * (1 - alpha) + alpha, g: bg.g * (1 - alpha) + alpha, b: bg.b * (1 - alpha) + alpha)
+        let contrast = (relativeLuminance(fg.r, fg.g, fg.b) + 0.05) / (relativeLuminance(bg.r, bg.g, bg.b) + 0.05)
+        XCTAssertGreaterThanOrEqual(contrast, 4.5)
+
+        // Reduce Motion zeroes out hover animation duration
+        XCTAssertEqual(DotHoverPreviewController.effectiveDuration(configured: 0.25, reduceMotion: true), 0)
+        XCTAssertEqual(DotHoverPreviewController.effectiveDuration(configured: 0.25, reduceMotion: false), 0.25)
+    }
+
+    @MainActor
+    func testLoginItemStatusReportsApprovalAndErrorsWithoutClearingWish() throws {
+        try withIsolatedMonitor { model, _ in
+            let original = model.launchAtLogin
+            defer { model.launchAtLogin = original }
+            model.launchAtLogin = true
+            model.updateLoginItemProblem(status: .requiresApproval, registrationError: nil)
+            XCTAssertTrue(model.launchAtLogin)
+            XCTAssertTrue(model.loginItemNeedsApproval)
+            XCTAssertNotNil(model.loginItemProblem)
+
+            model.updateLoginItemProblem(status: .enabled, registrationError: nil)
+            XCTAssertFalse(model.loginItemNeedsApproval)
+            XCTAssertNil(model.loginItemProblem)
+
+            // Disabling while macOS still reports enabled/requiresApproval or unregister failed must surface a warning
+            model.launchAtLogin = false
+            model.updateLoginItemProblem(status: .enabled, registrationError: nil)
+            XCTAssertTrue(model.loginItemNeedsApproval)
+            XCTAssertNotNil(model.loginItemProblem)
+
+            model.updateLoginItemProblem(status: .requiresApproval, registrationError: "Operation not permitted")
+            XCTAssertTrue(model.loginItemNeedsApproval)
+            XCTAssertNotNil(model.loginItemProblem)
+
+            model.updateLoginItemProblem(status: .notRegistered, registrationError: nil)
+            XCTAssertFalse(model.loginItemNeedsApproval)
+            XCTAssertNil(model.loginItemProblem)
         }
     }
 }

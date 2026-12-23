@@ -71,15 +71,19 @@ enum CloseEverything {
     /// So lange darf ein Programm um sein Leben bitten, bevor es abgeschossen wird.
     private static let graceSeconds: TimeInterval = 6
 
-    /// Wie viele Programme der Rundumschlag treffen würde. Für die Bestätigung.
-    static var targetCount: Int { targets().count }
+    struct Target: Hashable {
+        let identity: ProcessIdentity
+        let bundleIdentifier: String
+    }
 
-    /// Die Namen dessen, was danach wieder aufgeht — für den Satz in der Bestätigung,
-    /// aus derselben Prüfung wie das Wiederöffnen selbst.
-    static var relaunchNames: [String] {
+    typealias Snapshot = Set<Target>
+
+    static func relaunchNames(for snapshot: Snapshot) -> [String] {
         let running = NSWorkspace.shared.runningApplications
         return ["Headroom"] + extraRelaunchIdentifiers.compactMap { id in
-            running.first { $0.bundleIdentifier == id }?.localizedName
+            guard let target = snapshot.first(where: { $0.bundleIdentifier == id }) else { return nil }
+            return running.first { $0.processIdentifier == target.identity.pid &&
+                $0.bundleIdentifier == id && target.identity.isCurrent(expectedUID: getuid()) }?.localizedName
         }
     }
 
@@ -98,12 +102,6 @@ enum CloseEverything {
         let ownIdentifier: String
         let shieldedPIDs: Set<pid_t>
         let protectedBundleIDs: Set<String>
-    }
-
-    private struct CapturedTarget {
-        let app: NSRunningApplication
-        let bundleIdentifier: String
-        let identity: ProcessIdentity?
     }
 
     /// Reads the live kernel identity (PID + start time) for `pid` owned by `expectedUID`.
@@ -170,7 +168,7 @@ enum CloseEverything {
               !freshProtection.protectedBundleIDs.contains(bundleIdentifier) else {
             return false
         }
-        guard let capturedIdentity else { return false }
+        guard let capturedIdentity, capturedIdentity.pid == pid else { return false }
         return isIdentityCurrent(capturedIdentity)
     }
 
@@ -190,70 +188,67 @@ enum CloseEverything {
         )
     }
 
-    private static func targets() -> [NSRunningApplication] {
+    static func eligibleTarget(_ candidate: Candidate, protection: ProtectionContext,
+                               reviewed: Snapshot? = nil) -> Target? {
+        guard isEligible(candidate, protection: protection),
+              let identity = candidate.identity, identity.pid == candidate.pid,
+              let identifier = candidate.bundleIdentifier else { return nil }
+        let target = Target(identity: identity, bundleIdentifier: identifier)
+        guard reviewed?.contains(target) != false else { return nil }
+        return target
+    }
+
+    private static func targets(reviewed: Snapshot? = nil) -> [(Target, NSRunningApplication)] {
         let protection = freshProtectionContext()
-        return NSWorkspace.shared.runningApplications.filter { app in
+        return NSWorkspace.shared.runningApplications.compactMap { app in
             let candidate = Candidate(
                 pid: app.processIdentifier,
-                identity: nil,
+                identity: currentIdentity(for: app.processIdentifier),
                 bundleIdentifier: app.bundleIdentifier,
                 bundlePath: app.bundleURL?.path,
                 activationPolicy: app.activationPolicy,
                 responsiblePID: ProcessScanner.responsiblePID?(app.processIdentifier),
                 isTerminated: app.isTerminated
             )
-            return isEligible(candidate, protection: protection)
+            guard let target = eligibleTarget(candidate, protection: protection, reviewed: reviewed) else { return nil }
+            return (target, app)
         }
     }
 
-    /// Beendet alles, startet das Wiederöffnen-Skript und geht dann selbst.
-    static func run() {
-        guard MonitorModel.shared.allowsProcessActions else { return }
-        let apps = targets()
-        let running = NSWorkspace.shared.runningApplications
-        let reopen = [ownIdentifier] + extraRelaunchIdentifiers.filter { id in
-            running.contains { $0.bundleIdentifier == id && !shieldedOrExcluded($0, from: apps) }
-        }
-        let expectedUID = getuid()
-        var captured: [CapturedTarget] = []
-        captured.reserveCapacity(apps.count)
+    static func snapshot() -> Snapshot {
+        Set(targets().map { $0.0 })
+    }
 
-        for app in apps {
-            guard let identifier = app.bundleIdentifier else { continue }
-            let identity = currentIdentity(for: app.processIdentifier, expectedUID: expectedUID)
-            // Fresh protection check immediately before sending graceful terminate.
-            let fresh = freshProtectionContext()
-            guard shouldEscalate(
+    /// Intersect at both stages. An app skipped during the graceful pass
+    /// cannot re-enter the force pass, even if its protection is removed.
+    private static func terminate(_ reviewed: Snapshot, force: Bool) -> Snapshot {
+        guard MonitorModel.shared.allowsProcessActions else { return [] }
+        var sent = Snapshot()
+        for (target, app) in targets(reviewed: reviewed) {
+            guard app.bundleIdentifier == target.bundleIdentifier, shouldEscalate(
                 pid: app.processIdentifier,
-                bundleIdentifier: identifier,
-                capturedIdentity: identity,
+                bundleIdentifier: app.bundleIdentifier,
+                capturedIdentity: target.identity,
                 isTerminated: app.isTerminated,
-                freshProtection: fresh,
-                isIdentityCurrent: { $0.isCurrent(expectedUID: expectedUID) }
+                freshProtection: freshProtectionContext(),
+                isIdentityCurrent: { $0.isCurrent(expectedUID: getuid()) }
             ) else { continue }
-            captured.append(CapturedTarget(app: app, bundleIdentifier: identifier, identity: identity))
-            app.terminate()
+            if force { app.forceTerminate() } else { app.terminate() }
+            sent.insert(target)
         }
+        return sent
+    }
 
-        // Das Skript wird **vor** dem eigenen Ende gestartet und überlebt es: der
-        // Kindprozess wird beim Beenden an launchd weitergereicht, nicht mitgenommen.
-        // Anders ginge es nicht — wer sich selbst beendet, kann sich nicht selbst
-        // wieder öffnen.
+    static func run(_ reviewed: Snapshot) {
+        guard MonitorModel.shared.allowsProcessActions else { return }
+        let sent = terminate(reviewed, force: false)
+        let reopen = [ownIdentifier] + extraRelaunchIdentifiers.filter { id in
+            sent.contains { $0.bundleIdentifier == id }
+        }
         launchRelaunchScript(reopen)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + graceSeconds) {
-            let fresh = freshProtectionContext()
-            for target in captured {
-                guard shouldEscalate(
-                    pid: target.app.processIdentifier,
-                    bundleIdentifier: target.bundleIdentifier,
-                    capturedIdentity: target.identity,
-                    isTerminated: target.app.isTerminated,
-                    freshProtection: fresh,
-                    isIdentityCurrent: { $0.isCurrent(expectedUID: expectedUID) }
-                ) else { continue }
-                target.app.forceTerminate()
-            }
+            _ = terminate(sent, force: true)
             // Kurz Luft lassen, damit die letzten wirklich weg sind, bevor Headroom
             // geht — sonst stünde das Skript vor einem halb geräumten Feld.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -265,12 +260,6 @@ enum CloseEverything {
                 MonitorModel.shared.quit()
             }
         }
-    }
-
-    /// Wieder geöffnet wird nur, was auch beendet wurde — ein geschütztes Programm
-    /// läuft ja weiter.
-    private static func shieldedOrExcluded(_ app: NSRunningApplication, from targets: [NSRunningApplication]) -> Bool {
-        !targets.contains { $0.processIdentifier == app.processIdentifier }
     }
 
     private static func launchRelaunchScript(_ identifiers: [String]) {

@@ -25,6 +25,7 @@ struct BatterySpanPicker: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Battery history \(span.label)")
                 .accessibilityAddTraits(active ? .isSelected : [])
+                .help("Show \(span.label) battery history")
             }
         }
         .padding(1.5)
@@ -209,42 +210,47 @@ struct GPUProcessList: View {
                             let isOpen = expanded.contains(group.id)
                             let rateMS = (Double(group.gpuTimeNS) / 1e6) / interval
                             VStack(alignment: .leading, spacing: 2) {
-                                ZStack(alignment: .leading) {
-                                    ActivityBar(share: Double(group.gpuTimeNS) / peak)
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "chevron.down")
-                                            .font(.system(size: 7, weight: .bold))
-                                            .foregroundStyle(Nebula.mute)
-                                            .rotationEffect(.degrees(isOpen ? 0 : -90))
-                                            .frame(width: 9)
-
-                                        if let icon = group.icon {
-                                            Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                                        } else {
-                                            Image(systemName: "square.stack.3d.up")
-                                                .font(.system(size: 11))
-                                                .foregroundStyle(Nebula.mute)
-                                                .frame(width: 18)
-                                        }
-
-                                        Text(group.name)
-                                            .font(.system(size: 12))
-                                            .foregroundStyle(Nebula.ink)
-                                            .lineLimit(1)
-
-                                        Spacer(minLength: 6)
-
-                                        Text(String(format: "%.0f ms/s", rateMS))
-                                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                                            .foregroundStyle(Nebula.ink)
-                                    }
-                                    .padding(.horizontal, 8)
-                                }
-                                .frame(height: 28)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
+                                Button {
                                     if isOpen { expanded.remove(group.id) } else { expanded.insert(group.id) }
+                                } label: {
+                                    ZStack(alignment: .leading) {
+                                        ActivityBar(share: Double(group.gpuTimeNS) / peak)
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 7, weight: .bold))
+                                                .foregroundStyle(Nebula.mute)
+                                                .rotationEffect(.degrees(isOpen ? 0 : -90))
+                                                .frame(width: 9)
+
+                                            if let icon = group.icon {
+                                                Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                                            } else {
+                                                Image(systemName: "square.stack.3d.up")
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(Nebula.mute)
+                                                    .frame(width: 18)
+                                            }
+
+                                            Text(group.name)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Nebula.ink)
+                                                .lineLimit(1)
+
+                                            Spacer(minLength: 6)
+
+                                            Text(String(format: "%.0f ms/s", rateMS))
+                                                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                                .foregroundStyle(Nebula.ink)
+                                        }
+                                        .padding(.horizontal, 8)
+                                    }
+                                    .frame(height: 28)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(group.name), \(String(format: "%.0f ms/s", rateMS))")
+                                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                                .help(isOpen ? "Collapse \(group.name)" : "Expand \(group.name)")
 
                                 if isOpen {
                                     VStack(alignment: .leading, spacing: 3) {
@@ -315,44 +321,49 @@ struct PowerBreakdownList: View {
                     let key = row.groupID.isEmpty ? "\(row.pid)" : row.groupID
                     let isOpen = expanded.contains(key)
                     VStack(alignment: .leading, spacing: 2) {
-                        ZStack(alignment: .leading) {
-                            ActivityBar(share: row.watts / peak)
-                            HStack(spacing: 8) {
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 7, weight: .bold))
-                                    .foregroundStyle(Nebula.mute)
-                                    .rotationEffect(.degrees(isOpen ? 0 : -90))
-                                    .frame(width: 9)
-
-                                if let icon = row.icon {
-                                    Image(nsImage: icon).resizable().frame(width: 18, height: 18)
-                                } else {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(Nebula.mute)
-                                        .frame(width: 18)
-                                }
-
-                                Text(row.name)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(Nebula.ink)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-
-                                Spacer(minLength: 6)
-
-                                Text(ProcessEnergyFormat.watts(row.watts))
-                                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(Nebula.ink)
-                                    .fixedSize()
-                            }
-                            .padding(.horizontal, 8)
-                        }
-                        .frame(height: 28)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
+                        Button {
                             if isOpen { expanded.remove(key) } else { expanded.insert(key) }
+                        } label: {
+                            ZStack(alignment: .leading) {
+                                ActivityBar(share: row.watts / peak)
+                                HStack(spacing: 8) {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 7, weight: .bold))
+                                        .foregroundStyle(Nebula.mute)
+                                        .rotationEffect(.degrees(isOpen ? 0 : -90))
+                                        .frame(width: 9)
+
+                                    if let icon = row.icon {
+                                        Image(nsImage: icon).resizable().frame(width: 18, height: 18)
+                                    } else {
+                                        Image(systemName: "bolt.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(Nebula.mute)
+                                            .frame(width: 18)
+                                    }
+
+                                    Text(row.name)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Nebula.ink)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+
+                                    Spacer(minLength: 6)
+
+                                    Text(ProcessEnergyFormat.watts(row.watts))
+                                        .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(Nebula.ink)
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 8)
+                            }
+                            .frame(height: 28)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(row.name), \(ProcessEnergyFormat.watts(row.watts))")
+                        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                        .help(isOpen ? "Collapse \(row.name)" : "Expand \(row.name)")
 
                         if isOpen {
                             VStack(alignment: .leading, spacing: 3) {

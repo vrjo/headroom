@@ -184,6 +184,27 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
     /// Fenster darf verschoben werden, und nach dem Verschieben gehört die Lage dem
     /// Benutzer. AppKit hielte bei einer Größenänderung die untere Kante fest, das
     /// Fenster wüchse also nach oben.
+    /// Clamps a panel frame inside `visibleFrame` (shrinking size if taller/wider than the usable screen)
+    /// while preserving the top-left corner where space permits.
+    static func clampedFrame(_ frame: NSRect, within visibleFrame: NSRect, margin: CGFloat = 8) -> NSRect {
+        let usable = visibleFrame.insetBy(dx: margin, dy: margin)
+        guard usable.width > 0, usable.height > 0 else { return frame }
+        var result = frame
+        result.size.width = min(result.size.width, usable.width)
+        result.size.height = min(result.size.height, usable.height)
+        if result.maxX > usable.maxX { result.origin.x = usable.maxX - result.width }
+        if result.minX < usable.minX { result.origin.x = usable.minX }
+        if result.minY < usable.minY { result.origin.y = usable.minY }
+        if result.maxY > usable.maxY { result.origin.y = usable.maxY - result.height }
+        return result
+    }
+
+    static func clampedSecondaryHeight(preferred: CGFloat, screenHeight: CGFloat? = nil, margin: CGFloat = 8) -> CGFloat {
+        let available = (screenHeight ?? NSScreen.main?.visibleFrame.height ?? 900) - margin * 2
+        guard available > 0 else { return preferred }
+        return min(preferred, max(240, available))
+    }
+
     private func fitToContent(remaining: Int) {
         fitScheduled = false
         guard let panel, let controller else { return }
@@ -198,9 +219,22 @@ final class FloatingWindow: NSObject, ObservableObject, NSWindowDelegate {
             panel.setFrameTopLeftPoint(topLeft)
             repositioning = false
         }
+        if let screen = panel.screen ?? NSScreen.main {
+            let clamped = Self.clampedFrame(panel.frame, within: screen.visibleFrame)
+            if abs(clamped.origin.x - panel.frame.origin.x) > 0.5
+                || abs(clamped.origin.y - panel.frame.origin.y) > 0.5
+                || abs(clamped.size.width - panel.frame.size.width) > 0.5
+                || abs(clamped.size.height - panel.frame.size.height) > 0.5 {
+                repositioning = true
+                panel.setFrame(clamped, display: true)
+                repositioning = false
+            }
+        }
         // Passt das Fenster nicht mehr auf den Bildschirm, gibt die Liste nach —
-        // auch beim ersten Öffnen, wenn die gespeicherte Höhe bereits gesetzt ist.
-        MonitorModel.shared.fitListToScreen()
+        // nur auf der Hauptseite, die tatsächlich eine Liste enthält.
+        if MonitorModel.shared.page == .main {
+            MonitorModel.shared.fitListToScreen()
+        }
         if changed && remaining > 0 {
             scheduleFit(remaining: remaining - 1)
         }

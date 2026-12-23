@@ -4,7 +4,7 @@
 
 # Headroom
 
-**An ultra-lightweight native macOS menu bar monitor for memory pressure, CPU, GPU, power, battery, thermals and fans.**
+**An ultra-lightweight native macOS menu bar system monitor for Apple Silicon — real memory pressure, CPU, GPU, power, battery, thermals and fans.**
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
@@ -37,7 +37,7 @@ Headroom keeps real memory pressure, processor and graphics load, live wattage, 
 
 Headroom is built in pure native Swift with zero third-party dependencies and zero background monitoring daemons. Every subsystem is designed to do nothing when the window is closed and to read only the exact kernel and hardware counters it needs.
 
-| Metric | Headroom (v1.4.1, measured) |
+| Metric | Headroom (v1.4.2, measured) |
 |---|---|
 | App bundle size | **7.6 MB** (5.1 MB binary) |
 | Memory footprint, idle (`phys_footprint`) | **~37 MB** |
@@ -81,6 +81,8 @@ How Headroom stays light:
 ### Time Scrubbing Across History
 
 <p align="center">
+  <img src="assets/time-scrubbing.gif" width="340" alt="Headroom time scrubbing across RAM history with live app list reordering">
+  &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="assets/screenshots/ram-history.png" width="340" alt="Headroom RAM view pinned to a historical critical pressure spike with Return to Live pill">
 </p>
 
@@ -126,7 +128,7 @@ How Headroom stays light:
 - **At-a-glance menu bar status:** Displays charge percentage as plain text beside the wattage — green while holding or rising, amber when the battery is assisting the adapter under load, and red below 20%.
 - **Dedicated long-range battery history:** Tracks charging, discharging and steady phases separately from the shorter system charts, with **12h**, **24h**, **3d** (default) and **7d** pills directly above the graph. Stored locally up to 14 days and 4,096 observations.
 - **Battery health & adapter details:** Shows cycle count, voltage, temperature and the connected adapter's live figures.
-- **Charge Limit (macOS 27):** A single slider sets a target between 50% and 80% (default 60%). Choose **Enable** to apply it. On mains power, lowering the target asks macOS to let the battery drain to the target and hold there; raising it requests charging again. **Disable** automatically restores your previous Apple setting.
+- **Charge Limit (macOS 27+):** Strictly gated to macOS 27 or later (earlier macOS versions display `Requires macOS 27` with no install prompt). A single slider sets a target between 50% and 80% (default 60%). Choose **Enable** to apply it. On mains power, lowering the target asks macOS to let the battery drain to the target and hold there; raising it requests charging again. App updates separate helper repair from limit changes so an active target is never overwritten, and **Disable** automatically restores your previous Apple setting.
 
 ---
 
@@ -148,12 +150,14 @@ How Headroom stays light:
 ### Menu Bar Indicators, Hover Preview & Customization
 
 <p align="center">
-  <img src="assets/screenshots/settings.png" width="340" alt="Headroom Settings view with history time span, reorderable Menu Bar items and spacing sliders">
+  <img src="assets/hover-preview.gif" width="340" alt="Headroom menu bar dots smoothly dropping onto vertical 0 to 100 percent load axes on hover">
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="assets/screenshots/settings.png" width="340" alt="Headroom Settings view with history time span, reorderable Menu Bar items, spacing sliders and hover preview toggle">
 </p>
 
 - **Three independent load dots (RAM, CPU, GPU):** Grouped inside a single compact menu bar item alongside Power, Battery, Temperature and Fans. Each dot shifts smoothly from cyan to red with load; a hollow RAM dot indicates active swapping, and a muted grey GPU dot indicates unavailable driver readings.
-- **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Adjust the drop/retract speed from `0.05 s` to `0.50 s` (default `0.10 s`) in Settings — with zero background process scans triggered by hovering.
-- **Optically balanced menu bar spacing:** Gaps are measured between visible edges rather than padded cells, and readouts size dynamically by digit class (`8W` / `88W` / `888W`, `8%` / `88%` / `100%`) with a 5-second shrink hold. Fine-tune Item spacing (default `7 pt`) and Dot spacing (default `2 pt`) in Settings.
+- **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Toggle **Hover load preview** on or off in Settings and adjust the drop/retract speed from `Off` (instant) to `0.50 s` (default `0.10 s`), automatically honoring macOS **Reduce Motion** — with zero background process scans triggered by hovering.
+- **Optically balanced menu bar spacing:** Gaps are measured between visible edges rather than padded cells, and readouts size dynamically by digit class (`8W` / `88W` / `888W`, `8%` / `88%` / `100%`) with a 5-second shrink hold. Fine-tune Item spacing (default `10 pt`) and Dot spacing (default `2 pt`) in Settings.
 - **Synced menu bar and tab order:** Drag rows smoothly in **Settings -> Menu Bar** (with a static insertion line and arrow buttons) to reorder all 7 metrics. Default order is **Power, RAM, CPU, GPU, Battery, Temp, Fans**, synced across the menu bar, tabs, horizontal trackpad swipe and VoiceOver.
 - **Zero data collection:** Headroom contains no networking code — not disabled, completely absent. Verify it yourself: `grep -r URLSession Sources/` returns nothing.
 
@@ -221,7 +225,7 @@ git clone https://github.com/vrjo/headroom.git
 cd headroom
 ./build.sh      # builds Headroom.app
 ./package.sh    # builds dist/Headroom-<version>.dmg (reads VERSION)
-swift test      # runs the unit test suite (236 tests)
+TEST_HOME=$(mktemp -d) && HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" HEADROOM_SNAPSHOTS="$TEST_HOME/shots" swift test  # runs all 259 unit tests isolated
 ```
 
 ### Requirements
@@ -301,7 +305,7 @@ No document names, no window titles, no network access. Delete the folder at any
 
 ## Contributing
 
-Issues and pull requests are welcome. The codebase is ~17,100 lines of dependency-free Swift with 236 unit tests and thorough comments — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process grouping, the leak radar and time scrubbing work under the hood.
+Issues and pull requests are welcome. The codebase is pure dependency-free Swift with 259 unit tests and thorough comments — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process grouping, the leak radar and time scrubbing work under the hood.
 
 ## License
 

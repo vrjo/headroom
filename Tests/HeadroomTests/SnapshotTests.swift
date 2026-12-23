@@ -36,6 +36,7 @@ final class SnapshotTests: XCTestCase {
         // A fresh isolated home gets ten minutes of simulated points. Preserve
         // any existing data supplied for a real-history snapshot.
         let seed = !FileManager.default.fileExists(atPath: file.path)
+        var seededLastTime: Date?
         if seed {
             let start = Date().addingTimeInterval(-604)
             let points = (0..<150).map { i -> MemorySample in
@@ -60,6 +61,7 @@ final class SnapshotTests: XCTestCase {
                 point.fan2RPM = max(0, 4100 - 100 * abs(60 - i))
                 return point
             }
+            seededLastTime = points.last?.time
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(points).write(to: file, options: .withoutOverwriting)
             // Also seed a RAM timeline snapshot matching sample 60 so ram-held exercises
@@ -67,28 +69,56 @@ final class SnapshotTests: XCTestCase {
             let timelineURL = support.appendingPathComponent(name).appendingPathComponent("timeline.json")
             if !FileManager.default.fileExists(atPath: timelineURL.path) {
                 let recorder = TimelineRecorder(fileURL: timelineURL)
-                let seededTime = points[60].time
-                let seededGroups: [AppGroup] = [
-                    AppGroup(
-                        id: "com.apple.Safari",
-                        name: "Safari",
-                        processes: [ProcessEntry(
-                            identity: ProcessIdentity(pid: 9001, startedAtMicroseconds: 1),
-                            name: "Safari", path: "/Applications/Safari.app/Contents/MacOS/Safari",
-                            footprint: 9_500_000_000, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true
-                        )]
-                    ),
-                    AppGroup(
-                        id: "com.example.exited",
-                        name: "Historical Only App",
-                        processes: [ProcessEntry(
-                            identity: ProcessIdentity(pid: 9002, startedAtMicroseconds: 1),
-                            name: "Historical Only App", path: "/Applications/Historical.app/Contents/MacOS/Historical",
-                            footprint: 1_200_000_000, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true
-                        )]
-                    )
+                let scrubSnapshots: [(Int, [(String, String, UInt64, pid_t)])] = [
+                    (20, [
+                        ("com.apple.Safari", "Safari", 4_200_000_000, 9011),
+                        ("com.microsoft.VSCode", "Code", 3_100_000_000, 9012),
+                        ("com.apple.dt.Xcode", "Xcode", 2_400_000_000, 9013),
+                        ("com.apple.Terminal", "Terminal", 900_000_000, 9014)
+                    ]),
+                    (40, [
+                        ("com.apple.dt.Xcode", "Xcode", 6_800_000_000, 9021),
+                        ("com.apple.Safari", "Safari", 4_900_000_000, 9022),
+                        ("com.microsoft.VSCode", "Code", 3_400_000_000, 9023),
+                        ("com.apple.Terminal", "Terminal", 1_100_000_000, 9024)
+                    ]),
+                    (60, [
+                        ("com.apple.Safari", "Safari", 9_500_000_000, 9001),
+                        ("com.example.exited", "Historical Only App", 1_200_000_000, 9002)
+                    ]),
+                    (85, [
+                        ("com.microsoft.VSCode", "Code", 5_600_000_000, 9031),
+                        ("com.apple.Safari", "Safari", 4_100_000_000, 9032),
+                        ("com.apple.dt.Xcode", "Xcode", 3_300_000_000, 9033),
+                        ("com.apple.Preview", "Preview", 1_400_000_000, 9034)
+                    ]),
+                    (110, [
+                        ("com.apple.Safari", "Safari", 3_800_000_000, 9041),
+                        ("com.apple.Preview", "Preview", 2_900_000_000, 9042),
+                        ("com.microsoft.VSCode", "Code", 2_200_000_000, 9043),
+                        ("com.apple.Terminal", "Terminal", 850_000_000, 9044)
+                    ]),
+                    (130, [
+                        ("com.apple.dt.Xcode", "Xcode", 4_400_000_000, 9051),
+                        ("com.microsoft.VSCode", "Code", 3_600_000_000, 9052),
+                        ("com.apple.Safari", "Safari", 2_700_000_000, 9053),
+                        ("com.apple.Terminal", "Terminal", 700_000_000, 9054)
+                    ])
                 ]
-                recorder.record(seededGroups, context: "ram-system:false-team:true", at: seededTime)
+                for (idx, entries) in scrubSnapshots {
+                    let groups = entries.map { id, appName, footprint, pid in
+                        AppGroup(
+                            id: id,
+                            name: appName,
+                            processes: [ProcessEntry(
+                                identity: ProcessIdentity(pid: pid, startedAtMicroseconds: 1),
+                                name: appName, path: "/Applications/\(appName).app/Contents/MacOS/\(appName)",
+                                footprint: footprint, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true
+                            )]
+                        )
+                    }
+                    recorder.record(groups, context: "ram-system:false-team:true", at: points[idx].time)
+                }
                 recorder.save(synchronously: true)
             }
         }
@@ -96,7 +126,7 @@ final class SnapshotTests: XCTestCase {
         if seed {
             XCTAssertEqual(model.fanHistory.first?.first, 0)
             XCTAssertEqual(try XCTUnwrap(model.fanHistory.dropFirst(60).first).second, 4100)
-            XCTAssertNotEqual(model.currentFanReading?.time, model.history.last?.time)
+            XCTAssertNotEqual(model.currentFanReading?.time, seededLastTime)
         }
         let scenarios: [(String, [(Int?, Int?)])] = [
             ("off", [(0, 0), (0, 0), (0, 0)]),
@@ -124,6 +154,16 @@ final class SnapshotTests: XCTestCase {
         model.programsExpanded = true
         try await Task.sleep(for: .seconds(4))
 
+        // Uniform compact height matching Settings (600 pt -> 768×1200 px @ 2x) across all 8 views.
+        let targetCompactHeight: CGFloat = FloatingWindow.clampedSecondaryHeight(preferred: 600)
+        model.metric = .ram
+        let probeHost = NSHostingView(rootView: PopoverView(model: model))
+        probeHost.layoutSubtreeIfNeeded()
+        let initialChrome = probeHost.fittingSize.height - model.effectiveListHeight
+        let savedListHeight = model.listHeight
+        model.listHeight = max(MonitorModel.minimumListHeight, targetCompactHeight - initialChrome)
+        defer { model.listHeight = savedListHeight }
+
         var baseline: NSSize?
         var baselineChromeHeight: CGFloat?
         for metric in Metric.allCases {
@@ -136,6 +176,7 @@ final class SnapshotTests: XCTestCase {
                 baselineChromeHeight = chromeHeight
             }
             XCTAssertEqual(size.width, 384)
+            XCTAssertEqual(size.height, targetCompactHeight, accuracy: 2.0, metric.rawValue)
             XCTAssertEqual(chromeHeight, try XCTUnwrap(baselineChromeHeight), accuracy: 0.5, metric.rawValue)
             let pinned = try render(PopoverView(model: model, floating: true),
                                     name: "floating-" + metric.rawValue, into: output)
@@ -143,6 +184,14 @@ final class SnapshotTests: XCTestCase {
         }
         if seed {
             model.metric = .ram
+            // Scrub smoothly backwards in time from live toward earlier history
+            let scrubIndices = [138, 132, 126, 120, 114, 108, 102, 96, 90, 84, 78, 72, 66, 60, 52, 44, 36, 28, 20]
+            for (step, scrubIndex) in scrubIndices.enumerated() {
+                model.togglePin(at: scrubIndex)
+                let scrubSize = try render(PopoverView(model: model), name: String(format: "ram-scrub-%02d", step), into: output)
+                XCTAssertEqual(scrubSize, baseline)
+                model.togglePin(at: nil)
+            }
             model.togglePin(at: 60)
             let selected = model.history[try XCTUnwrap(model.pinnedIndex)]
             XCTAssertEqual(selected.used, 13 << 30)
@@ -265,12 +314,22 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(restoredSize.height - model.effectiveListHeight,
                        try XCTUnwrap(baselineChromeHeight), accuracy: 0.5, "energy-populated-default")
         model.metric = .ram
+        model.menuBarItemSpacing = 10
+        model.menuBarDotSpacing = 2
+        model.dotHoverPreviewEnabled = true
+        model.dotHoverAnimationDuration = 0.10
+        model.settingsScrollTarget = "hoverPreview"
         model.page = .settings
         settle(1)
-        try render(PopoverView(model: model), name: "settings", into: output)
+        let settingsSize = try render(PopoverView(model: model), name: "settings", into: output)
+        XCTAssertEqual(settingsSize.width, 384, "settings")
+        XCTAssertEqual(settingsSize.height, targetCompactHeight, accuracy: 2.0, "settings")
+        model.settingsScrollTarget = nil
         model.page = .explanation
         settle(1)
-        try render(PopoverView(model: model), name: "explanation", into: output)
+        let explanationSize = try render(PopoverView(model: model), name: "explanation", into: output)
+        XCTAssertEqual(explanationSize.width, 384, "explanation")
+        XCTAssertEqual(explanationSize.height, targetCompactHeight, accuracy: 2.0, "explanation")
         model.page = .main
         model.popoverClosed()
     }

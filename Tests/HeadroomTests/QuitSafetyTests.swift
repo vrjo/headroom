@@ -30,6 +30,105 @@ final class QuitSafetyTests: XCTestCase {
         )
     }
 
+    func testNotificationQuitRechecksLiveGroupProtectionAndVisibility() throws {
+        try withIsolatedMonitor { model, _ in
+            let protected = model.protectedGroups
+            defer { model.protectedGroups = protected }
+            let identity = ProcessIdentity(pid: 200_001, startedAtMicroseconds: 1)
+            func entry(_ id: ProcessIdentity, killable: Bool = true) -> ProcessEntry {
+                ProcessEntry(identity: id, name: "Test", path: "", footprint: 0, cpuPercent: 0,
+                             uid: getuid(), ppid: 1, killable: killable)
+            }
+            var group = AppGroup(id: "vendor", name: "Test", processes: [entry(identity)], memberIDs: ["app"])
+            model.protectedGroups = []
+            model.finishProcessScan([group], at: Date())
+            XCTAssertEqual(model.notificationTarget(for: identity)?.identity, identity)
+            model.protectedGroups = ["app"]
+            XCTAssertNil(model.notificationTarget(for: identity))
+            model.protectedGroups = ["vendor"]
+            XCTAssertNil(model.notificationTarget(for: identity))
+            model.protectedGroups = []
+            group.isSystem = true
+            model.finishProcessScan([group], at: Date())
+            XCTAssertNil(model.notificationTarget(for: identity))
+            model.showEverything = true
+            model.finishProcessScan([group], at: Date())
+            XCTAssertNotNil(model.notificationTarget(for: identity))
+            model.finishProcessScan(nil, at: Date())
+            XCTAssertNil(model.notificationTarget(for: identity))
+            group.processes = [entry(identity, killable: false), entry(.init(pid: 200_002, startedAtMicroseconds: 1))]
+            model.finishProcessScan([group], at: Date())
+            XCTAssertNil(model.notificationTarget(for: identity))
+            group.processes = [entry(.init(pid: identity.pid, startedAtMicroseconds: 2))]
+            model.finishProcessScan([group], at: Date())
+            XCTAssertNil(model.notificationTarget(for: identity))
+            model.finishProcessScan([], at: Date())
+            XCTAssertNil(model.notificationTarget(for: identity))
+        }
+    }
+
+    func testForceConfirmationExpiresMonotonicallyForProcessAndGroup() {
+        let start = ContinuousClock.now
+        let first = ProcessIdentity(pid: 5000, startedAtMicroseconds: 1)
+        let second = ProcessIdentity(pid: 5001, startedAtMicroseconds: 2)
+        let recycled = ProcessIdentity(pid: first.pid, startedAtMicroseconds: 3)
+        for targets in [Set([first]), Set([first, second])] {
+            let confirmation = QuitConfirmation(identities: targets, armedAt: start)
+            let current = targets.union([recycled]).subtracting([first])
+            func resolve(_ intent: QuitIntent, after seconds: Double) -> Set<ProcessIdentity>? {
+                intent.forceTargets(current: current, confirmation: confirmation,
+                                    now: start.advanced(by: .seconds(seconds)))
+            }
+            XCTAssertNil(resolve(.graceful, after: 1))
+            XCTAssertEqual(resolve(.confirmedForce, after: 29.999), targets.subtracting([first]))
+            XCTAssertNil(resolve(.confirmedForce, after: 30))
+            XCTAssertNil(resolve(.confirmedForce, after: 31))
+            XCTAssertNil(resolve(.confirmedForce, after: -1))
+            XCTAssertNil(QuitIntent.confirmedForce.forceTargets(current: current, confirmation: nil))
+            XCTAssertEqual(resolve(.explicitForce, after: 31), current)
+        }
+    }
+
+    func testQuitAllIntersectsReviewedIdentitiesAtBothStages() throws {
+        let app = makeCandidate()
+        let other = makeCandidate(pid: 5001, bundleIdentifier: "com.example.Other")
+        let later = makeCandidate(pid: 5002)
+        let recycled = CloseEverything.Candidate(pid: app.pid,
+            identity: .init(pid: app.pid, startedAtMicroseconds: 999),
+            bundleIdentifier: app.bundleIdentifier, bundlePath: app.bundlePath,
+            activationPolicy: .regular, responsiblePID: nil, isTerminated: false)
+        func eligible(_ candidates: [CloseEverything.Candidate], _ protection: CloseEverything.ProtectionContext,
+                      _ reviewed: CloseEverything.Snapshot? = nil) -> CloseEverything.Snapshot {
+            Set(candidates.compactMap { CloseEverything.eligibleTarget($0, protection: protection, reviewed: reviewed) })
+        }
+        let reviewed = eligible([app, other], makeProtection())
+        XCTAssertEqual(reviewed.count, 2)
+        let sent = eligible([app, other, later], makeProtection(shieldedPIDs: [other.pid]), reviewed)
+        XCTAssertEqual(sent, eligible([app], makeProtection()))
+        XCTAssertEqual(eligible([app, other, later], makeProtection(), sent), sent)
+        XCTAssertTrue(eligible([recycled, other, later], makeProtection(), sent).isEmpty)
+        XCTAssertTrue(eligible([makeCandidate(activationPolicy: .prohibited)], makeProtection(), sent).isEmpty)
+        XCTAssertTrue(eligible([makeCandidate(bundleIdentifier: "changed")], makeProtection(), sent).isEmpty)
+        XCTAssertTrue(eligible([app], makeProtection(protectedBundleIDs: ["com.example.App"]), sent).isEmpty)
+        XCTAssertEqual(reviewed.count, 2)
+    }
+
+    func testQuitAllSnapshotIsHeldUntilDismissal() throws {
+        try withIsolatedMonitor { model, _ in
+            model.finishProcessScan([], at: Date())
+            model.confirmingQuitAll = true
+            let reviewed = try XCTUnwrap(model.quitAllSnapshot)
+            model.confirmingQuitAll = true
+            XCTAssertEqual(model.quitAllSnapshot, reviewed)
+            model.confirmingQuitAll = false
+            XCTAssertNil(model.quitAllSnapshot)
+            model.confirmingQuitAll = true
+            model.finishProcessScan(nil, at: Date())
+            XCTAssertNil(model.quitAllSnapshot)
+            model.finishProcessScan([], at: Date())
+        }
+    }
+
     func testSystemAndOwnIdentifiersAreNeverTargeted() {
         let protection = makeProtection()
         let shieldedIDs = [

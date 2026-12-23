@@ -1,5 +1,6 @@
 import ChargeLimitCore
 import SwiftUI
+import notify
 
 @MainActor
 protocol ChargeLimitClient {
@@ -52,6 +53,9 @@ struct ChargeLimitInstallation: Sendable {
         try await Task.detached { try ChargeLimitInstaller().installOrUpdate() }.value
     }
     var repair: (@Sendable () async throws -> Void)? = nil
+    var restoreExisting: @Sendable () async throws -> Void = {
+        try await Task.detached { try ChargeLimitInstaller().restoreExisting() }.value
+    }
 
     func runRepair() async throws {
         if let repair {
@@ -66,24 +70,36 @@ struct ChargeLimitInstallation: Sendable {
 final class ChargeLimitController: ObservableObject {
     enum OnboardingState { case checking, available, authorizing, failed, dismissed, ready }
 
+    let supportsActivation: Bool
     @Published private(set) var onboardingState: OnboardingState
     var shouldShowOnboarding: Bool {
-        onboardingState == .available || onboardingState == .failed
+        supportsActivation && (onboardingState == .available || onboardingState == .failed)
     }
 
+    // Ownership can outlive the user's intent, especially during a slow restore.
     @Published private(set) var isEnabled = false
+    @Published private(set) var isRestoring = false
+    @Published private(set) var needsUpdate = false
     @Published private(set) var previewPercent = ChargeLimitPolicy.defaultPercent
     @Published private(set) var status: ChargeLimitStatus = .off
     @Published private(set) var installing = false
     private(set) var targetPercent = ChargeLimitPolicy.defaultPercent
+    private(set) var desiredEnabled = false
+    private var edited = false
+    var canEdit: Bool { supportsActivation && !isRestoring && !installing && !needsUpdate }
+    var hasPendingEdit: Bool { edited && desiredEnabled && !dragging && !writing }
+    var canRestore: Bool { isEnabled || needsUpdate }
 
     private let client: any ChargeLimitClient
     private let installer: ChargeLimitInstallation
-    // Persist presentation only. Authorization always comes from the signed
-    // installation check, including on the first visit after a reboot.
     private static let onboardingKey = "chargeLimitHelperOnboardingCompleted"
+    private static let targetKey = "chargeLimitConfirmedTarget"
+    private static let enabledKey = "chargeLimitConfirmedEnabled"
     private let defaults: UserDefaults
     private let pollInterval: Duration
+    private let revalidationInterval: Duration
+    typealias ChangeObserver = (@escaping @MainActor @Sendable () -> Void) -> (() -> Void)?
+    private let observeChanges: ChangeObserver
     private var battery = BatterySampler.Reading()
     private var confirmed: ChargeLimitHelperState?
     private var generation: UInt64 = 0
@@ -92,14 +108,43 @@ final class ChargeLimitController: ObservableObject {
     private var writing = false
     private(set) var operation: Task<Void, Never>?
     private var polling: Task<Void, Never>?
+    private var cancelObservation: (() -> Void)?
+
+    private nonisolated static func observePreferences(_ changed: @escaping @MainActor @Sendable () -> Void)
+        -> (() -> Void)? {
+        var token: Int32 = -1
+        let result = notify_register_dispatch(ChargeLimitPreferences.notification, &token, .main) { _ in
+            Task { @MainActor in changed() }
+        }
+        guard result == NOTIFY_STATUS_OK else { return nil }
+        return { notify_cancel(token) }
+    }
 
     init(client: (any ChargeLimitClient)? = nil, installer: ChargeLimitInstallation = .init(),
-         pollInterval: Duration = .seconds(3), defaults: UserDefaults = .standard) {
+         pollInterval: Duration = .seconds(3), defaults: UserDefaults = .standard,
+         supportsActivation: Bool = ChargeLimitPolicy.supportsActivation,
+         revalidationInterval: Duration = .seconds(60),
+         observeChanges: @escaping ChangeObserver = ChargeLimitController.observePreferences) {
         self.client = client ?? LiveChargeLimitClient()
         self.installer = installer
         self.pollInterval = pollInterval
+        self.revalidationInterval = revalidationInterval
+        self.observeChanges = observeChanges
         self.defaults = defaults
+        self.supportsActivation = supportsActivation
         onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .checking
+        // Cached presentation never authorizes a write. Always read the journal first.
+        let saved = defaults.integer(forKey: Self.targetKey)
+        if ChargeLimitPolicy.allowedRange.contains(saved) {
+            targetPercent = saved
+            previewPercent = saved
+        }
+        isEnabled = defaults.bool(forKey: Self.enabledKey)
+    }
+
+    deinit {
+        polling?.cancel()
+        cancelObservation?()
     }
 
     func dismissOnboarding() {
@@ -109,78 +154,64 @@ final class ChargeLimitController: ObservableObject {
     }
 
     private func updateOnboarding(_ installation: ChargeLimitInstaller.Status) {
+        needsUpdate = installation == .needsUpdate
         if installation == .ready {
             if !defaults.bool(forKey: Self.onboardingKey) {
                 defaults.set(true, forKey: Self.onboardingKey)
             }
-            if onboardingState != .ready { onboardingState = .ready }
+            onboardingState = .ready
         } else {
             onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .available
         }
     }
 
-    /// Explicit authorization only. Never apply a limit as a side effect.
+    /// Both onboarding and Update end with a read, never a preference write.
     func authorizeHelperInOneStep() {
-        guard !installing, !writing, onboardingState != .ready else { return }
+        guard supportsActivation, !installing, !writing, !isRestoring, onboardingState != .ready else { return }
         operation?.cancel()
-        polling?.cancel()
+        stopObserving()
         installing = true
         onboardingState = .authorizing
         operation = Task {
             defer { installing = false }
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            guard await ensureHelperReady(installation, applyReadState: true) else { return }
+            if let state = await ensureHelperReady(installation, allowRepair: true) {
+                receive(.init(state: state))
+            }
         }
     }
 
-    /// Shared by onboarding and the existing Enable/Disable actions. A
-    /// successful administrator dialog or matching files alone doesn't
-    /// establish readiness — the helper must answer a live handshake.
-    private func ensureHelperReady(
-        _ installation: ChargeLimitInstaller.Status,
-        applyReadState: Bool = false
-    ) async -> Bool {
-        if installation != .ready {
-            if onboardingState != .authorizing { onboardingState = .authorizing }
-            do {
+    /// A signed installation and a live, reconciled journal are both required.
+    private func ensureHelperReady(_ installation: ChargeLimitInstaller.Status,
+                                   allowRepair: Bool = false) async -> ChargeLimitHelperState? {
+        do {
+            if installation != .ready {
+                guard supportsActivation, installation == .missing || allowRepair else { return nil }
+                onboardingState = .authorizing
                 try await installer.installOrUpdate()
-                guard await installer.checkStatus() == .ready else {
-                    throw CocoaError(.fileReadNoPermission)
-                }
-            } catch {
-                onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
-                return false
+                guard await installer.checkStatus() == .ready else { throw CocoaError(.fileReadNoPermission) }
             }
-        }
-        var reply = await client.readState()
-        guard !Task.isCancelled else { return false }
-        if reply.state == nil && installation == .ready {
-            // Matching files on disk without a reachable LaunchDaemon: run an
-            // explicit forced repair to re-register the service, then re-verify.
-            let startedInstalling = !installing
-            if startedInstalling { installing = true }
-            defer { if startedInstalling { installing = false } }
-            do {
+            var reply = await client.readState()
+            guard !Task.isCancelled else { return nil }
+            // Matching files can still mean an unregistered daemon. Only
+            // explicit authorization or initial Enable may register it.
+            if reply.state == nil && installation == .ready && allowRepair && supportsActivation {
+                installing = true
                 try await installer.runRepair()
-                guard await installer.checkStatus() == .ready else {
-                    throw CocoaError(.fileReadNoPermission)
-                }
+                guard await installer.checkStatus() == .ready else { throw CocoaError(.fileReadNoPermission) }
                 reply = await client.readState()
-                guard !Task.isCancelled else { return false }
-            } catch {
-                onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
-                return false
+                guard !Task.isCancelled else { return nil }
             }
-        }
-        guard reply.state != nil else {
+            guard let state = reply.state else { throw CocoaError(.fileReadUnknown) }
+            updateOnboarding(.ready)
+            return state
+        } catch {
+            guard !Task.isCancelled else { return nil }
+            needsUpdate = installation != .missing
             onboardingState = defaults.bool(forKey: Self.onboardingKey) ? .dismissed : .failed
-            if applyReadState { receive(reply) }
-            return false
+            return nil
         }
-        updateOnboarding(.ready)
-        if applyReadState { receive(reply) }
-        return true
     }
 
     func setVisible(_ visible: Bool) {
@@ -189,7 +220,7 @@ final class ChargeLimitController: ObservableObject {
         if visible {
             refresh()
         } else {
-            polling?.cancel()
+            stopObserving()
             if dragging {
                 dragging = false
                 previewPercent = targetPercent
@@ -198,19 +229,18 @@ final class ChargeLimitController: ObservableObject {
     }
 
     func updateBattery(_ reading: BatterySampler.Reading) {
-        let previousCharge = battery.charge
+        let powerChanged = battery.onAC != reading.onAC
         battery = reading
         if let confirmed {
             deriveStatus(from: confirmed)
-        } else if visible, !writing, case .applying = status, previousCharge != reading.charge {
-            refresh()
+            if powerChanged { preferencesChanged() }
         }
     }
 
     func refresh() {
         guard !writing, !installing else { return }
         operation?.cancel()
-        polling?.cancel()
+        stopObserving()
         operation = Task {
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
@@ -218,12 +248,12 @@ final class ChargeLimitController: ObservableObject {
             case .missing:
                 updateOnboarding(.missing)
                 confirmed = nil
+                isRestoring = false
+                desiredEnabled = false
                 isEnabled = false
                 status = .off
             case .needsUpdate:
-                updateOnboarding(.needsUpdate)
-                confirmed = nil
-                status = .unverified(targetPercent: targetPercent, reason: "Helper update required")
+                requireUpdate()
             case .ready:
                 let reply = await client.readState()
                 guard !Task.isCancelled else { return }
@@ -233,9 +263,18 @@ final class ChargeLimitController: ObservableObject {
         }
     }
 
-    func beginDrag() { dragging = true }
+    private func requireUpdate() {
+        updateOnboarding(.needsUpdate)
+        confirmed = nil
+        desiredEnabled = false
+        isRestoring = false
+        status = .unverified(targetPercent: targetPercent, reason: "Helper update required")
+    }
+
+    func beginDrag() { if canEdit { dragging = true } }
 
     func updatePreview(_ percent: Int) {
+        guard canEdit else { return }
         previewPercent = Self.clamp(percent)
     }
 
@@ -246,6 +285,7 @@ final class ChargeLimitController: ObservableObject {
     }
 
     func adjustTargetFromAccessibility(_ percent: Int) {
+        guard canEdit else { return }
         updatePreview(percent)
         if !dragging { commitPreview() }
     }
@@ -255,67 +295,135 @@ final class ChargeLimitController: ObservableObject {
     }
 
     private func commitPreview() {
-        guard targetPercent != previewPercent else { return }
+        guard canEdit, targetPercent != previewPercent else { return }
         targetPercent = previewPercent
-        if isEnabled { submit(enable: true) }
+        edited = true
+        if desiredEnabled { applyEdit() }
+    }
+
+    func applyEdit() {
+        guard canEdit, edited, desiredEnabled else { return }
+        submit(enable: true, changingTarget: true)
     }
 
     func toggle() {
-        submit(enable: !isEnabled)
+        if needsUpdate && supportsActivation {
+            authorizeHelperInOneStep()
+        } else {
+            submit(enable: !canRestore)
+        }
     }
 
-    private func submit(enable: Bool) {
-        guard !installing else { return }
+    func restore() {
+        guard canRestore, !writing, !installing, !isRestoring else { return }
+        submit(enable: false, changingTarget: false)
+    }
+
+    private func submit(enable: Bool, changingTarget: Bool = false) {
+        guard !installing, !isRestoring, !enable || supportsActivation else { return }
         operation?.cancel()
-        polling?.cancel()
+        stopObserving()
         let wasEnabled = isEnabled
+        let requested = targetPercent
+        dragging = false
         writing = true
-        isEnabled = true // Keep Disable available until restoration is confirmed.
-        status = .applying(targetPercent: targetPercent)
+        desiredEnabled = enable
+        isRestoring = !enable
+        isEnabled = true
+        status = .applying(targetPercent: requested)
         confirmed = nil
         operation = Task {
-            defer { if !Task.isCancelled { writing = false } }
+            defer {
+                if !Task.isCancelled {
+                    writing = false
+                    installing = false
+                }
+            }
             let installation = await installer.checkStatus()
             guard !Task.isCancelled else { return }
-            guard enable || installation != .missing else {
-                updateOnboarding(installation)
-                status = .restoreFailed(reason: "Helper unavailable")
-                return
-            }
-            let startedInstall = installation != .ready
-            if startedInstall { installing = true }
-            let ready = await ensureHelperReady(installation)
-            if startedInstall && !Task.isCancelled { installing = false }
-            guard !Task.isCancelled else { return }
-            guard ready else {
-                if !enable {
-                    isEnabled = true
-                    status = .restoreFailed(reason: "Helper update failed")
-                } else {
-                    isEnabled = wasEnabled
-                    status = wasEnabled ? .unverified(targetPercent: targetPercent, reason: "Installation failed") : .off
+            if !enable && (installation == .needsUpdate || needsUpdate) {
+                do {
+                    try await installer.restoreExisting()
+                    needsUpdate = false
+                    receive(.init(state: .init(generation: generation, lifecycle: .idle,
+                                               targetPercent: nil, battLimit: .init())))
+                } catch {
+                    isRestoring = false
+                    status = .restoreFailed(reason: "Helper unavailable")
                 }
                 return
             }
+            if installation == .needsUpdate {
+                isEnabled = wasEnabled
+                requireUpdate()
+                return
+            }
+            guard enable || installation != .missing else {
+                updateOnboarding(installation)
+                isRestoring = false
+                status = .restoreFailed(reason: "Helper unavailable")
+                return
+            }
+            installing = installation != .ready
+            let state = await ensureHelperReady(installation, allowRepair: enable && !changingTarget)
+            guard !Task.isCancelled else { return }
+            installing = false
+            guard let state else {
+                isRestoring = false
+                desiredEnabled = false
+                isEnabled = wasEnabled
+                status = !enable ? .restoreFailed(reason: "Helper unavailable")
+                    : wasEnabled ? .unverified(targetPercent: requested, reason: "Installation failed") : .off
+                return
+            }
 
-            // The helper keeps its generation across app launches, until it exits.
+            // Enable may discover ownership for the first time. Only an edit
+            // made against an already enabled limit can replace its target.
+            guard receive(.init(state: state), observe: false) else {
+                isRestoring = false
+                status = .unverified(targetPercent: requested, reason: "Stale helper state")
+                return
+            }
+            if enable {
+                let canApply = changingTarget ? desiredEnabled : !isEnabled
+                guard canApply else {
+                    observe(state)
+                    return
+                }
+            }
             guard generation < .max else {
                 status = .unverified(targetPercent: targetPercent, reason: "Generation exhausted")
                 return
             }
+            let previousGeneration = generation
             generation = max(generation + 1, DispatchTime.now().uptimeNanoseconds)
+            desiredEnabled = enable
+            isRestoring = !enable
+            isEnabled = true
+            confirmed = nil
+            status = .applying(targetPercent: requested)
             let reply = enable
-                ? await client.applyLimit(percent: targetPercent, generation: generation)
+                ? await client.applyLimit(percent: requested, generation: generation)
                 : await client.disable(generation: generation)
             receive(reply, restoring: !enable)
+            if reply.state == nil, reply.error == .externalDivergence, visible, !Task.isCancelled {
+                generation = previousGeneration
+                let refreshed = await client.readState()
+                if !Task.isCancelled {
+                    receive(refreshed, observe: true)
+                }
+            }
         }
     }
 
-    private func receive(_ reply: ChargeLimitHelperReply, restoring: Bool = false, startPolling: Bool = true) {
-        guard !Task.isCancelled else { return }
+    @discardableResult
+    private func receive(_ reply: ChargeLimitHelperReply, restoring: Bool = false, observe: Bool = true) -> Bool {
+        guard !Task.isCancelled else { return false }
         guard let state = reply.state else {
             confirmed = nil
-            if restoring || reply.error == .restoreFailed {
+            if restoring || isRestoring || reply.error == .restoreFailed {
+                isRestoring = false
+                desiredEnabled = false
                 isEnabled = true
                 status = .restoreFailed(reason: reply.error?.rawValue)
             } else if reply.error == .externalDivergence {
@@ -323,19 +431,33 @@ final class ChargeLimitController: ObservableObject {
             } else {
                 status = .unverified(targetPercent: targetPercent, reason: reply.error?.rawValue)
             }
-            return
+            return false
         }
         // A newly launched helper starts at zero and reloads the ownership journal.
-        guard state.generation >= generation || (state.generation == 0 && !writing) else { return }
+        guard state.generation >= generation || state.generation == 0 else { return false }
         generation = max(generation, state.generation)
         isEnabled = state.lifecycle != .idle
+        isRestoring = state.lifecycle == .restoring && state.pendingConfirmation
+        desiredEnabled = state.lifecycle == .active || state.lifecycle == .applying
         if isEnabled, let target = state.targetPercent {
-            targetPercent = Self.clamp(target)
-            if !dragging { previewPercent = targetPercent }
+            if target == targetPercent { edited = false }
+            if !edited {
+                targetPercent = Self.clamp(target)
+                if !dragging { previewPercent = targetPercent }
+            }
+            if state.lifecycle == .active, ChargeLimitPolicy.allowedRange.contains(target),
+               defaults.integer(forKey: Self.targetKey) != target {
+                defaults.set(target, forKey: Self.targetKey)
+            }
+        }
+        if state.lifecycle == .active || state.lifecycle == .idle,
+           defaults.bool(forKey: Self.enabledKey) != isEnabled {
+            defaults.set(isEnabled, forKey: Self.enabledKey)
         }
         confirmed = state.lifecycle == .active ? state : nil
         deriveStatus(from: state)
-        if startPolling && state.pendingConfirmation && visible { poll() }
+        if observe { self.observe(state) }
+        return true
     }
 
     private func deriveStatus(from state: ChargeLimitHelperState) {
@@ -357,25 +479,72 @@ final class ChargeLimitController: ObservableObject {
         if next != status { status = next }
     }
 
-    private func poll() {
+    private func stopObserving() {
         polling?.cancel()
+        polling = nil
+        cancelObservation?()
+        cancelObservation = nil
+    }
+
+    private func preferencesChanged() {
+        guard visible, confirmed != nil, !writing, !installing else { return }
+        // A notification never authorizes installation. Reuse the live XPC
+        // read instead of rechecking the whole signed bundle once per minute.
+        stopObserving()
+        operation?.cancel()
+        operation = Task {
+            let reply = await client.readState()
+            guard !Task.isCancelled else { return }
+            if reply.state == nil { updateOnboarding(.needsUpdate) }
+            receive(reply)
+        }
+    }
+
+    private func observe(_ state: ChargeLimitHelperState) {
+        guard visible else { return }
+        if state.pendingConfirmation {
+            poll()
+        } else if state.lifecycle == .active {
+            // The Darwin notification is a hint only. Re-read the authenticated
+            // helper even when the OS doesn't post it for a particular change.
+            cancelObservation = observeChanges { [weak self] in self?.preferencesChanged() }
+            polling = Task { [weak self, revalidationInterval] in
+                do { try await Task.sleep(for: revalidationInterval) } catch { return }
+                self?.preferencesChanged()
+            }
+        }
+    }
+
+    private func poll() {
         polling = Task { [weak self, pollInterval] in
             for _ in 0..<60 {
                 do { try await Task.sleep(for: pollInterval) } catch { return }
                 guard let self, self.visible else { return }
                 let reply = await self.client.readState()
-                self.receive(reply, startPolling: false)
-                guard !Task.isCancelled, reply.state?.pendingConfirmation == true else { return }
+                guard self.receive(reply, observe: false), let state = reply.state else { return }
+                if !state.pendingConfirmation {
+                    self.observe(state)
+                    return
+                }
             }
             guard let self else { return }
-            self.status = .unverified(targetPercent: self.targetPercent, reason: "Confirmation timed out")
+            if self.isRestoring {
+                self.isRestoring = false
+                self.status = .restoreFailed(reason: "Confirmation timed out")
+            } else {
+                self.status = .unverified(targetPercent: self.targetPercent, reason: "Confirmation timed out")
+            }
         }
     }
 
     var statusText: String {
+        if isRestoring { return "Restoring…" }
+        if needsUpdate && supportsActivation { return "Helper update required" }
+        if case .restoreFailed = status { return "Restore failed" }
+        if needsUpdate { return "Restore previous settings" }
+        if !supportsActivation && !isEnabled { return "Requires macOS 27" }
         if shouldShowOnboarding && !isEnabled {
             if onboardingState == .failed { return "Helper not authorized · Enable to retry" }
-            if case .unverified = status { return "Unverified · Enable to update the helper" }
             return "Enable to authorize the charge limit helper once"
         }
         switch status {

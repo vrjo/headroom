@@ -31,11 +31,41 @@ struct Sparkline: View {
 
 // MARK: - Ausführlicher Verlauf einer Gruppe
 
+struct DetailTimeline {
+    let points: [HistoryPoint]
+    let axis: ChartAxis
+    let gap: TimeInterval
+
+    init(points: [HistoryPoint], sampleInterval: TimeInterval) {
+        self.points = points
+        axis = ChartAxis(first: points.first?.time ?? .distantPast, last: points.last?.time ?? .distantPast)
+        let positiveSpacings = zip(points, points.dropFirst())
+            .map { $1.time.timeIntervalSince($0.time) }
+            .filter { $0 > 0 }
+            .sorted()
+        let lowerMedian = positiveSpacings.isEmpty ? 0 : positiveSpacings[(positiveSpacings.count - 1) / 2]
+        // Cap derived cadence to the maximum 4-hour LeakRadar interval (240s) so a single sleep gap
+        // in a short series can never inflate the gap threshold.
+        let derivedInterval = min(lowerMedian, 240)
+        gap = 2.5 * max(sampleInterval, derivedInterval)
+    }
+
+    func startsSegment(_ index: Int) -> Bool {
+        index == 0 || ChartAxis.breaksLine(from: points[index - 1].time, to: points[index].time, gap: gap)
+    }
+
+    func nearest(_ x: CGFloat, width: CGFloat) -> Date? {
+        axis.nearest(x, width: width, range: points.indices, gap: gap) { points[$0].time }
+            .map { points[$0].time }
+    }
+}
+
 /// Echte Speichergrößen statt Prozent, beschriftete Skala und Zeitspanne. Gespeist
 /// aus der Aufzeichnung des Leak-Radars, also ein Messpunkt je Minute über bis zu
 /// vier Stunden.
 struct DetailChart: View {
-    let points: [HistoryPoint]
+    let timeline: DetailTimeline
+    private var points: [HistoryPoint] { timeline.points }
     let color: Color
     var referenceTime: Date? = nil
 
@@ -48,8 +78,8 @@ struct DetailChart: View {
 
     private let axisWidth: CGFloat = 52
 
-    init(points: [HistoryPoint], color: Color, referenceTime: Date? = nil) {
-        self.points = points
+    init(points: [HistoryPoint], sampleInterval: TimeInterval, color: Color, referenceTime: Date? = nil) {
+        timeline = DetailTimeline(points: points, sampleInterval: sampleInterval)
         self.color = color
         self.referenceTime = referenceTime
         let values = points.map(\.bytes)
@@ -69,7 +99,7 @@ struct DetailChart: View {
                 Text("Recording history — a few samples are needed for a curve.")
                     .font(.system(size: 11))
             }
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Nebula.mute)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 8)
         } else {
@@ -84,10 +114,10 @@ struct DetailChart: View {
         HStack(spacing: 8) {
             Text("History")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Nebula.body)
             Text(timespan)
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Nebula.mute)
             Spacer()
             if let hoverIndex, points.indices.contains(hoverIndex) {
                 Text("\(ByteFormat.string(points[hoverIndex].bytes)) · \(ago(points[hoverIndex].time))")
@@ -96,7 +126,7 @@ struct DetailChart: View {
             } else {
                 Text("Low \(ByteFormat.string(lowest))  ·  High \(ByteFormat.string(highest))")
                     .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Nebula.mute)
             }
         }
     }
@@ -104,7 +134,7 @@ struct DetailChart: View {
     private var chart: some View {
         GeometryReader { geometry in
             let plotWidth = geometry.size.width - axisWidth
-            let step = plotWidth / CGFloat(max(points.count - 1, 1))
+            let axis = timeline.axis
             // Etwas Luft nach oben und unten, sonst klebt die Kurve an den Rändern.
             let span = max(Double(highest) - Double(lowest), 1)
             let padding = span * 0.15
@@ -116,28 +146,36 @@ struct DetailChart: View {
                     size.height * (1 - CGFloat((Double(bytes) - bottom) / (top - bottom)))
                 }
 
-                for value in [lowest, (lowest + highest) / 2, highest] {
+                for value in [lowest, lowest + (highest - lowest) / 2, highest] {
                     var grid = Path()
                     grid.move(to: CGPoint(x: axisWidth, y: y(value)))
                     grid.addLine(to: CGPoint(x: size.width, y: y(value)))
                     context.stroke(grid, with: .color(.secondary.opacity(0.15)), lineWidth: 0.5)
                     context.draw(
-                        Text(ByteFormat.compact(value)).font(.system(size: 9)).foregroundStyle(.tertiary),
+                        Text(ByteFormat.compact(value)).font(.system(size: 9)).foregroundStyle(Nebula.mute),
                         at: CGPoint(x: axisWidth - 6, y: y(value)),
                         anchor: .trailing
                     )
                 }
 
-                var line = Path()
+                var line = Path(), area = Path()
                 for (index, point) in points.enumerated() {
-                    let position = CGPoint(x: axisWidth + CGFloat(index) * step, y: y(point.bytes))
-                    if index == 0 { line.move(to: position) } else { line.addLine(to: position) }
+                    let x = axisWidth + axis.x(point.time, width: plotWidth)
+                    let position = CGPoint(x: x, y: y(point.bytes))
+                    let start = timeline.startsSegment(index)
+                    if start {
+                        line.move(to: position)
+                        area.move(to: CGPoint(x: x, y: size.height))
+                    } else {
+                        line.addLine(to: position)
+                    }
+                    area.addLine(to: position)
+                    if index == points.count - 1 || timeline.startsSegment(index + 1) {
+                        area.addLine(to: CGPoint(x: x, y: size.height))
+                        area.closeSubpath()
+                        if start { ChartAxis.dot(position, color: color, in: &context) }
+                    }
                 }
-
-                var area = line
-                area.addLine(to: CGPoint(x: size.width, y: size.height))
-                area.addLine(to: CGPoint(x: axisWidth, y: size.height))
-                area.closeSubpath()
 
                 context.fill(area, with: .linearGradient(
                     Gradient(colors: [color.opacity(0.35), color.opacity(0.02)]),
@@ -148,7 +186,7 @@ struct DetailChart: View {
 
                 if let hoverIndex, points.indices.contains(hoverIndex) {
                     let marker = CGPoint(
-                        x: axisWidth + CGFloat(hoverIndex) * step,
+                        x: axisWidth + axis.x(points[hoverIndex].time, width: plotWidth),
                         y: y(points[hoverIndex].bytes)
                     )
                     var guideline = Path()
@@ -165,8 +203,7 @@ struct DetailChart: View {
                 switch phase {
                 case .active(let location):
                     guard location.x >= axisWidth else { hoverTime = nil; return }
-                    let index = Int(((location.x - axisWidth) / step).rounded())
-                    hoverTime = points.indices.contains(index) ? points[index].time : nil
+                    hoverTime = timeline.nearest(location.x - axisWidth, width: plotWidth)
                 case .ended:
                     hoverTime = nil
                 }
@@ -240,6 +277,13 @@ struct ResizeGrabber: View {
     @State private var ceiling = MonitorModel.maximumListHeight
     @State private var hovering = false
 
+    /// Unified resize ceiling constrained only by global min/max and available screen space,
+    /// independent of transient row counts on the active tab.
+    static func unifiedCeiling(screenCeiling: Double?) -> Double {
+        let bounded = min(MonitorModel.maximumListHeight, screenCeiling ?? MonitorModel.maximumListHeight)
+        return max(MonitorModel.minimumListHeight, bounded)
+    }
+
     var body: some View {
         Capsule()
             .fill(tint.opacity(hovering || startHeight != nil ? 0.55 : 0.25))
@@ -273,11 +317,8 @@ struct ResizeGrabber: View {
                             model.setListHeight(currentHeight, for: activeMetric)
                             startHeight = currentHeight
                             startPointerY = NSEvent.mouseLocation.y
-                            ceiling = min(
-                                MonitorModel.maximumListHeight,
-                                model.naturalListHeight(for: activeMetric),
-                                ContentWindow.listCeiling(currentListHeight: currentHeight)
-                                    ?? MonitorModel.maximumListHeight
+                            ceiling = Self.unifiedCeiling(
+                                screenCeiling: ContentWindow.listCeiling(currentListHeight: currentHeight)
                             )
                             FloatingWindow.shared.beginContentResize()
                         }
@@ -325,7 +366,7 @@ struct TerminateButton: View {
     /// den Rest beenden, diese Teile aber nie — und das gehört an den Knopf, nicht in
     /// eine Enttäuschung nach dem Klick.
     var rootParts = 0
-    let action: (Bool) -> Void
+    let action: (QuitIntent) -> Void
 
     /// Was am Knopf steht, wenn man darauf zeigt. Die unangenehme Auskunft zuerst —
     /// und die über den scharfen Zustand vor allem anderen: der nächste Klick ist dann
@@ -360,7 +401,8 @@ struct TerminateButton: View {
                     // Nach einer normalen Bitte ist der nächste Druck der harte Weg —
                     // ohne dass man eine Sondertaste kennen muss. Die Wahltaste tut es
                     // weiterhin auch beim ersten Mal.
-                    action(forceArmed || NSEvent.modifierFlags.contains(.option))
+                    action(NSEvent.modifierFlags.contains(.option) ? .explicitForce
+                           : forceArmed ? .confirmedForce : .graceful)
                 } label: {
                     Image(systemName: symbol)
                         .font(.system(size: forceArmed ? 10 : 9, weight: .bold))
@@ -390,6 +432,36 @@ struct TerminateButton: View {
 }
 
 /// Kapselschalter statt Systemschalter — dieselbe Bedienung, passende Farben.
+private struct CapsuleToggleStyle: ToggleStyle {
+    let accent: Color
+    let enabled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            guard enabled else { return }
+            withAnimation(.easeOut(duration: 0.16)) { configuration.isOn.toggle() }
+        } label: {
+            Capsule()
+                .fill(configuration.isOn ? accent.opacity(0.85) : Color.white.opacity(0.12))
+                .frame(width: 38, height: 22)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(configuration.isOn ? Nebula.void : Color.white.opacity(0.75))
+                        .frame(width: 16, height: 16)
+                        .padding(.horizontal, 3)
+                }
+                .opacity(enabled ? 1 : 0.4)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .disabled(!enabled)
+        }
+    }
+}
+
 struct Switch: View {
     @Binding var isOn: Bool
     let accent: Color
@@ -397,27 +469,14 @@ struct Switch: View {
     /// keinen — der letzte Menüleisten-Punkt ist der erste Schalter, den man nicht
     /// umlegen darf.
     var enabled = true
+    var label: String = ""
 
     var body: some View {
-        Capsule()
-            .fill(isOn ? accent.opacity(0.85) : Color.white.opacity(0.12))
-            .frame(width: 38, height: 22)
-            .overlay(alignment: isOn ? .trailing : .leading) {
-                Circle()
-                    .fill(isOn ? Nebula.void : Color.white.opacity(0.75))
-                    .frame(width: 16, height: 16)
-                    .padding(.horizontal, 3)
-            }
-            .opacity(enabled ? 1 : 0.4)
-            .contentShape(Capsule())
-            .onTapGesture {
-                guard enabled else { return }
-                withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() }
-            }
-            // Für VoiceOver ein echter Schalter mit Zustand, nicht eine Kapsel.
-            .accessibilityRepresentation {
-                Toggle(isOn: $isOn) { EmptyView() }.disabled(!enabled)
-            }
+        Toggle(label, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(CapsuleToggleStyle(accent: accent, enabled: enabled))
+            .accessibilityLabel(label)
+            .help(label.isEmpty ? "Toggle setting" : label)
     }
 }
 

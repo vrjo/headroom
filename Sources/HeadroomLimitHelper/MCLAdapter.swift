@@ -197,21 +197,25 @@ final class HelperService {
     private let preferences: MCLAdapter
     private let journal: any OwnershipJournalStore
     private let notifier: any ChargeLimitNotificationPoster
+    private let supportsActivation: Bool
     private let snapshot: @Sendable () -> BattLimitSnapshot
 
     init(preferences: any ChargeLimitPreferenceStore = MCLPreferences(),
          journal: any OwnershipJournalStore = FileJournal(),
          notifier: any ChargeLimitNotificationPoster = MCLNotifier(),
+         supportsActivation: Bool = ChargeLimitPolicy.supportsActivation,
          snapshot: @escaping @Sendable () -> BattLimitSnapshot = { PMSet.snapshot() }) {
         self.preferences = MCLAdapter(store: preferences, journal: journal)
         self.journal = journal
         self.notifier = notifier
+        self.supportsActivation = supportsActivation
         self.snapshot = snapshot
     }
 
     func readState() -> ChargeLimitHelperReply { perform() }
 
     func applyLimit(percent: Int, generation: UInt64) -> ChargeLimitHelperReply {
+        guard supportsActivation else { return .init(error: .unsupportedOS) }
         guard ChargeLimitPolicy.allowedRange.contains(percent) else { return .init(error: .invalidPercent) }
         return perform(generation) { try $0.applyLimit(percent) }
     }

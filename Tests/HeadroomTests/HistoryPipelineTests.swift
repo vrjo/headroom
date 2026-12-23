@@ -343,6 +343,60 @@ extension HistoryPipelineTests {
         return AppGroup(id: "mixed", name: "Sample", processes: members)
     }
 
+    func testPressureAndLeakRadarQuarantineCorruptFilesBeforeTrimming() throws {
+        let manager = FileManager.default
+        let dir = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: dir) }
+        let pressure = dir.appendingPathComponent("pressure.json")
+        let history = dir.appendingPathComponent("history.json")
+        let corrupt = Data("{broken".utf8)
+        for file in [pressure, history] { try corrupt.write(to: file) }
+
+        var file = HistoryFile(pressure)
+        XCTAssertNil(file.load([ChartHistoryPoint].self))
+        let radar = LeakRadar(fileURL: history)
+        radar.retention = 900
+        file.save([MemorySample]())
+        radar.record([group()], context: "test")
+        radar.flush()
+        for url in [pressure, history] {
+            XCTAssertEqual(try Data(contentsOf: url.appendingPathExtension("corrupt")), corrupt)
+            XCTAssertNotEqual(try Data(contentsOf: url), corrupt)
+        }
+        XCTAssertEqual(try HistoryFile.read([ChartHistoryPoint].self, from: pressure)?.count, 0)
+        XCTAssertEqual(LeakRadar(fileURL: history).history(for: group()).count, 1)
+    }
+
+    func testPressureAndLeakRadarReadErrorsBlockEveryLaterSave() throws {
+        let manager = FileManager.default
+        let dir = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? manager.removeItem(at: dir) }
+        let pressure = dir.appendingPathComponent("pressure.json")
+        let history = dir.appendingPathComponent("history.json")
+        // Reading a directory fails even under elevated test runners. Make the
+        // paths writable after loading so a missing guard would overwrite them.
+        for url in [pressure, history] { try manager.createDirectory(at: url, withIntermediateDirectories: true) }
+        var file = HistoryFile(pressure)
+        XCTAssertNil(file.load([ChartHistoryPoint].self))
+        let radar = LeakRadar(fileURL: history)
+        let original = Data("unread original".utf8)
+        for url in [pressure, history] {
+            try manager.removeItem(at: url)
+            try original.write(to: url)
+        }
+        for span in HistorySpan.allCases {
+            radar.retention = span.seconds
+            file.save([MemorySample]())
+        }
+        radar.record([group()], context: "test")
+        for _ in 0..<2 {
+            file.save([MemorySample]())
+            radar.flush()
+        }
+        for url in [pressure, history] { XCTAssertEqual(try Data(contentsOf: url), original) }
+    }
+
     func testTimelineBreakResetsComparisonsAndSpacing() throws {
         let recorder = TimelineRecorder()
         let now = Date()
@@ -567,18 +621,19 @@ extension HistoryPipelineTests {
                                  footprint: 0, cpuPercent: 0, uid: getuid(), ppid: getpid(), killable: true)
         let app = AppGroup(id: "test-child", name: "sleep", processes: [entry])
         let time = Date()
+        model.finishProcessScan([app], at: time)
         model.inspect(.historical(time, time))
-        model.clickQuit(app, forced: true)
-        model.terminate(app, forced: true)
+        model.clickQuit(app, forced: .explicitForce)
+        model.terminate(app, intent: .explicitForce)
         model.togglePin(.unobserved(time))
-        model.clickQuit(app, entry: entry, forced: true)
-        model.terminate(entry, in: app, forced: true)
+        model.clickQuit(app, entry: entry, forced: .explicitForce)
+        model.terminate(entry, in: app, intent: .explicitForce)
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(child.isRunning)
         XCTAssertTrue(identity.isCurrent(expectedUID: getuid()))
 
         model.releaseTimeline()
-        model.terminate(entry, in: app, forced: false)
+        model.terminate(entry, in: app, intent: .graceful)
         XCTAssertTrue(model.isForceArmed(entry))
         model.confirmingQuitAll = true
         model.inspect(.unobserved(time))
@@ -602,15 +657,16 @@ extension HistoryPipelineTests {
         model.historySpan = .min15
         let app = group()
         let entry = try XCTUnwrap(app.processes.first)
+        model.finishProcessScan([app], at: now)
         XCTAssertTrue(model.canTerminate(app))
         func assertReadOnly() {
             XCTAssertFalse(model.allowsProcessActions)
             XCTAssertFalse(model.canTerminate(app))
             model.confirmingQuitAll = true
             XCTAssertFalse(model.confirmingQuitAll)
-            model.clickQuit(app, forced: false)
-            model.terminate(app, forced: true)
-            model.terminate(entry, in: app, forced: true)
+            model.clickQuit(app, forced: .graceful)
+            model.terminate(app, intent: .explicitForce)
+            model.terminate(entry, in: app, intent: .explicitForce)
             XCTAssertFalse(model.isForceArmed(app))
             XCTAssertFalse(model.isForceArmed(entry))
         }

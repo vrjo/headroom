@@ -86,6 +86,8 @@ struct NebulaSurface: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help("Open in Activity Monitor")
+                    .accessibilityLabel("Open in Activity Monitor")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
@@ -102,6 +104,8 @@ struct NebulaSurface: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help("Close floating window")
+                    .accessibilityLabel("Close floating window")
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
@@ -163,6 +167,7 @@ private struct MetricSwitcher: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .help("Show \(metric.label)")
             }
         }
         .padding(2)
@@ -176,8 +181,8 @@ enum Nebula {
     static let void = Color(red: 0.043, green: 0.043, blue: 0.067)
 
     static let ink = Color.white.opacity(0.94)
-    static let body = Color.white.opacity(0.62)
-    static let mute = Color.white.opacity(0.38)
+    static let body = Color.white.opacity(0.66)
+    static let mute = Color.white.opacity(0.50)
     static let hair = Color.white.opacity(0.08)
     /// Schalter, Regler, Auswahl — **Bedienung**, keine Aussage über den Zustand des
     /// Macs. Deshalb neutral statt in einer der drei Ampelfarben.
@@ -300,7 +305,7 @@ private struct Header: View {
                         if count != 1 { fanValue(reading?.second, "FAN 2", FanTrace.secondColor) }
                     }
                 case .ram:
-                    if isUnobserved {
+                    if isUnobserved || !shown.vmAvailable {
                         value("—", "", "PRESSURE", Nebula.body)
                         value("—", "", "USED", usedTone)
                     } else {
@@ -308,11 +313,11 @@ private struct Header: View {
                         value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
                     }
                 case .cpu:
-                    if isUnobserved {
+                    if isUnobserved || liveCPU == nil {
                         value("—", "", "CPU", Nebula.body)
                         value("—", "", "TOP", usedTone)
                     } else {
-                        value("\(Int(liveCPU.rounded()))", "%", "CPU", shownAccent)
+                        value(roundedValue(liveCPU), "%", "CPU", shownAccent)
                         if case .live = model.inspection, let top = model.visibleGroups.first {
                             value(String(format: "%.1f", model.cpuShare(top)), "%", String(top.name.prefix(12)).uppercased(), usedTone)
                         } else {
@@ -324,8 +329,9 @@ private struct Header: View {
                         value("—", "", "GPU", Nebula.body)
                         value("—", "", "MEMORY", usedTone)
                     } else {
-                        value(liveGPU.map { "\(Int($0.rounded()))" } ?? "—", "%", "GPU", shownAccent)
-                        value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
+                        let memory = shown.gpuMemoryPercent
+                        value(roundedValue(liveGPU), liveGPU == nil ? "" : "%", "GPU", shownAccent)
+                        value(roundedValue(memory), memory == nil ? "" : "%", "MEMORY", usedTone)
                     }
                 case .energy:
                     if isUnobserved {
@@ -341,8 +347,8 @@ private struct Header: View {
                         value("—", "", "CPU", Nebula.body)
                         value("—", "", "GPU", usedTone)
                     } else {
-                        value(degrees(liveCPUTemperature), "°", "CPU", shownAccent)
-                        value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
+                        value(roundedValue(liveCPUTemperature), "°", "CPU", shownAccent)
+                        value(roundedValue(liveGPUTemperature), "°", "GPU", usedTone)
                     }
                 case .battery:
                     let charge = selectedCharge?.p ?? model.battery.charge
@@ -375,7 +381,7 @@ private struct Header: View {
                 } else {
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 6) {
-                        if isUnobserved {
+                        if isUnobserved || (model.metric == .ram && !shown.vmAvailable) {
                             Circle().fill(Nebula.mute).frame(width: 6, height: 6)
                             Text("No data")
                                 .font(.system(size: 13))
@@ -394,7 +400,7 @@ private struct Header: View {
                     Text(caption)
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Nebula.mute)
-                    if !isUnobserved, model.metric == .ram, shown.swapRate > 1_048_576 {
+                    if !isUnobserved, model.metric == .ram, shown.vmAvailable, shown.swapRate > 1_048_576 {
                         Text("swapping \(ByteFormat.rate(shown.swapRate))")
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(Nebula.alert)
@@ -456,7 +462,7 @@ private struct Header: View {
                 if !suffix.isEmpty {
                     Text(suffix)
                         .font(.system(size: 13, weight: .light))
-                        .foregroundStyle(color.opacity(0.55))
+                        .foregroundStyle(Nebula.mute)
                 }
             }
             Text(label)
@@ -481,12 +487,12 @@ private struct Header: View {
     /// Ziffern im Sekundentakt nicht zappeln; **beim Zurückblättern** der aufgezeichnete
     /// Wert dieses Moments, denn dort wäre eine Glättung eine Fälschung. Die Kurve
     /// darunter zeichnet in beiden Fällen ungeglättet.
-    private var liveCPU: Double {
+    private var liveCPU: Double? {
         index == nil ? model.displayCPU : shown.cpuPercent
     }
 
     private var liveGPU: Double? {
-        index == nil ? (model.gpuPercentAvailable ? model.displayGPU : nil) : shown.chartGPUPercent
+        index == nil ? model.displayGPU : shown.chartGPUPercent
     }
 
     /// Temperatur: live der Messwert, beim Zurückblättern der aufgezeichnete.
@@ -498,7 +504,7 @@ private struct Header: View {
         index == nil ? model.thermalReading.gpuMax : shown.gpuTemperature
     }
 
-    private func degrees(_ value: Double?) -> String {
+    private func roundedValue(_ value: Double?) -> String {
         value.map { String(Int($0.rounded())) } ?? "—"
     }
 
@@ -512,12 +518,6 @@ private struct Header: View {
     /// ganzzahlig zu runden verschluckt genau die Bewegung, die man sehen will.
     private func watts(_ value: Double?) -> String {
         value.map { String(format: "%.1f", $0) } ?? "—"
-    }
-
-    /// Anteil des vom Grafiktreiber belegten Speichers an seiner Zuteilung.
-    private var memoryShare: Double {
-        guard model.gpu.memoryAllocated > 0 else { return 0 }
-        return Double(model.gpu.memoryUsed) / Double(model.gpu.memoryAllocated) * 100
     }
 
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
@@ -540,6 +540,7 @@ private struct Header: View {
         if model.metric != .ram, let stamp = historyStamp { return stamp }
         switch model.metric {
         case .ram:
+            guard shown.vmAvailable else { return "—" }
             return "\(ByteFormat.string(shown.used)) of \(ByteFormat.string(shown.total))"
         case .energy:
             // Ohne Akku gibt es kein „on battery“ — ein Mac mini läuft immer am Netz.
@@ -560,12 +561,13 @@ private struct Header: View {
         case .cpu:
             // Kerne und Last in einer Zeile — die Last gehört hierher, klein und
             // mit Zusammenhang, nicht als große Zahl ohne Bezugsgröße.
+            guard model.cpu.measured else { return "—" }
             let cores = model.cpu.efficiencyCores > 0
                 ? "\(model.cpu.performanceCores)P + \(model.cpu.efficiencyCores)E"
                 : "\(model.cpu.coreCount) cores"
             return String(format: "load %.1f · %@", model.cpu.load, cores)
         case .gpu:
-            guard model.gpu.available else { return "no GPU statistics" }
+            guard model.gpu.memoryPercent != nil else { return "—" }
             return "\(ByteFormat.string(model.gpu.memoryUsed)) of \(ByteFormat.string(model.gpu.memoryAllocated))"
         }
     }
@@ -813,30 +815,38 @@ private struct SectionHeader: View {
     @Binding var expanded: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Nebula.ink)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.system(size: 11).monospacedDigit())
+        Button {
+            // Bewusst **ohne** `withAnimation`: Das Fenster bemisst sich selbst
+            // (`sizingOptions = [.preferredContentSize]`). Eine animierte Höhenänderung
+            // lässt SwiftUI die Fenstergröße pro Bild nachziehen — aus dem Layout heraus,
+            // was dasselbe Layout erneut auslöst. Das endet im Stack Overflow, sobald der
+            // Inhalt in einem eigenen Fenster statt im Popover steckt. Siehe die Regel in
+            // docs/ARCHITECTURE.md.
+            expanded.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Nebula.ink)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Nebula.mute)
+                }
+                Spacer()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Nebula.mute)
+                    .rotationEffect(.degrees(expanded ? 0 : -90))
             }
-            Spacer()
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(Nebula.mute)
-                .rotationEffect(.degrees(expanded ? 0 : -90))
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        // Bewusst **ohne** `withAnimation`: Das Fenster bemisst sich selbst
-        // (`sizingOptions = [.preferredContentSize]`). Eine animierte Höhenänderung
-        // lässt SwiftUI die Fenstergröße pro Bild nachziehen — aus dem Layout heraus,
-        // was dasselbe Layout erneut auslöst. Das endet im Stack Overflow, sobald der
-        // Inhalt in einem eigenen Fenster statt im Popover steckt. Siehe die Regel in
-        // docs/ARCHITECTURE.md.
-        .onTapGesture { expanded.toggle() }
+        .buttonStyle(.plain)
+        .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityAddTraits(.isHeader)
+        .help(expanded ? "Collapse \(title)" : "Expand \(title)")
     }
 }
 
@@ -868,7 +878,7 @@ private struct Metrics: View {
                 if index > 0 { Rectangle().fill(Nebula.hair).frame(height: 1) }
                 HStack(spacing: 0) {
                     ForEach(Array(pair.enumerated()), id: \.offset) { _, item in
-                        cell(item.0, item.1, item.2)
+                        cell(item.0, sample.vmAvailable ? item.1 : "—", sample.vmAvailable && item.2)
                     }
                 }
                 .padding(.vertical, 8)
@@ -1043,6 +1053,7 @@ private struct ProgramList: View {
                                     if sliced.count >= 3 {
                                         DetailChart(
                                             points: sliced,
+                                            sampleInterval: model.detailSampleInterval,
                                             color: row.isDominant ? Nebula.alert : .white,
                                             referenceTime: inspectedTime
                                         )
@@ -1285,55 +1296,68 @@ private struct ProgramRow: View {
     }
 
     var body: some View {
+        let isOpen = model.expanded.contains(group.id)
         ZStack(alignment: .leading) {
             ShareBar(share: share, tone: tone, flagged: flagged, highlighted: hovering)
 
             HStack(spacing: 9) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle((model.metric == .ram || model.metric == .cpu) ? Nebula.mute : .clear)
-                    .rotationEffect(.degrees(model.expanded.contains(group.id) ? 0 : -90))
-                    .frame(width: 9)
+                Button {
+                    model.toggleExpansion(group)
+                } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 7, weight: .bold))
+                            .foregroundStyle((model.metric == .ram || model.metric == .cpu) ? Nebula.mute : .clear)
+                            .rotationEffect(.degrees(isOpen ? 0 : -90))
+                            .frame(width: 9)
 
-                if let icon = group.icon {
-                    Image(nsImage: icon).resizable().frame(width: 19, height: 19)
-                } else {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Nebula.mute)
-                        .frame(width: 19)
-                }
+                        if let icon = group.icon {
+                            Image(nsImage: icon).resizable().frame(width: 19, height: 19)
+                        } else {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Nebula.mute)
+                                .frame(width: 19)
+                        }
 
-                // Eine Zeile, nie zwei. Der Wachstums-Befund steckt im Pfeil, in der
-                // Farbe des Balkens und im Tooltip — dafür braucht es keine
-                // Unterzeile, die die Zeilenhöhe von Zeile zu Zeile ändert.
-                HStack(spacing: 5) {
-                    Text(group.name)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Nebula.ink)
-                        .lineLimit(1)
-                    if flagged {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Nebula.alert)
+                        // Eine Zeile, nie zwei. Der Wachstums-Befund steckt im Pfeil, in der
+                        // Farbe des Balkens und im Tooltip — dafür braucht es keine
+                        // Unterzeile, die die Zeilenhöhe von Zeile zu Zeile ändert.
+                        HStack(spacing: 5) {
+                            Text(group.name)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Nebula.ink)
+                                .lineLimit(1)
+                            if flagged {
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(Nebula.alert)
+                            }
+                            if model.isProtected(group) {
+                                Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(Nebula.mute)
+                            }
+                        }
+
+                        Spacer(minLength: 8)
+
+                        if model.metric == .ram, let line = model.sparklines[group.id] {
+                            Sparkline(values: line, color: tone)
+                                .frame(width: 36, height: 16)
+                                .opacity(flagged ? 0.95 : 0.55)
+                        }
+
+                        Text(valueText)
+                            .font(.system(size: 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Nebula.ink)
+                            .frame(width: 66, alignment: .trailing)
                     }
-                    if model.isProtected(group) {
-                        Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(Nebula.mute)
-                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
-
-                Spacer(minLength: 8)
-
-                if model.metric == .ram, let line = model.sparklines[group.id] {
-                    Sparkline(values: line, color: tone)
-                        .frame(width: 36, height: 16)
-                        .opacity(flagged ? 0.95 : 0.55)
-                }
-
-                Text(valueText)
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Nebula.ink)
-                    .frame(width: 66, alignment: .trailing)
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(group.name), \(valueText)")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .help(isOpen ? "Collapse \(group.name)" : "Expand \(group.name)")
 
                 TerminateButton(
                     visible: hovering,
@@ -1348,14 +1372,12 @@ private struct ProgramRow: View {
             .padding(.horizontal, 8)
         }
         .frame(height: Self.rowHeight)
-        .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { model.toggleExpansion(group) }
         .contextMenu {
             if group.killable {
-                Button("Quit") { model.terminate(group, forced: false) }
+                Button("Quit") { model.terminate(group, intent: .graceful) }
                     .disabled(!model.canTerminate(group))
-                Button("Force Quit") { model.terminate(group, forced: true) }
+                Button("Force Quit") { model.terminate(group, intent: .explicitForce) }
                     .disabled(!model.canTerminate(group))
                 Divider()
                 Button(model.isProtected(group) ? "Remove Protection" : "Protect from Quitting") {
@@ -1456,6 +1478,7 @@ private struct Detail: View {
 
             DetailChart(
                 points: model.detailSeries[group.id] ?? [],
+                sampleInterval: model.detailSampleInterval,
                 color: model.verdicts[group.id] != nil ? Nebula.alert : .white
             )
             .frame(height: 86)
@@ -1504,14 +1527,15 @@ private struct GPUPanel: View {
             if !inspection.allowsQuit {
                 ActivityHistoryList(metric: .gpu, inspection: inspection)
             } else {
-                if model.gpu.available {
-                    row("Device", percent(model.gpu.utilization), first: true)
-                    if model.gpu.rendererUtilization > 0 || model.gpu.tilerUtilization > 0 {
-                        row("Renderer", percent(model.gpu.rendererUtilization))
-                        row("Tiler", percent(model.gpu.tilerUtilization))
+                let gpu = model.gpu
+                if gpu.available || gpu.memoryPercent != nil {
+                    row("Device", gpu.devicePercent.map(percent) ?? "—", first: true)
+                    if gpu.hasRenderer || gpu.hasTiler {
+                        row("Renderer", gpu.rendererPercent.map(percent) ?? "—")
+                        row("Tiler", gpu.tilerPercent.map(percent) ?? "—")
                     }
-                    row("Memory in use", ByteFormat.string(model.gpu.memoryUsed))
-                    row("Memory allocated", ByteFormat.string(model.gpu.memoryAllocated))
+                    row("Memory in use", gpu.memoryPercent == nil ? "—" : ByteFormat.string(gpu.memoryUsed))
+                    row("Memory allocated", gpu.memoryPercent == nil ? "—" : ByteFormat.string(gpu.memoryAllocated))
                 } else {
                     Text("This Mac's graphics driver does not publish statistics.")
                         .font(.system(size: 11))
@@ -1599,13 +1623,16 @@ private struct Footer: View {
             // Im Modell, nicht als `@State`: die Bestätigung ändert die Fensterhöhe, und
             // beide Fenster passen sich nur an Modellzuständen an. Als lokaler Zustand
             // stand die Zeile bis zum nächsten Scan abgeschnitten im alten Rahmen.
-            if model.allowsProcessActions && model.confirmingQuitAll { everythingConfirmation }
+            if model.allowsProcessActions, let reviewed = model.quitAllSnapshot {
+                everythingConfirmation(reviewed)
+            }
 
             HStack(spacing: 14) {
-                icon("gearshape", tint: Nebula.body) { model.page = .settings }
-                icon("questionmark.circle", tint: Nebula.body, action: explain)
+                icon("gearshape", label: "Settings", tint: Nebula.body) { model.page = .settings }
+                icon("questionmark.circle", label: "About Headroom", tint: Nebula.body, action: explain)
                 icon(
                     floatingWindow.isOpen ? "pin.fill" : "pin",
+                    label: floatingWindow.isOpen ? "Unpin window" : "Pin window",
                     tint: floatingWindow.isOpen ? Nebula.accent(model.sample.level) : Nebula.body
                 ) {
                     FloatingWindow.shared.toggle(model: model)
@@ -1627,7 +1654,7 @@ private struct Footer: View {
                     .buttonStyle(.plain)
                 }
 
-                icon("power", tint: Nebula.mute) { model.quit() }
+                icon("power", label: "Quit Headroom", tint: Nebula.mute) { model.quit() }
             }
             .frame(height: 22)
         }
@@ -1635,20 +1662,20 @@ private struct Footer: View {
 
     /// Der Rundumschlag, in eigenen Worten. Er sagt beides: was er schließt und was
     /// er kostet — Erzwingen heißt Datenverlust, und das steht hier, nicht im Kleingedruckten.
-    private var everythingConfirmation: some View {
+    private func everythingConfirmation(_ reviewed: CloseEverything.Snapshot) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(Nebula.alert)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("Close all \(CloseEverything.targetCount) programs?")
+                Text("Close all \(reviewed.count) programs?")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Nebula.ink)
                 // Ohne dies bricht SwiftUI den Satz nach einer Zeile ab — und
                 // abgeschnitten wurde ausgerechnet der Teil über den Datenverlust.
                 // Eine Warnung, die man nicht zu Ende lesen kann, ist keine.
-                Text("Apple's apps too; protected programs are kept. Anything still open after six seconds is forced, which loses unsaved work. \(reopenSentence)")
+                Text("Apple's apps too; protected programs are kept. Anything still open after six seconds is forced, which loses unsaved work. \(reopenSentence(reviewed))")
                     .font(.system(size: 10))
                     .foregroundStyle(Nebula.mute)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1666,8 +1693,7 @@ private struct Footer: View {
             .buttonStyle(.plain)
 
             Button {
-                model.confirmingQuitAll = false
-                CloseEverything.run()
+                model.confirmQuitAll(reviewed)
             } label: {
                 Text("Close all")
                     .font(.system(size: 11, weight: .semibold))
@@ -1689,14 +1715,14 @@ private struct Footer: View {
     }
 
     /// Was danach wieder aufgeht — aus derselben Prüfung, die das Wiederöffnen trifft.
-    private var reopenSentence: String {
-        let names = CloseEverything.relaunchNames
+    private func reopenSentence(_ reviewed: CloseEverything.Snapshot) -> String {
+        let names = CloseEverything.relaunchNames(for: reviewed)
         return names.count == 1
             ? "\(names[0]) reopens afterwards."
             : "\(names.dropLast().joined(separator: ", ")) and \(names.last!) reopen afterwards."
     }
 
-    private func icon(_ name: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func icon(_ name: String, label: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: name)
                 .font(.system(size: 12))
@@ -1705,6 +1731,8 @@ private struct Footer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -1875,33 +1903,51 @@ struct EnergyPanel: View {
             }
 
             section("CHARGE LIMIT") {
-                HelperOnboardingBanner(chargeLimit: chargeLimit)
-                HStack(spacing: 10) {
-                    Slider(value: Binding(
-                        get: { Double(chargeLimit.previewPercent) },
-                        set: { chargeLimit.adjustTargetFromAccessibility(Int($0.rounded())) }
-                    ), in: 50...80, step: 1) { editing in
-                        if editing { chargeLimit.beginDrag() } else { chargeLimit.endDrag() }
+                if !chargeLimit.supportsActivation || chargeLimit.needsUpdate {
+                    HStack {
+                        Self.chargeLimitStatusLine(for: chargeLimit)
+                        if chargeLimit.supportsActivation {
+                            Button("Update") { chargeLimit.authorizeHelperInOneStep() }
+                                .controlSize(.small)
+                        }
+                        if chargeLimit.canRestore {
+                            Button("Disable") { chargeLimit.restore() }
+                                .controlSize(.small)
+                        }
                     }
-                    .tint(Nebula.control)
-                    .accessibilityLabel("Charge limit")
-                    .accessibilityValue("\(chargeLimit.previewPercent) percent")
-                    Text("\(chargeLimit.previewPercent) %")
-                        .font(.system(size: 13, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Nebula.ink)
-                        .frame(width: 42, alignment: .trailing)
-                    Button(chargeLimit.isEnabled ? "Disable" : "Enable") { chargeLimit.toggle() }
-                        .controlSize(.small)
-                        .frame(width: 68)
+                    .disabled(chargeLimit.installing || chargeLimit.isRestoring)
+                } else {
+                    HelperOnboardingBanner(chargeLimit: chargeLimit)
+                    HStack(spacing: 10) {
+                        Slider(value: Binding(
+                            get: { Double(chargeLimit.previewPercent) },
+                            set: { chargeLimit.adjustTargetFromAccessibility(Int($0.rounded())) }
+                        ), in: 50...80, step: 1) { editing in
+                            if editing { chargeLimit.beginDrag() } else { chargeLimit.endDrag() }
+                        }
+                        .tint(Nebula.control)
+                        .accessibilityLabel("Charge limit")
+                        .accessibilityValue("\(chargeLimit.previewPercent) percent")
+                        Text("\(chargeLimit.previewPercent) %")
+                            .font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Nebula.ink)
+                            .frame(width: 42, alignment: .trailing)
+                        if chargeLimit.hasPendingEdit {
+                            Button("Apply") { chargeLimit.applyEdit() }.controlSize(.small)
+                        }
+                        Button(chargeLimit.isEnabled ? "Disable" : "Enable") { chargeLimit.toggle() }
+                            .controlSize(.small)
+                            .frame(width: 68)
+                    }
+                    .disabled(!chargeLimit.canEdit)
+                    Self.chargeLimitStatusLine(for: chargeLimit)
+                    ChargeHealthCurve(
+                        currentCharge: battery.charge,
+                        targetPercent: chargeLimit.previewPercent,
+                        limitEnabled: chargeLimit.isEnabled
+                    )
+                    .padding(.top, 8)
                 }
-                .disabled(chargeLimit.installing)
-                Self.chargeLimitStatusLine(for: chargeLimit)
-                ChargeHealthCurve(
-                    currentCharge: battery.charge,
-                    targetPercent: chargeLimit.previewPercent,
-                    limitEnabled: chargeLimit.isEnabled
-                )
-                .padding(.top, 8)
             }
 
             if battery.adapterMaxWatts != nil {

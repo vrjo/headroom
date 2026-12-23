@@ -203,7 +203,7 @@ struct ExplanationView: View {
             .scrollIndicators(.never)
         }
         .padding(18)
-        .frame(width: 384, height: 580)
+        .frame(width: 384, height: FloatingWindow.clampedSecondaryHeight(preferred: 600))
     }
 }
 

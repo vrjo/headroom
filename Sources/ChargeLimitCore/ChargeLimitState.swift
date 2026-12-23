@@ -1,8 +1,15 @@
+import Foundation
+
 public enum ChargeLimitValidationError: Error, Equatable, Codable, Sendable {
     case outOfRange(Int)
 }
 
 public enum ChargeLimitPolicy {
+    public static var supportsActivation: Bool {
+        ProcessInfo.processInfo.isOperatingSystemAtLeast(
+            OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
+    }
+
     public static let minPercent = 50
     public static let maxPercent = 80
     public static let defaultPercent = 60

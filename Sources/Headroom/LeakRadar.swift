@@ -64,7 +64,7 @@ final class LeakRadar {
 
     /// So gewählt, dass je Gruppe rund 60 Messpunkte im Fenster liegen — unabhängig
     /// davon, wie lang das Fenster eingestellt ist.
-    private var sampleInterval: TimeInterval { max(15, retention / 60) }
+    var sampleInterval: TimeInterval { max(15, retention / 60) }
     private let minimumSpan: TimeInterval = 15 * 60
     private let minimumSize: UInt64 = 150 * 1_000_000
     private let minimumSlope: Double = 40 * 1_000_000
@@ -73,11 +73,11 @@ final class LeakRadar {
     private var store = Store(series: [:], names: [:])
     private var activeContext: String?
     private var lastWrite = Date.distantPast
-    private let fileURL: URL
+    private var file: HistoryFile
 
     init(fileURL overrideURL: URL? = nil) {
         if let overrideURL {
-            fileURL = overrideURL
+            file = HistoryFile(overrideURL)
             load()
             return
         }
@@ -94,7 +94,7 @@ final class LeakRadar {
         }
 
         try? files.createDirectory(at: base, withIntermediateDirectories: true)
-        fileURL = base.appendingPathComponent("history.json")
+        file = HistoryFile(base.appendingPathComponent("history.json"))
         load()
     }
 
@@ -265,8 +265,7 @@ final class LeakRadar {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode(Store.self, from: data) else { return }
+        guard let decoded = file.load(Store.self) else { return }
         store = decoded
         // `MonitorModel` setzt die gespeicherte Auswahl erst nach dem Initialisieren.
         // Bis dahin gilt der 30-Minuten-Default nicht als Benutzerentscheidung.
@@ -274,7 +273,6 @@ final class LeakRadar {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder().encode(store) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        file.save(store)
     }
 }

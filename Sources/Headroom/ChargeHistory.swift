@@ -9,6 +9,27 @@ struct ChargeHistory {
         var date: Date { Date(timeIntervalSince1970: t) }
     }
 
+    private struct Store: Codable {
+        let points: [Point]
+        let breaks: [Date]
+
+        init(points: [Point] = [], breaks: [Date] = []) {
+            self.points = points
+            self.breaks = breaks
+        }
+
+        init(from decoder: Decoder) throws {
+            if (try? decoder.unkeyedContainer()) != nil {
+                self.init(points: try [Point](from: decoder))
+            } else {
+                let fields = try decoder.container(keyedBy: CodingKeys.self)
+                self.init(points: try fields.decode([Point].self, forKey: .points),
+                          breaks: try fields.decode([Date].self, forKey: .breaks))
+            }
+        }
+    }
+
+    private(set) var breaks: [Date] = []
     static let maxCount = 4096
     static let retention: TimeInterval = 14 * 86400
     static let gap: TimeInterval = 25 * 60
@@ -25,36 +46,48 @@ struct ChargeHistory {
         return points[lower..<(includeEnd ? upper + 1 : upper)]
     }
 
-    var floor: Double {
-        let minimum = points[start...].reduce(100.0) { min($0, $1.p) }
+    var floor: Double { Self.floor(for: points[start...]) }
+
+    static func floor(for slice: ArraySlice<Point>) -> Double {
+        let minimum = slice.reduce(100.0) { min($0, $1.p) }
         return max(0, min(80, ((minimum - 2) / 10).rounded(.down) * 10))
     }
 
     mutating func restore(file: URL, history: [MemorySample], now: Date = Date()) {
-        let stored: [Point]
+        let stored: Store
         do {
-            stored = try HistoryFile.read([Point].self, from: file) ?? []
+            stored = try HistoryFile.read(Store.self, from: file) ?? Store()
             protectedFile = nil
         } catch {
             protectedFile = file
-            stored = []
+            stored = Store()
         }
         points.removeAll()
         let until = now.timeIntervalSince1970
         let seed = history.compactMap { sample in
             sample.batteryPercent.map { Point(t: sample.time.timeIntervalSince1970, p: $0) }
         }
-        let merged = (stored + seed).filter { $0.t <= until && $0.t >= until - Self.retention }
+        let merged = (stored.points + seed).filter { $0.t <= until && $0.t >= until - Self.retention }
             .sorted { $0.t < $1.t }
         for point in merged { append(point) }
+        let imported = history.filter(\.startsChartSegment).map(\.time)
+        breaks = Set(stored.breaks + imported).sorted()
         trim(until)
-        dirty = points != stored
+        dirty = points != stored.points || breaks != stored.breaks
+    }
+
+    mutating func recordBreak(at time: Date) {
+        points.removeAll { $0.date > time }
+        breaks.removeAll { $0 >= time }
+        breaks.append(time)
+        trim(time.timeIntervalSince1970)
+        dirty = true
     }
 
     mutating func record(_ percent: Double?, at date: Date) {
         guard let percent else { return }
         let point = Point(t: date.timeIntervalSince1970, p: percent)
-        if let last = points.last, last.t > point.t {
+        if (points.last?.t ?? -.infinity) > point.t || (breaks.last ?? .distantPast) > date {
             points.removeAll { $0.t > point.t }
             dirty = true
             trim(point.t)
@@ -77,6 +110,9 @@ struct ChargeHistory {
     private mutating func trim(_ now: TimeInterval) {
         let expired = points.prefix { $0.t < now - Self.retention }.count
         points.removeFirst(max(expired, points.count - Self.maxCount))
+        let lower = points.first?.t ?? now - Self.retention
+        breaks.removeAll { $0.timeIntervalSince1970 < lower || $0.timeIntervalSince1970 > now }
+        if breaks.count > Self.maxCount { breaks.removeFirst(breaks.count - Self.maxCount) }
         // Work backwards through up to three charge/discharge pairs. Small top-ups
         // near the charge limit shouldn't evict a complete excursion.
         start = 0
@@ -101,7 +137,10 @@ struct ChargeHistory {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true)
-            try JSONEncoder().encode(points).write(to: file, options: .atomic)
+            let encoder = JSONEncoder()
+            let data = try breaks.isEmpty ? encoder.encode(points)
+                : encoder.encode(Store(points: points, breaks: breaks))
+            try data.write(to: file, options: .atomic)
             dirty = false
         } catch { /* Retry at the next ordinary persistence pass. */ }
     }
@@ -122,7 +161,29 @@ enum BatteryHistorySpan: Int, CaseIterable, Identifiable {
 
 /// A missing file is normal. Any other I/O error must inhibit replacement
 /// until the original has been read or successfully moved aside.
-enum HistoryFile {
+struct HistoryFile {
+    private let url: URL
+    private var canReplace = false
+
+    init(_ url: URL) { self.url = url }
+
+    mutating func load<T: Decodable>(_ type: T.Type) -> T? {
+        do {
+            let value = try Self.read(type, from: url)
+            canReplace = true
+            return value
+        } catch {
+            canReplace = false
+            return nil
+        }
+    }
+
+    func save<T: Encodable>(_ value: T) {
+        guard canReplace, let data = try? JSONEncoder().encode(value) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
     static func read<T: Decodable>(_ type: T.Type, from file: URL) throws -> T? {
         let data: Data
         do {
