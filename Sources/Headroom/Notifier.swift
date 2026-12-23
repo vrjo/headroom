@@ -12,6 +12,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated private static let terminateAction = "de.rammonitor.terminate"
 
     private var lastNotified = Date.distantPast
+    var allowsTerminateActions: (() -> Bool)?
     /// Meldet dem Modell, warum nichts ankommen wird — oder `nil`, wenn alles stimmt.
     var onProblem: ((String?) -> Void)?
     /// Der letzte Fehler der Systemabfrage. Ein ad-hoc signiertes Programm wird von
@@ -104,7 +105,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
         if let topGroup {
             content.body = "Largest consumer: \(topGroup.name) at \(ByteFormat.string(topGroup.total))."
-            if quittable,
+            if quittable, allowsTerminateActions?() == true,
                let lead = topGroup.leadProcess,
                lead.killable,
                lead.identity.isCurrent(expectedUID: getuid()) {
@@ -153,7 +154,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         Task { @MainActor in
             // Zwischen dem Benachrichtigungs-Callback und dem Haupt-Actor kann Zeit
             // vergehen. Direkt vor der Aktion deshalb ein zweites Mal prüfen.
-            guard identity.isCurrent(expectedUID: getuid()) else { return }
+            guard self.allowsTerminateActions?() == true, identity.isCurrent(expectedUID: getuid()) else { return }
             let pid = identity.pid
             if let app = NSRunningApplication(processIdentifier: pid) {
                 app.terminate()

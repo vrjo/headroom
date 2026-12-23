@@ -37,13 +37,7 @@ struct TimelineEvent {
 
 // MARK: - Aufzeichnung
 
-/// Feine Aufzeichnung der Programmwerte, ausschließlich im Arbeitsspeicher und nur so
-/// weit zurück, wie das Hauptdiagramm reicht.
-///
-/// Der Leak-Radar schreibt einen Punkt je Minute auf die Platte — gut für Tagesverläufe,
-/// aber viel zu grob, um auf der Zeitleiste des Diagramms einen Zeitpunkt zu treffen.
-/// Diese Stufe hebt deshalb schlicht auf, was jeder Scan ohnehin schon ermittelt hat.
-/// Kein zusätzlicher Messaufwand, nichts wird auf die Platte geschrieben.
+/// RAM totals captured on process scans and retained for the chart window.
 final class TimelineRecorder {
     private struct Snapshot: Codable {
         let time: Date
@@ -63,8 +57,10 @@ final class TimelineRecorder {
     private struct Store: Codable {
         var snapshots: [Snapshot]
         var names: [String: String]
+        var breaks: [Date]?
     }
 
+    private var breaks: [Date] = []
     private var snapshots: [Snapshot] = []
     private var identities: [String: Identity] = [:]
     private var detected: [TimelineEvent] = []
@@ -104,6 +100,12 @@ final class TimelineRecorder {
     /// Zeigen auf das Diagramm bliebe wirkungslos, bis sich der Recorder neu gefüllt
     /// hat. Beide Aufzeichnungen brauchen denselben Lebenszyklus.
     func load() {
+        defer {
+            let now = Date()
+            insertBreak(at: now)
+            prune(before: now.addingTimeInterval(-(LeakRadar.hardLimit + 60)))
+            rebuildEvents()
+        }
         let store: Store
         do {
             let loaded = try Self.saveQueue.sync { try HistoryFile.read(Store.self, from: fileURL) }
@@ -115,12 +117,8 @@ final class TimelineRecorder {
             return
         }
         snapshots = store.snapshots
+        breaks = (store.breaks ?? []).sorted()
         identities = store.names.mapValues { Identity(name: $0, icon: nil) }
-        // Die Benutzereinstellung wird erst direkt nach `load()` ins Objekt übernommen.
-        // Hier mit dem Default von 30 Minuten zu kürzen vernichtete einen gespeicherten
-        // Vier-Stunden-Verlauf noch bevor seine echte Einstellung bekannt war.
-        prune(before: Date().addingTimeInterval(-(LeakRadar.hardLimit + 60)))
-        rebuildEvents()
     }
 
     /// Kodiert und schreibt **nicht auf dem Haupt-Thread**: eine Wertkopie geht an eine
@@ -131,11 +129,13 @@ final class TimelineRecorder {
         guard canSave else { return }
         let store = Store(
             snapshots: snapshots,
-            names: identities.mapValues(\.name)
+            names: identities.mapValues(\.name),
+            breaks: breaks
         )
         let url = fileURL
         let work = {
             guard let data = try? JSONEncoder().encode(store) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
         }
         if synchronously {
@@ -149,15 +149,26 @@ final class TimelineRecorder {
 
     // MARK: Schreiben
 
+    func recordBreak(at time: Date = Date()) {
+        insertBreak(at: time)
+        prune(before: time.addingTimeInterval(-window))
+    }
+
+    private func insertBreak(at time: Date) {
+        snapshots.removeAll { $0.time > time }
+        detected.removeAll { $0.time > time }
+        breaks.removeAll { $0 > time }
+        if breaks.last != time { breaks.append(time) }
+    }
+
     func record(_ groups: [AppGroup], context: String? = nil, at time: Date = Date()) {
-        // **Uhr zurückgestellt:** alles, was jetzt in der Zukunft läge, verwerfen. Sonst
-        // hielte der Abstandstest jede Aufzeichnung an, bis die Uhr den alten Stand
-        // wieder eingeholt hat — auch über Neustarts hinweg.
-        if let last = snapshots.last, time < last.time {
-            snapshots.removeAll { $0.time > time }
-            detected.removeAll { $0.time > time }
+        if time < (snapshots.last?.time ?? .distantPast) || time < (breaks.last ?? .distantPast) {
+            recordBreak(at: time)
         }
-        if let last = snapshots.last, time.timeIntervalSince(last.time) < minimumSpacing { return }
+        let previous = snapshots.last.flatMap {
+            crossesHistoryBreak(breaks, from: $0.time, to: time) ? nil : $0
+        }
+        if let previous, time.timeIntervalSince(previous.time) < minimumSpacing { return }
 
         var totals: [String: UInt64] = [:]
         totals.reserveCapacity(groups.count)
@@ -166,7 +177,7 @@ final class TimelineRecorder {
             identities[group.id] = Identity(name: group.name, icon: group.icon)
         }
 
-        if let previous = snapshots.last, previous.context == context,
+        if let previous, previous.context == context,
            let event = dominantChange(from: previous.totals, to: totals, at: time) {
             detected.append(event)
         }
@@ -183,7 +194,8 @@ final class TimelineRecorder {
         for index in 1..<snapshots.count {
             let previous = snapshots[index - 1]
             let current = snapshots[index]
-            guard previous.context == current.context else { continue }
+            guard previous.context == current.context,
+                  !crossesHistoryBreak(breaks, from: previous.time, to: current.time) else { continue }
             if let event = dominantChange(
                 from: previous.totals,
                 to: current.totals,
@@ -237,6 +249,7 @@ final class TimelineRecorder {
     }
 
     private func prune(before cutoff: Date) {
+        breaks.removeAll { $0 < cutoff }
         let before = snapshots.count
         snapshots.removeAll { $0.time < cutoff }
         detected.removeAll { $0.time < cutoff }
@@ -265,6 +278,11 @@ final class TimelineRecorder {
     /// Kontext lässt sich „läuft nicht mehr“ sagen — aus der CPU-Ansicht aufgezeichnete
     /// Systemprozesse fehlen in der RAM-Liste, laufen aber natürlich weiter.
     func state(at wanted: Date, liveIDs: Set<String>, liveContext: String) -> TimelineState? {
+        state(at: wanted, liveIDs: liveIDs, liveContext: liveContext, compareLive: true)
+    }
+
+    func state(at wanted: Date, liveIDs: Set<String>, liveContext: String,
+               compareLive: Bool) -> TimelineState? {
         guard !snapshots.isEmpty else { return nil }
 
         // Nächstgelegener Schnappschuss. Bei geschlossenem Fenster wird seltener
@@ -281,15 +299,17 @@ final class TimelineRecorder {
         guard smallest <= 120 else { return nil }
 
         let snapshot = snapshots[chosen]
+        guard !crossesHistoryBreak(breaks, from: wanted, to: snapshot.time) else { return nil }
         let previous: [String: UInt64]
-        if chosen > 0, snapshots[chosen - 1].context == snapshot.context {
+        if chosen > 0, snapshots[chosen - 1].context == snapshot.context,
+           !crossesHistoryBreak(breaks, from: snapshots[chosen - 1].time, to: snapshot.time) {
             previous = snapshots[chosen - 1].totals
         } else {
             previous = [:]
         }
-        let event = detected.first { abs($0.time.timeIntervalSince(snapshot.time)) < 0.001 }
+        let event = detected.first { $0.time == snapshot.time }
 
-        let comparable = snapshot.context == liveContext
+        let comparable = compareLive && snapshot.context == liveContext
         // Ältere Schnappschüsse enthielten noch jeden Hintergrunddienst. Was unter der
         // Aufzeichnungsschwelle liegt, bleibt auch beim Lesen draußen.
         var rows = snapshot.totals.filter { $0.value >= Tuning.timelineMinimumBytes }.map { id, bytes in

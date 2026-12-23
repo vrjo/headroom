@@ -12,7 +12,7 @@ final class ChargeHistoryTests: XCTestCase {
         }
         let original = history.points
         XCTAssertEqual(BatteryHistorySpan.allCases.map(\.label), ["12h", "24h", "3d", "7d"])
-        XCTAssertEqual(history.slice(endingAt: end).count, 25)
+        XCTAssertEqual(history.slice(endingAt: end).count, 73)
         for (span, hours) in zip(BatteryHistorySpan.allCases, [12, 24, 72, 168]) {
             let slice = history.slice(span, endingAt: end)
             let axis = span.axis(endingAt: end)

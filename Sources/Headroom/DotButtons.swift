@@ -50,7 +50,7 @@ enum MenuBarLayout {
     static let compactMenuBar = true
 }
 
-enum MenuBarSegment: Equatable {
+enum MenuBarSegment: Hashable {
     case ramDot, cpuDot, gpuDot, watts, temperature, battery, fans
 
     var dot: StatusDot? {
@@ -97,16 +97,14 @@ struct MenuBarGroupLayout {
 
     /// Builds a compact group layout in the exact caller-supplied order,
     /// supporting arbitrary dot/readout interleaving.
-    /// Adjacent dots share `dotGap` via their cell width (0 extra gap);
-    /// every boundary involving a readout uses `segmentGap`.
+    /// Frames describe visible content. The legacy cell width never adds padding.
     init(segments: [MenuBarSegment], widths: Widths,
          dotCellWidth: CGFloat? = nil, dotGap: CGFloat = 4, segmentGap: CGFloat = 7,
          height: CGFloat = 22) {
-        let resolvedDotWidth = dotCellWidth ?? (StatusDot.diameter + dotGap)
         for segment in segments {
             let width: CGFloat
             switch segment {
-            case .ramDot, .cpuDot, .gpuDot: width = resolvedDotWidth
+            case .ramDot, .cpuDot, .gpuDot: width = StatusDot.diameter
             case .watts: width = widths.watts
             case .temperature: width = widths.temperature
             case .battery: width = widths.battery
@@ -114,7 +112,7 @@ struct MenuBarGroupLayout {
             }
             if let previous = items.last?.segment {
                 let bothDots = previous.dot != nil && segment.dot != nil
-                totalWidth += bothDots ? 0 : segmentGap
+                totalWidth += bothDots ? dotGap : max(segmentGap, dotGap)
             }
             items.append((segment, CGRect(x: totalWidth, y: 0, width: width, height: height)))
             totalWidth += width

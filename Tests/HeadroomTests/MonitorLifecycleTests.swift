@@ -129,8 +129,14 @@ final class MonitorLifecycleTests: XCTestCase {
             resetSharedScannerAfterTest()
         }
 
-        // Hidden panel: zero GPU activity polling regardless of selected metric.
+        // History scans must never publish hidden live activity.
         model.metric = .gpu
+        let count = model.processScanCount
+        model.refreshProcesses()
+        XCTAssertEqual(model.processScanCount, count + 1)
+        XCTAssertFalse(model.needsSystemProcesses && !model.showEverything)
+        XCTAssertFalse(model.isMeasuringProcessPower)
+        XCTAssertEqual(model.processPower.status, .inactive)
         XCTAssertFalse(model.isMeasuringGPUActivity)
         XCTAssertEqual(model.gpuActivity.status, .inactive)
 
@@ -258,4 +264,48 @@ final class MonitorLifecycleTests: XCTestCase {
             )
         }
     }
+}
+
+/// Exercise the singleton's actual property observers and timers without
+/// reading host processes or leaving synthetic counters in the next test.
+@MainActor
+func withIsolatedMonitor(_ test: (MonitorModel, ProcessScanner) throws -> Void) throws {
+    guard let home = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"],
+          FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .resolvingSymlinksInPath().path.hasPrefix(URL(fileURLWithPath: home).resolvingSymlinksInPath().path + "/")
+    else { throw XCTSkip("MonitorModel requires an isolated CFFIXED_USER_HOME.") }
+    _ = NSApplication.shared
+    let model = MonitorModel.shared
+    let scanner = model.scanner
+    let original = (model.metric, model.page, model.showEverything, model.mergeByTeamID, model.programsExpanded)
+    let records = scanner.readRecords
+    let usage = scanner.readV6
+    let gpu = scanner.readGPU
+    let uptime = scanner.uptime
+    let system = scanner.runSystemStats
+    let resolved = scanner.onTeamIDsResolved
+    let start = Date()
+    defer {
+        model.popoverClosed()
+        model.releaseTimeline()
+        model.handleClockRollback(to: start)
+        scanner.readRecords = records
+        scanner.readV6 = usage
+        scanner.readGPU = gpu
+        scanner.uptime = uptime
+        scanner.runSystemStats = system
+        scanner.onTeamIDsResolved = resolved
+        (model.metric, model.page, model.showEverything, model.mergeByTeamID, model.programsExpanded) = original
+    }
+    scanner.invalidateSamples()
+    scanner.onTeamIDsResolved = nil
+    scanner.readRecords = { [] }
+    scanner.readGPU = { [] }
+    scanner.runSystemStats = { _, _ in XCTFail("Unexpected top request") }
+    model.releaseTimeline()
+    model.page = .main
+    model.metric = .ram
+    model.showEverything = false
+    model.mergeByTeamID = false
+    try test(model, scanner)
 }

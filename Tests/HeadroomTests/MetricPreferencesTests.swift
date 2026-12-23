@@ -7,9 +7,9 @@ final class MetricPreferencesTests: XCTestCase {
     func testCanonicalDefaultOrderHasAllSevenMetrics() {
         XCTAssertEqual(
             MetricPreferences.defaultOrder,
-            [.ram, .cpu, .gpu, .energy, .battery, .thermal, .fans]
+            [.energy, .ram, .cpu, .gpu, .battery, .thermal, .fans]
         )
-        XCTAssertEqual(MetricPreferences.defaultOrder, Metric.allCases)
+        XCTAssertEqual(Set(MetricPreferences.defaultOrder), Set(Metric.allCases))
         XCTAssertEqual(Set(MetricPreferences.defaultOrder).count, 7)
     }
 
@@ -38,46 +38,46 @@ final class MetricPreferencesTests: XCTestCase {
         defaults.set(["unknown", "fans", "fans", "battery"], forKey: MetricPreferences.orderKey)
         XCTAssertEqual(
             MetricPreferences.loadOrder(from: defaults),
-            [.fans, .battery, .ram, .cpu, .gpu, .energy, .thermal]
+            [.fans, .battery, .energy, .ram, .cpu, .gpu, .thermal]
         )
     }
 
     func testAccessibleUpDownReorderingAndBoundaries() {
         let initial = MetricPreferences.defaultOrder
-        XCTAssertFalse(MetricPreferences.canMove(.ram, by: -1, in: initial))
-        XCTAssertTrue(MetricPreferences.canMove(.ram, by: 1, in: initial))
+        XCTAssertFalse(MetricPreferences.canMove(.energy, by: -1, in: initial))
+        XCTAssertTrue(MetricPreferences.canMove(.energy, by: 1, in: initial))
         XCTAssertTrue(MetricPreferences.canMove(.fans, by: -1, in: initial))
         XCTAssertFalse(MetricPreferences.canMove(.fans, by: 1, in: initial))
         XCTAssertFalse(MetricPreferences.canMove(.cpu, by: 0, in: initial))
 
         // Out-of-bounds move is a no-op.
-        XCTAssertEqual(MetricPreferences.moving(.ram, by: -1, in: initial), initial)
+        XCTAssertEqual(MetricPreferences.moving(.energy, by: -1, in: initial), initial)
         XCTAssertEqual(MetricPreferences.moving(.fans, by: 1, in: initial), initial)
 
-        // Move Power up before GPU -> interleaves Power between CPU and GPU.
-        let moved = MetricPreferences.moving(.energy, by: -1, in: initial)
-        XCTAssertEqual(moved, [.ram, .cpu, .energy, .gpu, .battery, .thermal, .fans])
+        // Move CPU up before RAM -> interleaves CPU between Power and RAM.
+        let moved = MetricPreferences.moving(.cpu, by: -1, in: initial)
+        XCTAssertEqual(moved, [.energy, .cpu, .ram, .gpu, .battery, .thermal, .fans])
 
         // Move back down restores original order.
-        XCTAssertEqual(MetricPreferences.moving(.energy, by: 1, in: moved), initial)
+        XCTAssertEqual(MetricPreferences.moving(.cpu, by: 1, in: moved), initial)
     }
 
     func testDragReorderingForwardBackwardAndIndexSet() {
         let initial = MetricPreferences.defaultOrder
-        // Drag RAM (index 0) onto Battery (index 4).
-        let forward = MetricPreferences.moving(.ram, to: .battery, in: initial)
-        XCTAssertEqual(forward, [.cpu, .gpu, .energy, .battery, .ram, .thermal, .fans])
+        // Drag Power (index 0) onto Battery (index 4).
+        let forward = MetricPreferences.moving(.energy, to: .battery, in: initial)
+        XCTAssertEqual(forward, [.ram, .cpu, .gpu, .battery, .energy, .thermal, .fans])
 
-        // Drag Fans (index 6) onto RAM (index 0).
-        let backward = MetricPreferences.moving(.fans, to: .ram, in: initial)
-        XCTAssertEqual(backward, [.fans, .ram, .cpu, .gpu, .energy, .battery, .thermal])
+        // Drag Fans (index 6) onto Power (index 0).
+        let backward = MetricPreferences.moving(.fans, to: .energy, in: initial)
+        XCTAssertEqual(backward, [.fans, .energy, .ram, .cpu, .gpu, .battery, .thermal])
 
         // Drag onto self is a no-op.
         XCTAssertEqual(MetricPreferences.moving(.cpu, to: .cpu, in: initial), initial)
 
         // IndexSet move works cleanly.
         let indexSetMoved = MetricPreferences.moving(fromOffsets: IndexSet(integer: 5), toOffset: 1, in: initial)
-        XCTAssertEqual(indexSetMoved, [.ram, .thermal, .cpu, .gpu, .energy, .battery, .fans])
+        XCTAssertEqual(indexSetMoved, [.energy, .thermal, .ram, .cpu, .gpu, .battery, .fans])
     }
 
     func testIndependentTogglingAndAtLeastOneMetricProtection() {
@@ -165,7 +165,7 @@ final class MetricPreferencesTests: XCTestCase {
         }
 
         model.metricOrder = MetricPreferences.defaultOrder
-        model.moveMetric(.fans, to: .ram)
+        model.moveMetric(.fans, to: .energy)
         XCTAssertEqual(model.metricOrder.first, .fans)
         XCTAssertEqual(model.canonicalMetricOrder.count, 7)
 
@@ -186,73 +186,75 @@ final class MetricPreferencesTests: XCTestCase {
         XCTAssertEqual(model.enabledMenuBarMetrics, [.energy])
     }
 
-    func testMetricReorderSessionClearsPreviewWhenDroppingOutsideRows() {
-        let base = MetricPreferences.defaultOrder
-        var session = MetricReorderSession()
-        session.beginDrag(.ram, base: base)
-        XCTAssertTrue(session.isDimmed(.ram))
+    func testMovingByInsertionIndexMatchesUnifiedSemanticsAndNoOps() {
+        let base = MetricPreferences.defaultOrder // [.energy, .ram, .cpu, .gpu, .battery, .thermal, .fans]
 
-        // Dragging RAM over CPU updates the preview order without committing.
-        XCTAssertTrue(session.enter(target: .cpu, base: base))
-        XCTAssertEqual(session.displayedOrder(base: base).prefix(2), [.cpu, .ram])
-        XCTAssertTrue(session.isDimmed(.ram))
+        // Dropping at sourceIndex or sourceIndex + 1 is a no-op.
+        XCTAssertEqual(MetricPreferences.moving(from: 2, toInsertionIndex: 2, in: base), base)
+        XCTAssertEqual(MetricPreferences.moving(from: 2, toInsertionIndex: 3, in: base), base)
 
-        // Exiting the row list (e.g. dropping over Item spacing) immediately reverts display & dimming.
-        session.exit(target: .cpu)
-        XCTAssertEqual(session.displayedOrder(base: base), base)
-        XCTAssertFalse(session.isDimmed(.ram))
-        XCTAssertNil(session.commitDrop())
-
-        // A foreign plain-text drag after an exit-cancelled drag must NEVER preview or commit.
-        XCTAssertFalse(session.enter(target: .fans, base: base, token: "foreign-drag"))
-        XCTAssertEqual(session.displayedOrder(base: base), base)
-        XCTAssertNil(session.commitDrop(token: "foreign-drag"))
-
-        // Moving between rows (enter GPU before exit CPU) keeps the preview and commits cleanly.
-        session.beginDrag(.ram, base: base)
-        _ = session.enter(target: .cpu, base: base)
-        _ = session.enter(target: .gpu, base: base)
-        session.exit(target: .cpu)
-        XCTAssertTrue(session.isDimmed(.ram))
-        let committed = session.commitDrop()
-        XCTAssertEqual(committed?.prefix(3), [.cpu, .gpu, .ram])
-        XCTAssertFalse(session.isDimmed(.ram))
-    }
-
-    func testMetricReorderDropDelegateLifecycleDefersItemProvidersToPerformDrop() {
-        let base = MetricPreferences.defaultOrder
-        var session = MetricReorderSession()
-        var committed: [Metric]?
-        let delegate = MetricReorderDropDelegate(
-            target: .cpu,
-            session: Binding(get: { session }, set: { session = $0 }),
-            baseOrder: { base },
-            commit: { committed = $0 }
+        // Move index 0 (.energy) down one slot (insertionIndex 2) -> swaps with .ram.
+        XCTAssertEqual(
+            MetricPreferences.moving(from: 0, toInsertionIndex: 2, in: base),
+            [.ram, .energy, .cpu, .gpu, .battery, .thermal, .fans]
         )
 
-        // No active session: reject hover and drop even if a conforming item exists.
-        XCTAssertFalse(delegate.validateHover(hasConformingItem: true))
-        XCTAssertEqual(delegate.hoverProposal(hasConformingItem: true).operation, .forbidden)
+        // Move index 0 (.energy) to end (insertionIndex 7).
+        XCTAssertEqual(
+            MetricPreferences.moving(from: 0, toInsertionIndex: 7, in: base),
+            [.ram, .cpu, .gpu, .battery, .thermal, .fans, .energy]
+        )
 
-        // Start drag: hover validation/enter/update succeed without querying itemProviders.
-        let token = session.beginDrag(.ram, base: base)
-        XCTAssertFalse(delegate.validateHover(hasConformingItem: false))
-        XCTAssertTrue(delegate.validateHover(hasConformingItem: true))
-        XCTAssertEqual(delegate.hoverProposal(hasConformingItem: true).operation, .move)
-        XCTAssertTrue(delegate.handleHoverEntered(hasConformingItem: true))
-        XCTAssertEqual(session.displayedOrder(base: base).prefix(2), [.cpu, .ram])
+        // Move index 6 (.fans) up one slot (insertionIndex 5) -> swaps with .thermal.
+        XCTAssertEqual(
+            MetricPreferences.moving(from: 6, toInsertionIndex: 5, in: base),
+            [.energy, .ram, .cpu, .gpu, .battery, .fans, .thermal]
+        )
 
-        // Foreign provider token is rejected at performDrop.
-        let foreign = NSItemProvider()
-        foreign.suggestedName = "other-token"
-        XCTAssertFalse(delegate.handlePerformDrop(providers: [foreign]))
-        XCTAssertNil(committed)
+        // Move index 6 (.fans) to top (insertionIndex 0).
+        XCTAssertEqual(
+            MetricPreferences.moving(from: 6, toInsertionIndex: 0, in: base),
+            [.fans, .energy, .ram, .cpu, .gpu, .battery, .thermal]
+        )
+    }
 
-        // Matching session token commits the reordered list.
-        let matching = NSItemProvider()
-        matching.suggestedName = token
-        XCTAssertTrue(delegate.handlePerformDrop(providers: [matching]))
-        XCTAssertEqual(committed?.prefix(2), [.cpu, .ram])
+    func testMetricReorderSessionUsesStaticInsertionLineWithoutMutatingOrderDuringHover() {
+        let base = MetricPreferences.defaultOrder
+        let midpoints: [CGFloat] = [25, 75, 125, 175, 225, 275, 325]
+        var session = MetricReorderSession()
+        let token = session.beginDrag(.energy)
+        XCTAssertTrue(session.isDimmed(.energy))
+        XCTAssertNil(session.insertionIndex)
+
+        // Hovering repeatedly at the same Y always yields the same static insertion index (no oscillation).
+        for _ in 0..<5 {
+            XCTAssertEqual(session.updateInsertion(y: 110, rowMidpoints: midpoints, token: token), 2)
+        }
+        XCTAssertEqual(session.insertionIndex, 2)
+        XCTAssertTrue(session.isEffectiveInsertion(2, in: base))
+        XCTAssertFalse(session.isEffectiveInsertion(0, in: base))
+        XCTAssertFalse(session.isEffectiveInsertion(1, in: base))
+
+        // Exiting the container clears only the insertion line.
+        session.clearInsertion()
+        XCTAssertNil(session.insertionIndex)
+        XCTAssertTrue(session.isDimmed(.energy))
+
+        // Dropping while outside (no insertion index) does not commit.
+        XCTAssertNil(session.commitDrop(base: base, token: token))
+        XCTAssertFalse(session.isDimmed(.energy))
+
+        // Dragging .energy down to insertionIndex 3 (between .cpu and .gpu) commits once cleanly.
+        let token2 = session.beginDrag(.energy)
+        XCTAssertEqual(session.updateInsertion(y: 150, rowMidpoints: midpoints, token: token2), 3)
+        let committed = session.commitDrop(base: base, token: token2)
+        XCTAssertEqual(committed?.prefix(4), [.ram, .cpu, .energy, .gpu])
+        XCTAssertFalse(session.isDimmed(.energy))
+
+        // Dropping at sourceIndex or sourceIndex + 1 is a no-op.
+        let token3 = session.beginDrag(.energy)
+        XCTAssertEqual(session.updateInsertion(y: 10, rowMidpoints: midpoints, token: token3), 0)
+        XCTAssertNil(session.commitDrop(base: base, token: token3))
     }
 
     @MainActor

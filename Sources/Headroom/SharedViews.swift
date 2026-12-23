@@ -37,22 +37,29 @@ struct Sparkline: View {
 struct DetailChart: View {
     let points: [HistoryPoint]
     let color: Color
+    var referenceTime: Date? = nil
 
     // Einmal beim Erzeugen bestimmt. Als berechnete Eigenschaften liefen sie sonst
     // bei jedem Bildaufbau — und bei jeder Mausbewegung — komplett über die Reihe.
     private let lowest: UInt64
     private let highest: UInt64
 
-    @State private var hoverIndex: Int?
+    @State private var hoverTime: Date?
 
     private let axisWidth: CGFloat = 52
 
-    init(points: [HistoryPoint], color: Color) {
+    init(points: [HistoryPoint], color: Color, referenceTime: Date? = nil) {
         self.points = points
         self.color = color
+        self.referenceTime = referenceTime
         let values = points.map(\.bytes)
         lowest = values.min() ?? 0
         highest = values.max() ?? 0
+    }
+
+    private var hoverIndex: Int? {
+        guard let hoverTime else { return nil }
+        return ChartAxis.index(at: hoverTime, range: points.indices) { points[$0].time }
     }
 
     var body: some View {
@@ -157,27 +164,34 @@ struct DetailChart: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
-                    guard location.x >= axisWidth else { hoverIndex = nil; return }
+                    guard location.x >= axisWidth else { hoverTime = nil; return }
                     let index = Int(((location.x - axisWidth) / step).rounded())
-                    hoverIndex = points.indices.contains(index) ? index : nil
+                    hoverTime = points.indices.contains(index) ? points[index].time : nil
                 case .ended:
-                    hoverIndex = nil
+                    hoverTime = nil
                 }
             }
         }
     }
 
+    private var effectiveReference: Date { referenceTime ?? Date() }
+
     private var timespan: String {
         guard let first = points.first else { return "" }
-        return "last \(duration(since: first.time))"
+        if referenceTime != nil {
+            return "up to \(duration(from: first.time, to: effectiveReference))"
+        }
+        return "last \(duration(from: first.time, to: effectiveReference))"
     }
 
     private func ago(_ date: Date) -> String {
-        Date().timeIntervalSince(date) < 90 ? "now" : "\(duration(since: date)) ago"
+        let delta = effectiveReference.timeIntervalSince(date)
+        if delta < 90 { return referenceTime == nil ? "now" : "at moment" }
+        return "\(duration(from: date, to: effectiveReference)) earlier"
     }
 
-    private func duration(since date: Date) -> String {
-        let minutes = Int(Date().timeIntervalSince(date) / 60)
+    private func duration(from start: Date, to end: Date) -> String {
+        let minutes = Int(max(0, end.timeIntervalSince(start)) / 60)
         if minutes < 60 { return "\(max(minutes, 1)) min" }
         let hours = minutes / 60
         let rest = minutes % 60

@@ -75,6 +75,27 @@ final class GPUActivityTests: XCTestCase {
             XCTAssertEqual(scanner.lastGPUSnapshot.status, .unavailable)
         }
         XCTAssertEqual(calls, 2)
+        _ = scanner.scan(includeSystem: false, mergeByTeamID: false, context: .init(recordHistory: true))
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(scanner.lastGPUSnapshot.status, .inactive)
+        XCTAssertEqual(scanner.lastPowerSnapshot.status, .inactive)
+    }
+
+    func testHistoryMaximumAndFreshness() {
+        var tracker = GPUActivityTracker()
+        let owners = [id.pid: id]
+        let limit = ProcessEnergyTracker.historyMaximumInterval
+        let idle = [client(1, [1])]
+        XCTAssertFalse(tracker.update(idle, identities: owners, at: 10, maxInterval: limit).isFresh)
+        let measured = tracker.update(idle, identities: owners, at: 55, maxInterval: limit)
+        XCTAssertTrue(measured.isFresh)
+        XCTAssertEqual(measured.intervalSeconds, 45)
+        let cached = tracker.update(idle, identities: owners, at: 55.1, maxInterval: limit)
+        XCTAssertEqual(cached.status, .ready)
+        XCTAssertFalse(cached.isFresh)
+        let expired = tracker.update(idle, identities: owners, at: 101, maxInterval: limit)
+        XCTAssertEqual(expired.status, .measuring)
+        XCTAssertFalse(expired.isFresh)
     }
 
     func testLiveReaderAllowsUnsupportedHardware() {
@@ -126,7 +147,8 @@ final class GPUActivityTests: XCTestCase {
         XCTAssertEqual(power.groupID, group.id)
         XCTAssertEqual(power.children.map(\.gpuTimeNS), [100_000_000, 100_000_000])
         XCTAssertEqual(power.children.map(\.energyNJ), [6_000_000, 6_000_000])
-        XCTAssertEqual(power.watts, 4, accuracy: 1e-10)
+        XCTAssertEqual(power.watts, 0.212, accuracy: 1e-10)
+        XCTAssertEqual(try XCTUnwrap(scanner.lastPowerSnapshot.otherWatts), 3.788, accuracy: 1e-10)
     }
 
     func testActiveQueueOvertakingIdleQueueMeasuresExactDelta() {

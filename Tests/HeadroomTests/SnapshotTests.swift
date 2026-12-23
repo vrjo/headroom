@@ -62,6 +62,35 @@ final class SnapshotTests: XCTestCase {
             }
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(points).write(to: file, options: .withoutOverwriting)
+            // Also seed a RAM timeline snapshot matching sample 60 so ram-held exercises
+            // historical rows (not unobserved) and verifies overlapping ID + exited app rendering.
+            let timelineURL = support.appendingPathComponent(name).appendingPathComponent("timeline.json")
+            if !FileManager.default.fileExists(atPath: timelineURL.path) {
+                let recorder = TimelineRecorder(fileURL: timelineURL)
+                let seededTime = points[60].time
+                let seededGroups: [AppGroup] = [
+                    AppGroup(
+                        id: "com.apple.Safari",
+                        name: "Safari",
+                        processes: [ProcessEntry(
+                            identity: ProcessIdentity(pid: 9001, startedAtMicroseconds: 1),
+                            name: "Safari", path: "/Applications/Safari.app/Contents/MacOS/Safari",
+                            footprint: 9_500_000_000, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true
+                        )]
+                    ),
+                    AppGroup(
+                        id: "com.example.exited",
+                        name: "Historical Only App",
+                        processes: [ProcessEntry(
+                            identity: ProcessIdentity(pid: 9002, startedAtMicroseconds: 1),
+                            name: "Historical Only App", path: "/Applications/Historical.app/Contents/MacOS/Historical",
+                            footprint: 1_200_000_000, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true
+                        )]
+                    )
+                ]
+                recorder.record(seededGroups, context: "ram-system:false-team:true", at: seededTime)
+                recorder.save(synchronously: true)
+            }
         }
         let model = MonitorModel.shared
         if seed {
@@ -81,8 +110,12 @@ final class SnapshotTests: XCTestCase {
                 FanReading(time: Date(timeIntervalSince1970: 1600000000 + Double(index * 32)),
                            first: pair.0, second: pair.1)
             }
-            let trace = FanTrace(points: points, historyPointInterval: 32, hoverIndex: .constant(nil),
-                                 marker: name == "mixed" ? 1 : nil, pinned: name == "mixed", togglePin: { _ in })
+            let trace = FanTrace(points: points, historyPointInterval: 32,
+                                 marker: name == "mixed" ? 1 : nil,
+                                 inspection: name == "mixed" ? .historical(points[1].time, points[1].time) : .live,
+                                 pinned: name == "mixed",
+                                 inspect: { _ in },
+                                 togglePin: { _ in })
                 .frame(width: 348, height: 204).padding(18).background(Nebula.void)
             try render(trace, name: "fans-" + name, into: output)
         }
@@ -116,9 +149,18 @@ final class SnapshotTests: XCTestCase {
             XCTAssertNotEqual(selected.used, model.sample.used)
             XCTAssertEqual(selected.level, .critical)
             XCTAssertEqual(selected.swapRate, 24 * 1_048_576)
-            // Check the three header lines and the held timestamp over the chart.
+            // Check the three header lines, the held timestamp over the chart, and that
+            // switching a hosted PopoverView from live RAM to historical RAM renders historical
+            // rows with zero Quit / Quit all accessibility controls.
+            XCTAssertFalse(model.allowsProcessActions)
+            if case .historical(_, let state) = model.ramTimelineInspection {
+                XCTAssertTrue(state.rows.contains { $0.id == "com.example.exited" && $0.bytes == 1_200_000_000 })
+            } else {
+                XCTFail("Expected seeded historical RAM timeline at sample 60")
+            }
             let ramHeld = try render(PopoverView(model: model), name: "ram-held", into: output)
             XCTAssertEqual(ramHeld, baseline)
+            try verifyHostedReadOnlyTransition(model: model, historicalIndex: 60)
             model.togglePin(at: nil)
 
             model.metric = .fans
@@ -231,6 +273,93 @@ final class SnapshotTests: XCTestCase {
         try render(PopoverView(model: model), name: "explanation", into: output)
         model.page = .main
         model.popoverClosed()
+    }
+
+    @MainActor
+    private func verifyHostedReadOnlyTransition(model: MonitorModel, historicalIndex: Int) throws {
+        func snapshotBytes(_ host: NSHostingView<PopoverView>) throws -> Data {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        }
+
+        let host = NSHostingView(rootView: PopoverView(model: model))
+        host.sizingOptions = [.intrinsicContentSize]
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 384, height: 800),
+            styleMask: .borderless, backing: .buffered, defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.setContentSize(NSSize(width: 384, height: max(host.intrinsicContentSize.height, 400)))
+
+        // 1. Live mode allows actions and renders live rows.
+        model.releaseTimeline()
+        XCTAssertTrue(model.allowsProcessActions)
+        let livePNG = try snapshotBytes(host)
+        let liveSize = host.intrinsicContentSize
+
+        // 2. Pin historical RAM snapshot on the SAME NSHostingView -> switches from ram-live
+        // to ram-history with overlapping ID (com.apple.Safari) and exited app, no height jump.
+        model.togglePin(at: historicalIndex)
+        XCTAssertFalse(model.allowsProcessActions)
+        if let firstKillable = model.groups.first(where: \.killable) {
+            XCTAssertFalse(model.canTerminate(firstKillable))
+        }
+        guard case .historical(_, let state) = model.ramTimelineInspection else {
+            return XCTFail("Expected historical RAM inspection")
+        }
+        XCTAssertTrue(state.rows.contains { $0.id == "com.apple.Safari" && $0.bytes == 9_500_000_000 })
+        XCTAssertTrue(state.rows.contains { $0.id == "com.example.exited" && $0.isGone })
+        let historyPNG = try snapshotBytes(host)
+        XCTAssertNotEqual(livePNG, historyPNG, "Hosted PopoverView must visually switch from live to historical RAM rows")
+        XCTAssertEqual(host.intrinsicContentSize.height, liveSize.height, accuracy: 0.5,
+                       "Entering historical RAM mode must not jump window height")
+
+        // 3. Pin an unobserved gap -> read-only, zero height jump, distinct visual output.
+        model.releaseTimeline()
+        model.togglePin(.unobserved(Date().addingTimeInterval(-90)))
+        XCTAssertFalse(model.allowsProcessActions)
+        let gapPNG = try snapshotBytes(host)
+        XCTAssertNotEqual(livePNG, gapPNG, "Hosted PopoverView must visually switch from live to unobserved RAM state")
+        XCTAssertEqual(host.intrinsicContentSize.height, liveSize.height, accuracy: 0.5,
+                       "Entering unobserved gap must not jump window height")
+
+        // Restore pinned historical state for caller.
+        model.releaseTimeline()
+        model.togglePin(at: historicalIndex)
+    }
+
+    /// Standalone ActivityHistoryList layout & formatting verification (does not touch MonitorModel.shared).
+    @MainActor
+    func testActivityHistoryListRendering() throws {
+        _ = NSApplication.shared
+        let sampleTime = Date()
+        for (metric, mode) in [(Metric.cpu, nil as ActivityHistory.Snapshot.PowerMode?),
+                               (.gpu, nil),
+                               (.energy, .estimatedSystemAllocation)] {
+            let snap = ActivityHistory.Snapshot(
+                requestedTime: sampleTime,
+                observedTime: sampleTime.addingTimeInterval(-6),
+                rows: [ActivityHistory.Row(id: "app.a", name: "Safari", value: 12.4)],
+                intervalSeconds: 30,
+                powerMode: mode
+            )
+            let view = ActivityHistoryList(metric: metric, inspection: .historical(sampleTime, snap))
+                .frame(width: 348)
+                .padding(12)
+                .background(Nebula.void)
+                .environment(\.colorScheme, .dark)
+            let activityHost = NSHostingView(rootView: view)
+            activityHost.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(activityHost.fittingSize.height, 40)
+            if let dir = ProcessInfo.processInfo.environment["HEADROOM_SNAPSHOTS"] {
+                try render(view, name: "activity-history-\(metric.rawValue)", into: dir)
+            }
+        }
     }
 
     @MainActor

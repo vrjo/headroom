@@ -31,8 +31,8 @@ struct MenuBarResolution: Equatable {
 /// Pure, canonical preference helpers for the 7-metric order, independent
 /// menu-bar visibility toggles, and transient fallback resolution.
 enum MetricPreferences {
-    /// Canonical 7-element default order: RAM, CPU, GPU, Power, Battery, Temp, Fans.
-    static let defaultOrder: [Metric] = [.ram, .cpu, .gpu, .energy, .battery, .thermal, .fans]
+    /// Canonical 7-element default order: Power, RAM, CPU, GPU, Battery, Temp, Fans.
+    static let defaultOrder: [Metric] = [.energy, .ram, .cpu, .gpu, .battery, .thermal, .fans]
     static let orderKey = "metricOrder"
 
     /// Returns a canonical 7-element permutation containing each `Metric` exactly once.
@@ -93,6 +93,23 @@ enum MetricPreferences {
     static func moving(fromOffsets source: IndexSet, toOffset destination: Int, in order: [Metric]) -> [Metric] {
         var normalized = normalizedOrder(order)
         normalized.move(fromOffsets: source, toOffset: destination)
+        return normalized
+    }
+
+    /// Moves the element at `sourceIndex` to `insertionIndex` (in `0...order.count`),
+    /// matching standard drop-between-rows semantics. Dropping at `sourceIndex` or
+    /// `sourceIndex + 1` is a no-op.
+    static func moving(from sourceIndex: Int, toInsertionIndex insertionIndex: Int, in order: [Metric]) -> [Metric] {
+        var normalized = normalizedOrder(order)
+        guard normalized.indices.contains(sourceIndex),
+              (0...normalized.count).contains(insertionIndex),
+              insertionIndex != sourceIndex,
+              insertionIndex != sourceIndex + 1 else {
+            return normalized
+        }
+        let item = normalized.remove(at: sourceIndex)
+        let adjusted = insertionIndex > sourceIndex ? insertionIndex - 1 : insertionIndex
+        normalized.insert(item, at: adjusted)
         return normalized
     }
 
@@ -189,6 +206,11 @@ extension MonitorModel {
 
     func moveMetrics(fromOffsets source: IndexSet, toOffset destination: Int) {
         let updated = MetricPreferences.moving(fromOffsets: source, toOffset: destination, in: metricOrder)
+        if metricOrder != updated { metricOrder = updated }
+    }
+
+    func moveMetric(from sourceIndex: Int, toInsertionIndex insertionIndex: Int) {
+        let updated = MetricPreferences.moving(from: sourceIndex, toInsertionIndex: insertionIndex, in: metricOrder)
         if metricOrder != updated { metricOrder = updated }
     }
 }

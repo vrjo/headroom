@@ -82,25 +82,54 @@ final class BatterySampler {
     nonisolated static let sourceClock = SourceClock()
 
     private(set) var reading = Reading()
+    typealias SourceFactory = (IOPowerSourceCallbackType, UnsafeMutableRawPointer) -> CFRunLoopSource?
+    private let makeSource: SourceFactory
+    private let readBattery: () -> Reading
     private var notificationSource: CFRunLoopSource?
     private var onChange: (() -> Void)?
+
+    init(readBattery: @escaping () -> Reading = BatterySampler.readHardware,
+         makeSource: @escaping SourceFactory = {
+             IOPSNotificationCreateRunLoopSource($0, $1)?.takeRetainedValue()
+         }) {
+        self.readBattery = readBattery
+        self.makeSource = makeSource
+    }
+
+    deinit {
+        if let notificationSource { CFRunLoopSourceInvalidate(notificationSource) }
+    }
 
     /// Meldet sich, wenn macOS eine Änderung schickt. Der Aufrufer bekommt Bescheid und
     /// kann die Anzeige auffrischen.
     func start(onChange: @escaping () -> Void) {
+        let needsInitialReading = notificationSource == nil
+        stop()
         self.onChange = onChange
-        Self.sourceClock.reset()
-        refresh()
+        if needsInitialReading {
+            Self.sourceClock.reset()
+            refresh()
+        }
 
         let context = Unmanaged.passUnretained(self).toOpaque()
-        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+        guard let source = makeSource({ context in
             guard let context else { return }
-            let sampler = Unmanaged<BatterySampler>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in sampler.handleNotification() }
-        }, context)?.takeRetainedValue() else { return }
+            // This source is installed exclusively on the main run loop.
+            MainActor.assumeIsolated {
+                Unmanaged<BatterySampler>.fromOpaque(context).takeUnretainedValue().handleNotification()
+            }
+        }, context) else { return }
 
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         notificationSource = source
+    }
+
+    func stop() {
+        onChange = nil
+        guard let source = notificationSource else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+        CFRunLoopSourceInvalidate(source)
+        notificationSource = nil
     }
 
     private func handleNotification() {
@@ -110,18 +139,23 @@ final class BatterySampler {
 
     /// Vollständig neu lesen. Beim Melden ohnehin, sonst nur bei offener Ansicht.
     func refresh() {
-        var fresh = Reading()
-        readPowerSources(into: &fresh)
-        if fresh.available { readSmartBattery(into: &fresh) }
+        let fresh = readBattery()
         if onChange != nil, reading.available != fresh.available || reading.onAC != fresh.onAC {
             Self.sourceClock.reset()
         }
         reading = fresh
     }
 
+    nonisolated private static func readHardware() -> Reading {
+        var fresh = Reading()
+        readPowerSources(into: &fresh)
+        if fresh.available { readSmartBattery(into: &fresh) }
+        return fresh
+    }
+
     // MARK: IOPS — Ladung, Quelle, Restzeit
 
-    private func readPowerSources(into reading: inout Reading) {
+    nonisolated private static func readPowerSources(into reading: inout Reading) {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef]
         else { return }
@@ -158,7 +192,7 @@ final class BatterySampler {
 
     // MARK: IORegistry — Kapazität, Zyklen, Temperatur, Netzteil
 
-    private func readSmartBattery(into reading: inout Reading) {
+    nonisolated private static func readSmartBattery(into reading: inout Reading) {
         let service = IOServiceGetMatchingService(
             kIOMainPortDefault, IOServiceMatching("AppleSmartBattery")
         )

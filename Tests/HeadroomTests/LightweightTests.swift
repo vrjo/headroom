@@ -33,7 +33,12 @@ final class LightweightTests: XCTestCase {
         }
     }
 
-    private func thermalSampler(_ values: [String: Float]) -> ThermalSampler {
+    private func thermalSampler(
+        _ values: [String: Float],
+        info: @escaping (String) -> (UInt8, String)? = { _ in (4, "flt ") },
+        onRead: @escaping (String) -> Void = { _ in },
+        now: @escaping () -> Double = { 0 }
+    ) -> ThermalSampler {
         let keys = values.keys.sorted()
         let smc = SMCReader(transport: { input, output, _ in
             // SMC key enumeration uses a big-endian count and little-endian FourCCs.
@@ -42,11 +47,18 @@ final class LightweightTests: XCTestCase {
                 output[0..<4] = ArraySlice(keys[Int(index)].utf8.reversed())
                 return 0
             }
-            XCTAssertEqual(input[42], 5)
             let key = String(decoding: input[0..<4].reversed(), as: UTF8.self)
+            if input[42] == 9 {
+                guard let (size, type) = info(key) else { return 1 }
+                output[28] = size
+                output.replaceSubrange(32..<36, with: type.utf8.reversed())
+                return 0
+            }
+            XCTAssertEqual(input[42], 5)
             if key == "#KEY" {
                 withUnsafeBytes(of: UInt32(keys.count).bigEndian) { output.replaceSubrange(48..<52, with: $0) }
             } else if let value = values[key] {
+                onRead(key)
                 withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
             } else {
                 XCTFail("Unexpected SMC read of \(key)")
@@ -54,7 +66,41 @@ final class LightweightTests: XCTestCase {
             }
             return 0
         })
-        return ThermalSampler(smc: smc)
+        return ThermalSampler(smc: smc, now: now)
+    }
+
+    func testOnlyValidatedFloatTemperaturesReachReadKey() {
+        var time = 0.0
+        var queries: [String: Int] = [:]
+        var reads: [String: Int] = [:]
+        // Even the rejected keys would return plausible Float bytes.
+        let sampler = thermalSampler(
+            ["TCMz": 99, "Tg01": 55, "Tg02": 96, "Tp01": 66, "Tp02": 97,
+             "Te01": 72, "Te02": 98, "Tg03": 95, "Te03": 94, "FNum": 45],
+            info: { key in
+                queries[key, default: 0] += 1
+                switch key {
+                case "TCMz", "Tg03": return (4, "ui32")
+                case "Tg02": return (2, "flt ")
+                case "Tp02": return (8, "flt ")
+                case "Te02": return (4, "sp78")
+                case "Te03": return nil
+                default: return (4, "flt ")
+                }
+            },
+            onRead: { reads[$0, default: 0] += 1 },
+            now: { time }
+        )
+        for instant in [0.0, 0.5, 1.0, 3.0] {
+            time = instant
+            let sample = sampler.sample(detailed: true)
+            XCTAssertEqual(sample.cpuMax, 72)
+            XCTAssertEqual(sample.gpuMax, 55)
+            XCTAssertEqual(sample.gpuMean, 55)
+        }
+        XCTAssertEqual(reads, ["Tg01": 4, "Tp01": 4, "Te01": 4])
+        XCTAssertEqual(queries, ["TCMz": 1, "Tg01": 1, "Tg02": 1, "Tg03": 1,
+                                 "Tp01": 1, "Tp02": 1, "Te01": 1, "Te02": 1, "Te03": 3])
     }
 
     func testTemperaturesWithoutTCMz() {
@@ -184,7 +230,7 @@ final class LightweightTests: XCTestCase {
         }
         model.menuBarItemSpacing = .nan
         model.menuBarDotSpacing = .infinity
-        XCTAssertEqual(model.menuBarItemSpacing, 5)
+        XCTAssertEqual(model.menuBarItemSpacing, 7)
         XCTAssertEqual(model.menuBarDotSpacing, 2)
         model.menuBarItemSpacing = 25
         model.menuBarDotSpacing = -1
@@ -207,7 +253,7 @@ final class LightweightTests: XCTestCase {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        for (setting, initial, upper) in [(MenuBarSpacing.dot, 2.0, 16.0), (.item, 5.0, 20.0)] {
+        for (setting, initial, upper) in [(MenuBarSpacing.dot, 2.0, 16.0), (.item, 7.0, 20.0)] {
             XCTAssertEqual(setting.load(from: defaults), initial)
             for (input, expected) in [(-1.0, 2.0), (100, upper), (5.6, 6), (.nan, initial), (.infinity, initial)] {
                 defaults.set(input, forKey: setting.rawValue)
@@ -225,14 +271,19 @@ final class LightweightTests: XCTestCase {
 
         let fresh = FreshInstallDefaults.load(from: defaults)
         XCTAssertEqual(fresh.historySpan, .min60)
-        XCTAssertEqual(fresh.batteryHistorySpan, .hours24)
+        XCTAssertEqual(fresh.batteryHistorySpan, .days3)
         XCTAssertEqual(fresh.visibleDots, [.ram, .cpu, .gpu])
         XCTAssertTrue(fresh.showWatts)
         XCTAssertTrue(fresh.showBattery)
         XCTAssertFalse(fresh.showTemperature)
         XCTAssertFalse(fresh.showFans)
         XCTAssertEqual(fresh.dotGap, 2)
-        XCTAssertEqual(fresh.itemGap, 5)
+        XCTAssertEqual(fresh.itemGap, 7)
+        XCTAssertEqual(fresh.dotHoverAnimationDuration, 0.20, accuracy: 0.001)
+        XCTAssertEqual(DotHoverAnimation.normalized(0.0), 0.05, accuracy: 0.001)
+        XCTAssertEqual(DotHoverAnimation.normalized(0.23), 0.25, accuracy: 0.001)
+        XCTAssertEqual(DotHoverAnimation.normalized(1.0), 0.50, accuracy: 0.001)
+        XCTAssertEqual(DotHoverAnimation.normalized(.nan), 0.20, accuracy: 0.001)
         XCTAssertTrue(fresh.mergeByTeamID)
         XCTAssertTrue(fresh.showDetails)
         XCTAssertTrue(fresh.programsExpanded)

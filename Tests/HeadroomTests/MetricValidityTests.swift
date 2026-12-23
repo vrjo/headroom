@@ -284,16 +284,102 @@ final class MetricValidityTests: XCTestCase {
         XCTAssertEqual(tracker.flow(charging: true, onAC: true, dcIn: 30, systemTotal: 40, now: 172), .losing)
     }
 
+    func testThermalRetriesOnlyMissingInfoThroughBackoffCap() {
+        var now = 0.0
+        var enumerations = 0
+        var indices = 0
+        var queries: [String: Int] = [:]
+        var ready = false
+        let keys = ["Tg01", "Tp01", "Te01"]
+        let smc = SMCReader { input, output, _ in
+            let key = String(decoding: input.prefix(4).reversed(), as: UTF8.self)
+            switch input[42] {
+            case 5 where key == "#KEY":
+                enumerations += 1
+                output[51] = UInt8(keys.count)
+            case 8:
+                indices += 1
+                output.replaceSubrange(0..<4, with: keys[Int(input[44])].utf8.reversed())
+            case 9:
+                queries[key, default: 0] += 1
+                if key == "Tp01" && !ready {
+                    output[40] = 1
+                    return 0
+                }
+                output[28] = 4
+                let type = key == "Te01" ? "sp78" : "flt "
+                output.replaceSubrange(32..<36, with: type.utf8.reversed())
+            case 5:
+                XCTAssertTrue(key == "Tg01" || (key == "Tp01" && ready))
+                let value: Float = key == "Tg01" ? 51 : 73
+                withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
+            default: XCTFail("Unexpected selector")
+            }
+            return 0
+        }
+        let sampler = ThermalSampler(smc: smc, now: { now })
+        var attempts = 1
+        for deadline in [1.0, 3, 7, 15, 31, 63, 123, 183] {
+            now = deadline - 0.01
+            let before = sampler.sample()
+            XCTAssertEqual(before.gpuMax, 51)
+            XCTAssertNil(before.cpuMax)
+            XCTAssertEqual(queries["Tp01"], attempts)
+            now = deadline
+            ready = deadline == 183
+            let after = sampler.sample()
+            attempts += 1
+            XCTAssertEqual(queries["Tp01"], attempts)
+            XCTAssertEqual(after.gpuMax, 51)
+            XCTAssertEqual(after.cpuMax, ready ? 73 : nil)
+        }
+        now = 500
+        XCTAssertEqual(sampler.sample().cpuMax, 73)
+        XCTAssertEqual(sampler.sample().gpuMax, 51)
+        XCTAssertEqual(queries, ["Tp01": attempts, "Tg01": 1, "Te01": 1])
+        XCTAssertEqual(enumerations, 1)
+        XCTAssertEqual(indices, keys.count)
+    }
+
+    func testWrongDirectTCMzTypeStaysRejectedWhenEnumerationRecovers() {
+        var now = 0.0
+        var queries = 0
+        let smc = SMCReader { input, output, _ in
+            let key = String(decoding: input.prefix(4).reversed(), as: UTF8.self)
+            switch input[42] {
+            case 5 where key == "#KEY":
+                output[51] = now >= 3 ? 1 : 0
+            case 8:
+                output.replaceSubrange(0..<4, with: "TCMz".utf8.reversed())
+            case 9:
+                XCTAssertEqual(key, "TCMz")
+                queries += 1
+                output[28] = 4
+                output.replaceSubrange(32..<36, with: "ui32".utf8.reversed())
+            default: XCTFail("Unexpected read of \(key)")
+            }
+            return 0
+        }
+        let sampler = ThermalSampler(smc: smc, now: { now })
+        for instant in [0.0, 1, 3, 100] {
+            now = instant
+            XCTAssertFalse(sampler.sample().available)
+            XCTAssertFalse(sampler.available)
+        }
+        XCTAssertEqual(queries, 1)
+    }
+
     func testThermalDiscoversTCMzWhenKeyEnumerationFailsAndRetriesWithBackoff() {
         var now: Double = 100
         var allowKeyEnum = false
         var keyEnumCalls = 0
+        var infoCalls: [String: Int] = [:]
         var tcmzValue: Float? = 62.5
         let indexedKeys = ["Tg0a", "Tp01"]
         let smc = SMCReader { input, output, _ in
             let selector = input[42]
             if selector == 8 { // keyFromIndex
-                let idx = Int(input[47])
+                let idx = Int(input[44])
                 guard idx < indexedKeys.count else { return 1 }
                 output.replaceSubrange(0..<4, with: indexedKeys[idx].utf8.reversed())
                 return 0
@@ -306,6 +392,14 @@ final class MetricValidityTests: XCTestCase {
                 withUnsafeBytes(of: &count) { output.replaceSubrange(48..<52, with: $0) }
                 return 0
             }
+            if selector == 9 {
+                infoCalls[key, default: 0] += 1
+                if key == "TCMz" && tcmzValue == nil { return 1 }
+                output[28] = 4
+                output.replaceSubrange(32..<36, with: "flt ".utf8.reversed())
+                return 0
+            }
+            XCTAssertEqual(selector, 5)
             if key == "TCMz", let value = tcmzValue {
                 withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
                 return 0
@@ -353,6 +447,8 @@ final class MetricValidityTests: XCTestCase {
         _ = thermal.sample()
         XCTAssertEqual(keyEnumCalls, 3)
 
+        XCTAssertEqual(infoCalls, ["TCMz": 1, "Tg0a": 1, "Tp01": 1])
+
         // Also verify recovery when both #KEY and TCMz fail initially.
         allowKeyEnum = false
         tcmzValue = nil
@@ -365,5 +461,6 @@ final class MetricValidityTests: XCTestCase {
         let later = initiallyUnavailable.sample()
         XCTAssertTrue(later.available)
         XCTAssertEqual(later.cpuMax, 58.0)
+        XCTAssertEqual(infoCalls["TCMz"], 3)
     }
 }

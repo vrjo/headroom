@@ -52,6 +52,8 @@ final class ThermalSampler {
     private var eCoreSensors: [String] = []
 
     private var hasTCMz = false
+    private var queuedTCMz = false
+    private var pendingInfo: [String] = []
     private var enumerated = false
     private var nextDiscoveryUptime: Double = 0
     private var discoveryBackoff: Double = 1
@@ -66,26 +68,43 @@ final class ThermalSampler {
     }
 
     private func discoverIfNeeded() {
-        guard smc.available, !enumerated else { return }
+        guard smc.available, !enumerated || !pendingInfo.isEmpty else { return }
         let current = now()
         guard current >= nextDiscoveryUptime else { return }
         discover(at: current)
     }
 
     private func discover(at current: Double) {
-        let names = smc.allKeyNames()
-        if !names.isEmpty {
-            gpuSensors = names.filter { $0.hasPrefix("Tg") }
-            pCoreSensors = names.filter { $0.hasPrefix("Tp") }
-            eCoreSensors = names.filter { $0.hasPrefix("Te") }
-            enumerated = true
-            hasTCMz = hasTCMz || names.contains("TCMz")
-        } else {
+        if !enumerated {
+            let names = smc.allKeyNames()
+            enumerated = !names.isEmpty
+            // Auch bei später erfolgreicher Aufzählung TCMz nur einmal vormerken.
+            if !queuedTCMz && (names.isEmpty || names.contains("TCMz")) {
+                pendingInfo.append("TCMz")
+                queuedTCMz = true
+            }
+            pendingInfo += names.filter {
+                $0.hasPrefix("Tg") || $0.hasPrefix("Tp") || $0.hasPrefix("Te")
+            }
+        }
+
+        // Nur fehlende Metadaten erneut anfragen. Größe und Typ sind gerätefest.
+        var retry: [String] = []
+        for key in pendingInfo {
+            guard let info = smc.info(key) else {
+                retry.append(key)
+                continue
+            }
+            guard info.isFloat4 else { continue }
+            if key == "TCMz" { hasTCMz = true }
+            else if key.hasPrefix("Tg") { gpuSensors.append(key) }
+            else if key.hasPrefix("Tp") { pCoreSensors.append(key) }
+            else if key.hasPrefix("Te") { eCoreSensors.append(key) }
+        }
+        pendingInfo = retry
+        if !enumerated || !pendingInfo.isEmpty {
             nextDiscoveryUptime = current + discoveryBackoff
             discoveryBackoff = min(discoveryBackoff * 2, Self.maxDiscoveryBackoff)
-            if !hasTCMz {
-                hasTCMz = Self.plausible(smc.float("TCMz")) != nil
-            }
         }
     }
 

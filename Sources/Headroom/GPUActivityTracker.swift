@@ -6,6 +6,7 @@ struct GPUActivitySnapshot {
     var intervalSeconds: Double?
     var nanoseconds: [ProcessIdentity: UInt64] = [:]
     var groups: [AppGroup] = []
+    var isFresh: Bool = false
 
     /// Fraction of observed queue time, not device utilization or electrical power.
     func share(of group: AppGroup) -> Double {
@@ -27,8 +28,8 @@ struct GPUActivityTracker {
     private var cached = GPUActivitySnapshot()
 
     mutating func update(_ clients: [Client], identities: [pid_t: ProcessIdentity],
-                         at now: Double) -> GPUActivitySnapshot {
-        guard now.isFinite, now > 0 else {
+                         at now: Double, maxInterval: TimeInterval = ProcessEnergyTracker.maximumInterval) -> GPUActivitySnapshot {
+        guard now.isFinite, now > 0, maxInterval >= ProcessEnergyTracker.minimumInterval else {
             self = GPUActivityTracker()
             return .init(status: .unavailable)
         }
@@ -71,6 +72,10 @@ struct GPUActivityTracker {
                         cached.intervalSeconds = nil
                     }
                 }
+                cached.isFresh = false
+                if let interval = cached.intervalSeconds, interval > maxInterval {
+                    return .init(status: .measuring)
+                }
                 return cached
             }
         }
@@ -79,7 +84,7 @@ struct GPUActivityTracker {
         var nextPrevious: [UInt64: ClientBaseline] = [:]
         var nextSnapshot = GPUActivitySnapshot(status: .measuring)
         var measurements: [(identity: ProcessIdentity, delta: UInt64, clientElapsed: Double)] = []
-        let validIntervals = ProcessEnergyTracker.minimumInterval...ProcessEnergyTracker.maximumInterval
+        let validIntervals = ProcessEnergyTracker.minimumInterval...maxInterval
 
         for (id, sample) in current {
             nextPrevious[id] = ClientBaseline(identity: sample.identity, client: sample.client, timestamp: now)
@@ -107,6 +112,7 @@ struct GPUActivityTracker {
             }
             if !nextSnapshot.nanoseconds.isEmpty {
                 nextSnapshot.status = .ready
+                nextSnapshot.isFresh = true
                 nextSnapshot.intervalSeconds = interval
             }
         }

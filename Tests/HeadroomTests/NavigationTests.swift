@@ -3,6 +3,7 @@ import XCTest
 @testable import Headroom
 
 final class NavigationTests: XCTestCase {
+    private let fixtureWidths = MenuBarGroupLayout.Widths(watts: 38, temperature: 34, battery: 38, fans: 52)
     private let cell = StatusDot.cellWidth
 
     @MainActor
@@ -10,7 +11,7 @@ final class NavigationTests: XCTestCase {
         _ = NSApplication.shared
         let layout = MenuBarGroupLayout(visibleDots: StatusDot.allCases, showWatts: false,
                                         showTemperature: false, showBattery: false, showFans: false,
-                                        widths: MenuBarGroupImage.widths, dotGap: 2, height: MenuBarImages.height)
+                                        widths: fixtureWidths, dotGap: 2, height: MenuBarImages.height)
         for grouped in [false, true] {
             func bitmap(_ state: SwapState) throws -> NSBitmapImageRep {
                 let colors = DotColors(memory: 95, cpu: 20, gpu: 40, swap: state)
@@ -19,14 +20,14 @@ final class NavigationTests: XCTestCase {
                                              temperature: nil, battery: nil, fans: nil)
                     : StatusDot.image(for: StatusDot.allCases, colors: colors, dotGap: 2)
                 XCTAssertFalse(image.isTemplate)
-                XCTAssertEqual(image.size.width, 33)
+                XCTAssertEqual(image.size.width, grouped ? 31 : 33)
                 return try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
             }
             let solid = try bitmap(.none)
             let active = try bitmap(.active)
-            let scale = CGFloat(solid.pixelsWide) / 33
+            let scale = CGFloat(solid.pixelsWide) / (grouped ? 31 : 33)
             func pixel(_ bitmap: NSBitmapImageRep, _ offset: CGFloat) throws -> NSColor {
-                try XCTUnwrap(bitmap.colorAt(x: Int((5.5 + offset) * scale),
+                try XCTUnwrap(bitmap.colorAt(x: Int(((grouped ? 4.5 : 5.5) + offset) * scale),
                                              y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
             }
             XCTAssertEqual(try pixel(solid, 0).alphaComponent, 1)
@@ -76,10 +77,13 @@ final class NavigationTests: XCTestCase {
                                                     showBattery: true, showFans: true,
                                                     widths: .init(watts: 29, temperature: 24, battery: 38, fans: 42),
                                                     dotGap: CGFloat(gap), segmentGap: CGFloat(spacing))
-                    XCTAssertEqual(layout.totalWidth, width + 133 + 4 * CGFloat(spacing))
-                    XCTAssertEqual(layout.frame(for: .watts)?.minX, width + CGFloat(spacing))
+                    let cluster = CGFloat(9 * dots.count + gap * (dots.count - 1))
+                    let boundary = CGFloat(max(spacing, gap))
+                    XCTAssertEqual(layout.dotFrame.width, cluster)
+                    XCTAssertEqual(layout.totalWidth, cluster + 133 + 4 * boundary)
+                    XCTAssertEqual(layout.frame(for: .watts)?.minX, cluster + boundary)
                     for dot in dots {
-                        let x = try XCTUnwrap(geometry.center(of: dot)) - rect.minX
+                        let x = try XCTUnwrap(geometry.center(of: dot)) - rect.minX - CGFloat(gap) / 2
                         XCTAssertEqual(layout.center(for: dot.metric), x)
                         XCTAssertEqual(layout.hit(at: x)?.dot, dot)
                     }
@@ -187,9 +191,11 @@ final class NavigationTests: XCTestCase {
         for dots in [[StatusDot.ram], [.cpu], [.gpu], StatusDot.allCases] {
             for pitch: CGFloat in [11, 13, 25] {
                 let layout = MenuBarGroupLayout(visibleDots: dots, showWatts: true, showTemperature: false,
-                                                showBattery: false, showFans: false, widths: MenuBarGroupImage.widths,
+                                                showBattery: false, showFans: false, widths: fixtureWidths,
                                                 dotGap: pitch - 9)
-                let frame = layout.dotFrame
+                XCTAssertEqual(layout.dotFrame.width, 9 + pitch * CGFloat(dots.count - 1))
+                // The separate, non-grouped status item still uses full cells.
+                let frame = CGRect(x: 0, y: 0, width: pitch * CGFloat(dots.count), height: 22)
                 XCTAssertTrue(MenuBarController.dotIsOnScreen(frame, screens: screens, count: dots.count, dotCellWidth: pitch))
                 XCTAssertFalse(MenuBarController.dotIsOnScreen(frame.insetBy(dx: 1, dy: 0), screens: screens,
                                                                count: dots.count, dotCellWidth: pitch))
@@ -249,7 +255,7 @@ final class NavigationTests: XCTestCase {
                                     .running(rpm: 20000, partial: true), .unavailable] {
             let image = FanImage.image(for: reading)
             XCTAssertTrue(image.isTemplate)
-            XCTAssertEqual(image.size.width, FanImage.width)
+            XCTAssertEqual(image.size.width, FanImage.width(for: reading))
             XCTAssertNotNil(image.tiffRepresentation)
         }
     }
@@ -279,36 +285,81 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testFixedReadoutWidths() throws {
+    func testDigitClassWidths() throws {
         _ = NSApplication.shared
         func reference(_ text: String, size: CGFloat) -> CGFloat {
-            ceil(MenuBarImages.width(of: text, attributes: [.font: MenuBarImages.font(ofSize: size)]))
+            MenuBarImages.width(of: text, attributes: [.font: MenuBarImages.font(ofSize: size)])
         }
-        let wattsWidth = max(reference("888W", size: 11), reference("—", size: 11))
-        for (input, total): (Int?, Int) in [(nil, 5), (9, 5), (10, 45), (99, 99), (100, 120), (1000, 1234)] {
+        func line(_ value: Int?, _ unit: String) -> CGFloat {
+            guard let value else { return reference("—", size: 11) }
+            let digits = value < 10 ? "8" : value < 100 ? "88" : value < 1000 ? "888" : "8888"
+            return reference(digits + unit, size: 11)
+        }
+        for (input, total): (Int?, Int) in [(nil, 5), (9, 5), (105, 5), (10, 45), (99, 99), (100, 120), (1000, 1234)] {
             let image = WattsImage.image(for: .init(dcIn: input, systemTotal: total))
-            XCTAssertEqual(image.size.width, wattsWidth)
+            XCTAssertEqual(image.size.width, max(line(input, "W"), line(total, "W")))
             let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
             XCTAssertGreaterThan(bitmap.pixelsWide, 0)
         }
-        let tempWidth = max(reference("888°", size: 11), reference("—", size: 11))
-        for (cpu, gpu): (Int?, Int?) in [(nil, nil), (9, 9), (65, 82), (100, 105), (1000, 1000)] {
+        for (cpu, gpu): (Int?, Int?) in [(nil, nil), (9, 9), (nil, 99), (105, 9), (65, 82), (100, 105), (1000, 1000)] {
             let image = TemperatureImage.image(for: .init(cpu: cpu, gpu: gpu))
-            XCTAssertEqual(image.size.width, tempWidth)
+            XCTAssertEqual(image.size.width, max(line(cpu, "°"), line(gpu, "°")))
             XCTAssertNotNil(image.tiffRepresentation)
         }
         for charge in [5, 50, 100] {
             let image = BatteryImage.image(for: charge, level: .normal)
-            XCTAssertEqual(image.size.width, reference("100%", size: 14))
+            XCTAssertEqual(image.size.width, reference(charge < 10 ? "8%" : charge < 100 ? "88%" : "100%", size: 14))
             XCTAssertNotNil(image.tiffRepresentation)
         }
-        XCTAssertEqual(FanImage.width, reference("0000", size: 11) + (MenuBarLayout.compactMenuBar ? 15 : 17))
+        for (reading, text): (FanReadout, String) in [
+            (.off, "Off"), (.unavailable, "—"), (.running(rpm: 750, partial: false), "000"),
+            (.running(rpm: 1234, partial: false), "0000"), (.running(rpm: 20000, partial: true), "00000")
+        ] {
+            XCTAssertEqual(FanImage.width(for: reading), FanImage.symbolSize + FanImage.symbolGap + reference(text, size: 11))
+        }
+        XCTAssertEqual(MenuBarImages.ceilToPixel(33.1, scale: 2), 33.5)
+        XCTAssertEqual(MenuBarImages.ceilToPixel(33.5, scale: 2), 33.5)
+        XCTAssertEqual(MenuBarImages.ceilToPixel(33.1, scale: 0), 34)
+    }
+
+    func testWidthHoldAndIndependentDeadlines() {
+        var widths = MenuBarWidthStabilizer()
+        let now = Date(timeIntervalSince1970: 100)
+        for segment: MenuBarSegment in [.watts, .temperature, .battery, .fans] {
+            XCTAssertEqual(widths.update(segment, required: 30, at: now), 30)
+            XCTAssertEqual(widths.update(segment, required: 10, at: now), 30)
+        }
+        let later = now.addingTimeInterval(4)
+        XCTAssertEqual(widths.update(.watts, required: 20, at: later), 30)
+        XCTAssertEqual(widths.update(.fans, required: 40, at: later), 40)
+        XCTAssertEqual(widths.update(.temperature, required: nil, at: later), 0)
+        XCTAssertEqual(widths.update(.temperature, required: 10, at: later), 10)
+        XCTAssertEqual(widths.nextShrinkDelay(at: later), 1)
+        XCTAssertEqual(widths.update(.battery, required: 10, at: now.addingTimeInterval(4.99)), 30)
+        XCTAssertEqual(widths.update(.battery, required: 10, at: now.addingTimeInterval(5)), 10)
+        XCTAssertEqual(widths.nextShrinkDelay(at: now.addingTimeInterval(5)), 4)
+        XCTAssertEqual(widths.update(.watts, required: 20, at: now.addingTimeInterval(9)), 20)
+        XCTAssertNil(widths.nextShrinkDelay(at: now))
+    }
+
+    func testSymmetricClusterBoundaries() throws {
+        for gap: CGFloat in [2, 7, 16] {
+            let layout = MenuBarGroupLayout(segments: [.watts, .ramDot, .cpuDot, .gpuDot, .battery],
+                                            widths: fixtureWidths, dotGap: gap)
+            let watts = try XCTUnwrap(layout.frame(for: .watts))
+            let battery = try XCTUnwrap(layout.frame(for: .battery))
+            XCTAssertEqual(watts.minX, 0)
+            XCTAssertEqual(layout.totalWidth, battery.maxX)
+            XCTAssertEqual(layout.dotFrame.minX - watts.maxX, battery.minX - layout.dotFrame.maxX)
+            XCTAssertEqual(layout.dotFrame.minX - watts.maxX, max(7, gap))
+            XCTAssertEqual(layout.dotFrame.width, 27 + 2 * gap)
+        }
     }
 
     func testGroupVisibilityCentersAndBoundaries() throws {
         let segments: [MenuBarSegment] = [.ramDot, .cpuDot, .gpuDot, .watts, .temperature, .battery, .fans]
         let metrics: [Metric] = [.ram, .cpu, .gpu, .energy, .thermal, .battery, .fans]
-        let widths: [CGFloat] = [cell, cell, cell, 29, 24, 38, 42]
+        let widths: [CGFloat] = [9, 9, 9, 29, 24, 38, 42]
         for mask in 0..<128 {
             func shown(_ i: Int) -> Bool { mask & (1 << i) != 0 }
             let dots = StatusDot.allCases.indices.reversed().filter(shown).map { StatusDot.allCases[$0] }
@@ -325,7 +376,7 @@ final class NavigationTests: XCTestCase {
                         XCTAssertNil(layout.center(for: metrics[i]))
                         continue
                     }
-                    if x > origin && i >= 3 { x += 7 }
+                    if x > origin { x += i >= 3 ? 7 : 4 }
                     let center = x + widths[i] / 2
                     XCTAssertEqual(layout.center(for: metrics[i]), center)
                     XCTAssertEqual(layout.hit(at: center), segments[i])
@@ -349,7 +400,7 @@ final class NavigationTests: XCTestCase {
     @MainActor
     func testGroupBitmapAndSyntheticClicks() throws {
         _ = NSApplication.shared
-        let widths = MenuBarGroupImage.widths
+        let widths = fixtureWidths
         let layout = MenuBarGroupLayout(visibleDots: StatusDot.allCases, showWatts: true, showTemperature: true,
                                         showBattery: true, showFans: true, widths: widths, height: MenuBarImages.height)
         let image = MenuBarGroupImage.make(layout: layout, dots: .init(memory: 0, cpu: 100, gpu: 20),
@@ -359,7 +410,7 @@ final class NavigationTests: XCTestCase {
                                            fans: .running(rpm: 20000, partial: true))
         XCTAssertFalse(image.isTemplate)
         XCTAssertEqual(image.size.width, layout.totalWidth)
-        let content = 3 * cell + widths.watts + widths.temperature + widths.battery + widths.fans
+        let content = 3 * cell - 4 + widths.watts + widths.temperature + widths.battery + widths.fans
         XCTAssertEqual(layout.totalWidth, content + 4 * 7)
         XCTAssertLessThan(layout.totalWidth, content + 4 * 16)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
@@ -376,10 +427,10 @@ final class NavigationTests: XCTestCase {
             let columns = Int(frame.minX * scale)..<Int(frame.maxX * scale)
             XCTAssertTrue(columns.contains { x in (0..<bitmap.pixelsHigh).contains { alpha(x, $0) > 0 } })
         }
-        for x in [cell / 2, 1.5 * cell, 2.5 * cell] {
+        for x in [cell / 2 - 2, 1.5 * cell - 2, 2.5 * cell - 2] {
             XCTAssertEqual(alpha(Int(x * scale), bitmap.pixelsHigh / 2), 1)
         }
-        XCTAssertEqual(alpha(Int(cell * scale), bitmap.pixelsHigh / 2), 0)
+        XCTAssertEqual(alpha(Int((cell - 2) * scale), bitmap.pixelsHigh / 2), 0)
     }
 
     @MainActor
@@ -390,7 +441,7 @@ final class NavigationTests: XCTestCase {
         let order: [Metric] = [.ram, .energy, .cpu, .gpu, .fans, .battery, .thermal]
         let gap: CGFloat = 8
         let dotGap: CGFloat = 4
-        let dotWidth = StatusDot.diameter + dotGap
+        let dotWidth = StatusDot.diameter
         let layout = MenuBarGroupLayout(
             metrics: order,
             widths: widths,
@@ -401,8 +452,8 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertEqual(layout.items.map(\.segment.metric), order)
         // Expected gaps:
-        // RAM->Power (8), Power->CPU (8), CPU->GPU (0, both dots!), GPU->Fans (8), Fans->Battery (8), Battery->Temp (8)
-        let expectedTotal = 3 * dotWidth + widths.watts + widths.fans + widths.battery + widths.temperature + 5 * gap
+        // RAM->Power (8), Power->CPU (8), CPU->GPU (4), GPU->Fans (8), Fans->Battery (8), Battery->Temp (8)
+        let expectedTotal = 3 * dotWidth + dotGap + widths.watts + widths.fans + widths.battery + widths.temperature + 5 * gap
         XCTAssertEqual(layout.totalWidth, expectedTotal)
         XCTAssertEqual(layout.fullFrame, CGRect(x: 0, y: 0, width: expectedTotal, height: MenuBarImages.height))
 
@@ -412,7 +463,7 @@ final class NavigationTests: XCTestCase {
         let ramFrame = try XCTUnwrap(layout.frame(for: .ramDot))
         XCTAssertEqual(wattsFrame.minX - ramFrame.maxX, gap)
         XCTAssertEqual(cpuFrame.minX - wattsFrame.maxX, gap)
-        XCTAssertEqual(gpuFrame.minX - cpuFrame.maxX, 0)
+        XCTAssertEqual(gpuFrame.minX - cpuFrame.maxX, dotGap)
 
         for (segment, frame) in layout.items {
             XCTAssertEqual(layout.center(for: segment.metric), frame.midX)
@@ -442,7 +493,7 @@ final class NavigationTests: XCTestCase {
     @MainActor
     func testUnifiedOrderDrivesGroupLayoutSwipeAndAccessibility() throws {
         let customOrder: [Metric] = [.fans, .ram, .energy, .battery, .cpu, .thermal, .gpu]
-        let layout = MenuBarGroupLayout(metrics: customOrder, widths: MenuBarGroupImage.widths)
+        let layout = MenuBarGroupLayout(metrics: customOrder, widths: fixtureWidths)
 
         // Menu bar segment order matches canonical metricOrder.
         XCTAssertEqual(layout.items.map(\.segment.metric), customOrder)
@@ -480,16 +531,15 @@ final class NavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testCompactFanImageCentersOffTightlyWithoutWidthOscillation() throws {
+    func testCompactFanImageFitsOffTightly() throws {
         _ = NSApplication.shared
-        let rect = CGRect(x: 0, y: 0, width: FanImage.width, height: MenuBarImages.height)
+        let rect = CGRect(x: 0, y: 0, width: FanImage.width(for: .off), height: MenuBarImages.height)
 
-        // Width stays identical across all readings (no width oscillation).
         let readings: [FanReadout] = [.off, .running(rpm: 1200, partial: false),
                                       .running(rpm: 7826, partial: false),
                                       .running(rpm: 20000, partial: true), .unavailable]
         for reading in readings {
-            XCTAssertEqual(FanImage.image(for: reading).size.width, FanImage.width)
+            XCTAssertEqual(FanImage.image(for: reading).size.width, FanImage.width(for: reading))
         }
 
         // For `.off`, symbol and `"Off"` sit tightly together with `symbolGap` and are centered in `rect`.
@@ -498,7 +548,7 @@ final class NavigationTests: XCTestCase {
         let leftMargin = symbolFrame.minX - rect.minX
         let rightMargin = rect.maxX - textFrame.maxX
         XCTAssertEqual(leftMargin, rightMargin, accuracy: 0.5)
-        XCTAssertGreaterThan(leftMargin, 1, "Short 'Off' unit should be centered with symmetric margins")
+        XCTAssertEqual(leftMargin, 0, accuracy: 0.01)
         XCTAssertLessThanOrEqual(textFrame.maxX, rect.maxX + 0.01)
 
         // Verify rendered `.off` bitmap has pixels in both symbolFrame and textFrame,
@@ -538,7 +588,7 @@ final class NavigationTests: XCTestCase {
         // Full compact item (even with readouts-only, no dots) fits on primary and external displays.
         let readoutOnlyLayout = MenuBarGroupLayout(
             metrics: [.energy, .battery, .fans],
-            widths: MenuBarGroupImage.widths
+            widths: fixtureWidths
         )
         let expectedWidth = readoutOnlyLayout.totalWidth
         let onPrimary = NSRect(x: 1100, y: 878, width: expectedWidth, height: 22)

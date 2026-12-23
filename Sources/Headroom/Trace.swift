@@ -4,8 +4,9 @@ import SwiftUI
 /// recorded extremum, including peaks narrower than one display point.
 struct Trace: View {
     @ObservedObject var model: MonitorModel
-    @Binding var hoverIndex: Int?
+    @Binding var batteryHoverIndex: Int?
     let marker: Int?
+    @State private var pointerInspection: Inspection<Date> = .live
 
     private static let charge = Color(red: 0.32, green: 0.94, blue: 0.72)
     private static let discharge = Color(red: 1, green: 0.65, blue: 0.36)
@@ -22,9 +23,9 @@ struct Trace: View {
         let date: (Int) -> Date = { battery ? charges.points[$0].date : history[$0].time }
         let value: (Int) -> Double? = { i in
             switch metric {
-            case .ram: return history[i].pressurePercent
+            case .ram: return history[i].vmAvailable ? history[i].pressurePercent : nil
             case .cpu: return history[i].cpuPercent
-            case .gpu: return history[i].gpuPercent
+            case .gpu: return history[i].chartGPUPercent
             case .energy: return history[i].watts
             case .battery: return charges.points[i].p
             case .thermal, .fans: return nil
@@ -37,10 +38,14 @@ struct Trace: View {
         let tint = metric == .ram ? Nebula.accent(model.stateLevel) :
             (metric == .gpu ? Color(red: 0.73, green: 0.67, blue: 1) : Nebula.pClusterCurve)
         let pinned = model.pinned
-        let axis = battery
-            ? model.batteryHistorySpan.axis(endingAt: batteryEnd)
-            : ChartAxis(first: range.first.map(date) ?? model.sample.time,
-                        last: range.last.map(date) ?? model.sample.time)
+        let samples = ChartSamples(range) { value($0)?.isFinite == true }
+        let status = samples.status(model.sensorAvailability, metric: metric) { i in
+            value(i).map { String(format: metric == .energy ? "%.1f W" : "%.0f%%", $0) }
+        }
+        let axis = samples.axis(endingAt: range.last.map(date) ?? model.sample.time,
+                                span: battery ? model.batteryHistorySpan.seconds : model.historySpan.seconds,
+                                date: date)
+        let breaks = battery ? model.chargeBreaks : []
         VStack(spacing: 6) {
             if battery {
                 HStack(spacing: 6) {
@@ -68,7 +73,7 @@ struct Trace: View {
                         grid.addLine(to: CGPoint(x: w, y: h * fraction))
                         context.stroke(grid, with: .color(.white.opacity(0.12)),
                                        style: StrokeStyle(lineWidth: 0.65, dash: fraction == 1 ? [] : [2, 3]))
-                        if battery {
+                        if battery && samples.hasScale {
                             let label = Text("\(Int(top - fraction * (top - bottom)))%")
                                 .font(.system(size: 9).monospacedDigit()).foregroundColor(Nebula.body)
                             context.draw(label, at: CGPoint(x: -6, y: h * fraction), anchor: .trailing)
@@ -93,7 +98,12 @@ struct Trace: View {
                     }
                     for i in range {
                         guard let raw = value(i), raw.isFinite else { finish(); continue }
-                        if previous != nil, date(i).timeIntervalSince(date(i - 1)) > gap { finish() }
+                        if previous != nil {
+                            let before = date(i - 1), after = date(i)
+                            let restart = battery ? breaks.contains { before < $0 && $0 <= after }
+                                : history[i].startsChartSegment
+                            if ChartAxis.breaksLine(from: before, to: after, gap: gap, restart: restart) { finish() }
+                        }
                         let point = CGPoint(x: x(i), y: y(raw))
                         if metric == .ram {
                             let occupied = CGPoint(x: point.x, y: y(history[i].usedPercent))
@@ -165,29 +175,51 @@ struct Trace: View {
                         guide.addLine(to: CGPoint(x: marked.x, y: h))
                         context.stroke(guide, with: .color(.white.opacity(pinned ? 0.85 : 0.40)), lineWidth: 1)
                         ChartAxis.dot(marked, color: .white, in: &context)
+                    } else if !battery, case .unobserved(let gapTime) = model.inspection,
+                              gapTime >= axis.first, gapTime <= axis.last {
+                        let gx = axis.x(gapTime, width: w)
+                        var guide = Path()
+                        guide.move(to: CGPoint(x: gx, y: 0))
+                        guide.addLine(to: CGPoint(x: gx, y: h))
+                        context.stroke(guide, with: .color(.white.opacity(pinned ? 0.65 : 0.30)),
+                                       style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     }
                 }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
-                    guard !pinned else { return }
-                    var selection: Int?
+                    if battery {
+                        var selection: Int?
+                        if case .active(let location) = phase {
+                            let hit = axis.inspection(location.x - inset, width: geometry.size.width - inset - 5,
+                                                      range: range, gap: gap, date: date)
+                            if case .historical(_, let i) = hit { selection = i }
+                        }
+                        if selection != batteryHoverIndex { batteryHoverIndex = selection }
+                        return
+                    }
+                    let next: Inspection<Date>
                     if case .active(let location) = phase {
-                        selection = axis.nearest(location.x - inset, width: geometry.size.width - inset - 5, range: range,
-                                                 gap: gap, date: date)
+                        let resolved = axis.inspection(location.x - inset, width: geometry.size.width - inset - 5,
+                                                       range: range, gap: gap, date: date)
+                        switch resolved {
+                        case .live: next = .live
+                        case .unobserved(let target): next = .unobserved(target)
+                        case .historical(let time, _): next = .historical(time, time)
+                        }
+                    } else {
+                        next = .live
                     }
-                    guard selection != hoverIndex else { return }
-                    hoverIndex = selection
-                    model.inspect(index: selection)
+                    pointerInspection = next
+                    guard !pinned else { return }
+                    model.inspect(next)
                 }
-                .onTapGesture { model.togglePin(at: hoverIndex) }
-                .overlay {
-                    if range.count < 2 {
-                        Text(range.isEmpty ? "No readings yet" : "Waiting for the next reading")
-                            .font(.system(size: 11)).foregroundStyle(Nebula.body)
-                    }
+                .onTapGesture {
+                    guard !battery else { return }
+                    model.togglePin(pointerInspection)
                 }
+                .overlay { status.overlay }
             }
-            axis.labels.opacity(range.isEmpty ? 0 : 1)
+            axis.labels.opacity(samples.hasScale ? 1 : 0)
                 .padding(.leading, inset)
                 .padding(.trailing, 5)
         }

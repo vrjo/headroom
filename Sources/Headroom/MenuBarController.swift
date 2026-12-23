@@ -8,6 +8,22 @@ import SwiftUI
 @MainActor
 final class MenuBarController: NSObject, ObservableObject {
     private let model: MonitorModel
+    private var hidingDotsForHover = false
+    private lazy var hover = DotHoverPreviewController(
+        model: model,
+        eligible: { [weak self] in self?.pointerOverDot() == true },
+        snapshot: { [weak self] in self?.hoverSnapshot() },
+        select: { [weak self] in self?.select(dot: $0) },
+        onVisibilityChange: { [weak self] visible in
+            guard let self, self.hidingDotsForHover != visible else { return }
+            self.hidingDotsForHover = visible
+            if MenuBarLayout.compactMenuBar {
+                self.redrawGroup()
+            } else {
+                self.redraw(dots: self.model.menuBar.dots)
+            }
+        }
+    )
     private var dotsItem: NSStatusItem?
     private var visibleDots: [StatusDot] {
         StatusDot.allCases.filter { model.showsDot(for: $0.metric) }
@@ -19,6 +35,8 @@ final class MenuBarController: NSObject, ObservableObject {
     private var temperatureItem: NSStatusItem?
     private var fanItem: NSStatusItem?
     private var groupItem: NSStatusItem?
+    private var widthStabilizer = MenuBarWidthStabilizer()
+    private var shrinkTimer: Timer?
     private var displayedLayout: MenuBarGroupLayout?
     private var groupRedrawScheduled = false
     private var pendingGroupAccessibility: DispatchWorkItem?
@@ -114,6 +132,47 @@ final class MenuBarController: NSObject, ObservableObject {
         observeWindows()
     }
 
+    private var hoverItem: NSStatusItem? {
+        MenuBarLayout.compactMenuBar ? groupItem : dotsItem
+    }
+
+    private func trackDots(on item: NSStatusItem) {
+        guard let button = item.button else { return }
+        let tracker = DotHoverTrackingView(frame: button.bounds)
+        tracker.pointerChanged = { [weak self] inside in
+            self?.hover.buttonPointerChanged(inside: inside)
+        }
+        button.addSubview(tracker)
+    }
+
+    private func pointerOverDot() -> Bool {
+        guard let item = hoverItem, item.isVisible, let button = item.button,
+              let window = button.window else { return false }
+        let local = button.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        guard button.bounds.contains(local) else { return false }
+        let rect = imageRect(in: button)
+        if !MenuBarLayout.compactMenuBar { return !visibleDots.isEmpty && rect.contains(local) }
+        guard let layout = currentGroupLayout(in: rect) else { return false }
+        return layout.hit(at: local.x)?.dot != nil && layout.dotFrame.insetBy(dx: -2, dy: 0).contains(local)
+    }
+
+    private func hoverSnapshot() -> DotHoverSnapshot? {
+        guard let item = hoverItem, let rect = screenImage(of: item),
+              let button = item.button, let window = button.window,
+              let screen = window.screen, screen.frame.intersects(rect) else { return nil }
+        let centers: [(StatusDot, CGFloat)]
+        if MenuBarLayout.compactMenuBar {
+            guard let layout = currentGroupLayout(in: rect) else { return nil }
+            centers = DotHoverSnapshot.centers(in: layout)
+        } else {
+            centers = DotHoverSnapshot.centers(in: DotGeometry(imageRect: rect, visible: visibleDots))
+        }
+        guard !centers.isEmpty else { return nil }
+        return DotHoverSnapshot(centers: centers,
+                                buttonScreenFrame: window.convertToScreen(button.convert(button.bounds, to: nil)),
+                                visibleFrame: screen.visibleFrame)
+    }
+
     private func installGroup() {
         func watch<Value>(_ publisher: Published<Value>.Publisher) {
             publisher.dropFirst()
@@ -161,6 +220,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func redrawGroup() {
+        defer { hover.reconcileAfterLayout() }
         let state = model.menuBar
         let resolution = MetricPreferences.resolvedMenuBarMetrics(
             order: model.metricOrder,
@@ -172,19 +232,36 @@ final class MenuBarController: NSObject, ObservableObject {
                 fans: state.fans
             )
         )
+        let now = Date()
+        let widths = MenuBarGroupLayout.Widths(
+            watts: widthStabilizer.update(.watts, required: state.watts.map(WattsImage.width(for:)), at: now),
+            temperature: widthStabilizer.update(.temperature, required: state.temperature.map(TemperatureImage.width(for:)), at: now),
+            battery: widthStabilizer.update(.battery, required: state.battery.map { BatteryImage.width(for: $0.charge) }, at: now),
+            fans: widthStabilizer.update(.fans, required: state.fans.map(FanImage.width(for:)), at: now)
+        )
+        shrinkTimer?.invalidate()
+        if let delay = widthStabilizer.nextShrinkDelay(at: now) {
+            let timer = Timer(fire: now.addingTimeInterval(delay), interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleGroupRedraw() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            shrinkTimer = timer
+        }
         let layout = MenuBarGroupLayout(
             metrics: resolution.metrics,
-            widths: MenuBarGroupImage.widths, dotGap: model.menuBarDotSpacing,
+            widths: widths, dotGap: model.menuBarDotSpacing,
             segmentGap: model.menuBarItemSpacing, height: MenuBarImages.height
         )
         if groupItem == nil {
-            let item = makeItem(named: "group", length: max(1, layout.totalWidth))
+            let initialWidth = MenuBarImages.ceilToPixel(layout.totalWidth, scale: NSScreen.main?.backingScaleFactor ?? 2)
+            let item = makeItem(named: "group", length: max(1, initialWidth))
             item.button?.target = self
             item.button?.action = #selector(groupClicked(_:))
             item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
             item.button?.imagePosition = .imageOnly
             item.button?.imageScaling = .scaleNone
             groupItem = item
+            trackDots(on: item)
         }
         guard let item = groupItem else { return }
         if displayedLayout?.items.elementsEqual(layout.items, by: {
@@ -196,9 +273,12 @@ final class MenuBarController: NSObject, ObservableObject {
             setItem(item, visible: false)
             return
         }
+        let backingScale = item.button?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let width = MenuBarImages.ceilToPixel(layout.totalWidth, scale: backingScale)
+        if item.length != width { item.length = width }
         let image = MenuBarGroupImage.make(layout: layout, dots: state.dots, watts: state.watts,
-                                          temperature: state.temperature, battery: state.battery, fans: state.fans)
-        if item.length != image.size.width { item.length = image.size.width }
+                                          temperature: state.temperature, battery: state.battery, fans: state.fans,
+                                          width: width, hideDots: hidingDotsForHover)
         item.button?.image = image
         setItem(item, visible: true)
     }
@@ -346,6 +426,7 @@ final class MenuBarController: NSObject, ObservableObject {
             let window = notification.object as? NSWindow
             Task { @MainActor [weak self, weak window] in
                 guard let self, let window, self.isStatusWindow(window) else { return }
+                self.hover.reconcileAfterLayout()
                 self.scheduleAdopt()
             }
         }
@@ -355,6 +436,7 @@ final class MenuBarController: NSObject, ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if MenuBarLayout.compactMenuBar { self.scheduleGroupRedraw() }
+                self.hover.reconcileAfterLayout()
                 self.scheduleAdopt()
                 self.checkDots()
             }
@@ -418,6 +500,7 @@ final class MenuBarController: NSObject, ObservableObject {
         guard dotsItem == nil else { return }
         let item = makeItem(named: "dots", length: dotCellWidth * CGFloat(max(1, visibleDots.count)))
         dotsItem = item
+        trackDots(on: item)
         if let button = item.button {
             button.target = self
             button.action = #selector(dotClicked(_:))
@@ -429,6 +512,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func updateDotVisibility() {
+        defer { hover.reconcileAfterLayout() }
         guard let item = dotsItem else { return }
         setItem(item, visible: !visibleDots.isEmpty)
         redraw(dots: model.menuBar.dots)
@@ -436,9 +520,11 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func redraw(dots: DotColors) {
+        defer { hover.reconcileAfterLayout() }
         let visible = visibleDots
         guard let item = dotsItem, !visible.isEmpty else { return }
-        let image = StatusDot.image(for: visible, colors: dots, dotGap: model.menuBarDotSpacing)
+        let image = StatusDot.image(for: visible, colors: dots, dotGap: model.menuBarDotSpacing,
+                                    hideDots: hidingDotsForHover)
         if item.length != image.size.width { item.length = image.size.width }
         item.button?.image = image
         guard !dotsAccessibilityScheduled else { return }
@@ -520,6 +606,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func wattsClicked() {
+        hover.clicked()
         if NSApp.currentEvent?.type == .rightMouseUp
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             showMenu(on: wattsItem)
@@ -587,6 +674,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func temperatureClicked() {
+        hover.clicked()
         if NSApp.currentEvent?.type == .rightMouseUp
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             showMenu(on: temperatureItem)
@@ -648,6 +736,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func batteryClicked() {
+        hover.clicked()
         if NSApp.currentEvent?.type == .rightMouseUp
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             showMenu(on: batteryItem)
@@ -682,6 +771,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func fansClicked() {
+        hover.clicked()
         if NSApp.currentEvent?.type == .rightMouseUp
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
             showMenu(on: fanItem)
@@ -709,6 +799,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func groupClicked(_ sender: NSStatusBarButton) {
+        hover.clicked()
         guard sender === groupItem?.button else { return }
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
@@ -730,6 +821,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     @objc private func dotClicked(_ sender: NSStatusBarButton) {
+        hover.clicked()
         guard sender === dotsItem?.button else { return }
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
@@ -774,6 +866,7 @@ final class MenuBarController: NSObject, ObservableObject {
     }
 
     private func showMain(_ metric: Metric) {
+        hover.clicked()
         // Zweiter Weg neben der Fensterbewegung: spätestens wenn die Segmente sichtbar
         // werden, stehen sie wie die Symbole darüber. Hat sich nichts verschoben, tut
         // das hier nichts — eine von Hand gezogene Reihenfolge überlebt es also.

@@ -1,6 +1,5 @@
 import AppKit
 
-/// Feste Spaltenbreiten verhindern, dass Messwerte die Menüleiste verschieben.
 /// Ausrichtung nach Versalhöhe. Zwei Zeilen à 9 pt brauchen mit den Vorgaben der Schrift rund 22 Punkt
 /// und ragten deshalb oben aus dem Bild heraus. Ziffern haben weder Ober- noch
 /// Unterlängen; wer ihre Versalhöhe stapelt, bekommt beide Zeilen dicht und mittig
@@ -41,6 +40,10 @@ enum MenuBarImages {
     static let doubleLineSize: CGFloat = 11
     /// Abstand zwischen zwei Versalhöhen.
     static let lineGap: CGFloat = 2.5
+
+    static func ceilToPixel(_ value: CGFloat, scale: CGFloat) -> CGFloat {
+        ceil(value * max(1, scale)) / max(1, scale)
+    }
 
     static func font(ofSize size: CGFloat) -> NSFont {
         let base = NSFont.menuBarFont(ofSize: size)
@@ -119,14 +122,26 @@ enum StatusDot: String, CaseIterable {
     }
 
     @MainActor
-    static func image(for visible: [StatusDot], colors: DotColors, dotGap: CGFloat = 4) -> NSImage {
+    static func image(for visible: [StatusDot], colors: DotColors, dotGap: CGFloat = 4,
+                      hideDots: Bool = false) -> NSImage {
         MenuBarImages.canvas(width: (diameter + dotGap) * CGFloat(visible.count), template: false) { rect in
+            guard !hideDots else { return }
             let geometry = DotGeometry(imageRect: rect, visible: visible)
             for dot in visible {
                 guard let x = geometry.center(of: dot) else { continue }
                 dot.draw(at: CGPoint(x: x, y: rect.midY), colors: colors)
             }
         }
+    }
+
+    static func calibratedNSColor(for level: Int) -> NSColor {
+        let t = CGFloat(min(100, max(0, level))) / 100
+        return NSColor(calibratedHue: 0.53 * (1 - t), saturation: 0.72 + 0.17 * t,
+                       brightness: 1, alpha: 1)
+    }
+
+    func showsSwapRing(in colors: DotColors) -> Bool {
+        self == .ram && colors.swap == .active
     }
 
     func draw(at center: CGPoint, colors: DotColors) {
@@ -136,14 +151,9 @@ enum StatusDot: String, CaseIterable {
             NSBezierPath(ovalIn: circle).fill()
             return
         }
-        let t = CGFloat(level) / 100
-        NSColor(calibratedHue: 0.53 * (1 - t), saturation: 0.72 + 0.17 * t,
-                brightness: 1, alpha: 1).setFill()
+        Self.calibratedNSColor(for: level).setFill()
         let path = NSBezierPath(ovalIn: circle)
-        switch self == .ram ? colors.swap : .none {
-        case .none:
-            path.fill()
-        case .active:
+        if showsSwapRing(in: colors) {
             path.appendOval(in: circle.insetBy(dx: 2.3, dy: 2.3))
             path.windingRule = .evenOdd
             path.fill()
@@ -151,6 +161,8 @@ enum StatusDot: String, CaseIterable {
             rim.lineWidth = 0.6
             NSColor.labelColor.withAlphaComponent(0.65).setStroke()
             rim.stroke()
+        } else {
+            path.fill()
         }
     }
 }
@@ -159,9 +171,9 @@ enum StatusDot: String, CaseIterable {
 enum TwoLineImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
 
-    static func width(fixedReference: String) -> CGFloat {
-        ceil(max(MenuBarImages.width(of: fixedReference, attributes: [.font: font]),
-                 MenuBarImages.width(of: "—", attributes: [.font: font])))
+    static func width(_ value: Int?, unit: String) -> CGFloat {
+        let reference = value.map { String(repeating: "8", count: min(4, String($0).count)) + unit } ?? "—"
+        return MenuBarImages.width(of: reference, attributes: [.font: font])
     }
 
     static func draw(top: String, bottom: String, in rect: CGRect, color: NSColor) {
@@ -174,10 +186,12 @@ enum TwoLineImage {
 
 @MainActor
 enum WattsImage {
-    static let width = TwoLineImage.width(fixedReference: "888W")
+    static func width(for reading: WattsReadout) -> CGFloat {
+        max(TwoLineImage.width(reading.dcIn, unit: "W"), TwoLineImage.width(reading.systemTotal, unit: "W"))
+    }
 
     static func image(for watts: WattsReadout) -> NSImage {
-        MenuBarImages.canvas(width: width) { draw(watts, in: $0, color: .black) }
+        MenuBarImages.canvas(width: width(for: watts)) { draw(watts, in: $0, color: .black) }
     }
 
     static func draw(_ watts: WattsReadout, in rect: CGRect, color: NSColor) {
@@ -188,10 +202,12 @@ enum WattsImage {
 
 @MainActor
 enum TemperatureImage {
-    static let width = TwoLineImage.width(fixedReference: "888°")
+    static func width(for reading: TemperatureReadout) -> CGFloat {
+        max(TwoLineImage.width(reading.cpu, unit: "°"), TwoLineImage.width(reading.gpu, unit: "°"))
+    }
 
     static func image(for temperature: TemperatureReadout) -> NSImage {
-        MenuBarImages.canvas(width: width) { draw(temperature, in: $0, color: .black) }
+        MenuBarImages.canvas(width: width(for: temperature)) { draw(temperature, in: $0, color: .black) }
     }
 
     static func draw(_ temperature: TemperatureReadout, in rect: CGRect, color: NSColor) {
@@ -203,10 +219,13 @@ enum TemperatureImage {
 @MainActor
 enum BatteryImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.singleLineSize)
-    static let width = ceil(MenuBarImages.width(of: "100%", attributes: [.font: font]))
+    static func width(for charge: Int) -> CGFloat {
+        let reference = charge < 10 ? "8%" : charge < 100 ? "88%" : "100%"
+        return MenuBarImages.width(of: reference, attributes: [.font: font])
+    }
 
     static func image(for charge: Int, level: PressureLevel) -> NSImage {
-        MenuBarImages.canvas(width: width, template: false) { draw(charge, level: level, in: $0) }
+        MenuBarImages.canvas(width: width(for: charge), template: false) { draw(charge, level: level, in: $0) }
     }
 
     static func draw(_ charge: Int, level: PressureLevel, in rect: CGRect) {
@@ -220,24 +239,26 @@ enum FanImage {
     private static let font = MenuBarImages.font(ofSize: MenuBarImages.doubleLineSize)
     static let symbolSize: CGFloat = 14
     static let symbolGap: CGFloat = MenuBarLayout.compactMenuBar ? 1 : 3
-    private static let textWidth = ceil(MenuBarImages.width(of: "0000", attributes: [.font: font]))
-    static let width = textWidth + symbolGap + symbolSize
+    static func width(for reading: FanReadout) -> CGFloat {
+        let reference: String
+        switch reading {
+        case .running: reference = String(repeating: "0", count: max(3, reading.text.count))
+        case .off, .unavailable: reference = reading.text
+        }
+        return symbolSize + symbolGap + MenuBarImages.width(of: reference, attributes: [.font: font])
+    }
 
-    /// Computes centered symbol and text frames within `rect` so short states like
-    /// `"Off"` or `"—"` sit tightly next to the fan glyph as a compact centered unit
-    /// while preserving a fixed overall width across all RPM values.
     static func layout(for reading: FanReadout, in rect: CGRect) -> (symbolFrame: CGRect, textFrame: CGRect) {
-        let measured = MenuBarImages.width(of: reading.text, attributes: [.font: font])
-        let renderedTextWidth = min(textWidth, measured)
-        let unitWidth = symbolSize + symbolGap + renderedTextWidth
-        let startX = rect.minX + max(0, (rect.width - unitWidth) / 2)
+        let unitWidth = min(rect.width, width(for: reading))
+        let renderedTextWidth = max(0, unitWidth - symbolSize - symbolGap)
+        let startX = rect.midX - unitWidth / 2
         let symbolFrame = CGRect(x: startX, y: rect.midY - symbolSize / 2, width: symbolSize, height: symbolSize)
         let textFrame = CGRect(x: symbolFrame.maxX + symbolGap, y: rect.minY, width: renderedTextWidth, height: rect.height)
         return (symbolFrame, textFrame)
     }
 
     static func image(for reading: FanReadout) -> NSImage {
-        MenuBarImages.canvas(width: width) { draw(reading, in: $0, color: .black) }
+        MenuBarImages.canvas(width: width(for: reading)) { draw(reading, in: $0, color: .black) }
     }
 
     static func draw(_ reading: FanReadout, in rect: CGRect, color: NSColor) {
@@ -250,18 +271,55 @@ enum FanImage {
     }
 }
 
+struct MenuBarWidthStabilizer {
+    private struct Entry {
+        var width: CGFloat
+        var required: CGFloat
+        var shrinkSince: Date?
+    }
+    private var entries: [MenuBarSegment: Entry] = [:]
+    private static let hold: TimeInterval = 5
+
+    mutating func update(_ segment: MenuBarSegment, required: CGFloat?, at now: Date) -> CGFloat {
+        guard let required else {
+            entries[segment] = nil
+            return 0
+        }
+        guard var entry = entries[segment], required < entry.width else {
+            entries[segment] = Entry(width: required, required: required)
+            return required
+        }
+        if entry.shrinkSince == nil || required > entry.required {
+            entry.shrinkSince = now
+        }
+        entry.required = required
+        if let since = entry.shrinkSince, now.timeIntervalSince(since) >= Self.hold {
+            entry.width = required
+            entry.shrinkSince = nil
+        }
+        entries[segment] = entry
+        return entry.width
+    }
+
+    func nextShrinkDelay(at now: Date) -> TimeInterval? {
+        entries.values.compactMap { entry in
+            entry.shrinkSince.map { max(0, Self.hold - now.timeIntervalSince($0)) }
+        }.min()
+    }
+}
+
 @MainActor
 enum MenuBarGroupImage {
-    static let widths = MenuBarGroupLayout.Widths(watts: WattsImage.width, temperature: TemperatureImage.width,
-                                                  battery: BatteryImage.width, fans: FanImage.width)
-
     static func make(layout: MenuBarGroupLayout, dots: DotColors, watts: WattsReadout?,
-                     temperature: TemperatureReadout?, battery: BatteryReadout?, fans: FanReadout?) -> NSImage {
-        MenuBarImages.canvas(width: layout.totalWidth, template: false) { _ in
+                     temperature: TemperatureReadout?, battery: BatteryReadout?, fans: FanReadout?,
+                     width: CGFloat? = nil, hideDots: Bool = false) -> NSImage {
+        MenuBarImages.canvas(width: width ?? layout.totalWidth, template: false) { _ in
             for (segment, frame) in layout.items {
                 switch segment {
                 case .ramDot, .cpuDot, .gpuDot:
-                    segment.dot?.draw(at: CGPoint(x: frame.midX, y: frame.midY), colors: dots)
+                    if !hideDots {
+                        segment.dot?.draw(at: CGPoint(x: frame.midX, y: frame.midY), colors: dots)
+                    }
                 case .watts:
                     if let watts { WattsImage.draw(watts, in: frame, color: .labelColor) }
                 case .temperature:

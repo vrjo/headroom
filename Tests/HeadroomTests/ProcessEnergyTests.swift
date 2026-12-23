@@ -13,12 +13,15 @@ final class ProcessEnergyTests: XCTestCase {
     func testIntervalMathAndTimingGuards() {
         var tracker = ProcessEnergyTracker()
         let first = tracker.update(readings: [reading(1)], at: 1)
+        XCTAssertFalse(first.isFresh)
         XCTAssertEqual(first.status, .measuring)
         XCTAssertTrue(first.rates.isEmpty)
         XCTAssertNil(first.intervalSeconds)
         let second = tracker.update(readings: [reading(21_000_000_001)], at: 4)
+        XCTAssertTrue(second.isFresh)
         XCTAssertEqual(second.rates[id], 7)
         let fast = tracker.update(readings: [reading(9)], at: 4.49)
+        XCTAssertFalse(fast.isFresh)
         XCTAssertEqual(fast.status, .ready)
         XCTAssertEqual(fast.rates, second.rates)
         XCTAssertEqual(fast.intervalSeconds, 3)
@@ -33,6 +36,18 @@ final class ProcessEnergyTests: XCTestCase {
         XCTAssertEqual(tracker.update(readings: [reading(500_000_001)], at: 25.5).rates[id], 0)
         tracker.reset()
         XCTAssertEqual(tracker.update(readings: [reading(1)], at: 26.5).status, .measuring)
+    }
+
+    func testHistoryIntervalIsOptInAndPropagatesFreshness() {
+        var tracker = ProcessEnergyTracker()
+        let maximum = ProcessEnergyTracker.historyMaximumInterval
+        _ = tracker.update(readings: [reading(1)], at: 0)
+        let measured = tracker.update(readings: [reading(45_000_000_001)], at: 45, maxInterval: maximum)
+        XCTAssertEqual(measured.rates[id], 1)
+        XCTAssertTrue(ProcessPowerSnapshot.decompose(measured, groups: [], systemTotal: nil).isFresh)
+        let expired = tracker.update(readings: [reading(46_000_000_001)], at: 90.1, maxInterval: maximum)
+        XCTAssertFalse(expired.isFresh)
+        XCTAssertEqual(expired.status, .measuring)
     }
 
     func testReuseRollbackAndExitDuringShortInterval() {
@@ -189,8 +204,17 @@ final class ProcessEnergyTests: XCTestCase {
             model.page = page
             XCTAssertFalse(model.isMeasuringProcessPower)
             XCTAssertEqual(model.processPower.status, .inactive)
+            // A normal page change preserves warm counters. Force a cold window
+            // while hidden so the first visible scan must establish a baseline.
+            let scans = model.processScanCount
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+            XCTAssertEqual(model.processScanCount, scans)
+            XCTAssertEqual(model.processPower.status, .inactive)
             model.page = .main
+            XCTAssertEqual(model.processScanCount, scans + 1)
             XCTAssertTrue([.measuring, .unavailable].contains(model.processPower.status))
+            XCTAssertFalse(model.processPower.isFresh)
+            XCTAssertTrue(model.processPower.rows.isEmpty)
         }
         model.metric = .battery
         XCTAssertEqual(model.processPower.status, .inactive)
@@ -227,6 +251,7 @@ final class ProcessEnergyTests: XCTestCase {
         XCTAssertEqual(row.children.map(\.rawName), ["Raw-42", "Raw-43"])
         let split = ProcessPowerSnapshot.decompose(result, groups: groups, systemTotal: 3.018)
         XCTAssertEqual(split.rows.count, 1)
+        XCTAssertEqual(try XCTUnwrap(split.rows.first?.watts), 0.012, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(split.otherWatts), 0.006, accuracy: 1e-12)
         XCTAssertEqual(try XCTUnwrap(split.otherWatts(showing: 0)), 0.018, accuracy: 1e-12)
     }
@@ -240,34 +265,72 @@ final class ProcessEnergyTests: XCTestCase {
                                                         deltasNJ: [a.id: 1_500_000_000])
         let gpu = GPUActivitySnapshot(status: .ready, intervalSeconds: 1, nanoseconds: [b.id: 500_000_000])
         let split = ProcessPowerSnapshot.decompose(result, groups: groups, gpu: gpu, systemTotal: 11)
-        XCTAssertEqual(split.rows.map(\.watts), [6, 2])
+        XCTAssertEqual(split.rows.map(\.watts), [1.5, 0.5])
         XCTAssertTrue(split.rows.allSatisfy(\.isEstimated))
         XCTAssertEqual(split.rows.first?.measuredCPUWatts, 1.5)
         XCTAssertEqual(split.rows.last?.children.first?.gpuTimeNS, 500_000_000)
         XCTAssertNil(split.rows.last?.children.first?.cpuWatts)
         XCTAssertEqual(split.baseWatts, 3)
-        XCTAssertEqual(split.otherWatts, 0)
-        XCTAssertEqual(split.otherWatts(showing: 1), 2)
+        XCTAssertEqual(split.otherWatts, 6)
+        XCTAssertEqual(split.otherWatts(showing: 1), 6.5)
         let compact = split.breakdown(appLimit: 1)
         XCTAssertEqual(compact.map(\.name), ["System / Display / Base (estimated)", "Sample", "Other (estimated)"])
-        XCTAssertEqual(compact.map(\.watts), [3, 6, 2])
+        XCTAssertEqual(compact.map(\.watts), [3, 1.5, 6.5])
         XCTAssertEqual(split.breakdown().reduce(0) { $0 + $1.watts }, 11)
-        for total in [0.0, 0.1, 2, 3, 3.001, 3.02, 5, 800, 2000] {
-            let sample = ProcessPowerSnapshot.decompose(result, groups: groups, gpu: gpu, systemTotal: total)
-            let base = try XCTUnwrap(sample.baseWatts)
-            let other = try XCTUnwrap(sample.otherWatts)
-            XCTAssertTrue(base >= 0 && other >= 0 && sample.rows.allSatisfy { $0.watts >= 0.01 })
-            XCTAssertEqual(base + other + sample.rows.reduce(0) { $0 + $1.watts }, total, accuracy: 1e-10)
-        }
         let idle = ProcessPowerSnapshot.decompose(.init(status: .ready, rates: [a.id: 0], intervalSeconds: 1),
                                                   groups: groups, systemTotal: 15)
         XCTAssertEqual(idle.otherWatts, 12)
-        for value in [-1.0, .nan, .infinity, 2001] {
+        for value: Double? in [nil, .nan, .infinity, -.infinity, -1, 2001] {
             let raw = ProcessPowerSnapshot.decompose(result, groups: groups, gpu: gpu, systemTotal: value)
             XCTAssertNil(raw.systemTotalWatts)
             XCTAssertNil(raw.baseWatts)
-            XCTAssertEqual(raw.rows.map(\.watts), [1.5])
+            XCTAssertNil(raw.otherWatts)
+            XCTAssertEqual(raw.breakdown().map(\.watts), [1.5])
+            XCTAssertEqual(raw.rows.map(\.identity), [a.id])
+            XCTAssertEqual(raw.rows.first?.isEstimated, false)
         }
+    }
+
+    @MainActor
+    func testCappedPowerBudgets() throws {
+        let a = process(42)
+        let b = process(43, app: "GPU")
+        let groups = ProcessAttribution().groups([a, b], mergeByTeamID: false)
+        for total in [0.0, 0.1, 2, 3, 3.001, 3.02, 4, 5, 9, 800, 2000] {
+            let base = min(total, 3)
+            for cpu in [0.0, 0.006, 1, 2, 100] {
+                let energy = ProcessEnergyTracker.UpdateResult(status: .ready, rates: [a.id: cpu], intervalSeconds: 1)
+                let cpuShare = min(cpu, total - base)
+                for busy in [0.0, 0.5, 1, 3] {
+                    let gpu = GPUActivitySnapshot(status: .ready, intervalSeconds: 1,
+                                                  nanoseconds: [b.id: UInt64(busy * 1e9)])
+                    let sample = ProcessPowerSnapshot.decompose(energy, groups: groups, gpu: gpu, systemTotal: total)
+                    let context = "total=\(total) cpu=\(cpu) busy=\(busy)"
+                    let gpuShare = min(1, busy, total - base - cpuShare)
+                    let cpuWatts = sample.rows.first { $0.id == a.id }?.watts ?? 0
+                    let gpuWatts = sample.rows.first { $0.id == b.id }?.watts ?? 0
+                    XCTAssertEqual(sample.baseWatts, base, context)
+                    XCTAssertEqual(cpuWatts, cpuShare < 0.01 ? 0 : cpuShare, accuracy: 1e-10, context)
+                    XCTAssertEqual(gpuWatts, gpuShare < 0.01 ? 0 : gpuShare, accuracy: 1e-10, context)
+                    XCTAssertEqual(try XCTUnwrap(sample.otherWatts), total - base - cpuWatts - gpuWatts,
+                                   accuracy: 1e-10, context)
+                    for limit in 0...2 {
+                        let watts = sample.breakdown(appLimit: limit).map(\.watts)
+                        XCTAssertTrue(watts.allSatisfy { $0.isFinite && $0 >= 0 }, context)
+                        XCTAssertEqual(watts.reduce(0, +), total, accuracy: 1e-10, context)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testOverlappingGroupsCountEachIdentityOnce() {
+        let a = process(42)
+        let groups = ProcessAttribution().groups([a], mergeByTeamID: false)
+        let energy = ProcessEnergyTracker.UpdateResult(status: .ready, rates: [a.id: 1], intervalSeconds: 1)
+        let sample = ProcessPowerSnapshot.decompose(energy, groups: groups + groups, systemTotal: 9)
+        XCTAssertEqual(sample.breakdown().map(\.watts), [3, 1, 5])
     }
 
     func testReadyRequiresSurvivingValidDelta() {
@@ -302,7 +365,8 @@ final class ProcessEnergyTests: XCTestCase {
         time += 1
         scan(power: true)
         XCTAssertEqual(scanner.lastPowerSnapshot.status, .ready)
-        XCTAssertEqual(scanner.lastPowerSnapshot.rows.first?.watts, 6)
+        XCTAssertEqual(scanner.lastPowerSnapshot.rows.first?.watts, 1)
+        XCTAssertEqual(scanner.lastPowerSnapshot.otherWatts, 5)
         scanner.resetEnergyTracking()
         time += 0.1
         scan(power: true)

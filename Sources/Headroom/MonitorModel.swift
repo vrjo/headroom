@@ -3,6 +3,49 @@ import SwiftUI
 import AppKit
 import ServiceManagement
 
+struct SensorAvailabilityTracker {
+    private var misses: [Metric: Int] = [:]
+    private var absent: Set<Metric> = []
+
+    mutating func record(_ metric: Metric, valid: Bool, hardwareUnavailable: Bool = false) {
+        if hardwareUnavailable { absent.insert(metric) } else { absent.remove(metric) }
+        misses[metric] = valid || hardwareUnavailable ? 0 : missedIntervals(for: metric) + 1
+    }
+
+    func missedIntervals(for metric: Metric) -> Int { misses[metric, default: 0] }
+
+    func state(for metric: Metric, sampleCount: Int, currentValue: String? = nil) -> ChartEmptyState {
+        ChartEmptyState.resolve(sampleCount: sampleCount, currentValue: currentValue,
+                                hardwareUnavailable: absent.contains(metric),
+                                missedIntervals: missedIntervals(for: metric))
+    }
+}
+
+extension MemorySample {
+    // The stored field is nonoptional. Reserve an out-of-range value for gaps.
+    var chartGPUPercent: Double? {
+        get { Band.validPercent(gpuPercent) }
+        set { gpuPercent = newValue ?? -1 }
+    }
+
+    // Launch, wake and clock rollback split every curve on the shared time axis.
+    var startsChartSegment: Bool { fanBreakBefore == true }
+}
+
+/// MemorySample's legacy nonoptional GPU field decodes invalid readings as zero.
+/// Preserve gaps when restoring the chart while keeping the existing JSON shape.
+struct ChartHistoryPoint: Decodable {
+    let sample: MemorySample
+    private enum Keys: CodingKey { case gpuPercent }
+
+    init(from decoder: Decoder) throws {
+        var point = try MemorySample(from: decoder)
+        let fields = try decoder.container(keyedBy: Keys.self)
+        point.chartGPUPercent = Band.validPercent(try? fields.decode(Double.self, forKey: .gpuPercent))
+        sample = point
+    }
+}
+
 /// Die drei Seiten des Fensters.
 enum Page { case main, settings, explanation }
 
@@ -11,6 +54,7 @@ enum Page { case main, settings, explanation }
 enum Metric: String, CaseIterable, Identifiable {
     case ram, cpu, gpu, energy, battery, thermal, fans
     var id: String { rawValue }
+    var showsProcesses: Bool { self == .ram || self == .cpu || self == .gpu || self == .energy }
     func showsBatteryDetails(available: Bool) -> Bool { self == .battery && available }
     var label: String {
         switch self {
@@ -109,7 +153,7 @@ enum MenuBarSpacing: String {
     case dot = "menuBarDotSpacing"
 
     var range: ClosedRange<Double> { self == .item ? 2...20 : 2...16 }
-    var initial: Double { self == .item ? 5 : 2 }
+    var initial: Double { self == .item ? 7 : 2 }
 
     func normalized(_ value: Double) -> Double {
         guard value.isFinite else { return initial }
@@ -118,6 +162,24 @@ enum MenuBarSpacing: String {
 
     func load(from defaults: UserDefaults) -> Double {
         normalized(defaults.object(forKey: rawValue) as? Double ?? initial)
+    }
+}
+
+enum DotHoverAnimation {
+    static let key = "dotHoverAnimationDuration"
+    static let range: ClosedRange<Double> = 0.05...0.50
+    static let step: Double = 0.05
+    static let initial: Double = 0.20
+
+    static func normalized(_ value: Double) -> Double {
+        guard value.isFinite else { return initial }
+        let snapped = (value / step).rounded() * step
+        let clamped = min(range.upperBound, max(range.lowerBound, snapped))
+        return (clamped * 100).rounded() / 100
+    }
+
+    static func load(from defaults: UserDefaults) -> Double {
+        normalized(defaults.object(forKey: key) as? Double ?? initial)
     }
 }
 
@@ -132,6 +194,7 @@ struct FreshInstallDefaults: Equatable {
     static let showFans = false
     static let dotGap: Double = MenuBarSpacing.dot.initial
     static let itemGap: Double = MenuBarSpacing.item.initial
+    static let dotHoverAnimationDuration: Double = DotHoverAnimation.initial
     static let mergeByTeamID = true
     static let showDetails = true
     static let programsExpanded = true
@@ -148,6 +211,7 @@ struct FreshInstallDefaults: Equatable {
     let showFans: Bool
     let dotGap: Double
     let itemGap: Double
+    let dotHoverAnimationDuration: Double
     let mergeByTeamID: Bool
     let showDetails: Bool
     let programsExpanded: Bool
@@ -177,6 +241,7 @@ struct FreshInstallDefaults: Equatable {
             showFans: showFans,
             dotGap: MenuBarSpacing.dot.load(from: defaults),
             itemGap: MenuBarSpacing.item.load(from: defaults),
+            dotHoverAnimationDuration: DotHoverAnimation.load(from: defaults),
             mergeByTeamID: defaults.object(forKey: "mergeByTeamID") as? Bool ?? Self.mergeByTeamID,
             showDetails: defaults.object(forKey: "showDetails") as? Bool ?? Self.showDetails,
             programsExpanded: defaults.object(forKey: "programsExpanded") as? Bool ?? Self.programsExpanded,
@@ -345,7 +410,7 @@ final class MonitorModel: ObservableObject {
             defaults.set(metric.rawValue, forKey: "metric")
             syncListHeightForActiveMetric()
             syncChargeLimitVisibility()
-            releaseTimeline()
+            let hadScanFailure = lastProcessScanFailed
             updateThermalPolling()
             refreshFans()
             if isMainSurfaceVisible {
@@ -354,6 +419,12 @@ final class MonitorModel: ObservableObject {
             } else {
                 updateVisibleGroups(from: groups)
                 syncVisibilityGatedTracking(refreshIfActive: false)
+            }
+            // The tab change itself may have triggered the first failed scan.
+            if pinned, metric.showsProcesses, oldValue.showsProcesses, hadScanFailure || lastProcessScanFailed {
+                if metric == .ram { refreshTimeline() }
+            } else {
+                releaseTimeline()
             }
         }
     }
@@ -370,7 +441,9 @@ final class MonitorModel: ObservableObject {
     /// Akku und Netzteil. Wird von macOS gemeldet, nicht abgefragt — und zusätzlich
     /// im Takt aufgefrischt, solange die Energie-Ansicht offen ist.
     private(set) var chargeHistory = ChargeHistory()
-    /// In-memory 450-slot activity ring for CPU, GPU, and Power hover/pin inspection.
+    // Charge points have an independent, slower cadence and can precede the
+    // first shared history row after waking.
+    private(set) var chargeBreaks: [Date] = []
     private(set) var activityHistory = ActivityHistory()
     /// Selected Battery chart timeframe (default 24h), persisted across launches.
     @Published var batteryHistorySpan: BatteryHistorySpan {
@@ -421,14 +494,29 @@ final class MonitorModel: ObservableObject {
     /// Der betrachtete Moment als **Zeitpunkt**, nicht als Position im Verlauf. Ein
     /// Index wanderte mit jedem neuen Messpunkt um eine Stelle weiter, sobald der
     /// Verlauf voll war — ein festgehaltener Moment lief langsam in die Gegenwart.
-    private var inspectedTime: Date?
+    @Published private(set) var inspection: Inspection<Date> = .live
+    var allowsProcessActions: Bool { !lastProcessScanFailed && inspection.allowsQuit && !pinned }
 
-    /// Wo der festgehaltene Moment gerade im Verlauf steht. Das Diagramm zeichnet
-    /// seine Markierung daran, der Kopf liest seine Zahlen dort.
-    var pinnedIndex: Int? {
-        guard pinned, let time = inspectedTime else { return nil }
-        return history.lastIndex { $0.time <= time }
+    var liveProcessesUnavailable: Bool {
+        lastProcessScanFailed && metric.showsProcesses && inspection.allowsQuit
     }
+
+    var pressureAlertLeader: AppGroup? {
+        lastProcessScanFailed ? nil : groups.first { $0.killable }
+    }
+
+    var inspectedSampleIndex: Int? {
+        guard case .historical(let time, _) = inspection else { return nil }
+        return ChartAxis.index(at: time, range: history.indices) { history[$0].time }
+    }
+
+    var pinnedIndex: Int? { pinned ? inspectedSampleIndex : nil }
+
+    var ramTimelineInspection: Inspection<TimelineState> {
+        inspection.resolve { _ in timeline }
+    }
+
+    private let activityLookupMaxDistance: TimeInterval = 35
 
     // MARK: Einstellungen
 
@@ -546,6 +634,14 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    @Published var dotHoverAnimationDuration: Double {
+        didSet {
+            let value = DotHoverAnimation.normalized(dotHoverAnimationDuration)
+            if value != dotHoverAnimationDuration { dotHoverAnimationDuration = value }
+            defaults.set(value, forKey: DotHoverAnimation.key)
+        }
+    }
+
     /// Die Watt-Anzeige in der Menüleiste.
     @Published var showWatts: Bool {
         didSet { defaults.set(showWatts, forKey: "showWatts") }
@@ -557,8 +653,9 @@ final class MonitorModel: ObservableObject {
         }
     }
 
+    private(set) var sensorAvailability = SensorAvailabilityTracker()
     private let fanTachometers = FanTachometers()
-    private var nextFanPointStartsSegment = true
+    private var nextPointStartsSegment = true
     @Published private(set) var currentFanReading: FanReading?
     var fanHistory: [FanReading] { history.map(\.fanReading) }
     var fanCapabilities: [FanCapabilities] { currentFanReading?.capabilities ?? fanTachometers.capabilities }
@@ -568,6 +665,8 @@ final class MonitorModel: ObservableObject {
         let live = isMeasuringFansLive
         if let reading = fanTachometers.refresh(at: time, current: currentFanReading,
                                                historyDue: historyDue, live: live) {
+            sensorAvailability.record(.fans, valid: reading.peak != nil,
+                                      hardwareUnavailable: reading.expectedFanCount == 0)
             currentFanReading = reading
         }
         let next = showFans ? currentFanReading?.readout : nil
@@ -580,7 +679,7 @@ final class MonitorModel: ObservableObject {
             defaults.set(showTemperature, forKey: "showTemperature")
             // Gleich einmal messen, sonst erschiene das Item erst mit dem nächsten
             // Temperatur-Tick.
-            if showTemperature, thermalTimer == nil { thermalReading = thermalSampler.sample() }
+            if showTemperature, thermalTimer == nil { thermalReading = sampleTemperature() }
             updateTemperatureReadout()
         }
     }
@@ -698,6 +797,7 @@ final class MonitorModel: ObservableObject {
     private let sampler = MemorySampler()
     private let cpuSampler = CPUSampler()
     private let gpuSampler = GPUSampler()
+    private let hasSMC: Bool
     private let powerSampler: PowerSampler
     private let batterySampler = BatterySampler()
     /// Je Zeile eine eigene Erinnerung — siehe `SensorHold`.
@@ -709,17 +809,16 @@ final class MonitorModel: ObservableObject {
 
     private let thermalSampler: ThermalSampler
     private let frequencySampler = FrequencySampler()
-    private var thermalTimer: Timer?
+    private(set) var thermalTimer: Timer?
     private var tickCount = 0
     private var powerDirection = PowerDirection.Tracker()
-    private let scanner = ProcessScanner()
+    let scanner = ProcessScanner()
     private var wakeObserver: NSObjectProtocol?
     @Published private(set) var processPower = ProcessPowerSnapshot()
     @Published private(set) var gpuActivity = GPUActivitySnapshot()
     private(set) var processScanCount = 0
-    private var lastProcessScanGeneration: UInt64 = 0
-    private var lastRecordedCPUGeneration: UInt64 = 0
-    private var lastSuccessfulProcessScanAt: Date?
+    @Published private(set) var lastProcessScanFailed = false
+    private var ramLiveIDs: Set<String> = []
     private var suppressPageSideEffects = false
 
     // MARK: Centralized Demand Visibility
@@ -747,11 +846,9 @@ final class MonitorModel: ObservableObject {
         gpuActivity = snapshot
     }
 
-    private func resetProcessPowerTracking(rescanIfVisible: Bool = false) {
+    private func resetProcessPowerTracking() {
         scanner.resetEnergyTracking()
-        if rescanIfVisible && isMeasuringProcessPower {
-            refreshProcesses()
-        } else if processPower.status != .inactive || !processPower.rows.isEmpty {
+        if processPower.status != .inactive || !processPower.rows.isEmpty {
             processPower = ProcessPowerSnapshot()
         }
     }
@@ -779,8 +876,8 @@ final class MonitorModel: ObservableObject {
     private let notifier = Notifier()
     private let defaults = UserDefaults.standard
 
-    private var pressureTimer: Timer?
-    private var processTimer: Timer?
+    private(set) var pressureTimer: Timer?
+    private(set) var processTimer: Timer?
     private var isPopoverOpen = false
     /// Menü-Popup und schwebendes Fenster können beim Übergeben kurz gleichzeitig
     /// existieren. Ein Zähler hält ihren Lebenszyklus ausgeglichen.
@@ -844,6 +941,7 @@ final class MonitorModel: ObservableObject {
         // identische Verbindungen samt doppeltem Parser brachten keinen Parallelitäts-
         // gewinn — alle Messungen laufen ohnehin geordnet auf dem Haupt-Actor.
         let sharedSMC = SMCReader()
+        hasSMC = sharedSMC.available
         powerSampler = PowerSampler(smc: sharedSMC)
         thermalSampler = ThermalSampler(smc: sharedSMC)
 
@@ -866,6 +964,7 @@ final class MonitorModel: ObservableObject {
         visibleDots = loaded.visibleDots
         menuBarItemSpacing = loaded.itemGap
         menuBarDotSpacing = loaded.dotGap
+        dotHoverAnimationDuration = loaded.dotHoverAnimationDuration
         metricOrder = loaded.metricOrder
         showWatts = loaded.showWatts
         showBattery = loaded.showBattery
@@ -882,8 +981,11 @@ final class MonitorModel: ObservableObject {
 
         sample = sampler.sample()
         history = Self.loadHistory()
+        chargeBreaks = history.filter(\.startsChartSegment).map(\.time) + [sample.time]
         chargeHistory.restore(file: Self.chargeFile, history: history)
         recorder.load()
+        activityHistory.load()
+        notifier.allowsTerminateActions = { [weak self] in self?.allowsProcessActions ?? false }
         notifier.onProblem = { [weak self] problem in self?.notificationProblem = problem }
         notifier.activate()
         if notifyOnPressure { notifier.requestAuthorization() }
@@ -904,25 +1006,36 @@ final class MonitorModel: ObservableObject {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            Task { @MainActor in
+            // The observer runs on the main queue. Close both segments before
+            // a pending scan or chart selection can use pre-wake observations.
+            MainActor.assumeIsolated {
+                let now = Date()
+                self.activityHistory.recordBreak(at: now)
+                self.recorder.recordBreak(at: now)
+                if self.metric == .ram { self.refreshTimeline() }
                 self.fanTachometers.reset()
-                self.nextFanPointStartsSegment = true
+                self.nextPointStartsSegment = true
+                self.chargeBreaks.removeAll { now.timeIntervalSince($0) > ChargeHistory.retention }
+                self.chargeBreaks.append(now)
                 self.currentFanReading = nil
                 self.refreshFans()
                 self.resetGPUActivityTracking()
-                self.resetProcessPowerTracking(rescanIfVisible: true)
+                self.resetProcessPowerTracking()
+                // Let the scanner's independent wake observer invalidate its
+                // counters first, regardless of observer delivery order.
+                if self.isMeasuringProcessPower {
+                    Task { @MainActor in
+                        if self.isMeasuringProcessPower { self.refreshProcesses() }
+                    }
+                }
             }
-        }
-        pressureTimer = Timer.scheduledTimer(withTimeInterval: pressureInterval, repeats: true) { [weak self] _ in
-            // Erst binden, dann übergeben: `self?` direkt im nebenläufigen Task ist
-            // ein Zugriff auf eine veränderliche Größe und unter Swift 5.9 ein Fehler.
-            guard let self else { return }
-            Task { @MainActor in self.tickPressure() }
         }
         // Der Sekundentakt braucht keine Sekundengenauigkeit. Mit der Toleranz darf
         // macOS den Wakeup an einen ohnehin fälligen anhängen, was den Großteil der
         // Energiekosten des kürzeren Takts wieder einspart.
-        pressureTimer?.tolerance = Tuning.tickTolerance
+        pressureTimer = mainTimer(interval: pressureInterval, tolerance: Tuning.tickTolerance) {
+            $0.tickPressure()
+        }
         // Der Akku meldet sich von selbst; abgefragt wird er nur bei offener Ansicht.
         batterySampler.start { [weak self] in
             guard let self else { return }
@@ -944,12 +1057,25 @@ final class MonitorModel: ObservableObject {
         refreshProcesses()
     }
 
-    private func scheduleProcessTimer(interval: TimeInterval) {
-        processTimer?.invalidate()
-        processTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.refreshProcesses() }
+    // Run synchronously on the main run loop, including while AppKit tracks
+    // a drag. Queuing a Task here can defer work until tracking ends.
+    private func mainTimer(interval: TimeInterval, tolerance: TimeInterval = 0,
+                           action: @escaping @MainActor (MonitorModel) -> Void) -> Timer {
+        let timer = Timer(fire: Date().addingTimeInterval(interval), interval: interval,
+                          repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if let self { action(self) }
+            }
         }
+        timer.tolerance = tolerance
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    private func scheduleProcessTimer(interval: TimeInterval) {
+        if let processTimer, processTimer.isValid, processTimer.timeInterval == interval { return }
+        processTimer?.invalidate()
+        processTimer = mainTimer(interval: interval) { $0.refreshProcesses() }
     }
 
     private func tickPressure() {
@@ -961,8 +1087,8 @@ final class MonitorModel: ObservableObject {
         let cpuReading = cpuSampler.sample()
         let gpuReading = gpuSampler.sample()
         fresh.cpuPercent = cpuReading.usagePercent
-        // Preserve previous valid GPU reading in chart history instead of fabricating 0% on a failed read.
-        fresh.gpuPercent = gpuReading.devicePercent ?? (gpu.available ? gpu.utilization : 0)
+        sensorAvailability.record(.gpu, valid: gpuReading.devicePercent != nil)
+        fresh.chartGPUPercent = gpuReading.devicePercent
         cpu = cpuReading
         gpu = gpuReading
         thermal = .fromThermal(ProcessInfo.processInfo.thermalState)
@@ -985,10 +1111,14 @@ final class MonitorModel: ObservableObject {
         let measuresTemperature = thermalTimer != nil || showTemperature
         if thermalTimer == nil, showTemperature,
            tickCount % Tuning.temperatureEveryNTicks == 0 || !thermalReading.available {
-            thermalReading = thermalSampler.sample()
+            thermalReading = sampleTemperature()
             updateTemperatureReadout()
         }
 
+        sensorAvailability.record(.energy, valid: power.systemTotal != nil,
+                                  hardwareUnavailable: !hasSMC)
+        sensorAvailability.record(.battery, valid: Band.validPercent(battery.charge) != nil,
+                                  hardwareUnavailable: !battery.available)
         fresh.watts = power.systemTotal
         fresh.dcInWatts = power.dcIn
         // Der Ladestand kommt aus den Meldungen des Systems und steht deshalb auch bei
@@ -1002,11 +1132,8 @@ final class MonitorModel: ObservableObject {
 
         // **Uhr zurückgestellt:** was jetzt in der Zukunft läge, fällt weg. Sonst stünde
         // das Diagramm still, bis die Uhr den alten Stand wieder eingeholt hat.
-        if let last = history.last, fresh.time < last.time {
-            history.removeAll { $0.time > fresh.time }
-            nextFanPointStartsSegment = true
-            lastPersist = .distantPast
-            if let inspectedTime, inspectedTime > fresh.time { releaseTimeline() }
+        if fresh.time < sample.time || fresh.time < (history.last?.time ?? .distantPast) {
+            handleClockRollback(to: fresh.time)
         }
         // Gemessen wird immer, aufgezeichnet nur im Punktabstand des Fensters — und nie
         // die erste Prozessormessung, die mangels Vorwert eine erfundene Null ist.
@@ -1016,31 +1143,13 @@ final class MonitorModel: ObservableObject {
             TemperatureHistory.fillIfNeeded(&fresh, historyDue: historyDue,
                                             showTemperature: showTemperature,
                                             thermalTimerActive: thermalTimer != nil) {
-                thermalSampler.sample()
+                sampleTemperature()
             }
             fresh.fan1RPM = currentFanReading?.first
             fresh.fan2RPM = currentFanReading?.second
-            fresh.fanBreakBefore = nextFanPointStartsSegment ? true : nil
-            nextFanPointStartsSegment = false
-            history.append(fresh)
-            let hasFreshCPUObservation: Bool = {
-                guard scanner.lastScanError == nil,
-                      lastProcessScanGeneration > lastRecordedCPUGeneration,
-                      let scanAt = lastSuccessfulProcessScanAt,
-                      abs(fresh.time.timeIntervalSince(scanAt)) <= max(historyPointInterval, foregroundScanInterval)
-                else { return false }
-                return true
-            }()
-            if hasFreshCPUObservation {
-                lastRecordedCPUGeneration = lastProcessScanGeneration
-            }
-            activityHistory.record(
-                at: fresh.time,
-                cpu: hasFreshCPUObservation ? groups.filter { $0.cpu >= 0.5 } : nil,
-                gpu: isMeasuringGPUActivity ? gpuActivity : nil,
-                power: isMeasuringProcessPower ? processPower : nil
-            )
-            trimHistory(at: fresh.time)
+            fresh.fanBreakBefore = nextPointStartsSegment ? true : nil
+            nextPointStartsSegment = false
+            appendHistory(fresh)
         }
         sample = fresh
 
@@ -1062,7 +1171,7 @@ final class MonitorModel: ObservableObject {
         // Die Mitteilung nennt ehrlich den größten Verbraucher, bietet „Quit“ aber nur
         // an, wenn dieselbe Zeile im Fenster einen aktiven Knopf hätte — also nicht für
         // Geschütztes und nicht für ausgeblendete Hintergrunddienste.
-        let top = groups.first { $0.killable }
+        let top = pressureAlertLeader
         notifier.evaluate(
             level: fresh.level,
             topGroup: top,
@@ -1090,14 +1199,16 @@ final class MonitorModel: ObservableObject {
         }
 
         frequencySampler.reset()
-        let timer = Timer(timeInterval: Tuning.thermalTraceInterval, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in self.tickThermal() }
-        }
-        // Ohne `.common` steht die Aufzeichnung still, solange jemand die Liste scrollt.
-        RunLoop.main.add(timer, forMode: .common)
-        thermalTimer = timer
+        thermalTimer = mainTimer(interval: Tuning.thermalTraceInterval) { $0.tickThermal() }
         tickThermal()
+    }
+
+    // Count actual sensor polls, including background history reads, never cached ticks.
+    private func sampleTemperature(detailed: Bool = false) -> ThermalSampler.Reading {
+        let reading = thermalSampler.sample(detailed: detailed)
+        sensorAvailability.record(.thermal, valid: reading.cpuMax != nil || reading.gpuMax != nil,
+                                  hardwareUnavailable: !hasSMC)
+        return reading
     }
 
     private func tickThermal() {
@@ -1105,7 +1216,7 @@ final class MonitorModel: ObservableObject {
             updateThermalPolling()
             return
         }
-        thermalReading = thermalSampler.sample(detailed: true)
+        thermalReading = sampleTemperature(detailed: true)
         frequency = frequencySampler.sample()
         updateTemperatureReadout()
     }
@@ -1220,15 +1331,30 @@ final class MonitorModel: ObservableObject {
 
     /// Unter welchen Bedingungen gruppiert wurde. Schnappschüsse aus verschiedenen
     /// Kontexten sind nicht vergleichbar.
-    private var groupingContext: String {
-        "system:\(needsSystemProcesses)-team:\(mergeByTeamID)"
+    private var ramGroupingContext: String {
+        "ram-system:\(showEverything)-team:\(mergeByTeamID)"
+    }
+
+    /// The CPU tab may add root helpers to otherwise user-owned groups.
+    private func ramGroups(from scanned: [AppGroup]) -> [AppGroup] {
+        guard !showEverything else { return scanned }
+        return scanned.compactMap { group -> AppGroup? in
+            guard !group.isSystem else { return nil }
+            var row = group
+            row.processes.removeAll { !$0.killable || $0.uid == 0 }
+            return row.processes.isEmpty ? nil : row
+        }.sorted { $0.total > $1.total }
     }
 
     private var radarContext: String { "team:\(mergeByTeamID)" }
 
     private func updateVisibleGroups(from scanned: [AppGroup]) {
+        guard !lastProcessScanFailed else {
+            visibleGroups = []
+            return
+        }
         switch metric {
-        case .ram: visibleGroups = showEverything ? scanned : scanned.filter { !$0.isSystem }
+        case .ram: visibleGroups = ramGroups(from: scanned)
         case .cpu: visibleGroups = scanned.filter { $0.cpu >= 0.5 }.sorted { $0.cpu > $1.cpu }
         default: visibleGroups = []
         }
@@ -1239,6 +1365,10 @@ final class MonitorModel: ObservableObject {
     }
 
     func refreshProcesses() {
+        refreshProcesses(using: scanner)
+    }
+
+    func refreshProcesses(using scanner: ProcessScanner) {
         processScanCount += 1
         // Systemprozesse kosten einen top-Aufruf im Hintergrund — nur erheben, wenn
         // eine Ansicht sie auch zeigt: die RAM-Liste per Einstellung, die CPU-Liste
@@ -1249,7 +1379,8 @@ final class MonitorModel: ObservableObject {
             foreground: foreground,
             showPower: isMeasuringProcessPower,
             showGPU: isMeasuringGPUActivity,
-            systemTotal: power.systemTotal,
+            recordHistory: true,
+            systemTotal: power.available ? power.systemTotal : nil,
             refresh: { [weak self] in
                 guard let self, self.isMeasuringProcessPower else { return }
                 self.refreshProcesses()
@@ -1261,10 +1392,7 @@ final class MonitorModel: ObservableObject {
             systemStatsMaxAge: foreground ? Tuning.systemStatsMaxAgeOpen : Tuning.systemStatsMaxAgeClosed,
             context: context
         )
-        if scanner.lastScanError == nil {
-            lastProcessScanGeneration &+= 1
-            lastSuccessfulProcessScanAt = Date()
-        }
+        let scanTime = Date()
         if isMeasuringProcessPower {
             processPower = scanner.lastPowerSnapshot
         } else {
@@ -1275,8 +1403,58 @@ final class MonitorModel: ObservableObject {
         } else {
             resetGPUActivityTracking()
         }
+        finishProcessScan(scanner.lastScanError == nil ? scanned : nil, at: scanTime, scanner: scanner)
+    }
+
+    private func recordActivity(_ scanned: [AppGroup], using scanner: ProcessScanner, at scanTime: Date) {
+        // Only user counters belong to scan completion. The scanner hands
+        // off top's second round separately, at its own observation time.
+        let freshCPU = ProcessScanner.freshCPUGroups(
+            from: scanned,
+            userFresh: scanner.lastMeasuredCPUFresh,
+            systemFresh: false
+        )
+        activityHistory.recordScan(
+            at: scanTime,
+            cpuGroups: freshCPU,
+            gpu: scanner.lastHistoryGPUSnapshot,
+            power: scanner.lastHistoryPowerSnapshot,
+            coreCount: activeCoreCount
+        )
+        scanner.recordSystemCPU(in: activityHistory, from: scanned, at: scanTime, coreCount: activeCoreCount)
+    }
+
+    /// A failed enumeration has no observation, even when the last known list was empty.
+    func finishProcessScan(_ scanned: [AppGroup]?, at scanTime: Date) {
+        finishProcessScan(scanned, at: scanTime, scanner: nil)
+    }
+
+    private func finishProcessScan(_ scanned: [AppGroup]?, at scanTime: Date, scanner: ProcessScanner?) {
+        // Bound both sides of an outage so recovery cannot fill the gap backwards.
+        let failed = scanned == nil
+        if failed != lastProcessScanFailed {
+            activityHistory.recordBreak(at: scanTime)
+            recorder.recordBreak(at: scanTime)
+            lastProcessScanFailed = failed
+            if failed {
+                visibleGroups = []
+                confirmingQuitAll = false
+                disarmAll()
+                quitGuard = QuitGuard()
+            }
+        }
+        guard let scanned else {
+            if metric == .ram { refreshTimeline() }
+            persistIfDue()
+            return
+        }
+        if let scanner { recordActivity(scanned, using: scanner, at: scanTime) }
+        let ram = ramGroups(from: scanned)
+        ramLiveIDs = Set(ram.map(\.id))
         groups = scanned
-        updateVisibleGroups(from: scanned)
+        if metric == .ram { visibleGroups = ram }
+        else { updateVisibleGroups(from: scanned) }
+
         // Wer nicht mehr in der Liste steht, ist beendet — und damit nicht mehr für
         // einen Hard Close vorgemerkt.
         let liveIdentities = Set(scanned.flatMap(\.processes).map(\.identity))
@@ -1306,12 +1484,12 @@ final class MonitorModel: ObservableObject {
         // Hintergrunddienste, die sie standardmäßig ausblendet. Das machte jeden
         // Schnappschuss zehnmal größer und die Zeitreise-Liste unlesbar.
         recorder.record(
-            scanned.filter { (showEverything || !$0.isSystem) && $0.total >= Tuning.timelineMinimumBytes },
-            context: groupingContext
+            ram.filter { $0.total >= Tuning.timelineMinimumBytes },
+            context: ramGroupingContext, at: scanTime
         )
         // Ein festgehaltener Zeitpunkt bleibt stehen; nur die Kennzeichnung „beendet“
         // kann sich ändern, wenn inzwischen ein Programm verschwunden ist.
-        if pinned && metric == .ram { refreshTimeline() }
+        if metric == .ram && !inspection.allowsQuit { refreshTimeline() }
 
         var freshVerdicts: [String: LeakVerdict] = [:]
         var freshLines: [String: [Double]] = [:]
@@ -1362,6 +1540,7 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save()
+        activityHistory.save()
     }
 
     /// Der jüngste Abschnitt des Verlaufs, auf 0…1 gestaucht. Der Maßstab ist die
@@ -1383,34 +1562,50 @@ final class MonitorModel: ObservableObject {
     // MARK: Zeitreise
 
     /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
-    func inspect(index: Int?) {
-        guard metric != .battery else { return }
-        let time = index.flatMap { history.indices.contains($0) ? history[$0].time : nil }
-        guard !pinned, inspectedTime != time else { return }
-        inspectedTime = time
+    func inspect(_ state: Inspection<Date>) {
+        guard !pinned else { return }
+        let enteringHistory = inspection.allowsQuit && !state.allowsQuit
+        inspection = state
+        if enteringHistory {
+            confirmingQuitAll = false
+            disarmAll()
+        }
         if metric == .ram { refreshTimeline() }
     }
 
-    /// Klick auf das Diagramm hält den Zeitpunkt fest, erneuter Klick löst ihn.
-    func togglePin(at index: Int?) {
-        guard metric != .battery else { return }
+    func togglePin(_ state: Inspection<Date>) {
         if pinned {
             releaseTimeline()
-        } else if let index, history.indices.contains(index) {
-            inspectedTime = history[index].time
+        } else if !state.allowsQuit {
+            inspect(state)
             pinned = true
-            guard metric == .ram else { return }
-            // Wer einen Zeitpunkt festhält, will die Liste sehen.
-            programsExpanded = true
-            refreshTimeline()
+            if metric == .ram { programsExpanded = true }
         }
     }
 
-    /// Multi-metric hover/pin lookup for CPU, GPU, and Power rows without falling back to live.
+    private func selection(at index: Int?) -> Inspection<Date> {
+        guard let index, history.indices.contains(index) else { return .live }
+        let time = history[index].time
+        return .historical(time, time)
+    }
+
+    func inspect(index: Int?) {
+        guard metric != .battery else { return }
+        inspect(selection(at: index))
+    }
+
+    func togglePin(at index: Int?) {
+        guard metric != .battery else { return }
+        togglePin(selection(at: index))
+    }
+
+    func activityInspectionSnapshot(for target: Metric) -> Inspection<ActivityHistory.Snapshot> {
+        inspection.resolve { activityHistory.snapshot(for: target, at: $0, maxDistance: activityLookupMaxDistance) }
+    }
+
     func activityInspection(for target: Metric, at index: Int?) -> Inspection<[ActivityHistory.Row]> {
-        guard let index else { return .live }
-        guard history.indices.contains(index) else { return .live }
-        return activityHistory.inspection(for: target, at: history[index].time)
+        let state = inspection.allowsQuit ? selection(at: index) : inspection
+        return state.resolve { activityHistory.snapshot(for: target, at: $0, maxDistance: activityLookupMaxDistance)?.rows }
     }
 
     /// Battery charge history sliced to the user's selected `batteryHistorySpan`.
@@ -1420,25 +1615,23 @@ final class MonitorModel: ObservableObject {
 
     func releaseTimeline() {
         pinned = false
-        inspectedTime = nil
+        inspection = .live
         timeline = nil
     }
 
     private func refreshTimeline() {
-        guard let time = inspectedTime else {
+        guard case .historical(let time, _) = inspection else {
             timeline = nil
             return
         }
-        // Ist der Moment aus dem Fenster gefallen, gibt es ihn nicht mehr zu zeigen.
-        if let first = history.first, time < first.time {
-            releaseTimeline()
-            return
-        }
-        timeline = recorder.state(
-            at: time,
-            liveIDs: Set(groups.map(\.id)),
-            liveContext: groupingContext
-        )
+        timeline = recorder.state(at: time, liveIDs: ramLiveIDs, liveContext: ramGroupingContext,
+                                  compareLive: !lastProcessScanFailed)
+    }
+
+    private func reconcileInspection() {
+        guard case .historical(let time, _) = inspection, inspectedSampleIndex == nil else { return }
+        inspection = .unobserved(time)
+        timeline = nil
     }
 
     /// Positionen der auffälligen Sprünge, umgerechnet auf Punkte des Diagramms.
@@ -1482,16 +1675,36 @@ final class MonitorModel: ObservableObject {
     private func applyHistorySpan() {
         radar.retention = min(historySpan.seconds, LeakRadar.hardLimit)
         recorder.window = historySpan.seconds + 60
+        activityHistory.window = historySpan.seconds + 60
         // Knapp unter dem Scan-Abstand gedeckelt: bei vier Stunden wäre der Punktabstand
         // 32 s, gescannt wird alle 30 s — jeder zweite Scan fiel weg.
         recorder.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
+        activityHistory.minimumSpacing = min(historyPointInterval, backgroundScanInterval - 1)
         trimHistory()
         Self.saveHistory(history)
     }
 
+    func handleClockRollback(to time: Date) {
+        history.removeAll { $0.time > time }
+        nextPointStartsSegment = true
+        chargeBreaks.removeAll { $0 > time }
+        chargeBreaks.append(time)
+        lastPersist = .distantPast
+        activityHistory.handleClockRollback(to: time)
+        recorder.recordBreak(at: time)
+        scanner.invalidateSamples()
+        reconcileInspection()
+        if metric == .ram { refreshTimeline() }
+    }
+
+    func appendHistory(_ point: MemorySample) {
+        history.append(point)
+        trimHistory(at: point.time)
+    }
+
     private func trimHistory(at time: Date = Date()) {
         historySpan.trim(&history, at: time)
-        if pinned, pinnedIndex == nil { releaseTimeline() }
+        reconcileInspection()
     }
 
     // MARK: Verlauf des Systemspeichers auf der Platte
@@ -1510,8 +1723,8 @@ final class MonitorModel: ObservableObject {
 
     private static func loadHistory() -> [MemorySample] {
         guard let data = try? Data(contentsOf: historyFile),
-              let samples = try? JSONDecoder().decode([MemorySample].self, from: data) else { return [] }
-        return samples
+              let samples = try? JSONDecoder().decode([ChartHistoryPoint].self, from: data) else { return [] }
+        return samples.map(\.sample)
     }
 
     private static func saveHistory(_ samples: [MemorySample]) {
@@ -1544,14 +1757,19 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save()
+        activityHistory.save()
         radar.flush()
     }
 
     // MARK: Liste
 
     private(set) var visibleGroups: [AppGroup] = []
+    private var activeCoreCount: Int {
+        cpu.coreCount > 0 ? cpu.coreCount : ProcessInfo.processInfo.activeProcessorCount
+    }
+
     func cpuShare(_ group: AppGroup) -> Double {
-        LoadScale.machine(group.cpu, cores: cpu.coreCount > 0 ? cpu.coreCount : ProcessInfo.processInfo.activeProcessorCount)
+        LoadScale.machine(group.cpu, cores: activeCoreCount)
     }
 
     /// Der obere Rand des Diagramms. Prozentwerte enden bei 100; Leistung hat keine
@@ -1666,6 +1884,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func toggleProtection(_ group: AppGroup) {
+        guard allowsProcessActions else { return }
         let ids = [group.id] + group.memberIDs
         if isProtected(group) {
             protectedGroups.subtract(ids)
@@ -1676,7 +1895,7 @@ final class MonitorModel: ObservableObject {
 
     func toggleExpansion(_ group: AppGroup) {
         // Die aufgeklappten Verläufe sind Speicherverläufe.
-        guard metric == .ram else { return }
+        guard metric == .ram, allowsProcessActions else { return }
         if expanded.contains(group.id) {
             expanded.remove(group.id)
             detailSeries.removeValue(forKey: group.id)
@@ -1688,14 +1907,18 @@ final class MonitorModel: ObservableObject {
     }
 
     func canTerminate(_ group: AppGroup) -> Bool {
-        group.killable && !isProtected(group)
+        allowsProcessActions && group.killable && !isProtected(group)
     }
 
     // MARK: Beenden
 
     /// Ob die Bestätigung für „Quit all“ offen steht. Im Modell, weil sie die
     /// Fensterhöhe ändert — siehe `Footer`.
-    @Published var confirmingQuitAll = false
+    @Published var confirmingQuitAll = false {
+        didSet {
+            if confirmingQuitAll && !allowsProcessActions { confirmingQuitAll = false }
+        }
+    }
 
     /// Gruppen, für die bereits freundlich um Beenden gebeten wurde.
     ///
@@ -1746,6 +1969,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func clickQuit(_ group: AppGroup, entry: ProcessEntry? = nil, forced: Bool) {
+        guard allowsProcessActions else { return }
         let id = entry.map { "pid:\($0.identity)" } ?? "app:\(group.id)"
         guard quitGuard.permits(id, at: NSEvent.mouseLocation, time: ProcessInfo.processInfo.systemUptime) else {
             NSSound.beep()
@@ -1756,6 +1980,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func terminate(_ group: AppGroup, forced: Bool) {
+        guard allowsProcessActions else { return }
         guard canTerminate(group) else { return }
         let targets = Set(group.processes.filter(\.killable).map(\.identity))
         let requested: Int
@@ -1800,6 +2025,7 @@ final class MonitorModel: ObservableObject {
     }
 
     func terminate(_ entry: ProcessEntry, in group: AppGroup, forced: Bool) {
+        guard allowsProcessActions else { return }
         guard !isProtected(group) else { return }
         let requested = scanner.terminate(entry, style: forced ? .forced : .graceful)
         scheduleRefresh()
@@ -1853,6 +2079,7 @@ final class MonitorModel: ObservableObject {
         Self.saveHistory(history)
         chargeHistory.save(to: Self.chargeFile)
         recorder.save(synchronously: true)
+        activityHistory.save(synchronously: true)
         radar.flush()
     }
 

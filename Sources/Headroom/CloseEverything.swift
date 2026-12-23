@@ -208,6 +208,7 @@ enum CloseEverything {
 
     /// Beendet alles, startet das Wiederöffnen-Skript und geht dann selbst.
     static func run() {
+        guard MonitorModel.shared.allowsProcessActions else { return }
         let apps = targets()
         let running = NSWorkspace.shared.runningApplications
         let reopen = [ownIdentifier] + extraRelaunchIdentifiers.filter { id in

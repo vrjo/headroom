@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Settings, in the program's own visual language rather than a system menu.
 ///
@@ -10,24 +9,17 @@ import UniformTypeIdentifiers
 struct MetricReorderSession: Equatable {
     private(set) var dragged: Metric?
     private(set) var dragToken: String?
-    private(set) var previewOrder: [Metric]?
-    private(set) var hoveredTarget: Metric?
-
-    func displayedOrder(base: [Metric]) -> [Metric] {
-        guard dragged != nil, hoveredTarget != nil, let previewOrder else { return base }
-        return previewOrder
-    }
+    private(set) var insertionIndex: Int?
 
     func isDimmed(_ metric: Metric) -> Bool {
-        dragged == metric && hoveredTarget != nil
+        dragged == metric
     }
 
     @discardableResult
-    mutating func beginDrag(_ metric: Metric, base: [Metric], token: String = UUID().uuidString) -> String {
+    mutating func beginDrag(_ metric: Metric, token: String = UUID().uuidString) -> String {
         dragged = metric
         dragToken = token
-        hoveredTarget = metric
-        previewOrder = base
+        insertionIndex = nil
         return token
     }
 
@@ -36,48 +28,94 @@ struct MetricReorderSession: Equatable {
         return dragToken == token
     }
 
-    mutating func enter(target: Metric, base: [Metric], token: String? = nil) -> Bool {
-        guard let source = dragged else { return false }
-        if let token, !matches(token: token) { return false }
-        hoveredTarget = target
-        let current = previewOrder ?? base
-        if source == target {
-            previewOrder = current
-            return false
+    /// Computes the static insertion slot (`0...rowMidpoints.count`) for a pointer Y
+    /// coordinate in the row container's coordinate space. Because rows stay stationary
+    /// during drag, a stationary pointer always maps to the same index.
+    static func insertionIndex(for y: CGFloat, rowMidpoints: [CGFloat]) -> Int {
+        guard y.isFinite else { return 0 }
+        for (index, midpoint) in rowMidpoints.enumerated() where y < midpoint {
+            return index
         }
-        let updated = MetricPreferences.moving(source, to: target, in: current)
-        previewOrder = updated
-        return updated != current
+        return rowMidpoints.count
     }
 
-    mutating func exit(target: Metric) {
-        guard hoveredTarget == target else { return }
-        hoveredTarget = nil
-        previewOrder = nil
+    func isEffectiveInsertion(_ index: Int, in order: [Metric]) -> Bool {
+        guard let dragged, let sourceIndex = order.firstIndex(of: dragged) else { return false }
+        return (0...order.count).contains(index)
+            && index != sourceIndex
+            && index != sourceIndex + 1
     }
 
-    mutating func commitDrop(token: String? = nil) -> [Metric]? {
+    @discardableResult
+    mutating func updateInsertion(y: CGFloat, rowMidpoints: [CGFloat], token: String? = nil) -> Int? {
+        guard dragged != nil else { return nil }
         if let token, !matches(token: token) { return nil }
-        let committed = (dragged != nil && hoveredTarget != nil) ? previewOrder : nil
+        let next = Self.insertionIndex(for: y, rowMidpoints: rowMidpoints)
+        insertionIndex = next
+        return next
+    }
+
+    mutating func clearInsertion() {
+        insertionIndex = nil
+    }
+
+    mutating func commitDrop(base: [Metric], token: String? = nil) -> [Metric]? {
+        if let token, !matches(token: token) { return nil }
+        guard let dragged,
+              let insertionIndex,
+              let sourceIndex = base.firstIndex(of: dragged) else {
+            cancel()
+            return nil
+        }
+        let effective = insertionIndex != sourceIndex && insertionIndex != sourceIndex + 1
         cancel()
-        return committed
+        guard effective else { return nil }
+        return MetricPreferences.moving(from: sourceIndex, toInsertionIndex: insertionIndex, in: base)
     }
 
     mutating func cancel() {
         dragged = nil
         dragToken = nil
-        previewOrder = nil
-        hoveredTarget = nil
+        insertionIndex = nil
+    }
+}
+
+private struct MetricRowFramesKey: PreferenceKey {
+    static var defaultValue: [Metric: CGRect] = [:]
+
+    static func reduce(value: inout [Metric: CGRect], nextValue: () -> [Metric: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }
 
 struct SettingsView: View {
+    private static let reorderCoordinateSpace = "headroom.settings.metricReorderList"
+
     @ObservedObject var model: MonitorModel
     let back: () -> Void
     @State private var reorderSession = MetricReorderSession()
+    @State private var rowFrames: [Metric: CGRect] = [:]
 
-    private var displayedMetricOrder: [Metric] {
-        reorderSession.displayedOrder(base: model.canonicalMetricOrder)
+    private var metricOrder: [Metric] {
+        model.canonicalMetricOrder
+    }
+
+    private func moveMetric(from sourceIndex: Int, toInsertionIndex insertionIndex: Int) {
+        reorderSession.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            model.moveMetric(from: sourceIndex, toInsertionIndex: insertionIndex)
+        }
+    }
+
+    private func insertionLineY(for insertionIndex: Int, in order: [Metric]) -> CGFloat? {
+        guard !order.isEmpty else { return nil }
+        if insertionIndex <= 0 {
+            guard let first = rowFrames[order[0]] else { return nil }
+            return max(0, first.minY - 4)
+        }
+        let prevIndex = min(insertionIndex - 1, order.count - 1)
+        guard let prev = rowFrames[order[prevIndex]] else { return nil }
+        return prev.maxY - 12
     }
 
     /// **Bedienung ist kein Zustand.** Die Schalter trugen die Ampelfarbe des
@@ -89,6 +127,8 @@ struct SettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PageHeader(title: "Settings", back: back)
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
@@ -113,67 +153,89 @@ struct SettingsView: View {
                     group("MENU BAR") {
                         // Alle 7 Metriken in der gemeinsamen kanonischen Reihenfolge:
                         // dieselbe Liste steuert Menüleiste, Tabs, Wischen und VoiceOver.
-                        ForEach(displayedMetricOrder) { metric in
-                            MetricOrderRow(
-                                title: metricTitle(for: metric),
-                                note: metricNote(for: metric),
-                                canMoveUp: MetricPreferences.canMove(metric, by: -1, in: displayedMetricOrder),
-                                canMoveDown: MetricPreferences.canMove(metric, by: 1, in: displayedMetricOrder),
-                                isDragging: reorderSession.isDimmed(metric),
-                                moveUp: {
-                                    reorderSession.cancel()
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        model.moveMetric(metric, by: -1)
+                        // Zeilen bleiben beim Ziehen fest stehen; nur die Einfügelinie wandert.
+                        let order = metricOrder
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(order.enumerated()), id: \.element.id) { index, metric in
+                                MetricOrderRow(
+                                    title: metricTitle(for: metric),
+                                    note: metricNote(for: metric),
+                                    canMoveUp: index > 0,
+                                    canMoveDown: index + 1 < order.count,
+                                    isDragging: reorderSession.isDimmed(metric),
+                                    moveUp: {
+                                        moveMetric(from: index, toInsertionIndex: index - 1)
+                                    },
+                                    moveDown: {
+                                        moveMetric(from: index, toInsertionIndex: index + 2)
                                     }
-                                },
-                                moveDown: {
-                                    reorderSession.cancel()
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        model.moveMetric(metric, by: 1)
-                                    }
+                                ) {
+                                    Switch(
+                                        isOn: Binding(
+                                            get: { model.showsInMenuBar(metric) },
+                                            set: { model.setMenuBarMetric(metric, visible: $0) }
+                                        ),
+                                        accent: accent,
+                                        // Mindestens eine Metrik bleibt aktiv, damit das
+                                        // Programm in der Menüleiste erreichbar bleibt.
+                                        enabled: model.showsInMenuBar(metric)
+                                            ? model.canDisableMenuBarMetric(metric)
+                                            : true
+                                    )
                                 }
-                            ) {
-                                Switch(
-                                    isOn: Binding(
-                                        get: { model.showsInMenuBar(metric) },
-                                        set: { model.setMenuBarMetric(metric, visible: $0) }
-                                    ),
-                                    accent: accent,
-                                    // Mindestens eine Metrik bleibt aktiv, damit das
-                                    // Programm in der Menüleiste erreichbar bleibt.
-                                    enabled: model.showsInMenuBar(metric)
-                                        ? model.canDisableMenuBarMetric(metric)
-                                        : true
+                                .background(
+                                    GeometryReader { proxy in
+                                        Color.clear.preference(
+                                            key: MetricRowFramesKey.self,
+                                            value: [metric: proxy.frame(in: .named(Self.reorderCoordinateSpace))]
+                                        )
+                                    }
                                 )
-                            }
-                            .onDrag {
-                                let token = reorderSession.beginDrag(metric, base: model.canonicalMetricOrder)
-                                let provider = NSItemProvider()
-                                let payload = Data(metric.rawValue.utf8)
-                                provider.registerDataRepresentation(
-                                    forTypeIdentifier: MetricReorderDropDelegate.dragType.identifier,
-                                    visibility: .ownProcess
-                                ) { completion in
-                                    completion(payload, nil)
-                                    return nil
-                                }
-                                provider.suggestedName = token
-                                return provider
-                            }
-                            .onDrop(
-                                of: [MetricReorderDropDelegate.dragType],
-                                delegate: MetricReorderDropDelegate(
-                                    target: metric,
-                                    session: $reorderSession,
-                                    baseOrder: { model.canonicalMetricOrder },
-                                    commit: { committed in
-                                        let normalized = MetricPreferences.normalizedOrder(committed)
-                                        if normalized != model.metricOrder {
-                                            model.metricOrder = normalized
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 5, coordinateSpace: .named(Self.reorderCoordinateSpace))
+                                        .onChanged { value in
+                                            if reorderSession.dragged == nil {
+                                                reorderSession.beginDrag(metric)
+                                            }
+                                            guard reorderSession.dragged == metric else { return }
+                                            let orderedFrames = order.compactMap { rowFrames[$0] }
+                                            let midpoints = orderedFrames.map(\.midY)
+                                            let minY = (orderedFrames.first?.minY ?? 0) - 20
+                                            let maxY = (orderedFrames.last?.maxY ?? .greatestFiniteMagnitude) + 20
+                                            if (minY...maxY).contains(value.location.y) {
+                                                reorderSession.updateInsertion(y: value.location.y, rowMidpoints: midpoints)
+                                            } else {
+                                                reorderSession.clearInsertion()
+                                            }
                                         }
-                                    }
+                                        .onEnded { _ in
+                                            if let committed = reorderSession.commitDrop(base: model.canonicalMetricOrder) {
+                                                let normalized = MetricPreferences.normalizedOrder(committed)
+                                                if normalized != model.metricOrder {
+                                                    withAnimation(.easeOut(duration: 0.16)) {
+                                                        model.metricOrder = normalized
+                                                    }
+                                                }
+                                            }
+                                        }
                                 )
-                            )
+                            }
+                        }
+                        .coordinateSpace(name: Self.reorderCoordinateSpace)
+                        .onPreferenceChange(MetricRowFramesKey.self) { frames in
+                            rowFrames = frames
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if let insertion = reorderSession.insertionIndex,
+                               reorderSession.isEffectiveInsertion(insertion, in: order),
+                               let lineY = insertionLineY(for: insertion, in: order) {
+                                Capsule()
+                                    .fill(accent)
+                                    .frame(height: 2)
+                                    .offset(y: lineY)
+                                    .allowsHitTesting(false)
+                            }
                         }
                         SettingRow(title: "Item spacing",
                                    note: "Gap between readouts and dots in the menu bar.",
@@ -181,8 +243,22 @@ struct SettingsView: View {
                             spacingSlider($model.menuBarItemSpacing, setting: .item)
                         }
                         SettingRow(title: "Dot spacing",
-                                   note: "Edge-to-edge gap between adjacent dots.") {
+                                   note: "Edge-to-edge gap between adjacent dots.",
+                                   divider: true) {
                             spacingSlider($model.menuBarDotSpacing, setting: .dot)
+                        }
+                        SettingRow(title: "Hover animation",
+                                   note: "Speed of the drop-down load preview when hovering over the dots.") {
+                            HStack(spacing: 8) {
+                                Slider(value: $model.dotHoverAnimationDuration,
+                                       in: DotHoverAnimation.range,
+                                       step: DotHoverAnimation.step)
+                                    .frame(width: 112)
+                                    .accessibilityLabel("Hover animation")
+                                Text(String(format: "%.2f s", model.dotHoverAnimationDuration))
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .frame(width: 44, alignment: .trailing)
+                            }
                         }
                         if model.dotsHidden {
                             // Sagen, statt raten lassen: das Menüleisten-Item ist nicht abgestürzt,
@@ -260,13 +336,13 @@ struct SettingsView: View {
                         Hint("Nothing leaves this Mac. The program contains no networking code. Its local history and diagnostic files live in ~/Library/Application Support/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Headroom")/ — delete the folder any time and it starts over.")
                     }
                 }
-                .padding(.bottom, 10)
+                .padding(.leading, 18)
+                .padding(.trailing, 16)
+                .padding(.bottom, 20)
             }
-            // Wie in der Hauptansicht: keine Leiste, auch nicht auf einem System, das
-            // sie dauerhaft einblendet.
-            .scrollIndicators(.never)
+            .scrollIndicators(.automatic)
+            .scrollIndicatorsFlash(onAppear: true)
         }
-        .padding(18)
         .frame(width: 384, height: 580)
         .background(Nebula.void)
         .environment(\.colorScheme, .dark)
@@ -383,78 +459,12 @@ private struct MetricOrderRow<Control: View>: View {
             Rectangle().fill(Nebula.hair).frame(height: 1).padding(.vertical, 11)
         }
         .opacity(isDragging ? 0.55 : 1)
-    }
-}
-
-struct MetricReorderDropDelegate: DropDelegate {
-    static let dragType = UTType(filenameExtension: "headroom-metric-reorder", conformingTo: .data) ?? .data
-
-    let target: Metric
-    @Binding var session: MetricReorderSession
-    let baseOrder: () -> [Metric]
-    let commit: ([Metric]) -> Void
-
-    private func acceptsHover(hasConformingItem: Bool) -> Bool {
-        session.dragToken != nil && hasConformingItem
-    }
-
-    func validateHover(hasConformingItem: Bool) -> Bool {
-        acceptsHover(hasConformingItem: hasConformingItem)
-    }
-
-    func handleHoverEntered(hasConformingItem: Bool) -> Bool {
-        guard acceptsHover(hasConformingItem: hasConformingItem),
-              let token = session.dragToken else { return false }
-        var next = session
-        let changed = next.enter(target: target, base: baseOrder(), token: token)
-        if changed {
-            withAnimation(.easeOut(duration: 0.16)) {
-                session = next
-            }
-        } else {
-            session = next
+        .accessibilityAction(named: "Move \(title) up") {
+            if canMoveUp { moveUp() }
         }
-        return changed
-    }
-
-    func hoverProposal(hasConformingItem: Bool) -> DropProposal {
-        acceptsHover(hasConformingItem: hasConformingItem)
-            ? DropProposal(operation: .move)
-            : DropProposal(operation: .forbidden)
-    }
-
-    func handleHoverExited(hasConformingItem: Bool) {
-        guard acceptsHover(hasConformingItem: hasConformingItem) else { return }
-        session.exit(target: target)
-    }
-
-    func handlePerformDrop(providers: [NSItemProvider]) -> Bool {
-        guard let expected = session.dragToken,
-              providers.contains(where: { $0.suggestedName == expected }) else { return false }
-        if let finalOrder = session.commitDrop(token: expected) {
-            commit(finalOrder)
+        .accessibilityAction(named: "Move \(title) down") {
+            if canMoveDown { moveDown() }
         }
-        return true
-    }
-
-    func validateDrop(info: DropInfo) -> Bool {
-        validateHover(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
-    }
-
-    func dropEntered(info: DropInfo) {
-        _ = handleHoverEntered(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        hoverProposal(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
-    }
-
-    func performDrop(info: DropInfo) -> Bool {
-        handlePerformDrop(providers: info.itemProviders(for: [Self.dragType]))
-    }
-
-    func dropExited(info: DropInfo) {
-        handleHoverExited(hasConformingItem: info.hasItemsConforming(to: [Self.dragType]))
     }
 }
 

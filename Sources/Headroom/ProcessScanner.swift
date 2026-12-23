@@ -151,6 +151,35 @@ struct ProcessExecution: Hashable, Sendable {
     }
 }
 
+struct SystemCPUObservation: Sendable {
+    typealias Stats = (memory: UInt64, cpu: Double)
+
+    struct Request: Sendable {
+        let id = UUID()
+        let epoch: UInt64
+        let executions: [ProcessExecution]
+    }
+
+    static let backgroundHandover: TimeInterval = 30
+    let requestID: UUID
+    let epoch: UInt64
+    let observedAt: Date
+    let observedUptime: TimeInterval
+    let stats: [ProcessExecution: Stats]
+
+    init(request: Request, observedAt: Date, observedUptime: TimeInterval, parsed: [pid_t: Stats]) {
+        requestID = request.id
+        epoch = request.epoch
+        self.observedAt = observedAt
+        self.observedUptime = observedUptime
+        var matches: [ProcessExecution: Stats] = [:]
+        for execution in request.executions {
+            matches[execution] = parsed[execution.identity.pid]
+        }
+        stats = matches
+    }
+}
+
 // MARK: - Scanner
 
 @MainActor
@@ -163,9 +192,20 @@ final class ProcessScanner {
     private var wakeObserver: AnyCancellable?
     private(set) var lastPowerSnapshot = ProcessPowerSnapshot()
     private(set) var lastGPUSnapshot = GPUActivitySnapshot()
+    private(set) var lastMeasuredCPUFresh = false
+    private(set) var lastMeasuredSystemCPUFresh = false
+    private(set) var lastSystemCPUObservation: SystemCPUObservation?
+    private(set) var lastHistoryGPUSnapshot = GPUActivitySnapshot()
+    private(set) var lastHistoryPowerSnapshot = ProcessPowerSnapshot()
+    private(set) var systemStatsRequestCount = 0
     private(set) var lastScanError: Int32?
     var uptime = { ProcessInfo.processInfo.systemUptime }
     var readGPU = GPUActivitySampler().read
+
+    init() {
+        wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .sink { [weak self] _ in self?.invalidateSamples() }
+    }
 
     // MonitorModel calls this on every non-Power scan, even in the foreground.
     // Hide the published rows but retain the bounded, identity-keyed CPU window.
@@ -174,15 +214,25 @@ final class ProcessScanner {
         lastPowerSnapshot = .init()
     }
 
-    private func invalidateSamples() {
+    private func resetHistoryResults() {
+        lastMeasuredCPUFresh = false
+        lastMeasuredSystemCPUFresh = false
+        lastSystemCPUObservation = nil
+        lastHistoryGPUSnapshot = .init()
+        lastHistoryPowerSnapshot = .init()
+    }
+
+    func invalidateSamples() {
+        resetHistoryResults()
         resetEnergyTracking()
         energyTracker.reset()
         gpuTracker = .init()
         lastGPUSnapshot = .init()
         previousCPUTime.removeAll()
         runaways = .init()
-        systemStats.removeAll()
-        systemStatsTime = -.infinity
+        systemEpoch += 1
+        pendingSystemRequest = nil
+        systemCache = nil
     }
 
     // Austauschbar, damit auch auf Macs mit Energiezähler der V4-Rückfall prüfbar ist.
@@ -216,9 +266,28 @@ final class ProcessScanner {
         mach_timebase_info(&info)
         return (UInt64(info.numer), UInt64(info.denom))
     }()
-    private var systemStats: [ProcessExecution: (memory: UInt64, cpu: Double)] = [:]
-    private var systemStatsTime = -Double.infinity
-    private var systemStatsFetchRunning = false
+    private struct SystemCache {
+        let observation: SystemCPUObservation
+        let receivedUptime: TimeInterval
+        var pendingHistory = true
+        var legacyFresh = true
+    }
+    private var systemEpoch: UInt64 = 0
+    private var pendingSystemRequest: UUID?
+    private var systemCache: SystemCache?
+    private var handoverLimit: TimeInterval = 0
+    var runSystemStats: (SystemCPUObservation.Request,
+                         @escaping @MainActor @Sendable (SystemCPUObservation) -> Void) -> Void = { request, finish in
+        Task.detached(priority: .utility) {
+            let data = ProcessScanner.fetchTopOutput()
+            // Stamp round two here, before parsing or waiting for the main actor.
+            let date = Date()
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let parsed = data.flatMap { String(data: $0, encoding: .utf8) }.map(ProcessScanner.parseTopRound2)
+            await finish(SystemCPUObservation(request: request, observedAt: date,
+                                              observedUptime: uptime, parsed: parsed ?? [:]))
+        }
+    }
     private let ownUID = getuid()
 
     /// macOS' eigene Zuordnung „welcher Prozess ist eigentlich verantwortlich“.
@@ -250,6 +319,7 @@ final class ProcessScanner {
         var foreground = false
         var showPower = false
         var showGPU = false
+        var recordHistory = false
         var systemTotal: Double?
         var refresh: (() -> Void)?
     }
@@ -282,15 +352,13 @@ final class ProcessScanner {
               context: ScanContext) -> [AppGroup] {
         let power = context.foreground && context.showPower
         let gpu = context.foreground && (context.showGPU || power)
+        let collectHistory = context.recordHistory
+        let needV6 = context.foreground || collectHistory
+        let needGPU = gpu || collectHistory
+        resetHistoryResults()
         if !power { resetEnergyTracking() }
-        if !gpu {
-            gpuTracker = .init()
-            lastGPUSnapshot = .init()
-        }
-        if context.foreground && wakeObserver == nil {
-            wakeObserver = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
-                .sink { [weak self] _ in self?.invalidateSamples() }
-        }
+        if !needGPU { gpuTracker = .init() }
+        lastGPUSnapshot = .init()
         lastScanError = nil
         let records = processRecords()
         guard lastScanError == nil else {
@@ -301,15 +369,20 @@ final class ProcessScanner {
         }
         let now = uptime()
         var readings: [ProcessEnergyTracker.Reading] = []
-        var entries = liveProcesses(records, measureEnergy: context.foreground, readings: &readings, at: now)
-        if includeSystem { enrichSystemProcesses(&entries, maxAge: systemStatsMaxAge) }
+        var entries = liveProcesses(records, measureEnergy: needV6, readings: &readings, at: now)
+        if includeSystem {
+            enrichSystemProcesses(&entries, maxAge: systemStatsMaxAge, foreground: context.foreground)
+        }
 
-        if gpu {
+        var activity = GPUActivitySnapshot()
+        if needGPU {
             let clients = readGPU()
             let identities = Dictionary(entries.map { ($0.pid, $0.identity) }, uniquingKeysWith: { _, last in last })
-            lastGPUSnapshot = gpuTracker.update(clients, identities: identities, at: uptime())
+            activity = gpuTracker.update(clients, identities: identities, at: uptime(),
+                                         maxInterval: gpu ? ProcessEnergyTracker.maximumInterval
+                                                          : ProcessEnergyTracker.historyMaximumInterval)
             for index in entries.indices {
-                entries[index].gpuTimeNS = lastGPUSnapshot.nanoseconds[entries[index].identity]
+                entries[index].gpuTimeNS = activity.nanoseconds[entries[index].identity]
             }
         }
 
@@ -322,27 +395,36 @@ final class ProcessScanner {
         }
         let groups = attribution.groups(
             entries, mergeByTeamID: mergeByTeamID,
-            include: { hasUsage($0) || (power && $0.uid == self.ownUID) || ($0.gpuTimeNS ?? 0) > 0 },
+            include: { hasUsage($0) || ((power || collectHistory) && $0.uid == self.ownUID) || ($0.gpuTimeNS ?? 0) > 0 },
             responsible: { Self.responsiblePID?($0) ?? 0 }, teamID: teamID, icon: icon
         )
-        if context.foreground {
-            let result = energyTracker.update(readings: readings, at: now)
+        if needGPU {
+            activity.groups = groups.compactMap { group in
+                var row = group
+                row.processes.removeAll { ($0.gpuTimeNS ?? 0) == 0 }
+                return row.processes.isEmpty ? nil : row
+            }.sorted { $0.gpuTimeNS > $1.gpuTimeNS }
+            if gpu { lastGPUSnapshot = activity }
+            if activity.status == .ready, activity.isFresh { lastHistoryGPUSnapshot = activity }
+        }
+        if needV6 {
+            let result = energyTracker.update(readings: readings, at: now,
+                                              maxInterval: power ? ProcessEnergyTracker.maximumInterval
+                                                                 : ProcessEnergyTracker.historyMaximumInterval)
+            let fresh = result.status == .ready && result.isFresh
+            if power || (collectHistory && fresh) {
+                let snapshot = ProcessPowerSnapshot.decompose(result, groups: groups, gpu: activity,
+                                                               systemTotal: context.systemTotal)
+                if fresh { lastHistoryPowerSnapshot = snapshot }
+                if power { lastPowerSnapshot = snapshot }
+            }
             if power {
-                lastPowerSnapshot = .decompose(result, groups: groups, gpu: lastGPUSnapshot,
-                                               systemTotal: context.systemTotal)
                 if result.status == .measuring, let refresh = context.refresh {
                     followUp.schedule(refresh)
                 } else {
                     followUp.cancel()
                 }
             }
-        }
-        if gpu {
-            lastGPUSnapshot.groups = groups.compactMap { group in
-                var row = group
-                row.processes.removeAll { ($0.gpuTimeNS ?? 0) == 0 }
-                return row.processes.isEmpty ? nil : row
-            }.sorted { $0.gpuTimeNS > $1.gpuTimeNS }
         }
         // Never expose Headroom itself as a termination target. Processes with
         // no footprint can still contribute to the power and GPU rows above.
@@ -526,8 +608,11 @@ final class ProcessScanner {
             // (Klick auf einen Punkt, Öffnen, nach jedem Beenden). Vorher meldete der
             // zweite für jeden eigenen Prozess 0 %: die CPU-Liste war beim Öffnen leer,
             // und ein seit Minuten gemeldeter Dauerläufer verschwand genau dann.
-            guard elapsed > 0.5 else { return previous.percent }
-            percent = Double(nanoseconds - previous.nanoseconds) / (elapsed * 1e9) * 100
+            if elapsed >= 0, elapsed <= 0.5 { return previous.percent }
+            if elapsed.isFinite, elapsed > 0.5 {
+                lastMeasuredCPUFresh = true
+                percent = Double(nanoseconds - previous.nanoseconds) / (elapsed * 1e9) * 100
+            }
         }
         previousCPUTime[identity] = (now, nanoseconds, percent)
         return percent
@@ -586,40 +671,91 @@ final class ProcessScanner {
     /// eine Sekunde synchron im Scan würde die Oberfläche einfrieren. Bis die erste
     /// Antwort da ist, stehen Systemprozesse schlicht mit 0 in der Liste und
     /// erscheinen beim nächsten Scan.
-    private func enrichSystemProcesses(_ entries: inout [ProcessEntry], maxAge: TimeInterval) {
-        guard entries.contains(where: { !$0.killable && $0.pid != getpid() }) else { return }
-        let age = uptime() - systemStatsTime
-        if age > maxAge, !systemStatsFetchRunning {
-            systemStatsFetchRunning = true
-            let executions = entries.filter { !$0.killable }.map(ProcessExecution.init)
-            Task.detached(priority: .utility) { [weak self] in
-                let parsed = Self.fetchTopStats()
-                await self?.finishSystemStats(parsed ?? [:], executions: executions)
-            }
+    private func enrichSystemProcesses(_ entries: inout [ProcessEntry], maxAge: TimeInterval, foreground: Bool) {
+        let ownPID = getpid()
+        guard entries.contains(where: { !$0.killable && $0.pid != ownPID }) else { return }
+        let now = uptime()
+        // Keep the existing fetch cadence even if delivery was delayed.
+        if pendingSystemRequest == nil, now - (systemCache?.receivedUptime ?? -.infinity) > maxAge {
+            let executions = entries.filter { !$0.killable && $0.pid != ownPID }.map(ProcessExecution.init)
+            let request = SystemCPUObservation.Request(epoch: systemEpoch, executions: executions)
+            pendingSystemRequest = request.id
+            systemStatsRequestCount += 1
+            runSystemStats(request) { [weak self] in self?.finishSystemStats($0) }
         }
-        guard !systemStats.isEmpty, age < maxAge + 60 else { return }
+        guard let cache = systemCache else { return }
+        let observation = cache.observation
+        let age = now - observation.observedUptime
+        handoverLimit = foreground ? Tuning.systemStatsMaxAgeOpen : SystemCPUObservation.backgroundHandover
+        if !(0...handoverLimit).contains(age) { systemCache?.pendingHistory = false }
+        guard age >= 0, age < maxAge + 60, !observation.stats.isEmpty else { return }
+        var matched = false
         for index in entries.indices where !entries[index].killable {
             let old = entries[index]
-            guard let stats = systemStats[ProcessExecution(old)] else { continue }
+            guard let stats = observation.stats[ProcessExecution(old)] else { continue }
+            matched = true
             entries[index] = ProcessEntry(
                 identity: old.identity, name: old.name, path: old.path,
                 footprint: stats.memory, cpuPercent: stats.cpu,
                 uid: old.uid, ppid: old.ppid, killable: false, executableName: old.executableName
             )
         }
+        guard matched, systemCache?.pendingHistory == true else { return }
+        lastSystemCPUObservation = observation
+        // Preserve the old one-scan signal separately from history acknowledgement.
+        lastMeasuredSystemCPUFresh = cache.legacyFresh
+        systemCache?.legacyFresh = false
     }
 
-    private func finishSystemStats(_ parsed: [pid_t: (memory: UInt64, cpu: Double)],
+    private func finishSystemStats(_ observation: SystemCPUObservation) {
+        guard observation.epoch == systemEpoch, observation.requestID == pendingSystemRequest else { return }
+        pendingSystemRequest = nil
+        systemCache = SystemCache(observation: observation, receivedUptime: uptime())
+    }
+
+    func seedSystemStatsForTesting(_ parsed: [pid_t: SystemCPUObservation.Stats],
                                    executions: [ProcessExecution]) {
-        systemStats.removeAll(keepingCapacity: true)
-        for execution in executions {
-            systemStats[execution] = parsed[execution.identity.pid]
-        }
-        systemStatsTime = uptime()
-        systemStatsFetchRunning = false
+        let request = SystemCPUObservation.Request(epoch: systemEpoch, executions: executions)
+        pendingSystemRequest = request.id
+        finishSystemStats(.init(request: request, observedAt: Date(), observedUptime: uptime(), parsed: parsed))
     }
 
-    nonisolated private static func fetchTopStats() -> [pid_t: (memory: UInt64, cpu: Double)]? {
+    /// Call after the regular user-only scan. A rejected insertion may be retried
+    /// on the next scan while the same measurement is still eligible.
+    @discardableResult
+    func recordSystemCPU(in history: ActivityHistory, from scanned: [AppGroup],
+                         at scanTime: Date, coreCount: Int) -> Bool {
+        guard let observation = lastSystemCPUObservation,
+              observation.requestID == systemCache?.observation.requestID,
+              (0...handoverLimit).contains(uptime() - observation.observedUptime) else { return false }
+        let rows = scanned.compactMap { group -> ActivityHistory.Row? in
+            var percent = 0.0
+            for entry in group.processes where !entry.killable {
+                percent += observation.stats[ProcessExecution(entry)]?.cpu ?? 0
+            }
+            guard percent.isFinite, percent >= 0.5 else { return nil }
+            return ActivityHistory.Row(id: group.id, name: group.name,
+                                       value: LoadScale.machine(percent, cores: coreCount))
+        }
+        guard history.recordSystemCPU(at: observation.observedAt, rows: rows, now: scanTime) else { return false }
+        systemCache?.pendingHistory = false
+        lastSystemCPUObservation = nil
+        return true
+    }
+
+    static func freshCPUGroups(from scanned: [AppGroup], userFresh: Bool,
+                               systemFresh: Bool) -> [AppGroup]? {
+        guard userFresh || systemFresh else { return nil }
+        return scanned.compactMap { group in
+            var copy = group
+            copy.processes = group.processes.filter { entry in
+                entry.killable ? userFresh : systemFresh
+            }
+            return copy.cpu >= 0.5 ? copy : nil
+        }
+    }
+
+    nonisolated private static func fetchTopOutput() -> Data? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/top")
         // **Ohne `-n 0`.** Die Option bedeutet „zeige null Prozesse", nicht „zeige alle
@@ -642,36 +778,43 @@ final class ProcessScanner {
         defer { watchdog.cancel() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
+        return process.terminationStatus == 0 ? data : nil
+    }
 
-        // Beide Runden liegen hintereinander im Text; späteres Vorkommen einer PID
-        // überschreibt das frühere — damit gewinnt automatisch die zweite, echte.
-        var stats: [pid_t: (memory: UInt64, cpu: Double)] = [:]
-        for line in text.split(separator: "\n") {
-            let fields = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard fields.count >= 3, let pid = pid_t(fields[0]),
+    nonisolated static func parseTopRound2(_ text: String) -> [pid_t: SystemCPUObservation.Stats] {
+        var round = 0
+        var stats: [pid_t: SystemCPUObservation.Stats] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 3 else { continue }
+            if fields[0] == "PID", fields[1] == "MEM", fields[2] == "%CPU" || fields[2] == "CPU" {
+                round += 1
+                if round > 2 { break }
+                continue
+            }
+            guard round == 2, let pid = pid_t(fields[0]), pid >= 0,
                   let memory = parseTopSize(String(fields[1])),
                   let cpu = Double(fields[2]), cpu.isFinite, cpu >= 0 else { continue }
             stats[pid] = (memory, cpu)
         }
-        return stats.isEmpty ? nil : stats
+        return stats
     }
 
     nonisolated private static func parseTopSize(_ raw: String) -> UInt64? {
         // top hängt an wachsende oder schrumpfende Werte ein +/- an.
         let text = raw.hasSuffix("+") || raw.hasSuffix("-") ? String(raw.dropLast()) : raw
         guard let unit = text.last else { return nil }
+        if unit.isNumber { return UInt64(text) }
         let numberPart = String(text.dropLast())
         guard let value = Double(numberPart), value.isFinite, value >= 0 else { return nil }
         let bytes: Double
         switch unit {
+        case "B": bytes = value
         case "K": bytes = value * 1024
         case "M": bytes = value * 1024 * 1024
         case "G": bytes = value * 1024 * 1024 * 1024
         case "T": bytes = value * 1024 * 1024 * 1024 * 1024
-        default:
-            guard let raw = Double(text), raw.isFinite, raw >= 0 else { return nil }
-            bytes = raw
+        default: return nil
         }
         guard bytes.isFinite, bytes < Double(UInt64.max) else { return nil }
         return UInt64(bytes)

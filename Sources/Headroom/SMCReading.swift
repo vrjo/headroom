@@ -41,6 +41,7 @@ final class SMCReader {
         let size: UInt32
         let type: String
         var attributes: UInt8 = 0
+        var isFloat4: Bool { size == 4 && type == "flt " }
         var isWritable: Bool { (attributes & 0x40) != 0 }
     }
 

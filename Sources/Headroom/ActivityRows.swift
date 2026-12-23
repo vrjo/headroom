@@ -60,7 +60,7 @@ struct ReturnToLivePill: View {
 /// Never falls through to live data and never exposes Quit controls.
 struct ActivityHistoryList: View {
     let metric: Metric
-    let inspection: Inspection<[ActivityHistory.Row]>
+    let inspection: Inspection<ActivityHistory.Snapshot>
 
     var body: some View {
         switch inspection {
@@ -71,28 +71,30 @@ struct ActivityHistoryList: View {
                 Text("No process activity recorded at \(time.formatted(date: .omitted, time: .standard))")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Nebula.body)
-                Text("Historical process rows are only available for points observed while active.")
+                Text(unobservedDetail)
                     .font(.system(size: 10))
                     .foregroundStyle(Nebula.mute)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .historical(let time, let rows):
+        case .historical(_, let snapshot):
             VStack(alignment: .leading, spacing: 4) {
-                Text("Recorded at \(time.formatted(date: .omitted, time: .standard)) · read-only")
+                Text(headerLine(for: snapshot))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 2)
 
-                if rows.isEmpty {
-                    Text("No active apps recorded at this moment.")
+                if snapshot.rows.isEmpty {
+                    Text(snapshot.systemCPUOnly ? "No active system processes recorded at this moment."
+                                                : "No active apps recorded at this moment.")
                         .font(.system(size: 11))
                         .foregroundStyle(Nebula.mute)
                         .padding(.vertical, 4)
                 } else {
-                    let peak = max(rows.first?.value ?? 1, 0.001)
-                    ForEach(rows) { row in
+                    let peak = max(snapshot.rows.first?.value ?? 1, 0.001)
+                    ForEach(snapshot.rows) { row in
                         ZStack(alignment: .leading) {
                             ActivityBar(share: row.value / peak)
                             HStack(spacing: 8) {
@@ -115,13 +117,50 @@ struct ActivityHistoryList: View {
         }
     }
 
+    private var unobservedDetail: String {
+        switch metric {
+        case .cpu:
+            return "No process snapshot covers this moment (for example before recording started or during sleep)."
+        case .gpu:
+            return "No GPU process snapshot covers this moment (for example before recording started, during sleep, or when telemetry was unavailable)."
+        case .energy:
+            return "No power process snapshot covers this moment (for example before recording started, during sleep, or when energy counters were unavailable)."
+        default:
+            return "No process snapshot covers this moment."
+        }
+    }
+
+    func headerLine(for snapshot: ActivityHistory.Snapshot) -> String {
+        let stamp = snapshot.observedTime.formatted(date: .omitted, time: .standard)
+        let gap = Int(snapshot.distance.rounded())
+        var parts: [String] = [
+            gap > 2 ? "Nearest record at \(stamp) (\(gap) s away)" : "Recorded at \(stamp)"
+        ]
+        if metric == .cpu, snapshot.systemCPUOnly {
+            parts.append("partial · system processes only")
+        }
+        if metric == .energy, let mode = snapshot.powerMode {
+            switch mode {
+            case .estimatedSystemAllocation:
+                parts.append("est. system share")
+            case .measuredCPUOnly:
+                parts.append("measured CPU only")
+            }
+        }
+        if let interval = snapshot.intervalSeconds, interval.isFinite, interval > 0,
+           metric == .gpu || metric == .energy {
+            parts.append("\(max(1, Int(interval.rounded()))) s window")
+        }
+        parts.append("read-only")
+        return parts.joined(separator: " · ")
+    }
+
     private func format(_ value: Double) -> String {
         switch metric {
         case .cpu:
-            let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
-            return String(format: "%.1f %%", value / Double(cores))
+            return String(format: "%.1f %%", value)
         case .gpu:
-            return GPUFormat.milliseconds(value)
+            return GPUFormat.rate(value)
         case .energy:
             return ProcessEnergyFormat.watts(value)
         default:
@@ -523,10 +562,9 @@ private struct ActivityBar: View {
 }
 
 private enum GPUFormat {
-    static func milliseconds(_ nanoseconds: Double) -> String {
-        guard nanoseconds.isFinite, nanoseconds >= 0 else { return "—" }
-        let ms = nanoseconds / 1e6
-        if ms < 1 { return "<1 ms" }
-        return String(format: "%.0f ms", ms)
+    static func rate(_ msPerSecond: Double) -> String {
+        guard msPerSecond.isFinite, msPerSecond >= 0 else { return "—" }
+        if msPerSecond < 1 { return "<1 ms/s" }
+        return String(format: "%.0f ms/s", msPerSecond)
     }
 }

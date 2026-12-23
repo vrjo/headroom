@@ -110,7 +110,7 @@ struct ChargeHistory {
 enum BatteryHistorySpan: Int, CaseIterable, Identifiable {
     case hours12 = 12, hours24 = 24, days3 = 72, days7 = 168
 
-    static let `default` = Self.hours24
+    static let `default` = Self.days3
     var id: Int { rawValue }
     var seconds: TimeInterval { Double(rawValue) * 3600 }
     var label: String { rawValue <= 24 ? "\(rawValue)h" : "\(rawValue / 24)d" }

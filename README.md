@@ -1,215 +1,178 @@
 <div align="center">
 
-<img src="assets/preview.png" width="128" alt="Headroom icon">
+<img src="assets/preview.png" width="112" alt="Headroom icon">
 
-# Headroom — RAM Management for macOS
+# Headroom
 
-**See memory pressure in your menu bar. Find what is eating your RAM. Quit it in one click.**
+**An ultra-lightweight native macOS menu bar monitor for memory pressure, CPU, GPU, power, battery, thermals and fans.**
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
-[![Size](https://img.shields.io/badge/Download-3.7%20MB-blue?style=for-the-badge)](../../releases/latest)
-[![Memory](https://img.shields.io/badge/Uses-27%20MB%20RAM-blue?style=for-the-badge)](#how-lightweight-exactly)
+[![App Size](https://img.shields.io/badge/App-7.6%20MB-blue?style=for-the-badge)](../../releases/latest)
+[![Memory](https://img.shields.io/badge/Footprint-~37%20MB-blue?style=for-the-badge)](#lightweight-by-design)
+[![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.2%25-blue?style=for-the-badge)](#lightweight-by-design)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-A native macOS menu bar app that shows real memory pressure, groups every app's
-processes together, detects memory leaks, and frees RAM without opening Activity
-Monitor.
+Native Swift · Zero third-party dependencies · 0.2% idle CPU · Local-only history · Zero networking code
 
-**Native Swift app · Local history · No third-party dependencies**
+[Overview](#why-headroom) · [Lightweight by Design](#lightweight-by-design) · [Features](#features) · [Installation](#installation) · [Data Sources](#where-the-numbers-come-from) · [FAQ](#faq)
 
-Monitoring is read-only and requires no privileged helper.
+<br>
+
+<img src="assets/screenshots/hero.png" width="900" alt="Headroom showing CPU, RAM and Power views side by side">
 
 </div>
 
 ---
 
-## The problem
+## Why Headroom
 
-macOS hides the one number that matters. Activity Monitor buries memory pressure
-behind a tab, splits one app into twenty nameless helper processes, and forgets
-everything the moment you close it.
+macOS hides the one number that actually determines whether your Mac feels slow: real memory pressure. Multi-process apps scatter their footprint across dozens of helper processes, and short-lived spikes vanish the moment they end.
 
-Headroom groups two independent buttons in one compact menu bar item. They move together.
-Click the left dot for RAM or the right dot for CPU. The GPU tab uses the same
-menu bar position as CPU and has its own chart.
+Headroom keeps real memory pressure, processor and graphics load, live wattage, battery history, chip temperature and fan speeds directly in your menu bar — engineered from the ground up to stay virtually invisible to your CPU and battery while recording continuous local history, grouping apps automatically and surfacing steady memory leaks.
+
+---
+
+## Lightweight by Design
+
+Headroom is built in pure native Swift with zero third-party dependencies and zero background monitoring daemons. Every subsystem is designed to do nothing when the window is closed and to read only the exact kernel and hardware counters it needs.
+
+| Metric | Headroom (v1.4.0, measured) |
+|---|---|
+| App bundle size | **7.6 MB** (5.1 MB binary) |
+| Memory footprint, idle (`phys_footprint`) | **~37 MB** |
+| CPU usage, window closed | **0.2%** |
+| Wakeups, window closed | **< 1 every 2 seconds** |
+| Background monitoring helpers | **0** |
+| Third-party dependencies | **0** |
+| Continuous background animation | **None** |
+| Network requests | **0** (no networking code) |
+
+*Memory footprint varies slightly with the number of running processes and which views have been opened.*
+
+How Headroom stays light:
+
+- **No charting library:** Every chart renders directly in a single `Canvas` pass instead of instantiating a view hierarchy per data point.
+- **No idle animation loops:** The interface has zero continuous background timers or 60 fps shaders. Hover animations run only during the brief drop/retract transition (default 0.20 s) and release their window completely when dismissed.
+- **Downsampled app icons:** App icons are redrawn once at 20 pt and the large originals are discarded immediately.
+- **Targeted IORegistry reads:** Reading only the single required driver key takes ~0.28 ms instead of constructing full property dictionaries.
+- **Separated scan cadences:** Full process scans run every 30 s with the window closed (every 3 s while open). The 1-second tick reads lightweight hardware counters only.
+- **Deadbanded menu bar redraws:** Dot colors update only across band thresholds with hysteresis, watt readouts apply a 0.75 W deadband, and digit-class width stabilization grows immediately while shrinking only after a 5-second hold so neighboring items never jitter.
+
+---
 
 ## Features
 
-**🎛 Memory, processor, graphics, power, battery, temperature and fans in one window**
-The tabs follow the icons from left to right. Reorder them directly in **Settings → Menu Bar** (or Command-drag in macOS) and the tab strip stays in sync. Tabs without a visible icon come last. Expand any app row in RAM, CPU, GPU or Power to inspect its subprocesses, and swipe horizontally to follow the tab order. The panel stays put at a fixed 384 pt width as you switch and the pointer tracks the corresponding menu bar item.
+### Memory Pressure, App Grouping & Leak Detection
 
-**Fan history**
+<p align="center">
+  <img src="assets/screenshots/ram.png" width="340" alt="Headroom RAM view showing Pressure and Used curves with grouped apps">
+</p>
 
-FANS shows measured speeds for up to two physical fans. **Off** means the
-tachometer reported zero. A dash means the reading was unavailable. Hover to
-inspect a sample or click to hold its timestamp. The summary shows each fan’s
-observed peak and when it was last seen running.
+- **Two curves, one scale:** Memory *pressure* (wired and compressed memory) and memory *used* are plotted together over 15 minutes to 4 hours. Seeing the gap between occupied memory and actual pressure makes it obvious when your Mac is healthy versus genuinely strained.
+- **System pressure alerts:** Reads macOS's normal, warning and critical pressure states directly from `kern.memorystatus_vm_pressure_level` while tracking wired and compressed memory separately.
+- **Apps, not processes:** Multi-process apps spawn dozens of helpers. Headroom groups them automatically without hardcoded app lists by walking to the outermost `.app` bundle, falling back to macOS's responsibility mapping and the parent chain. Expand any app row in RAM, CPU, GPU or Power to inspect its individual subprocesses.
+- **Memory leak detection:** Every program's history is evaluated via linear regression. Programs that grow *steadily* rather than fluctuate are flagged (for example, *743 MB -> 1.03 GB in 3 h*).
+- **Two-stage quit & Quit all:** Quit an entire app group or an individual helper. The first click asks every app in the row politely so save dialogs can appear; clicking again within 30 seconds force-quits (or hold `Option` to force on the first click). The list stays stationary while the pointer is inside it, and protected apps are guarded against accidental clicks. **Quit all** closes every unprotected program and forces anything still open after six seconds while leaving Finder, the Dock and system UI untouched.
+- **Direct jump to macOS Activity Monitor:** One click opens the matching tab (Memory, CPU or Energy) when you want the full system process tree; intentionally omitted in the GPU view where no matching tab exists.
 
-History continues with the panel closed. The selected window (15 minutes to
-4 hours) sets the sampling interval (about 2 to 32 seconds). Gaps mark missing
-measurements. Short bursts between samples can be missed. Enable **Settings →
-Menu Bar → Show fans in menu bar** for the highest available RPM. The tooltip
-flags partial readings, and Macs reporting no fans have no fan item.
+---
 
-**Two load indicators**
-The left dot tracks wired and compressed memory as a percentage of RAM. A macOS
-pressure warning or active swapping can raise the colour to amber or red.
-A hollow centre signals active swapping. Swap can stay allocated after activity
-stops, so allocation alone leaves the dot solid. The right dot follows the
-busier of the CPU and GPU, so a busy GPU stays visible even when the CPU is idle.
-Both dots change gradually from cyan to red. CPU and GPU have separate charts
-and share one menu bar anchor.
+### Time Scrubbing Across History
 
-CPU usage in Programs is measured against all logical cores. On an 18-core Mac,
-one fully occupied core contributes about 5.6%. Process scans and system samples
-use slightly different time windows.
+<p align="center">
+  <img src="assets/screenshots/ram-history.png" width="340" alt="Headroom RAM view pinned to a historical critical pressure spike with Return to Live pill">
+</p>
 
-**Battery history**
-The battery chart follows recent charging and discharging phases separately from
-the shorter system charts, with **12h**, **24h**, **3d** and **7d** timeframe pills
-directly above the graph. These are changes in charge, not the battery's lifetime
-cycle count. The local record is bounded to 14 days and 4,096 observations.
+- **Scrub back in time across RAM, CPU, GPU and Power:** Hover over any chart and the program list below reorders itself to the exact state at that moment — including apps that have since exited, marked with a `quit` badge.
+- **Pin and compare:** Click any point on the graph to hold that timestamp and inspect the full memory breakdown (physical, used, app, cached files, wired, compressed, swap and swap rate). Click **Return to Live** when finished.
+- **Honest chart states on fresh start:** All seven tabs share a fixed-height chart container with permanently reserved axes and gridlines. Fresh installs clearly show `Live · collecting first reading` and `Building history` with a live right-edge dot, never bridge restart or sleep gaps, hide numeric Y scales until a scale is known, and distinguish `Not available on this Mac` from `Sensor not responding`.
+- **Safe read-only inspection:** Historical rows omit quit buttons because past PIDs can be reused by other processes.
 
-**⚡ Transparent Power breakdown & rootless GPU processes**
-What the adapter delivers and what the system draws — read directly from the SMC with no administrator rights — decomposed into a fixed **System / Display Base** row plus variable app-attributed watts weighted by measured CPU energy (`ri_energy_nj`) and active GPU share, summing cleanly to the actual System total. Expand any row for exact raw CPU watts and per-process GPU queue time (read rootlessly from Apple Silicon `AGXDeviceUserClient` without spawning `ioreg`).
+---
 
-**System pressure alerts**
-Headroom reads the normal, warning and critical states from `kern.memorystatus_vm_pressure_level`. The chart separately shows the share of wired and compressed memory.
+### CPU & Rootless GPU Monitoring
 
-**📊 Two curves, one scale**
-Memory *pressure* and memory *used*, over 15 minutes to 4 hours. They are different
-numbers and usually far apart. Seeing the gap is the entire point.
+<p align="center">
+  <img src="assets/screenshots/cpu.png" width="320" alt="Headroom CPU view with one-hour load chart and per-program share">
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/gpu.png" width="320" alt="Headroom GPU view with driver statistics and rootless active GPU apps">
+</p>
 
-**📦 Apps, not processes**
-Electron and Chromium apps spawn dozens of helpers. Headroom groups them without a
-single hardcoded app name: it walks to the outermost `.app` bundle, then falls back to
-macOS's own responsibility mapping, then the parent chain. `Codex (Renderer)` lands
-under ChatGPT automatically — because it physically lives inside `ChatGPT.app`.
+- **Consistent CPU percentages:** Per-program CPU usage is measured against all logical cores. On an 18-core Mac, one fully saturated core contributes roughly 5.6%.
+- **Runaway detection:** Any program holding a full core continuously for three minutes is flagged as a runaway.
+- **Rootless Apple Silicon GPU processes:** Reads driver metrics (Device, Renderer, Tiler, Memory in use and allocated) alongside per-process GPU queue time directly from `AGXDeviceUserClient` without administrator rights or `ioreg` subprocesses.
 
-**📈 Memory leak detection**
-Every program's history is recorded and run through a linear regression. Programs that
-grow *steadily* rather than fluctuate get flagged: *743 MB → 1.03 GB in 3 h*. The CPU
-view has its own counterpart: a program holding a full core for three minutes without
-pause is flagged as a runaway.
+---
 
-**⏱ Scrub back in time across RAM, CPU, GPU and Power**
-Hover any chart and the list below reorders itself to the exact state at that moment —
-including programs that have since quit, marked accordingly. Click to hold it, and click
-**Return to Live** when done. Nothing else on macOS does this.
+### Transparent Power Breakdown
 
-**⚡️ Two-stage quit**
-Quit a whole app group or a single helper. The first click asks every app in the row
-politely, so each can still show its save dialog; click the X again within half a
-minute to force quit, or hold ⌥ to force it on the first click. The list holds still
-while the pointer is in it, so the second click hits what the first one did. Mark apps
-as protected so you never hit them by accident.
+<p align="center">
+  <img src="assets/screenshots/power.png" width="340" alt="Headroom Power view showing System and DC In wattage and per-app power breakdown">
+</p>
 
-**Quit all** closes every program — Apple's included, protected ones excepted — and
-forces what is still open after six seconds; the Dock, Finder and the rest of the
-system's own interface stay. Headroom reopens itself afterwards.
+- **Direct SMC telemetry without admin rights:** Reads adapter delivery (`DC IN`) and total system draw (`SYSTEM`) straight from the System Management Controller.
+- **Honest per-app attribution:** Splits total system draw into a **System / Display / Base** estimate, capped per-app estimates and **Other** for everything remaining, summing cleanly to the system total.
+- **CPU priority with GPU share:** CPU energy gets priority; GPU activity can account for up to 1 W across all apps. Expand any app row to inspect raw CPU watts and per-process GPU queue time.
 
-**🌡 Chip temperature and clock speed**
-The menu bar shows the hottest CPU core above the hottest GPU sensor. The
-temperature chart tracks both maxima over your selected span of 15 minutes to
-4 hours.
+---
 
-While the Temperature view is open, Headroom reads detailed temperatures from
-the management controller and cluster clocks from IOReport **twice a second**.
-With the view closed, the visible menu bar item updates once a second. If you
-hide the item, Headroom takes just one temperature sample per chart point in
-the background. History reuses live or menu bar readings whenever available.
+### Battery History & Charge Limit
 
-**🔋 Battery, in one glance**
-Charge as plain text beside the watts — green while it holds or rises, amber once the
-battery is paying for the load, red below 20 %. The battery view shows health, cycles,
-temperature and the adapter's own figures.
+<p align="center">
+  <img src="assets/screenshots/battery.png" width="340" alt="Headroom Battery view with charge graph, Charge Limit slider and adapter telemetry">
+</p>
 
-**Battery → Charge Limit** (macOS 27)
-One slider sets the target from 50–80% (default 60%). Choose **Enable** to
-apply it. With power connected, lowering the target from 70% to 60% asks
-macOS to let the battery drain to 60% and hold there. Raise it to 75% to
-request charging again. A single status line shows what Headroom can confirm.
-**Disable** automatically restores the previous Apple setting, whether that
-was an 80% limit or charging to 100%.
+- **At-a-glance menu bar status:** Displays charge percentage as plain text beside the wattage — green while holding or rising, amber when the battery is assisting the adapter under load, and red below 20%.
+- **Dedicated long-range battery history:** Tracks charging, discharging and steady phases separately from the shorter system charts, with **12h**, **24h**, **3d** (default) and **7d** pills directly above the graph. Stored locally up to 14 days and 4,096 observations.
+- **Battery health & adapter details:** Shows cycle count, voltage, temperature and the connected adapter's live figures.
+- **Charge Limit (macOS 27):** A single slider sets a target between 50% and 80% (default 60%). Choose **Enable** to apply it. On mains power, lowering the target asks macOS to let the battery drain to the target and hold there; raising it requests charging again. **Disable** automatically restores your previous Apple setting.
 
-**↗ One click to Activity Monitor**
-Opens it on the matching tab — memory, processor or energy — for when you want the
-full tree. Not in the graphics view: Activity Monitor has no GPU tab, so there is
-nothing honest to link to.
+---
 
-**🔒 Zero data collection**
-The app contains no networking code at all — not disabled, absent. Verify it yourself:
-`grep -r URLSession Sources/` returns nothing.
+### Chip Temperature & Read-Only Fan Telemetry
 
-## How lightweight, exactly
+<p align="center">
+  <img src="assets/screenshots/thermal.png" width="320" alt="Headroom Temperature view showing CPU and GPU maximum temperature curves">
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/fans.png" width="320" alt="Headroom Fans view showing dual fan RPM history and observed peaks">
+</p>
 
-The table below records earlier measurements. Memory usage varies with the number of
-processes and which views have been opened. These figures are not a budget for the current build.
+- **CPU & GPU maximums:** The menu bar displays the hottest CPU core above the hottest GPU sensor; the chart tracks both maxima over your chosen 15-minute to 4-hour window with type-validated SMC sensor discovery.
+- **Adaptive sampling:** While the Temperature view is open, Headroom reads detailed SMC temperatures and IOReport cluster clocks twice per second. With the view closed, the visible menu bar item updates once per second; if hidden, Headroom takes only one sample per chart point in the background.
+- **Read-only fan history:** Shows measured tachometer speeds for up to two physical fans (**Off** means zero RPM; a dash means unavailable), plus an Apple Auto orientation bar, each fan's observed peak and when it was last seen running.
+- **Continuous background recording:** Fan history continues with the panel closed, scaling the sampling interval (about 2 to 32 seconds) to the selected window. Enable **Settings -> Menu Bar -> Fan speed** for the highest available RPM; Macs without fans hide the item automatically.
 
-| | Headroom | Typical menu bar monitor |
-|---|---|---|
-| Download | **3.7 MB** | 20–60 MB |
-| Memory, idle | **25–29 MB** | 80–200 MB |
-| CPU, window closed | **0.7 %** (measured with the Mac under full load) | 1–5 % |
-| Wakeups, window closed | **under one every two seconds** | — |
-| Background processes (monitoring only) | **0** | 1–2 helpers |
-| Third-party dependencies | **0** | Many |
-| Continuous animation | **none** | Common |
+---
 
-Getting there took actual decisions, not luck:
+### Menu Bar Indicators, Hover Preview & Customization
 
-- **No charting library.** Every chart is drawn by hand into a single `Canvas` pass
-  instead of building a view hierarchy per data point.
-- **No animation loops.** An earlier build had a drifting background at 60 fps. It
-  looked lovely and kept the GPU busy forever, which for a resource monitor is the
-  wrong trade. It is static now.
-- **The icons alone cost 20 MB.** `NSWorkspace` hands out app icons at every
-  resolution up to 1024², and setting `size` only changes how they *draw*. They are
-  redrawn once at 20 pt and the originals dropped.
-- **Everything is sampled once a second**, and it costs less than the four-second
-  tick it replaced. The graphics query was the reason: `IORegistryEntryCreateCFProperties`
-  builds the driver's entire property tree — hundreds of entries — to read five of
-  them, at 6.8 ms a call. Reading the one key that matters takes 0.28 ms.
-- **Process scans cost 4 ms** and run every 30 s when the window is closed, 3 s when
-  open. The one-second tick is sensors only.
-- **The menu bar draws nothing while idle.** Dot colours change on band thresholds
-  with hysteresis, the watt figure only past a 0.75 W deadband. Measuring every
-  second does not mean redrawing every second.
-- **The menu bar dot observes only the colour**, not the whole model — otherwise
-  SwiftUI would redraw it every few seconds, forever.
+<p align="center">
+  <img src="assets/screenshots/settings.png" width="340" alt="Headroom Settings view with history time span, reorderable Menu Bar items and spacing sliders">
+</p>
 
-## Attention to detail
+- **Three independent load dots (RAM, CPU, GPU):** Grouped inside a single compact menu bar item alongside Power, Battery, Temperature and Fans. Each dot shifts smoothly from cyan to red with load; a hollow RAM dot indicates active swapping, and a muted grey GPU dot indicates unavailable driver readings.
+- **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Adjust the drop/retract speed from `0.05 s` to `0.50 s` (default `0.20 s`) in Settings — with zero background process scans triggered by hovering.
+- **Optically balanced menu bar spacing:** Gaps are measured between visible edges rather than padded cells, and readouts size dynamically by digit class (`8W` / `88W` / `888W`, `8%` / `88%` / `100%`) with a 5-second shrink hold. Fine-tune Item spacing (default `7 pt`) and Dot spacing (default `2 pt`) in Settings.
+- **Synced menu bar and tab order:** Drag rows smoothly in **Settings -> Menu Bar** (with a static insertion line and arrow buttons) to reorder all 7 metrics. Default order is **Power, RAM, CPU, GPU, Battery, Temp, Fans**, synced across the menu bar, tabs, horizontal trackpad swipe and VoiceOver.
+- **Zero data collection:** Headroom contains no networking code — not disabled, completely absent. Verify it yourself: `grep -r URLSession Sources/` returns nothing.
 
-The things nobody asks for but everybody feels:
+---
 
-- **Values match Activity Monitor** to within sampling noise. Two traps sit in the
-  way, and both are handled: Activity Monitor counts in **1024-based units** while
-  writing "GB", and its *Memory Used* is `total − free − file-backed` — **not** app +
-  wired + compressed, which is off by nearly a gigabyte.
-- **Bars never change size on hover.** An early version brightened the whole bar; the
-  faint left end became visible and the bar *looked* longer though its width never
-  moved. Only the visible end brightens now.
-- **Rows are pinned to one height**, so bars stay identical when the list switches
-  between live and historical view.
-- **Three colours, three roles.** State is the traffic-light colour, quantity is
-  neutral white, warning is one amber. Colour that means nothing is noise.
-- **Historical rows have no quit button.** Their process IDs are stale, and PIDs get
-  reused — a signal could hit the wrong program.
-- **`/usr/bin/top` runs only for system processes that refuse to report their own
-  memory**, only when a view shows them, and at most every 10 seconds with the window
-  open — every five minutes with it closed. One run costs nearly a second of CPU.
-- **Honest about limits.** Per-tab browser memory is impossible on macOS, and the app
-  says so instead of inventing numbers.
+## Attention to Detail
 
-## Install
+- **Exact macOS memory math:** Uses 1024-based units and computes *Memory Used* as `total - free - file-backed` so figures match macOS's own kernel accounting.
+- **Stable bars & fixed row heights:** Switching between live and historical views never shifts row alignment or window height.
+- **Three colors, three roles:** Status uses the traffic-light scale, quantities use neutral white, and warnings use a single amber.
+- **Guarded `/usr/bin/top` usage:** Runs only for system processes that refuse to report their own memory, only when displayed, and at most every 10 seconds with the window open (every 5 minutes when closed).
+- **Honest about macOS limits:** Per-tab browser memory is not exposed by macOS; Headroom states this plainly instead of fabricating numbers.
 
-**Upgrading from a version with a fan helper installed?** Before replacing the
-old app, use that version to confirm automatic cooling for both fans and choose
-**Settings → FANS → Remove fan helper…**. If recovery is pending or removal
-fails, keep the old app and its recovery records until resolved. A stopped
-fan alone cannot confirm automatic mode. This release has no fan controls
-and cannot remove a previously installed service.
+---
+
+## Installation
+
+> [!IMPORTANT]
+> **Upgrading from a version with a fan helper installed?** Before replacing the old app, use that version to confirm automatic cooling for both fans and choose **Settings -> FANS -> Remove fan helper...**. If recovery is pending or removal fails, keep the old app and its recovery records until resolved. This release has no fan controls and cannot remove a previously installed service.
 
 ### Homebrew
 
@@ -217,62 +180,44 @@ and cannot remove a previously installed service.
 brew install --cask vrjo/tap/headroom
 ```
 
-Homebrew installs the same build as the download below, so macOS shows the same
-Gatekeeper warning on first launch — follow the steps there once. The cask lives in
-[vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
+Homebrew installs the same build as the manual download below, so macOS shows the same Gatekeeper prompt on first launch (follow the steps below once). The cask lives in [vrjo/homebrew-tap](https://github.com/vrjo/homebrew-tap).
 
-If you upgraded from an earlier version that had the removed legacy battery
-charge helper installed, you can remove it manually in Terminal (without
-affecting your battery history):
+If you upgraded from an earlier version that installed the removed legacy battery charge helper, you can remove it manually without affecting your battery history:
 
 ```bash
 sudo launchctl bootout system/com.headroom.chargehelper 2>/dev/null || true
-sudo rm -f /Library/LaunchDaemons/com.headroom.chargehelper.plist "/Library/Application Support/Headroom/HeadroomChargeDaemon"
+sudo rm -f /Library/LaunchDaemons/com.headroom.chargehelper.plist \
+  "/Library/Application Support/Headroom/HeadroomChargeDaemon"
 ```
 
-### Manual download
+### Manual Download
 
-1. Download the latest **[`Headroom.dmg`](../../releases/latest)**
-2. Open it and drag **Headroom** onto **Applications**
-3. Launch it — a coloured dot appears in your menu bar
+1. Download the latest **[`Headroom.dmg`](../../releases/latest)**.
+2. Open the disk image and drag **Headroom** to **Applications**.
+3. Launch Headroom — the menu bar readouts and load dots appear immediately.
 
-> **⚠️ "Apple could not verify Headroom is free of malware"**
+> [!NOTE]
+> **"Apple could not verify Headroom is free of malware"**
 >
-> Headroom is not notarised by Apple. Notarisation requires a paid Apple Developer
-> Program membership ($99/year), which this project does not have. The app is *not*
-> unsafe — the entire source is in this repository and contains no networking code at
-> all. macOS simply cannot tell the difference between "unknown developer" and
-> "malicious".
+> Headroom is not notarised by Apple because notarisation requires a paid Apple Developer Program membership ($99/year). The entire source code is in this repository and contains no networking code.
 >
-> **macOS 15 Sequoia and later** — right-clicking no longer works:
-> 1. Try to open the app once and dismiss the warning
-> 2. **System Settings → Privacy & Security**
-> 3. Scroll down to **Security** — *"Headroom was blocked to protect your Mac"*
-> 4. Click **Open Anyway**, then confirm with Touch ID or your password
+> - **macOS 15 Sequoia and later:**
+>   1. Try to open the app once and dismiss the warning.
+>   2. Open **System Settings -> Privacy & Security** and scroll to **Security** (*"Headroom was blocked to protect your Mac"*).
+>   3. Click **Open Anyway** and confirm with Touch ID or your password.
+> - **macOS 14 Sonoma:** Right-click **Headroom.app** -> **Open** -> **Open**.
+> - **If the `.dmg` itself will not open:** Remove the quarantine attribute first (only do this for files from a source you trust, such as this repository's Releases page):
+>   ```bash
+>   xattr -d com.apple.quarantine ~/Downloads/Headroom-<version>.dmg
+>   ```
 >
-> **macOS 14 Sonoma** — right-click the app → **Open** → **Open**.
->
-> **If the .dmg itself will not open**, remove the quarantine flag first:
-> ```bash
-> xattr -d com.apple.quarantine ~/Downloads/Headroom-<version>.dmg
-> ```
-> That command tells macOS you trust this particular file. Only run it on files you
-> obtained from a source you trust — here, this repository's releases page.
->
-> You only do any of this once.
+> You only need to do this once.
 
-### Optional Charge Limit helper
+### Optional Charge Limit Helper
 
-Starting Headroom and opening Battery never prompt for administrator access.
-Enable asks for approval when it needs to install `HeadroomLimitHelper` at
-`/Library/PrivilegedHelperTools/com.headroom.limithelper`. The helper saves
-the original settings in an ownership journal before changing the native
-macOS 27 MCL preferences in `com.apple.smartcharging.topoffprotection`.
-It posts `com.apple.smartcharging.defaultschanged` so macOS can act on them.
+Launching Headroom and viewing Battery never request administrator access. Choosing **Enable** in Charge Limit requests approval once to install `HeadroomLimitHelper` at `/Library/PrivilegedHelperTools/com.headroom.limithelper`. Before modifying the native macOS 27 MCL preferences in `com.apple.smartcharging.topoffprotection`, the helper saves your original settings in an ownership journal and posts `com.apple.smartcharging.defaultschanged` so macOS applies the change.
 
-Quit Headroom first. For standalone recovery, run just the first command.
-For a full uninstall, run the whole block. The commands stop on failure so
-you can retry with the helper and its ownership journal intact.
+To restore settings or uninstall the helper manually, quit Headroom first. Run only the first command for standalone recovery, or the entire block for a full removal (the chain stops on failure so the helper and ownership journal remain intact if you need to retry):
 
 ```bash
 sudo /Library/PrivilegedHelperTools/com.headroom.limithelper --restore-and-exit &&
@@ -283,128 +228,96 @@ sudo rm -f /Library/LaunchDaemons/com.headroom.limithelper.plist \
   "/Library/Application Support/Headroom/limithelper-auth.json"
 ```
 
-### Build from source
+### Build from Source
 
-No Xcode required — Command Line Tools are enough.
+No Xcode required — Apple Command Line Tools are sufficient.
 
 ```bash
 git clone https://github.com/vrjo/headroom.git
 cd headroom
-./build.sh      # → Headroom.app
-./package.sh    # → dist/Headroom-<version>.dmg (version from the VERSION file)
-swift test      # the unit tests
+./build.sh      # builds Headroom.app
+./package.sh    # builds dist/Headroom-<version>.dmg (reads VERSION)
+swift test      # runs the unit test suite (236 tests)
 ```
 
-## Requirements
+### Requirements
 
-macOS 14 (Sonoma) or later · Apple Silicon. The build is arm64 only.
+macOS 14 (Sonoma) or later · Apple Silicon (`arm64` only).
 
-## Where the numbers come from
+---
+
+## Where the Numbers Come From
 
 | Reading | Source |
 |---|---|
-| Pressure colour | `kern.memorystatus_vm_pressure_level` |
-| Fan count and speeds | `AppleSMC` — `FNum`, `F0Ac`, `F1Ac` (read-only) |
-| Power, voltage, current | `AppleSMC` — keys `PSTR`, `PDTR`, `PPBR`, `VD0R`, `ID0R`, `VP0R` |
-| Battery and adapter | `IOPSCopyPowerSourcesInfo` plus `AppleSmartBattery` |
-| Graphics load | `IOAccelerator` → `PerformanceStatistics` |
+| Pressure state | `kern.memorystatus_vm_pressure_level` |
+| Fan count & speeds | `AppleSMC` — `FNum`, `F0Ac`, `F1Ac` (read-only) |
+| Power, voltage & current | `AppleSMC` — `PSTR`, `PDTR`, `PPBR`, `VD0R`, `ID0R`, `VP0R` |
+| Battery & adapter | `IOPSCopyPowerSourcesInfo` + `AppleSmartBattery` |
+| Graphics load & queue time | `IOAccelerator` -> `PerformanceStatistics` + `AGXDeviceUserClient` |
 | Memory breakdown | `host_statistics64` / `HOST_VM_INFO64` |
-| Per-process memory | `proc_pid_rusage` → `phys_footprint` |
+| Per-process memory & energy | `proc_pid_rusage` -> `phys_footprint`, `ri_energy_nj` |
 | Process list | `KERN_PROC_ALL` via `sysctl` |
-| Swap | `vm.swapusage` plus swap-in/out deltas |
+| Swap | `vm.swapusage` + swap-in/out deltas |
+
+---
 
 ## FAQ
 
 <details>
-<summary><b>Why is pressure so much lower than memory used?</b></summary><br>
+<summary><b>Why is memory pressure so much lower than memory used?</b></summary><br>
 
-They measure different things. *Used* is everything currently occupied. *Pressure* is
-only the part macOS can no longer reclaim — wired and compressed memory. Cached files
-and still-compressible pages are occupied but instantly available again.
+They measure different things. *Used* is everything currently occupied. *Pressure* counts only the portion macOS cannot easily reclaim — wired and compressed memory. Cached files and still-compressible pages are occupied but can be freed immediately when needed.
 
-macOS deliberately keeps memory full: unused RAM is wasted RAM. Green at 70 % used is
-normal and healthy.
+macOS intentionally keeps memory full: unused RAM is wasted RAM. Green at 70% used is normal and healthy.
 </details>
 
 <details>
-<summary><b>Does it free memory automatically?</b></summary><br>
+<summary><b>Does Headroom purge memory caches automatically?</b></summary><br>
 
-No, deliberately. "RAM cleaner" apps that purge caches make your Mac *slower* — they
-throw away data macOS kept for a reason. Headroom shows what is using memory and lets
-you decide. That is the honest version of the same job.
+No, by design. Purging system caches makes your Mac slower by discarding data macOS kept for a reason. Headroom shows what is actually consuming memory and lets you decide what to quit.
 </details>
 
 <details>
-<summary><b>Why does quitting free less than promised?</b></summary><br>
+<summary><b>Why does quitting an app free less memory than its total?</b></summary><br>
 
-Apps made of several processes share memory. Adding processes up counts the shared
-part more than once, so a group total is an upper bound. Expanding a row lists each
-process with its own size. Activity Monitor makes the same simplification in its tree
-view.
+Multi-process apps share memory across processes. Summing individual processes counts shared pages more than once, making the group total an upper bound. Expanding a row shows each process's own footprint.
 </details>
 
 <details>
 <summary><b>Can it show memory per browser tab?</b></summary><br>
 
-No — and neither can anything else. WebKit does not expose which content process
-serves which tab, and the mapping is not one-to-one anyway: same-site tabs share a
-process, suspended tabs have none. Headroom names processes by role instead, which
-reveals things a tab view cannot — like an extension using more memory than every tab
-combined.
+No. WebKit does not expose which content process backs which tab, and the mapping is not one-to-one (same-site tabs share a process, suspended tabs use none). Headroom labels processes by role instead, which surfaces issues a tab view hides — such as an extension using more memory than every open tab combined.
 </details>
 
 <details>
 <summary><b>How are per-program power figures calculated?</b></summary><br>
 
-macOS measures total machine power at the SMC (`PSTR`), not per process. Headroom
-decomposes that real System total transparently: a fixed **System / Display Base**
-row accounts for display, platform and idle draw, while the remaining variable budget
-is attributed across active apps weighted by their measured CPU energy
-(`ri_energy_nj` from `proc_pid_rusage`) and active Apple Silicon GPU queue share
-(`AGXDeviceUserClient`). Every app row plus the base row sums cleanly to the actual
-System total, and expanding any app reveals its exact raw measured CPU watts and
-per-subprocess GPU queue time.
+Headroom reserves up to 3 W of measured system draw (SMC `PSTR`) as a **System / Display / Base** estimate. It allocates CPU watts first using energy deltas from `ri_energy_nj` in `proc_pid_rusage`. If they exceed the remaining budget, Headroom scales them down proportionally and never scales them up.
 
-Separate processor and graphics SMC wattage is still not exposed by the controller,
-so per-app watts are clearly marked as estimated attribution rather than separate
-hardware rails.
+GPU activity can account for up to 1 W of the remaining power, reaching that cap at one second of combined queue time per second. Apps share that estimate in proportion to their queue time read from Apple Silicon `AGXDeviceUserClient`. Because queue time measures activity, GPU watts are estimates.
+
+Helpers are grouped before applying the 0.01 W display threshold. **Other** holds all unassigned power and hidden apps. Before rounding, Base, visible apps and Other sum to the system total. Without a valid system reading, only raw CPU watts are shown.
 </details>
 
 <details>
-<summary><b>What is stored, and where?</b></summary><br>
+<summary><b>What is stored locally, and where?</b></summary><br>
 
-Four files in `~/Library/Application Support/Headroom/`, all on this Mac:
+Everything lives on your Mac inside `~/Library/Application Support/Headroom/`:
 
-- `pressure.json` — the system curves: memory, processor, graphics, power, battery and
-  temperature per sample;
-- `history.json` and `timeline.json` — memory per program, keyed by bundle identifier
-  or process name, with the program's display name. Together they show which programs
-  ran when, within the window you chose;
-- `menubar.log` — a short diagnostic log of the menu bar items.
+- `pressure.json` — system curves (memory, processor, graphics, power, battery and temperature per sample);
+- `history.json`, `timeline.json` and `activity.json` — per-program history keyed by bundle identifier or process name and display name, bounded to your chosen history window (15 minutes to 4 hours);
+- `battery.json` — bounded long-range battery charge log (up to 14 days / 4,096 observations);
+- `menubar.log` — short diagnostic log of menu bar items.
 
-No document names, no window titles, no network. Everything is capped at the history
-span you chose (15 minutes to four hours). Delete the folder any time; the app starts
-over.
+No document names, no window titles, no network access. Delete the folder at any time and Headroom starts fresh.
 </details>
 
-## Comparison
-
-| | Headroom | Activity Monitor | "RAM cleaner" apps |
-|---|---|---|---|
-| Menu bar pressure indicator | ✅ | ❌ | Sometimes |
-| Groups helpers under their app | ✅ | Partly | ❌ |
-| Memory leak detection | ✅ | ❌ | ❌ |
-| Historical scrubbing | ✅ | ❌ | ❌ |
-| Survives restart | ✅ | ❌ | — |
-| Power draw in watts | ✅ | ❌ | ❌ |
-| Own footprint | **27 MB** | ~150 MB | Varies |
-| Sends data anywhere | **Never** | Never | Often |
+---
 
 ## Contributing
 
-Issues and pull requests welcome. The codebase is about 12,400 lines of Swift with no
-dependencies, heavily commented — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process
-grouping, the leak radar and time travel actually work.
+Issues and pull requests are welcome. The codebase is ~17,100 lines of dependency-free Swift with 236 unit tests and thorough comments — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process grouping, the leak radar and time scrubbing work under the hood.
 
 ## License
 
@@ -415,10 +328,7 @@ MIT — see [LICENSE](LICENSE).
 <div align="center">
 <sub>
 
-macOS memory monitor · RAM monitor for Mac · menu bar memory usage · memory pressure
-indicator · macOS memory leak detection · free up RAM on Mac · Activity Monitor
-alternative · Apple Silicon memory usage · lightweight macOS system monitor ·
-SwiftUI menu bar app
+macOS memory monitor · RAM monitor for Mac · menu bar memory usage · memory pressure indicator · macOS memory leak detection · free up RAM on Mac · Apple Silicon memory usage · lightweight macOS system monitor · SwiftUI menu bar app
 
 </sub>
 </div>

@@ -16,9 +16,7 @@ struct NebulaSurface: View {
     /// Titelleiste.
     var floating = false
     let explain: () -> Void
-    @State private var hoverIndex: Int?
-
-    private var inspectedIndex: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
+    @State private var batteryHoverIndex: Int?
 
     var body: some View {
         content
@@ -43,9 +41,28 @@ struct NebulaSurface: View {
 
     /// Die Zahl neben dem Abschnittstitel — in der Zeitreise die der damaligen Liste.
     private var sectionCount: String? {
-        if model.metric == .fans { return nil }
-        if let timeline = model.timeline { return "\(timeline.rows.count)" }
-        return model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)"
+        switch model.metric {
+        case .ram:
+            switch model.ramTimelineInspection {
+            case .live:
+                return model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)"
+            case .historical(_, let timeline):
+                return "\(timeline.rows.count)"
+            case .unobserved:
+                return nil
+            }
+        case .cpu:
+            switch model.activityInspectionSnapshot(for: .cpu) {
+            case .live:
+                return model.visibleGroups.isEmpty ? nil : "\(model.visibleGroups.count)"
+            case .historical(_, let snapshot):
+                return snapshot.rows.isEmpty ? nil : "\(snapshot.rows.count)"
+            case .unobserved:
+                return nil
+            }
+        default:
+            return nil
+        }
     }
 
     private var content: some View {
@@ -90,7 +107,7 @@ struct NebulaSurface: View {
             }
             .padding(.bottom, 12)
 
-            Header(model: model, chargeLimit: model.chargeLimit, hoverIndex: $hoverIndex)
+            Header(model: model, chargeLimit: model.chargeLimit, batteryHoverIndex: $batteryHoverIndex)
 
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
@@ -103,9 +120,8 @@ struct NebulaSurface: View {
             if model.programsExpanded {
                 ProgramList(
                     model: model,
-                    inspectedIndex: inspectedIndex,
                     returnToLive: {
-                        hoverIndex = nil
+                        batteryHoverIndex = nil
                         model.releaseTimeline()
                     }
                 ).padding(.top, 6)
@@ -237,19 +253,33 @@ private struct Aurora: View {
 private struct Header: View {
     @ObservedObject var model: MonitorModel
     @ObservedObject var chargeLimit: ChargeLimitController
-    /// Nur der flüchtige Zeiger. Der festgehaltene Moment gehört dem Modell — als
-    /// `@State` ging er verloren, sobald die Ansicht neu entstand (Einstellungen,
-    /// Anheften), während die Liste weiter die Vergangenheit zeigte.
-    @Binding var hoverIndex: Int?
+    @Binding var batteryHoverIndex: Int?
 
     /// Welcher Punkt gerade gilt: festgehalten oder überfahren.
-    private var index: Int? { model.pinned ? model.pinnedIndex : hoverIndex }
+    private var index: Int? {
+        model.metric == .battery ? batteryHoverIndex : model.inspectedSampleIndex
+    }
+
+    private var isUnobserved: Bool {
+        guard model.metric != .battery else { return false }
+        if case .unobserved = model.inspection { return true }
+        return false
+    }
+
+    private var inspectedDate: Date? {
+        guard model.metric != .battery else { return nil }
+        switch model.inspection {
+        case .live: return nil
+        case .historical(let time, _), .unobserved(let time): return time
+        }
+    }
 
     private var accent: Color { Nebula.accent(model.stateLevel) }
-    /// Im Rückblick trägt die RAM-Zahl die Farbe ihres damaligen Zustands.
+    /// Im Rückblick trägt die Kopfzahl die Farbe ihres damaligen Zustands.
     private var shownAccent: Color {
-        guard index != nil, model.metric == .ram else { return accent }
-        return Nebula.accent(shown.level)
+        if isUnobserved { return Nebula.body }
+        guard model.metric != .battery, index != nil else { return accent }
+        return Nebula.accent(model.metric == .ram ? shown.level : shown.thermal)
     }
     /// Dieselbe Farbe wie die gestrichelte Kurve — die Zahl ist damit ihre Legende.
     private var usedTone: Color { Color.white.opacity(0.55) }
@@ -261,7 +291,7 @@ private struct Header: View {
                 // anderen. Im RAM-Modus binden die Farben sie an ihre Kurve.
                 switch model.metric {
                 case .fans:
-                    let reading = index == nil ? model.currentFanReading : shown.fanReading
+                    let reading: FanReading? = isUnobserved ? nil : (index == nil ? model.currentFanReading : shown.fanReading)
                     let count = model.currentFanReading?.expectedFanCount
                     if count == 0 {
                         value("—", "", "NO FANS", Nebula.body)
@@ -270,37 +300,50 @@ private struct Header: View {
                         if count != 1 { fanValue(reading?.second, "FAN 2", FanTrace.secondColor) }
                     }
                 case .ram:
-                    value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", shownAccent)
-                    value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
-                case .cpu:
-                    // Die zweite Zahl beantwortet die Frage, die nach der ersten
-                    // sofort kommt: *wer* ist es gerade? Die Lastwarteschlange stand
-                    // hier zuerst — eine Zahl ohne Bezugsgröße erklärt niemandem
-                    // etwas.
-                    value("\(Int(liveCPU.rounded()))", "%", "CPU", accent)
-                    // Wer damals vorn lag, ist nicht aufgezeichnet — im Rückblick ein
-                    // Strich statt des heutigen Spitzenreiters neben einer alten Zahl.
-                    if index == nil, let top = model.visibleGroups.first {
-                        value(String(format: "%.1f", model.cpuShare(top)), "%", String(top.name.prefix(12)).uppercased(), usedTone)
+                    if isUnobserved {
+                        value("—", "", "PRESSURE", Nebula.body)
+                        value("—", "", "USED", usedTone)
                     } else {
+                        value("\(Int(shown.pressurePercent.rounded()))", "%", "PRESSURE", shownAccent)
+                        value("\(Int(shown.usedPercent.rounded()))", "%", "USED", usedTone)
+                    }
+                case .cpu:
+                    if isUnobserved {
+                        value("—", "", "CPU", Nebula.body)
                         value("—", "", "TOP", usedTone)
+                    } else {
+                        value("\(Int(liveCPU.rounded()))", "%", "CPU", shownAccent)
+                        if case .live = model.inspection, let top = model.visibleGroups.first {
+                            value(String(format: "%.1f", model.cpuShare(top)), "%", String(top.name.prefix(12)).uppercased(), usedTone)
+                        } else {
+                            value("—", "", "TOP", usedTone)
+                        }
                     }
                 case .gpu:
-                    // Beide Zahlen im selben Format; die absoluten Größen stehen
-                    // rechts als Bildunterschrift statt als 36-Punkt-Bytezahl.
-                    value("\(Int(liveGPU.rounded()))", "%", "GPU", accent)
-                    value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
+                    if isUnobserved {
+                        value("—", "", "GPU", Nebula.body)
+                        value("—", "", "MEMORY", usedTone)
+                    } else {
+                        value(liveGPU.map { "\(Int($0.rounded()))" } ?? "—", "%", "GPU", shownAccent)
+                        value(index == nil ? "\(Int(memoryShare.rounded()))" : "—", index == nil ? "%" : "", "MEMORY", usedTone)
+                    }
                 case .energy:
-                    // Was hereinkommt und was hinausgeht — die beiden Zahlen, wegen
-                    // derer man diese Ansicht aufmacht.
-                    value(watts(liveWatts), "W", "SYSTEM", accent)
-                    if let dcIn = index == nil ? model.power.dcIn : shown.dcInWatts {
-                        value(watts(dcIn), "W", "DC IN", usedTone)
+                    if isUnobserved {
+                        value("—", "", "SYSTEM", Nebula.body)
+                    } else {
+                        value(watts(liveWatts), "W", "SYSTEM", shownAccent)
+                        if let dcIn = index == nil ? model.power.dcIn : shown.dcInWatts {
+                            value(watts(dcIn), "W", "DC IN", usedTone)
+                        }
                     }
                 case .thermal:
-                    // Beide Male das Maximum — der heißeste Kern ist der, der drosselt.
-                    value(degrees(liveCPUTemperature), "°", "CPU", accent)
-                    value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
+                    if isUnobserved {
+                        value("—", "", "CPU", Nebula.body)
+                        value("—", "", "GPU", usedTone)
+                    } else {
+                        value(degrees(liveCPUTemperature), "°", "CPU", shownAccent)
+                        value(degrees(liveGPUTemperature), "°", "GPU", usedTone)
+                    }
                 case .battery:
                     let charge = selectedCharge?.p ?? model.battery.charge
                     value(
@@ -321,8 +364,8 @@ private struct Header: View {
                         Image(systemName: "fanblades.fill")
                             .font(.system(size: 24))
                             .accessibilityLabel("Fans")
-                        if let index, model.history.indices.contains(index) {
-                            let stamp = shown.time.formatted(date: .omitted, time: .standard)
+                        if let time = inspectedDate {
+                            let stamp = time.formatted(date: .omitted, time: .standard)
                             Text(model.pinned ? "Held · \(stamp)" : stamp)
                                 .font(.system(size: 10).monospacedDigit())
                         }
@@ -332,20 +375,26 @@ private struct Header: View {
                 } else {
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 6) {
-                        let level = switch model.metric {
-                        case .ram: shown.level
-                        case .thermal where index != nil: shown.thermal
-                        default: model.stateLevel
+                        if isUnobserved {
+                            Circle().fill(Nebula.mute).frame(width: 6, height: 6)
+                            Text("No data")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Nebula.body)
+                        } else {
+                            let level: PressureLevel = {
+                                guard model.metric != .battery, index != nil else { return model.stateLevel }
+                                return model.metric == .ram ? shown.level : shown.thermal
+                            }()
+                            Circle().fill(Nebula.accent(level)).frame(width: 6, height: 6)
+                            Text(level.label)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Nebula.ink)
                         }
-                        Circle().fill(Nebula.accent(level)).frame(width: 6, height: 6)
-                        Text(level.label)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Nebula.ink)
                     }
                     Text(caption)
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Nebula.mute)
-                    if model.metric == .ram, shown.swapRate > 1_048_576 {
+                    if !isUnobserved, model.metric == .ram, shown.swapRate > 1_048_576 {
                         Text("swapping \(ByteFormat.rate(shown.swapRate))")
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(Nebula.alert)
@@ -360,23 +409,20 @@ private struct Header: View {
             Group {
                 if model.metric == .fans {
                     FanTrace(points: model.fanHistory, historyPointInterval: model.historyPointInterval,
-                             hoverIndex: $hoverIndex, marker: index, pinned: model.pinned,
-                             togglePin: model.togglePin)
+                             marker: index, inspection: model.inspection, pinned: model.pinned,
+                             inspect: model.inspect, togglePin: model.togglePin,
+                             sensorAvailability: model.sensorAvailability)
                 } else if model.metric == .thermal {
-                    ThermalTrace(model: model, hoverIndex: $hoverIndex, marker: index)
+                    ThermalTrace(model: model, marker: index)
                 } else {
-                    Trace(model: model, hoverIndex: $hoverIndex, marker: index)
+                    Trace(model: model, batteryHoverIndex: $batteryHoverIndex, marker: index)
                 }
             }
             .frame(height: 204)
-            // Ein Wechsel der Ansicht oder ein gelöster Moment nimmt den alten Zeiger
-            // mit. Sonst stand in der neuen Ansicht ein Wert von vor Minuten als Kopfzahl,
-            // und in TEMP tauchte eine Markierung auf, sobald die Aufzeichnung den alten
-            // Index erreichte.
-            .onChange(of: model.metric) { _, _ in hoverIndex = nil }
-            .onChange(of: model.pinned) { _, pinned in if !pinned { hoverIndex = nil } }
+            .onChange(of: model.metric) { _, _ in batteryHoverIndex = nil }
+            .onChange(of: model.pinned) { _, pinned in if !pinned { batteryHoverIndex = nil } }
             .overlay(alignment: .topLeading) {
-                if model.metric == .energy {
+                if model.metric == .energy, model.history.contains(where: { $0.watts != nil }) {
                     scaleLabel(String(Int(model.chartTop)) + " W")
                 } else if model.metric == .ram, let stamp = historyStamp {
                     scaleLabel(stamp).allowsHitTesting(false)
@@ -439,8 +485,8 @@ private struct Header: View {
         index == nil ? model.displayCPU : shown.cpuPercent
     }
 
-    private var liveGPU: Double {
-        index == nil ? model.displayGPU : shown.gpuPercent
+    private var liveGPU: Double? {
+        index == nil ? (model.gpuPercentAvailable ? model.displayGPU : nil) : shown.chartGPUPercent
     }
 
     /// Temperatur: live der Messwert, beim Zurückblättern der aufgezeichnete.
@@ -477,9 +523,8 @@ private struct Header: View {
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var historyStamp: String? {
-        guard let index, model.history.indices.contains(index) else { return nil }
-        let hoveredTime = model.history[index].time
-        let seconds = Int(Date().timeIntervalSince(hoveredTime).rounded())
+        guard let hoveredTime = inspectedDate else { return nil }
+        let seconds = max(0, Int(Date().timeIntervalSince(hoveredTime).rounded()))
         let stamp: String
         if seconds < 5 { stamp = "now" }
         else if seconds < 60 { stamp = "\(seconds) s ago" }
@@ -489,6 +534,9 @@ private struct Header: View {
 
     private var caption: String {
         if let selectedCharge { return ChartAxis.stamp(selectedCharge.date) }
+        if isUnobserved, let time = inspectedDate {
+            return time.formatted(date: .omitted, time: .standard)
+        }
         if model.metric != .ram, let stamp = historyStamp { return stamp }
         switch model.metric {
         case .ram:
@@ -525,8 +573,8 @@ private struct Header: View {
 
 private struct ThermalTrace: View {
     @ObservedObject var model: MonitorModel
-    @Binding var hoverIndex: Int?
     let marker: Int?
+    @State private var pointerInspection: Inspection<Date> = .live
 
     private static let gpu = Color(red: 0.73, green: 0.67, blue: 1)
 
@@ -540,16 +588,23 @@ private struct ThermalTrace: View {
     var body: some View {
         let points = model.history
         let end = points.last?.time ?? model.sample.time
-        let axis = ChartAxis(first: end.addingTimeInterval(-model.historySpan.seconds), last: end)
+        let samples = ChartSamples(points.indices) { points[$0].cpuTemperature != nil || points[$0].gpuTemperature != nil }
+        let status = samples.status(model.sensorAvailability, metric: .thermal) { i in
+            let cpu = points[i].cpuTemperature.map { String(format: "CPU %.1f °C", $0) }
+            let gpu = points[i].gpuTemperature.map { String(format: "GPU %.1f °C", $0) }
+            return [cpu, gpu].compactMap { $0 }.joined(separator: " · ")
+        }
+        let axis = samples.axis(endingAt: end, span: model.historySpan.seconds, date: { points[$0].time })
         let gap = max(8, 3 * model.historyPointInterval)
         let floor = model.traceFloor
         let top = model.traceTop
         let span = top - floor
-        let empty = !points.contains { $0.cpuTemperature != nil || $0.gpuTemperature != nil }
 
         VStack(spacing: 6) {
             HStack(spacing: 14) {
-                Text("\(Int(floor))–\(Int(top)) °C").monospacedDigit()
+                if samples.hasScale {
+                    Text("\(Int(floor))–\(Int(top)) °C").monospacedDigit()
+                }
                 Spacer()
                 key("CPU", .white)
                 key("GPU", Self.gpu)
@@ -569,7 +624,7 @@ private struct ThermalTrace: View {
                         grid.addLine(to: CGPoint(x: size.width, y: y))
                         context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
                     }
-                    guard !points.isEmpty else { return }
+                    guard samples.hasScale else { return }
 
                     func x(_ index: Int) -> CGFloat {
                         axis.x(points[index].time, width: size.width)
@@ -578,7 +633,8 @@ private struct ThermalTrace: View {
                         size.height * (1 - (CGFloat(value) - floor) / span)
                     }
                     func breakBefore(_ i: Int) -> Bool {
-                        i > 0 && points[i].time.timeIntervalSince(points[i - 1].time) > gap
+                        i > 0 && ChartAxis.breaksLine(from: points[i - 1].time, to: points[i].time,
+                                                      gap: gap, restart: points[i].startsChartSegment)
                     }
 
                     // Wo der Mac warm war oder drosselte, liegt eine zarte Ampelfläche
@@ -638,113 +694,113 @@ private struct ThermalTrace: View {
                             }
                         }
                         finish()
-                        if let sample = points.last, let value = sample[keyPath: key] {
+                        if let i = samples.singleIndex ?? points.indices.last, let value = points[i][keyPath: key] {
                             ChartAxis.dot(CGPoint(x: size.width, y: degreeY(value)), color: color, in: &context)
                         }
                     }
                     draw(\.cpuTemperature, color: .white, fill: true)
                     draw(\.gpuTemperature, color: Self.gpu, fill: false)
 
-                    guard let marker, points.indices.contains(marker) else { return }
-                    let hx = x(marker)
-                    var guideline = Path()
-                    guideline.move(to: CGPoint(x: hx, y: 0))
-                    guideline.addLine(to: CGPoint(x: hx, y: size.height))
-                    context.stroke(guideline, with: .color(.white.opacity(0.40)), lineWidth: 0.7)
+                    if let marker, points.indices.contains(marker) {
+                        let hx = x(marker)
+                        var guideline = Path()
+                        guideline.move(to: CGPoint(x: hx, y: 0))
+                        guideline.addLine(to: CGPoint(x: hx, y: size.height))
+                        context.stroke(guideline, with: .color(.white.opacity(model.pinned ? 0.85 : 0.40)), lineWidth: 0.7)
 
-                    let point = points[marker]
-                    var marks: [(text: String, color: Color, y: CGFloat, label: CGFloat)] = []
-                    if let value = point.cpuTemperature {
-                        let y = degreeY(value)
-                        marks.append((String(format: "CPU %.0f°", value), .white, y, y))
-                    }
-                    if let value = point.gpuTemperature {
-                        let y = degreeY(value)
-                        marks.append((String(format: "GPU %.0f°", value), Self.gpu, y, y))
-                    }
+                        let point = points[marker]
+                        var marks: [(text: String, color: Color, y: CGFloat, label: CGFloat)] = []
+                        if let value = point.cpuTemperature {
+                            let y = degreeY(value)
+                            marks.append((String(format: "CPU %.0f°", value), .white, y, y))
+                        }
+                        if let value = point.gpuTemperature {
+                            let y = degreeY(value)
+                            marks.append((String(format: "GPU %.0f°", value), Self.gpu, y, y))
+                        }
 
-                    // Kreuzen sich zwei Kurven, lägen ihre Zahlen aufeinander. Deshalb von
-                    // oben durchgeschoben und vom unteren Rand wieder zurück: die Punkte
-                    // bleiben, wo sie hingehören, nur die Beschriftung weicht aus.
-                    let lineHeight: CGFloat = 16
-                    marks.sort { $0.y < $1.y }
-                    for index in marks.indices {
-                        let lowest = index == 0 ? lineHeight / 2 : marks[index - 1].label + lineHeight
-                        marks[index].label = max(marks[index].label, lowest)
-                    }
-                    for index in marks.indices.reversed() {
-                        let highest = index == marks.count - 1
-                            ? size.height - lineHeight / 2
-                            : marks[index + 1].label - lineHeight
-                        marks[index].label = min(marks[index].label, highest)
-                    }
+                        // Kreuzen sich zwei Kurven, lägen ihre Zahlen aufeinander. Deshalb von
+                        // oben durchgeschoben und vom unteren Rand wieder zurück: die Punkte
+                        // bleiben, wo sie hingehören, nur die Beschriftung weicht aus.
+                        let lineHeight: CGFloat = 16
+                        marks.sort { $0.y < $1.y }
+                        for index in marks.indices {
+                            let lowest = index == 0 ? lineHeight / 2 : marks[index - 1].label + lineHeight
+                            marks[index].label = max(marks[index].label, lowest)
+                        }
+                        for index in marks.indices.reversed() {
+                            let highest = index == marks.count - 1
+                                ? size.height - lineHeight / 2
+                                : marks[index + 1].label - lineHeight
+                            marks[index].label = min(marks[index].label, highest)
+                        }
 
-                    let resolved = marks.map { mark in
-                        context.resolve(
-                            Text(mark.text)
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                .foregroundStyle(mark.color)
-                        )
-                    }
-                    let sizes = resolved.map { $0.measure(in: CGSize(width: 120, height: 20)) }
-                    // Am rechten Rand steht „jetzt" — dort würde die Zahl abgeschnitten,
-                    // also klappt sie auf die andere Seite. Die Seite gilt für **alle**
-                    // Zahlen zugleich: nach Breite einzeln entschieden, stand die kurze
-                    // rechts und die lange links vom selben Balken, und das las sich wie
-                    // zwei Zeitpunkte.
-                    let widest = sizes.map(\.width).max() ?? 0
-                    let toRight = hx + 7 + widest <= size.width
+                        let resolved = marks.map { mark in
+                            context.resolve(
+                                Text(mark.text)
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(mark.color)
+                            )
+                        }
+                        let sizes = resolved.map { $0.measure(in: CGSize(width: 120, height: 20)) }
+                        let widest = sizes.map(\.width).max() ?? 0
+                        let toRight = hx + 7 + widest <= size.width
 
-                    for (index, mark) in marks.enumerated() {
-                        context.fill(
-                            Path(ellipseIn: CGRect(x: hx - 2.5, y: mark.y - 2.5, width: 5, height: 5)),
-                            with: .color(mark.color)
-                        )
-                        let textSize = sizes[index]
-                        let left = toRight ? hx + 7 : hx - 7 - textSize.width
-                        context.fill(
-                            Path(
-                                roundedRect: CGRect(
-                                    x: left - 3,
-                                    y: mark.label - textSize.height / 2 - 1,
-                                    width: textSize.width + 6,
-                                    height: textSize.height + 2
+                        for (index, mark) in marks.enumerated() {
+                            context.fill(
+                                Path(ellipseIn: CGRect(x: hx - 2.5, y: mark.y - 2.5, width: 5, height: 5)),
+                                with: .color(mark.color)
+                            )
+                            let textSize = sizes[index]
+                            let left = toRight ? hx + 7 : hx - 7 - textSize.width
+                            context.fill(
+                                Path(
+                                    roundedRect: CGRect(
+                                        x: left - 3,
+                                        y: mark.label - textSize.height / 2 - 1,
+                                        width: textSize.width + 6,
+                                        height: textSize.height + 2
+                                    ),
+                                    cornerRadius: 3
                                 ),
-                                cornerRadius: 3
-                            ),
-                            // Ohne Unterlage verschwimmt eine Zahl über der eigenen Kurve.
-                            with: .color(Nebula.void.opacity(0.82))
-                        )
-                        context.draw(resolved[index], at: CGPoint(x: left, y: mark.label), anchor: .leading)
+                                with: .color(Nebula.void.opacity(0.82))
+                            )
+                            context.draw(resolved[index], at: CGPoint(x: left, y: mark.label), anchor: .leading)
+                        }
+                    } else if case .unobserved(let gapTime) = model.inspection,
+                              gapTime >= axis.first, gapTime <= axis.last {
+                        let gx = axis.x(gapTime, width: size.width)
+                        var guideline = Path()
+                        guideline.move(to: CGPoint(x: gx, y: 0))
+                        guideline.addLine(to: CGPoint(x: gx, y: size.height))
+                        context.stroke(guideline, with: .color(.white.opacity(model.pinned ? 0.65 : 0.30)),
+                                       style: StrokeStyle(lineWidth: 0.7, dash: [3, 3]))
                     }
                 }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
-                    guard !model.pinned else { return }
-                    var selection: Int?
+                    let next: Inspection<Date>
                     let width = geometry.size.width - 10
                     if case .active(let location) = phase, let first = points.first,
                        location.x >= axis.x(first.time, width: width) {
-                        selection = axis.nearest(location.x - 5, width: width, range: points.indices,
-                                                 gap: gap, date: { points[$0].time })
+                        let resolved = axis.inspection(location.x - 5, width: width, range: points.indices,
+                                                       gap: gap, date: { points[$0].time })
+                        switch resolved {
+                        case .live: next = .live
+                        case .unobserved(let target): next = .unobserved(target)
+                        case .historical(let time, _): next = .historical(time, time)
+                        }
+                    } else {
+                        next = .live
                     }
-                    guard selection != hoverIndex else { return }
-                    hoverIndex = selection
-                    model.inspect(index: selection)
+                    pointerInspection = next
+                    guard !model.pinned else { return }
+                    model.inspect(next)
                 }
-                .onTapGesture { model.togglePin(at: hoverIndex) }
-                .overlay {
-                    if empty {
-                        Text("Waiting for temperature readings")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Nebula.body)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                            .allowsHitTesting(false)
-                    }
-                }
+                .onTapGesture { model.togglePin(pointerInspection) }
+                .overlay { status.overlay }
             }
-            axis.labels.padding(.horizontal, 5)
+            axis.labels.opacity(samples.hasScale ? 1 : 0).padding(.horizontal, 5)
         }
     }
 }
@@ -787,6 +843,7 @@ private struct SectionHeader: View {
 private struct Metrics: View {
     let sample: MemorySample
     let cpu: CPUSampler.Reading
+    var showClusters: Bool = true
 
     private var rows: [[(String, String, Bool)]] {
         [
@@ -801,9 +858,9 @@ private struct Metrics: View {
         ]
     }
 
-    /// Nur auf Rechnern mit zwei Clustern. Intel hat einen — dort fehlt die Zeile
-    /// ganz, statt zwei gleiche Zahlen nebeneinanderzustellen.
-    private var showsClusters: Bool { cpu.efficiencyCores > 0 && cpu.performanceCores > 0 }
+    /// Nur auf Rechnern mit zwei Clustern — und nur im Live-Modus, weil die Cluster-
+    /// Werte nicht im Verlauf gespeichert werden.
+    private var showsClusters: Bool { showClusters && cpu.efficiencyCores > 0 && cpu.performanceCores > 0 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -913,7 +970,6 @@ private struct FanHistorySummary: View {
 
 private struct ProgramList: View {
     @ObservedObject var model: MonitorModel
-    let inspectedIndex: Int?
     let returnToLive: () -> Void
 
     var body: some View {
@@ -935,51 +991,90 @@ private struct ProgramList: View {
                 if model.metric == .fans {
                     FanHistorySummary(model: model)
                 } else if model.metric == .gpu {
-                    GPUPanel(model: model, inspectedIndex: inspectedIndex)
+                    GPUPanel(model: model)
                 } else if model.metric == .thermal {
                     ThermalPanel(model: model)
                 } else if model.metric == .energy || model.metric == .battery {
-                    EnergyPanel(model: model, inspectedIndex: inspectedIndex)
-                } else if model.metric == .cpu,
-                          case let inspection = model.activityInspection(for: .cpu, at: inspectedIndex),
-                          !inspection.allowsQuit {
-                    ActivityHistoryList(metric: .cpu, inspection: inspection)
-                } else {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if let timeline = model.timeline {
-                        ForEach(timeline.rows) { row in
-                            HistoryRow(row: row, largest: timeline.rows.first?.bytes ?? 1)
-                            // Aufgeklappte Verläufe bleiben stehen, auch während oben
-                            // über die Zeitleiste gefahren wird. Sie verschwinden zu
-                            // lassen, sobald man das Diagramm berührt, nahm einem
-                            // genau die Ansicht weg, die man gerade vergleichen will.
-                            if model.expanded.contains(row.id) {
-                                DetailChart(
-                                    points: model.detailSeries[row.id] ?? [],
-                                    color: row.isDominant ? Nebula.alert : .white
-                                )
-                                .frame(height: 86)
-                                .padding(.leading, 26)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 8)
-                            }
-                        }
+                    EnergyPanel(model: model)
+                } else if model.metric == .cpu {
+                    let inspection = model.activityInspectionSnapshot(for: .cpu)
+                    if !inspection.allowsQuit {
+                        ActivityHistoryList(metric: .cpu, inspection: inspection)
+                            .id("cpu-history")
                     } else {
-                        let rows = orderedGroups
-                        let largestBytes = largest
-                        ForEach(rows) { group in
-                            ProgramRow(model: model, group: group, largest: largestBytes)
-                            if model.metric == .ram, model.expanded.contains(group.id) {
-                                Detail(model: model, group: group)
-                            } else if model.metric == .cpu, model.expanded.contains(group.id) {
-                                CPUProcessDetail(model: model, group: group)
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            let rows = orderedGroups
+                            let largestBytes = largest
+                            ForEach(rows) { group in
+                                ProgramRow(model: model, group: group, largest: largestBytes)
+                                if model.expanded.contains(group.id) {
+                                    CPUProcessDetail(model: model, group: group)
+                                }
                             }
                         }
+                        .id("cpu-live")
                     }
-                    if model.metric == .ram && model.showDetails {
-                        Metrics(sample: model.sample, cpu: model.cpu).padding(.top, 14)
+                } else {
+                    // Separate containers and identities for live, historical, and unobserved RAM
+                    // modes prevent macOS SwiftUI LazyVStack from recycling live ProgramRow views
+                    // when TimelineRow shares identical String IDs with AppGroup.
+                    switch model.ramTimelineInspection {
+                    case .live:
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            let rows = orderedGroups
+                            let largestBytes = largest
+                            ForEach(rows) { group in
+                                ProgramRow(model: model, group: group, largest: largestBytes)
+                                if model.expanded.contains(group.id) {
+                                    Detail(model: model, group: group)
+                                }
+                            }
+                            if model.showDetails {
+                                Metrics(sample: model.sample, cpu: model.cpu).padding(.top, 14)
+                            }
+                        }
+                        .id("ram-live")
+                    case .historical(let inspectedTime, let timeline):
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(timeline.rows) { row in
+                                HistoryRow(row: row, largest: timeline.rows.first?.bytes ?? 1)
+                                if model.expanded.contains(row.id) {
+                                    let sliced = (model.detailSeries[row.id] ?? []).filter { $0.time <= inspectedTime }
+                                    if sliced.count >= 3 {
+                                        DetailChart(
+                                            points: sliced,
+                                            color: row.isDominant ? Nebula.alert : .white,
+                                            referenceTime: inspectedTime
+                                        )
+                                        .frame(height: 86)
+                                        .padding(.leading, 26)
+                                        .padding(.trailing, 8)
+                                        .padding(.vertical, 8)
+                                    }
+                                }
+                            }
+                            if model.showDetails,
+                               let idx = model.inspectedSampleIndex,
+                               model.history.indices.contains(idx) {
+                                Metrics(sample: model.history[idx], cpu: model.cpu, showClusters: false)
+                                    .padding(.top, 14)
+                            }
+                        }
+                        .id("ram-history")
+                    case .unobserved(let time):
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("No program memory snapshot recorded at \(time.formatted(date: .omitted, time: .standard))")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Nebula.body)
+                            Text("No RAM snapshot covers this moment (for example before recording started or during sleep).")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Nebula.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .id("ram-unobserved")
                     }
-                }
                 }
             }
             // **Keine Rollbalken.** Sie sagen nichts, was der Inhalt nicht schon zeigt,
@@ -987,7 +1082,7 @@ private struct ProgramList: View {
             // Leiste neben jeder Ansicht. `.never` statt `.hidden`, weil `.hidden` die
             // Systemeinstellung „Rollbalken: Immer" nicht überstimmt.
             .scrollIndicators(.never)
-            .id(model.metric)
+            .id("\(model.metric.rawValue)-\(modeKey)")
             .frame(height: model.effectiveListHeight)
             // **Solange der Zeiger in der Liste ist, steht die Reihenfolge.** Sie wurde
             // alle drei Sekunden neu sortiert — und nach jedem Beenden gleich zweimal.
@@ -999,6 +1094,23 @@ private struct ProgramList: View {
             }
             .onHover { inside in frozenOrder = inside ? model.visibleGroups.map(\.id) : nil }
             .onChange(of: model.metric) { _, _ in frozenOrder = nil }
+            .onChange(of: model.lastProcessScanFailed) { _, _ in frozenOrder = nil }
+        }
+    }
+
+    private var modeKey: String {
+        if model.liveProcessesUnavailable { return "unavailable" }
+        switch model.metric {
+        case .ram:
+            switch model.ramTimelineInspection {
+            case .live: return "live"
+            case .historical: return "history"
+            case .unobserved: return "unobserved"
+            }
+        case .cpu, .gpu, .energy:
+            return model.inspection.allowsQuit ? "live" : "history"
+        default:
+            return "live"
         }
     }
 
@@ -1023,7 +1135,11 @@ private struct ProgramList: View {
 
     @ViewBuilder
     private var hintView: some View {
-        if model.timeline == nil, model.metric == .ram {
+        if model.liveProcessesUnavailable {
+            Text("Process list temporarily unavailable")
+                .font(.system(size: 10))
+                .foregroundStyle(Nebula.body)
+        } else if model.metric == .ram, case .live = model.ramTimelineInspection {
             HStack(spacing: 4) {
                 Text("Trend: \(model.sparklineSpanMinutes) min ·")
                 Image(systemName: "arrow.up.right")
@@ -1034,8 +1150,7 @@ private struct ProgramList: View {
             .font(.system(size: 10))
             .foregroundStyle(Nebula.mute)
             .lineLimit(1)
-        } else if model.metric == .cpu,
-                  model.activityInspection(for: .cpu, at: inspectedIndex).allowsQuit {
+        } else if model.metric == .cpu, case .live = model.inspection {
             HStack(spacing: 4) {
                 Text("Total CPU share ·")
                 Image(systemName: "arrow.up.right")
@@ -1055,18 +1170,34 @@ private struct ProgramList: View {
     }
 
     private var hint: String {
-        if let timeline = model.timeline {
-            // Liegt der nächste Schnappschuss merklich daneben, sagt die Zeile das,
-            // statt eine Genauigkeit vorzutäuschen.
-            let gap = Int(timeline.gap.rounded())
-            return gap > 5 ? "Order at the nearest record, \(gap) s away" : "Order at the selected moment"
+        if model.metric == .ram {
+            switch model.ramTimelineInspection {
+            case .historical(_, let timeline):
+                let gap = Int(timeline.gap.rounded())
+                return gap > 5 ? "Order at the nearest record, \(gap) s away" : "Order at the selected moment"
+            case .unobserved:
+                return "Read-only · No RAM snapshot at this moment"
+            case .live:
+                return "Trend: last \(model.sparklineSpanMinutes) min"
+            }
+        }
+        if !model.inspection.allowsQuit {
+            switch model.metric {
+            case .cpu: return "Read-only · Historical CPU activity"
+            case .gpu: return "Read-only · Historical GPU activity"
+            case .energy: return "Read-only · Historical Power activity"
+            default: break
+            }
         }
         switch model.metric {
         case .cpu: return "Share of total CPU capacity · since last scan"
         case .fans: return "Read-only speeds · Hover to inspect, click to hold"
         case .gpu: return "Driver stats & active GPU apps · click to expand"
         case .ram: return "Trend: last \(model.sparklineSpanMinutes) min"
-        case .energy: return "Base + apps = System total · click to expand"
+        case .energy:
+            return model.processPower.systemTotalWatts == nil
+                ? "Measured CPU power · click to expand"
+                : "Estimated Base + apps + Other = System total"
         case .battery: return "Last \(model.batteryHistorySpan.label) · Gaps indicate missing readings"
         case .thermal: return "CPU & GPU max · Last \(model.historySpan.label)"
         }
@@ -1366,10 +1497,9 @@ private struct Detail: View {
 /// GPU-Queue-Zeit je App und Teilprozess (ohne Admin-Rechte).
 private struct GPUPanel: View {
     @ObservedObject var model: MonitorModel
-    let inspectedIndex: Int?
 
     var body: some View {
-        let inspection = model.activityInspection(for: .gpu, at: inspectedIndex)
+        let inspection = model.activityInspectionSnapshot(for: .gpu)
         VStack(alignment: .leading, spacing: 0) {
             if !inspection.allowsQuit {
                 ActivityHistoryList(metric: .gpu, inspection: inspection)
@@ -1388,7 +1518,7 @@ private struct GPUPanel: View {
                         .foregroundStyle(Nebula.mute)
                 }
 
-                GPUProcessList(model: model)
+                if !model.liveProcessesUnavailable { GPUProcessList(model: model) }
             }
         }
     }
@@ -1469,7 +1599,7 @@ private struct Footer: View {
             // Im Modell, nicht als `@State`: die Bestätigung ändert die Fensterhöhe, und
             // beide Fenster passen sich nur an Modellzuständen an. Als lokaler Zustand
             // stand die Zeile bis zum nächsten Scan abgeschnitten im alten Rahmen.
-            if model.confirmingQuitAll { everythingConfirmation }
+            if model.allowsProcessActions && model.confirmingQuitAll { everythingConfirmation }
 
             HStack(spacing: 14) {
                 icon("gearshape", tint: Nebula.body) { model.page = .settings }
@@ -1483,27 +1613,23 @@ private struct Footer: View {
 
                 Spacer()
 
-                Button {
-                    // „Quit all" heißt jetzt, was der Name sagt: **alles**. Vorher
-                    // traf es nur die Programmliste und war dadurch in Ansichten ohne
-                    // Liste — Grafik, Energie, Batterie, Temperatur — abgeschaltet und
-                    // tot. Der Rundumschlag hing daneben an einem eigenen Symbol; zwei
-                    // Griffe für eine Absicht, von denen einer meist nicht ging.
-                    model.confirmingQuitAll = true   // ohne Animation: ändert die Fensterhöhe
-                } label: {
-                    Text("Quit all")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Nebula.body)
-                        // Die Schrift selbst ist die Klickfläche, mit etwas Luft
-                        // darum — ein 11-Punkt-Wort ohne Rand trifft man nur mit Glück.
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
+                if model.allowsProcessActions {
+                    Button {
+                        model.confirmingQuitAll = true   // ohne Animation: ändert die Fensterhöhe
+                    } label: {
+                        Text("Quit all")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Nebula.body)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
 
                 icon("power", tint: Nebula.mute) { model.quit() }
             }
+            .frame(height: 22)
         }
     }
 
@@ -1598,12 +1724,10 @@ private struct Footer: View {
 struct EnergyPanel: View {
     @ObservedObject var model: MonitorModel
     @ObservedObject private var chargeLimit: ChargeLimitController
-    let inspectedIndex: Int?
     @State private var showAllProcesses = false
 
-    init(model: MonitorModel, inspectedIndex: Int? = nil) {
+    init(model: MonitorModel) {
         self.model = model
-        self.inspectedIndex = inspectedIndex
         chargeLimit = model.chargeLimit
     }
 
@@ -1625,43 +1749,50 @@ struct EnergyPanel: View {
     private var showsPower: Bool { model.metric == .energy }
 
     var body: some View {
+        let powerInspection = model.activityInspectionSnapshot(for: .energy)
         VStack(alignment: .leading, spacing: 0) {
             if showsPower {
-                processPowerSection
-
-                if model.power.available {
-                    section("POWER") {
-                        watts("Battery", model.power.battery)
-                        watts("DC In", model.power.dcIn)
-                        watts("System total", model.power.systemTotal)
-                        watts("Average system total", averageWatts)
-                    }
-
-                    if model.power.dcInVolts != nil || model.power.railVolts != nil {
-                        section("VOLTAGE") {
-                            unit("DC In", model.power.dcInVolts, "V")
-                            unit("12V rail", model.power.railVolts, "V")
-                        }
-                    }
-
-                    if let amps = model.power.dcInAmps {
-                        section("CURRENT") {
-                            PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
-                        }
+                if !powerInspection.allowsQuit {
+                    section("POWER HISTORY", first: true) {
+                        ActivityHistoryList(metric: .energy, inspection: powerInspection)
                     }
                 } else {
-                    Text("This Mac's management controller does not publish power readings.")
-                        .font(.system(size: 11))
+                    if !model.liveProcessesUnavailable { processPowerSection }
+
+                    if model.power.available {
+                        section("POWER") {
+                            watts("Battery", model.power.battery)
+                            watts("DC In", model.power.dcIn)
+                            watts("System total", model.power.systemTotal)
+                            watts("Average system total", averageWatts)
+                        }
+
+                        if model.power.dcInVolts != nil || model.power.railVolts != nil {
+                            section("VOLTAGE") {
+                                unit("DC In", model.power.dcInVolts, "V")
+                                unit("12V rail", model.power.railVolts, "V")
+                            }
+                        }
+
+                        if let amps = model.power.dcInAmps {
+                            section("CURRENT") {
+                                PanelRow(title: "DC In", value: String(format: "%.2f A", amps), first: true)
+                            }
+                        }
+                    } else {
+                        Text("This Mac's management controller does not publish power readings.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Nebula.mute)
+                            .padding(.top, 12)
+                    }
+
+                    Text("After estimated Base, apps get measured CPU watts capped at the remaining total, then up to 1 W for GPU activity across all apps. Other covers the rest. Without a system total, only CPU watts are shown.")
+                        .font(.system(size: 10))
                         .foregroundStyle(Nebula.mute)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineSpacing(1)
                         .padding(.top, 12)
                 }
-
-                Text("System total comes directly from the SMC. Per-app watts transparently split the variable remainder after System / Display / Base using macOS CPU energy and GPU queue counters; click any app to see raw per-process figures.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Nebula.mute)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineSpacing(1)
-                    .padding(.top, 12)
             }
 
             if model.metric.showsBatteryDetails(available: model.battery.available) {
@@ -1675,33 +1806,28 @@ struct EnergyPanel: View {
     }
 
     private var processPowerSection: some View {
-        let inspection = model.activityInspection(for: .energy, at: inspectedIndex)
-        return section(inspection.allowsQuit ? "POWER BREAKDOWN · EST. APPS + BASE" : "POWER HISTORY", first: true) {
-            if !inspection.allowsQuit {
-                ActivityHistoryList(metric: .energy, inspection: inspection)
-            } else {
-                switch model.processPower.status {
-                case .inactive, .measuring:
-                    Text("Measuring active apps…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Nebula.mute)
-                        .padding(.vertical, 6)
-                case .unavailable:
-                    Text("Per-process CPU energy is not reported on this Mac.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Nebula.mute)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.vertical, 6)
-                case .ready:
-                    PowerBreakdownList(
-                        snapshot: model.processPower,
-                        showAllProcesses: $showAllProcesses,
-                        compactLimit: Self.compactProcessLimit
-                    )
-                    .padding(.top, 2)
-                    .onChange(of: model.metric) { _, _ in
-                        showAllProcesses = false
-                    }
+        section("POWER BREAKDOWN", first: true) {
+            switch model.processPower.status {
+            case .inactive, .measuring:
+                Text("Measuring active apps…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+                    .padding(.vertical, 6)
+            case .unavailable:
+                Text("Per-process CPU energy is not reported on this Mac.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Nebula.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
+            case .ready:
+                PowerBreakdownList(
+                    snapshot: model.processPower,
+                    showAllProcesses: $showAllProcesses,
+                    compactLimit: Self.compactProcessLimit
+                )
+                .padding(.top, 2)
+                .onChange(of: model.metric) { _, _ in
+                    showAllProcesses = false
                 }
             }
         }

@@ -104,3 +104,81 @@ extension ChartAxis {
         return low
     }
 }
+
+enum ChartEmptyState: Equatable {
+    case hardwareUnavailable
+    case sensorNotResponding
+    case collectingFirst
+    case buildingHistory(currentValue: String?)
+    case ready
+
+    static func resolve(sampleCount: Int, currentValue: String? = nil,
+                        hardwareUnavailable: Bool = false, missedIntervals: Int = 0) -> Self {
+        if hardwareUnavailable { return .hardwareUnavailable }
+        if missedIntervals >= 3 { return .sensorNotResponding }
+        if sampleCount == 0 { return .collectingFirst }
+        if sampleCount == 1 { return .buildingHistory(currentValue: currentValue) }
+        return .ready
+    }
+
+    var message: String? {
+        switch self {
+        case .hardwareUnavailable: return "Not available on this Mac"
+        case .sensorNotResponding: return "Sensor not responding"
+        case .collectingFirst: return "Live · collecting first reading"
+        case .buildingHistory: return "Building history"
+        case .ready: return nil
+        }
+    }
+
+    @ViewBuilder var overlay: some View {
+        if let message {
+            VStack(spacing: 3) {
+                if case .buildingHistory(let value?) = self {
+                    Text(value).monospacedDigit().foregroundStyle(Nebula.ink)
+                }
+                Text(message)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Nebula.body)
+            .padding(6)
+            .background(Nebula.label, in: RoundedRectangle(cornerRadius: 8))
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// A history row can contain values for other metrics only. Stop looking
+/// after the second usable row, regardless of the size of the time window.
+struct ChartSamples {
+    let singleIndex: Int?
+    let hasScale: Bool
+
+    init(_ range: Range<Int>, valid: (Int) -> Bool) {
+        let first = range.first(where: valid)
+        hasScale = first != nil
+        if let first, !((first + 1)..<range.upperBound).contains(where: valid) {
+            singleIndex = first
+        } else {
+            singleIndex = nil
+        }
+    }
+
+    func status(_ tracker: SensorAvailabilityTracker, metric: Metric,
+                format: (Int) -> String?) -> ChartEmptyState {
+        tracker.state(for: metric, sampleCount: singleIndex != nil ? 1 : hasScale ? 2 : 0,
+                      currentValue: singleIndex.flatMap(format))
+    }
+
+    func axis(endingAt end: Date, span: TimeInterval, date: (Int) -> Date) -> ChartAxis {
+        let last = singleIndex.map(date) ?? end
+        return ChartAxis(first: last.addingTimeInterval(-span), last: last)
+    }
+}
+
+extension ChartAxis {
+    static func breaksLine(from previous: Date, to next: Date, gap: TimeInterval,
+                           restart: Bool = false) -> Bool {
+        restart || next.timeIntervalSince(previous) > gap
+    }
+}

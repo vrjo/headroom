@@ -57,6 +57,7 @@ struct ProcessPowerSnapshot {
     var gpuIntervalSeconds: Double?
     var systemTotalWatts: Double?
     var baseWatts: Double?
+    var isFresh: Bool = false
     var otherWatts: Double? { otherWatts(showing: rows.count) }
 
     func breakdown(appLimit: Int = .max) -> [PowerBreakdownRow] {
@@ -71,32 +72,36 @@ struct ProcessPowerSnapshot {
         return max(0, total - base - rows.prefix(max(0, count)).reduce(0) { $0 + $1.watts })
     }
 
-    // PSTR is the only measured system wattage. Reserve an explicit, configurable
-    // idle/display estimate. Distribute the remainder by CPU watts plus a GPU
-    // weight of one per busy second/second, shared by active clients. Neither
-    // the reserve nor the relative GPU weight is a measured hardware rail.
+    // Reserve Base first. CPU can only scale down, and GPU queue activity
+    // can claim at most 1 W of what remains. Unattributed watts stay in Other.
     static func decompose(_ energy: ProcessEnergyTracker.UpdateResult, groups: [AppGroup],
                           gpu: GPUActivitySnapshot = .init(), systemTotal: Double?,
                           fixedBase: Double = 3) -> Self {
         let total = PowerSampler.validated(systemTotal, for: "PSTR")
         let base = total.map { min($0, fixedBase.isFinite ? max(0, fixedBase) : 0) }
         var snapshot = Self(status: energy.status, measuredIntervalSeconds: energy.intervalSeconds,
-                            gpuIntervalSeconds: gpu.intervalSeconds, systemTotalWatts: total, baseWatts: base)
-        let gpuNS = gpu.nanoseconds.values.reduce(0.0) { $0 + Double($1) }
-        let interval = (gpu.intervalSeconds ?? 0) * 1e9
-        let gpuScale = gpu.status == .ready && interval > 0 ? 1 / max(interval, gpuNS) : 0
-        let cpuTotal = energy.rates.values.reduce(0.0) { $0 + $1 }
-        let weight = cpuTotal + gpuNS * gpuScale
+                            gpuIntervalSeconds: gpu.intervalSeconds, systemTotalWatts: total, baseWatts: base,
+                            isFresh: energy.isFresh)
         let budget = (total ?? 0) - (base ?? 0)
-        let scale = total == nil ? 1 : (weight > 0 ? budget / weight : 0)
+        let cpuTotal = energy.rates.values.reduce(0, +)
+        let cpuScale = total == nil ? 1 : (cpuTotal > 0 ? min(1, budget / cpuTotal) : 0)
+        let gpuNS = gpu.nanoseconds.values.reduce(0.0) { $0 + Double($1) }
+        let intervalNS = (gpu.intervalSeconds ?? 0) * 1e9
+        var gpuBudget = 0.0
+        if total != nil, gpu.status == .ready, gpuNS > 0, intervalNS.isFinite, intervalNS > 0 {
+            let remaining = max(0, budget - cpuTotal * cpuScale)
+            gpuBudget = min(remaining, min(1, gpuNS / intervalNS))
+        }
 
+        // Match the identity-keyed totals even if groups overlap.
+        var seen = Set<ProcessIdentity>()
         for group in groups {
             var children: [ProcessPowerChild] = []
             for entry in group.processes {
                 let id = entry.identity
                 let cpu = energy.rates[id]
                 let time = gpu.nanoseconds[id]
-                guard cpu != nil || time != nil else { continue }
+                guard cpu != nil || time != nil, seen.insert(id).inserted else { continue }
                 children.append(.init(process: entry, energyNJ: energy.deltasNJ[id],
                                       cpuWatts: cpu, gpuTimeNS: time))
             }
@@ -106,8 +111,8 @@ struct ProcessPowerSnapshot {
             var row = ProcessPowerRow(identity: lead.id, name: group.name, appName: nil,
                                       watts: 0, icon: group.icon, groupID: group.id,
                                       children: children, isEstimated: total != nil)
-            let gpuWeight = total == nil ? 0 : row.gpuTimeNS * gpuScale
-            row.watts = (row.measuredCPUWatts + gpuWeight) * scale
+            let gpuWatts = gpuBudget > 0 ? gpuBudget * row.gpuTimeNS / gpuNS : 0
+            row.watts = row.measuredCPUWatts * cpuScale + gpuWatts
             guard row.watts.isFinite, row.watts >= ProcessEnergyFormat.minimumVisibleWatts else { continue }
             snapshot.rows.append(row)
         }
@@ -140,10 +145,12 @@ struct ProcessEnergyTracker {
         let rates: [ProcessIdentity: Double]
         let intervalSeconds: Double?
         var deltasNJ: [ProcessIdentity: UInt64] = [:]
+        var isFresh: Bool = false
     }
 
     static let minimumInterval: TimeInterval = 0.5
     static let maximumInterval: TimeInterval = 15.0
+    static let historyMaximumInterval: TimeInterval = 45.0
     static let busyCPUThreshold: Double = 0.05
 
     private var baselines: [ProcessIdentity: Reading] = [:]
@@ -156,7 +163,8 @@ struct ProcessEnergyTracker {
         self = ProcessEnergyTracker()
     }
 
-    mutating func update(readings: [Reading], at monotonicSeconds: Double) -> UpdateResult {
+    mutating func update(readings: [Reading], at monotonicSeconds: Double,
+                         maxInterval: TimeInterval = Self.maximumInterval) -> UpdateResult {
         guard monotonicSeconds.isFinite else {
             reset()
             return cachedResult
@@ -179,6 +187,11 @@ struct ProcessEnergyTracker {
                 intervalSeconds: lostAll ? nil : cachedResult.intervalSeconds,
                 deltasNJ: cachedResult.deltasNJ.filter { alive.contains($0.key) }
             )
+            // Opening Power just after a background scan changes the allowed
+            // interval. Keep the baseline but don't publish a long history rate.
+            if let interval = cachedResult.intervalSeconds, interval > maxInterval {
+                return UpdateResult(status: .measuring, rates: [:], intervalSeconds: nil)
+            }
             return cachedResult
         }
 
@@ -190,7 +203,7 @@ struct ProcessEnergyTracker {
         }
         lastTimestamp = monotonicSeconds
         cachedResult = UpdateResult(status: .measuring, rates: [:], intervalSeconds: nil)
-        guard (Self.minimumInterval...Self.maximumInterval).contains(elapsed) else {
+        guard elapsed.isFinite, elapsed >= Self.minimumInterval, elapsed <= maxInterval else {
             zeroEnergyBusyIntervals = 0
             return cachedResult
         }
@@ -219,7 +232,8 @@ struct ProcessEnergyTracker {
         if confirmedEnergyHardware || rates.keys.contains(where: { (baselines[$0]?.energyNJ ?? 0) > 0 }) {
             confirmedEnergyHardware = true
             zeroEnergyBusyIntervals = 0
-            cachedResult = UpdateResult(status: .ready, rates: rates, intervalSeconds: elapsed, deltasNJ: deltas)
+            cachedResult = UpdateResult(status: .ready, rates: rates, intervalSeconds: elapsed,
+                                        deltasNJ: deltas, isFresh: true)
         } else if totalCPUDeltaNS / intervalNS >= Self.busyCPUThreshold {
             zeroEnergyBusyIntervals += 1
             if zeroEnergyBusyIntervals >= 2 {
