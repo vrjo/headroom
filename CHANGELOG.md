@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 (2026-12-23)
 
 - **Vertical dot hover preview:** Hovering over the menu bar dots detaches them seamlessly onto aligned vertical 0–100% load axes underneath, with a subtle bar-and-dot hover highlight, bottom metric label (`RAM`, `CPU`, `GPU`), smooth opacity ramp in both directions, reverse retract animation on exit, and a configurable speed slider (`0.05 s–0.50 s`, default `0.10 s`) in Settings — without triggering background process scans.
 - **Optically balanced menu bar spacing:** Measures gaps between visible edges, sizes readouts by digit class with a 5-second shrink hold to prevent jitter, and rounds status item length to backing pixels.

@@ -37,7 +37,7 @@ Headroom keeps real memory pressure, processor and graphics load, live wattage, 
 
 Headroom is built in pure native Swift with zero third-party dependencies and zero background monitoring daemons. Every subsystem is designed to do nothing when the window is closed and to read only the exact kernel and hardware counters it needs.
 
-| Metric | Headroom (v1.4.0, measured) |
+| Metric | Headroom (v1.4.1, measured) |
 |---|---|
 | App bundle size | **7.6 MB** (5.1 MB binary) |
 | Memory footprint, idle (`phys_footprint`) | **~37 MB** |
