@@ -55,7 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key>    <string>14.0</string>
     <!-- Reines Menüleisten-Programm: kein Dock-Symbol, kein Programmmenü. -->
     <key>LSUIElement</key>               <true/>
-    <key>NSHumanReadableCopyright</key>  <string>MIT License</string>
+    <key>NSHumanReadableCopyright</key>  <string>MIT + NO CLAUDE License (MITNC-1.0)</string>
     <key>NSSupportsAutomaticTermination</key> <false/>
     <key>NSSupportsSuddenTermination</key>    <false/>
 </dict>

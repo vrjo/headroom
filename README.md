@@ -8,10 +8,10 @@
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
-[![App Size](https://img.shields.io/badge/App-7.6%20MB-blue?style=for-the-badge)](../../releases/latest)
+[![App Size](https://img.shields.io/badge/App-6.2%20MB-blue?style=for-the-badge)](../../releases/latest)
 [![Memory](https://img.shields.io/badge/Footprint-~37%20MB-blue?style=for-the-badge)](#lightweight-by-design)
 [![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.2%25-blue?style=for-the-badge)](#lightweight-by-design)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-MITNC--1.0-blue?style=for-the-badge)](LICENSE)
 
 Native Swift · Zero third-party dependencies · 0.2% idle CPU · Local-only history · Zero networking code
 
@@ -39,7 +39,7 @@ Headroom is built in pure native Swift with zero third-party dependencies and ze
 
 | Metric | Headroom (v1.4.0, measured) |
 |---|---|
-| App bundle size | **7.6 MB** (5.1 MB binary) |
+| App bundle size | **6.2 MB** (5.1 MB binary) |
 | Memory footprint, idle (`phys_footprint`) | **~37 MB** |
 | CPU usage, window closed | **0.2%** |
 | Wakeups, window closed | **< 1 every 2 seconds** |
@@ -53,7 +53,7 @@ Headroom is built in pure native Swift with zero third-party dependencies and ze
 How Headroom stays light:
 
 - **No charting library:** Every chart renders directly in a single `Canvas` pass instead of instantiating a view hierarchy per data point.
-- **No idle animation loops:** The interface has zero continuous background timers or 60 fps shaders. Hover animations run only during the brief drop/retract transition (default 0.20 s) and release their window completely when dismissed.
+- **No idle animation loops:** The interface has zero continuous background timers or 60 fps shaders. Hover animations run only during the brief drop/retract transition (default 0.10 s) and release their window completely when dismissed.
 - **Downsampled app icons:** App icons are redrawn once at 20 pt and the large originals are discarded immediately.
 - **Targeted IORegistry reads:** Reading only the single required driver key takes ~0.28 ms instead of constructing full property dictionaries.
 - **Separated scan cadences:** Full process scans run every 30 s with the window closed (every 3 s while open). The 1-second tick reads lightweight hardware counters only.
@@ -152,7 +152,7 @@ How Headroom stays light:
 </p>
 
 - **Three independent load dots (RAM, CPU, GPU):** Grouped inside a single compact menu bar item alongside Power, Battery, Temperature and Fans. Each dot shifts smoothly from cyan to red with load; a hollow RAM dot indicates active swapping, and a muted grey GPU dot indicates unavailable driver readings.
-- **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Adjust the drop/retract speed from `0.05 s` to `0.50 s` (default `0.20 s`) in Settings — with zero background process scans triggered by hovering.
+- **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Adjust the drop/retract speed from `0.05 s` to `0.50 s` (default `0.10 s`) in Settings — with zero background process scans triggered by hovering.
 - **Optically balanced menu bar spacing:** Gaps are measured between visible edges rather than padded cells, and readouts size dynamically by digit class (`8W` / `88W` / `888W`, `8%` / `88%` / `100%`) with a 5-second shrink hold. Fine-tune Item spacing (default `7 pt`) and Dot spacing (default `2 pt`) in Settings.
 - **Synced menu bar and tab order:** Drag rows smoothly in **Settings -> Menu Bar** (with a static insertion line and arrow buttons) to reorder all 7 metrics. Default order is **Power, RAM, CPU, GPU, Battery, Temp, Fans**, synced across the menu bar, tabs, horizontal trackpad swipe and VoiceOver.
 - **Zero data collection:** Headroom contains no networking code — not disabled, completely absent. Verify it yourself: `grep -r URLSession Sources/` returns nothing.
@@ -321,7 +321,7 @@ Issues and pull requests are welcome. The codebase is ~17,100 lines of dependenc
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT + NO CLAUDE License (MITNC-1.0) — see [LICENSE](LICENSE).
 
 ---
 

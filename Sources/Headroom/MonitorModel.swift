@@ -169,7 +169,7 @@ enum DotHoverAnimation {
     static let key = "dotHoverAnimationDuration"
     static let range: ClosedRange<Double> = 0.05...0.50
     static let step: Double = 0.05
-    static let initial: Double = 0.20
+    static let initial: Double = 0.10
 
     static func normalized(_ value: Double) -> Double {
         guard value.isFinite else { return initial }
