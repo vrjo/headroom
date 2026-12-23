@@ -4,7 +4,7 @@
 
 # Headroom
 
-**An ultra-lightweight native macOS menu bar system monitor for Apple Silicon — real memory pressure, CPU, GPU, power, battery, thermals and fans.**
+**Native macOS menu bar system monitor for Apple Silicon: memory pressure, CPU, GPU, power, battery, thermals and fans.**
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
@@ -15,27 +15,25 @@
 
 Native Swift · Zero third-party dependencies · 0.2% idle CPU · Local-only history · Zero networking code
 
-[Overview](#why-headroom) · [Lightweight by Design](#lightweight-by-design) · [Features](#features) · [Installation](#installation) · [Data Sources](#where-the-numbers-come-from) · [FAQ](#faq)
+[Overview](#overview) · [Lightweight by Design](#lightweight-by-design) · [Features](#features) · [Installation](#installation) · [Data Sources](#where-the-numbers-come-from) · [FAQ](#faq)
 
 <br>
 
-<img src="assets/screenshots/hero.png" width="900" alt="Headroom showing CPU, RAM and Power views side by side">
+<img src="assets/screenshots/hero.png" width="900" alt="Headroom showing RAM, Power and Battery views side by side">
 
 </div>
 
 ---
 
-## Why Headroom
+## Overview
 
-macOS hides the one number that actually determines whether your Mac feels slow: real memory pressure. Multi-process apps scatter their footprint across dozens of helper processes, and short-lived spikes vanish the moment they end.
-
-Headroom keeps real memory pressure, processor and graphics load, live wattage, battery history, chip temperature and fan speeds directly in your menu bar — engineered from the ground up to stay virtually invisible to your CPU and battery while recording continuous local history, grouping apps automatically and surfacing steady memory leaks.
+Headroom reads macOS memory pressure (`kern.memorystatus_vm_pressure_level`), CPU load, rootless Apple Silicon GPU activity (`AGXDeviceUserClient`), SMC system and adapter wattage, battery history, chip temperatures and fan speeds directly from kernel and hardware interfaces. Multi-process apps are grouped by `.app` bundle and responsibility chain, and all metrics are recorded locally for time-scrubbing inspection and linear-regression memory leak detection.
 
 ---
 
 ## Lightweight by Design
 
-Headroom is built in pure native Swift with zero third-party dependencies and zero background monitoring daemons. Every subsystem is designed to do nothing when the window is closed and to read only the exact kernel and hardware counters it needs.
+Written in native Swift with zero third-party dependencies and no background monitoring daemon. When the window is closed, polling is limited to lightweight hardware counters and 30 s process scans.
 
 | Metric | Headroom (v1.4.2, measured) |
 |---|---|
