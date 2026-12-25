@@ -30,6 +30,18 @@ extension MemorySample {
 
     // Launch, wake and clock rollback split every curve on the shared time axis.
     var startsChartSegment: Bool { fanBreakBefore == true }
+
+    func hasChartReading(for metric: Metric) -> Bool {
+        switch metric {
+        case .ram: return vmAvailable
+        case .cpu: return cpuPercent?.isFinite == true
+        case .gpu: return chartGPUPercent != nil
+        case .energy: return watts != nil
+        case .thermal: return cpuTemperature != nil || gpuTemperature != nil
+        case .fans: return fanReading.peak != nil
+        case .battery: return false // Separate charge history.
+        }
+    }
 }
 
 /// MemorySample's legacy nonoptional GPU field decodes invalid readings as zero.
@@ -442,7 +454,12 @@ final class MonitorModel: ObservableObject {
             defaults.set(metric.rawValue, forKey: "metric")
             syncListHeightForActiveMetric()
             syncChargeLimitVisibility()
-            let hadScanFailure = lastProcessScanFailed
+            // The six system tabs share one clock. Battery uses its own history.
+            if !pinned || metric == .battery || oldValue == .battery {
+                releaseTimeline()
+            } else if metric != .ram {
+                timeline = nil
+            }
             updateThermalPolling()
             refreshFans()
             if isMainSurfaceVisible {
@@ -452,12 +469,7 @@ final class MonitorModel: ObservableObject {
                 updateVisibleGroups(from: groups)
                 syncVisibilityGatedTracking(refreshIfActive: false)
             }
-            // The tab change itself may have triggered the first failed scan.
-            if pinned, metric.showsProcesses, oldValue.showsProcesses, hadScanFailure || lastProcessScanFailed {
-                if metric == .ram { refreshTimeline() }
-            } else {
-                releaseTimeline()
-            }
+            if pinned, metric == .ram { refreshTimeline() }
         }
     }
 
@@ -540,6 +552,15 @@ final class MonitorModel: ObservableObject {
     }
 
     var pinnedIndex: Int? { pinned ? inspectedSampleIndex : nil }
+
+    /// Keep a system timestamp intact when a single sensor missed that sample.
+    /// The chart and header show a gap, but switching back restores the reading.
+    var chartInspection: Inspection<Date> {
+        inspection.resolve { time in
+            guard let index = inspectedSampleIndex, history[index].hasChartReading(for: metric) else { return nil }
+            return time
+        }
+    }
 
     var ramTimelineInspection: Inspection<TimelineState> {
         inspection.resolve { _ in timeline }
@@ -1592,7 +1613,7 @@ final class MonitorModel: ObservableObject {
 
     /// Vorschau beim Zeigen auf das Diagramm. Ein festgehaltener Zeitpunkt hat Vorrang.
     func inspect(_ state: Inspection<Date>) {
-        guard !pinned else { return }
+        guard metric != .battery, !pinned else { return }
         let enteringHistory = inspection.allowsQuit && !state.allowsQuit
         inspection = state
         if enteringHistory {
@@ -1603,13 +1624,41 @@ final class MonitorModel: ObservableObject {
     }
 
     func togglePin(_ state: Inspection<Date>) {
+        guard metric != .battery else { return }
         if pinned {
             releaseTimeline()
         } else if !state.allowsQuit {
             inspect(state)
             pinned = true
-            if metric == .ram { programsExpanded = true }
         }
+    }
+
+    /// Use strict neighbors, including from an arbitrary gap or an expired pin.
+    /// Never extrapolate the sampling interval or wrap at either end.
+    private func inspectionNeighbor(by offset: Int) -> Int? {
+        guard pinned, metric != .battery, offset == -1 || offset == 1 else { return nil }
+        let time: Date
+        switch inspection {
+        case .live: return nil
+        case .historical(let stamp, _), .unobserved(let stamp): time = stamp
+        }
+        var index = ChartAxis.lowerBound(time, range: history.indices) { history[$0].time }
+        if offset < 0 {
+            index -= 1
+        } else {
+            while index < history.count && history[index].time == time { index += 1 }
+        }
+        return history.indices.contains(index) ? index : nil
+    }
+
+    func canStepInspection(by offset: Int) -> Bool {
+        inspectionNeighbor(by: offset) != nil
+    }
+
+    func stepInspection(by offset: Int) {
+        guard let index = inspectionNeighbor(by: offset) else { return }
+        inspection = selection(at: index)
+        if metric == .ram { refreshTimeline() }
     }
 
     private func selection(at index: Int?) -> Inspection<Date> {

@@ -47,8 +47,8 @@ struct ReturnToLivePill: View {
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Nebula.ink)
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
+            .padding(.horizontal, 9)
+            .frame(height: 22)
             .background(Capsule().fill(Color.white.opacity(0.12)))
             .contentShape(Capsule())
         }

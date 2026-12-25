@@ -89,18 +89,8 @@ jobs:
           fi
           swift --version
 
-      - name: Tests (isoliertes Home, keine übersprungenen Lifecycle-Tests)
-        shell: bash
-        run: |
-          set -euo pipefail
-          TEST_HOME="$(mktemp -d)"
-          trap 'rm -rf "$TEST_HOME"' EXIT
-          HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" HEADROOM_SNAPSHOTS="$TEST_HOME/shots" \
-            swift test 2>&1 | tee /tmp/swift-test.log
-          if grep -E "Test Case '-\[HeadroomTests\.(MonitorLifecycleTests|HistoryPipelineTests|LightweightTests|MetricPreferencesTests|ProcessEnergyTests).*skipped" /tmp/swift-test.log; then
-            echo "Fehler: Erforderliche Lifecycle-/Verlaufs-Tests wurden übersprungen." >&2
-            exit 1
-          fi
+      - name: Modell- und Bildtests mit getrennten Testdaten
+        run: ./test.sh
 
       - name: Abbild bauen
         env:

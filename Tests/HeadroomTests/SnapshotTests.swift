@@ -198,7 +198,7 @@ final class SnapshotTests: XCTestCase {
             XCTAssertNotEqual(selected.used, model.sample.used)
             XCTAssertEqual(selected.level, .critical)
             XCTAssertEqual(selected.swapRate, 24 * 1_048_576)
-            // Check the three header lines, the held timestamp over the chart, and that
+            // Check the held time in the header, the RAM totals over the chart, and that
             // switching a hosted PopoverView from live RAM to historical RAM renders historical
             // rows with zero Quit / Quit all accessibility controls.
             XCTAssertFalse(model.allowsProcessActions)
@@ -210,7 +210,23 @@ final class SnapshotTests: XCTestCase {
             let ramHeld = try render(PopoverView(model: model), name: "ram-held", into: output)
             XCTAssertEqual(ramHeld, baseline)
             try verifyHostedReadOnlyTransition(model: model, historicalIndex: 60)
-            model.togglePin(at: nil)
+            for metric in [Metric.cpu, .gpu, .energy, .thermal, .fans, .ram] {
+                model.metric = metric
+                XCTAssertEqual(model.pinnedIndex, 60)
+                XCTAssertFalse(model.allowsProcessActions)
+                let size = try render(PopoverView(model: model, floating: true),
+                                      name: metric.rawValue + "-held-floating", into: output)
+                XCTAssertEqual(size, baseline, metric.rawValue)
+            }
+            model.programsExpanded = false
+            let closed = try render(PopoverView(model: model), name: "ram-held-collapsed", into: output)
+            model.stepInspection(by: -1)
+            XCTAssertEqual(model.pinnedIndex, 59)
+            XCTAssertFalse(model.programsExpanded)
+            model.releaseTimeline()
+            let live = try render(PopoverView(model: model), name: "ram-live-collapsed", into: output)
+            XCTAssertEqual(closed, live)
+            model.programsExpanded = true
 
             model.metric = .fans
             let recorded = model.fanHistory
@@ -374,23 +390,34 @@ final class SnapshotTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         window.setContentSize(NSSize(width: 384, height: max(host.intrinsicContentSize.height, 400)))
 
+        // Use the seeded overlapping group even if the host denies process enumeration.
+        // Keep timer-driven scans successful during the off-screen run loop as well.
+        let readRecords = model.scanner.readRecords
+        model.scanner.readRecords = { [] }
+        defer { model.scanner.readRecords = readRecords }
+        let safari = AppGroup(id: "com.apple.Safari", name: "Safari", processes: [
+            ProcessEntry(identity: .init(pid: 200_001, startedAtMicroseconds: 1), name: "Safari",
+                         path: "", footprint: 600_000_000, cpuPercent: 0, uid: getuid(), ppid: 1, killable: true)
+        ])
         // 1. Live mode allows actions and renders live rows.
         model.releaseTimeline()
+        model.finishProcessScan([safari], at: Date())
         XCTAssertTrue(model.allowsProcessActions)
+        XCTAssertTrue(model.canTerminate(safari))
+        XCTAssertEqual(model.visibleGroups.first?.id, safari.id)
         let livePNG = try snapshotBytes(host)
         let liveSize = host.intrinsicContentSize
 
         // 2. Pin historical RAM snapshot on the SAME NSHostingView -> switches from ram-live
         // to ram-history with overlapping ID (com.apple.Safari) and exited app, no height jump.
+        model.finishProcessScan([safari], at: Date())
         model.togglePin(at: historicalIndex)
         XCTAssertFalse(model.allowsProcessActions)
-        if let firstKillable = model.groups.first(where: \.killable) {
-            XCTAssertFalse(model.canTerminate(firstKillable))
-        }
+        XCTAssertFalse(model.canTerminate(safari))
         guard case .historical(_, let state) = model.ramTimelineInspection else {
             return XCTFail("Expected historical RAM inspection")
         }
-        XCTAssertTrue(state.rows.contains { $0.id == "com.apple.Safari" && $0.bytes == 9_500_000_000 })
+        XCTAssertTrue(state.rows.contains { $0.id == "com.apple.Safari" && $0.bytes == 9_500_000_000 && !$0.isGone })
         XCTAssertTrue(state.rows.contains { $0.id == "com.example.exited" && $0.isGone })
         let historyPNG = try snapshotBytes(host)
         XCTAssertNotEqual(livePNG, historyPNG, "Hosted PopoverView must visually switch from live to historical RAM rows")

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.3 (2026-12-25)
+
+**Compare a spike across six charts.** Click a point on a chart or choose **Hold latest**, then switch between RAM, CPU, GPU, Power, Temp and Fans. The selected time stays visible to the second while recording continues. Battery uses its own timeline.
+
+- **Step through readings.** Use the arrows to check the samples before and after a spike. The controls and **Return to Live** remain available when the list is collapsed.
+- **See what was recorded.** A missing sensor reading affects only its own chart. Recording gaps stay visible across charts. Historical program lists are read-only and use the closest eligible recording.
+- **Work from the keyboard.** Use **⌘L** to hold or release a reading, **←** and **→** to step, **⌘1** through **⌘7** to select tabs in their current order and **Esc** to return to live readings. Open **?** for the shortcut guide.
+- **Select a point directly.** The chart uses the position of the click, even when there was no prior hover. The memory guide shows an unavailable reading as a dash.
+- **Improve test coverage.** Rendering checks now run separately from model tests so existing history cannot hide untested states.
+
+**Installation** · Download `Headroom-1.4.3.dmg` for macOS 14 or later on Apple silicon. The image is ad hoc signed and has no Apple notarisation. See the [installation instructions](https://github.com/vrjo/headroom/blob/v1.4.3/README.md#installation) for the first launch and the upgrade warning for older fan helpers. The optional Charge Limit feature requires macOS 27 or later. A SHA-256 checksum is included below.
+
 ## 1.4.2 (2026-12-23)
 
 - **Charge Limit safety & macOS 27 gating:** Restricts Charge Limit activation and helper installation to macOS 27+ (showing `Requires macOS 27` on older versions while keeping disable/restore reachable for existing installations). Separates helper updates from limit changes so updating Headroom never overwrites an active target (e.g. 80%) with the default 60%, locks the slider while restoring, and revalidates confirmed limits on external changes while Battery is open.

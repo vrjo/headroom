@@ -49,7 +49,6 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
     private var counted = false
 
     private var globalClickMonitor: Any?
-    private var localKeyMonitor: Any?
     private var spaceObserver: NSObjectProtocol?
 
     /// Wird beim Öffnen gesetzt, damit der Menüleisten-Knopf hervorgehoben bleibt,
@@ -323,13 +322,6 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
             Task { @MainActor in self.close() }
         }
 
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53 else { return event }   // Esc
-            guard let self else { return event }
-            Task { @MainActor in self.close() }
-            return nil
-        }
-
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil, queue: .main
@@ -341,12 +333,10 @@ final class TransientPanel: NSObject, ObservableObject, NSWindowDelegate {
 
     private func removeMonitors() {
         if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
-        if let localKeyMonitor { NSEvent.removeMonitor(localKeyMonitor) }
         if let spaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
         }
         globalClickMonitor = nil
-        localKeyMonitor = nil
         spaceObserver = nil
     }
 
@@ -396,7 +386,41 @@ final class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     private var swipe = TabSwipe()
 
+    private func navigate(_ event: NSEvent) -> Bool {
+        guard attachedSheet == nil, !(firstResponder is NSTextView),
+              NSEvent.pressedMouseButtons == 0 else { return false }
+        let model = MonitorModel.shared
+        guard let action = PanelNavigation.resolve(
+            key: event.keyCode, characters: event.charactersIgnoringModifiers,
+            modifiers: event.modifierFlags, page: model.page, pinned: model.pinned,
+            confirming: model.confirmingQuitAll, order: model.metricOrder
+        ) else { return false }
+
+        // Repeat only a step, never a toggle or an additional dismissal.
+        if event.isARepeat, event.keyCode != 123, event.keyCode != 124 { return true }
+        switch action {
+        case .back: model.page = .main
+        case .cancelQuit: model.confirmingQuitAll = false
+        case .hold:
+            guard model.metric != .battery else { return false }
+            if model.inspection.allowsQuit {
+                model.togglePin(at: model.history.indices.last)
+            } else {
+                model.togglePin(model.inspection)
+            }
+        case .live: model.releaseTimeline()
+        case .dismissPopover:
+            guard TransientPanel.shared.window === self else { return false }
+            TransientPanel.shared.close()
+        case .select(let metric):
+            if model.metric != metric { model.metric = metric }
+        case .step(let offset): model.stepInspection(by: offset)
+        }
+        return true
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, navigate(event) { return }
         if event.type == .scrollWheel,
            MonitorModel.shared.page == .main,
            let step = swipe.step(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,

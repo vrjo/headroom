@@ -2,6 +2,45 @@ import XCTest
 @testable import Headroom
 
 final class ChartEmptyStateTests: XCTestCase {
+    func testPointerRespectsRecordedTimesRestartsAndInsetBounds() {
+        let origin = Date(timeIntervalSince1970: 3600)
+        let axis = ChartAxis(first: origin, last: origin.addingTimeInterval(100))
+        let times = [0, 20, 30, 40, 50, 60, 100].map { origin.addingTimeInterval(Double($0)) }
+        // A non-zero start also exercises battery slices. One point per second.
+        func hit(_ x: CGFloat?) -> Inspection<Int> {
+            axis.inspection(x, width: 100, range: 1..<times.count, gap: 20,
+                            restart: { $0 == 3 }, date: { times[$0] })
+        }
+        XCTAssertTrue(hit(nil).allowsQuit)
+        for x: CGFloat in [-34, 0, 15, 25, 30, 35, 40, 45, 50, 55, 80] {
+            switch x {
+            case 25, 30:
+                guard case .historical(times[2], 2) = hit(x) else { return XCTFail() }
+            case 40:
+                guard case .historical(times[3], 3) = hit(x) else { return XCTFail() }
+            case 45, 50:
+                guard case .historical(times[4], 4) = hit(x) else { return XCTFail() }
+            case 55:
+                guard case .historical(times[5], 5) = hit(x) else { return XCTFail() }
+            default:
+                let target = origin.addingTimeInterval(max(x, 0))
+                guard case .unobserved(target) = hit(x) else {
+                    return XCTFail("An empty part of the plot must keep its own bounded time at x=\(x)")
+                }
+            }
+        }
+        let narrowBreak = axis.inspection(3.5, width: 10, range: times.indices, gap: 20,
+                                          restart: { $0 == 3 }, date: { times[$0] })
+        guard case .unobserved(origin.addingTimeInterval(35)) = narrowBreak else { return XCTFail() }
+        guard case .historical(times[6], 6) = hit(105) else { return XCTFail() }
+        guard case .unobserved(origin) = hit(.nan) else { return XCTFail() }
+        let empty = axis.inspection(50, width: 100, range: 0..<0, gap: 10) { _ in
+            XCTFail("Empty charts must not access the series")
+            return origin
+        }
+        guard case .unobserved(origin.addingTimeInterval(50)) = empty else { return XCTFail() }
+    }
+
     func testAllTabsCountOnlyUsableSamplesAndReserveScaleUntilKnown() {
         let tracker = SensorAvailabilityTracker()
         let empty = ChartSamples(0..<4) { _ in false }
@@ -29,11 +68,11 @@ final class ChartEmptyStateTests: XCTestCase {
     func testSingleReadingAtRightAndRealSpanAfterSecondReading() {
         let start = Date(timeIntervalSince1970: 1000)
         func date(_ i: Int) -> Date { start.addingTimeInterval(Double(i) * 5) }
-        let one = ChartSamples(0..<4) { $0 == 1 }
-        let single = one.axis(endingAt: date(3), span: 100, date: date)
+        let single = ChartAxis(endingAt: date(1), span: 100)
         XCTAssertEqual(single.x(date(1), width: 200), 200)
-        let two = ChartSamples(0..<4) { $0 >= 2 }
-        let axis = two.axis(endingAt: date(3), span: 100, date: date)
+        // The first dot moves with elapsed time even if this sensor stops reporting.
+        let axis = ChartAxis(endingAt: date(3), span: 100)
+        XCTAssertEqual(axis.x(date(1), width: 200), 180)
         XCTAssertEqual(axis.x(date(2), width: 200), 190)
         XCTAssertEqual(axis.x(date(3), width: 200), 200)
         XCTAssertFalse(ChartAxis.breaksLine(from: date(2), to: date(3), gap: 5))

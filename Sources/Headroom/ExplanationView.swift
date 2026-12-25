@@ -3,10 +3,17 @@ import SwiftUI
 /// Deliberately its own page rather than part of the main surface: this is read once,
 /// and after that it is only in the way.
 struct ExplanationView: View {
-    /// Der aktuelle Messwert — die erste Antwort rechnet mit den Zahlen dieses Macs statt
-    /// mit einem Beispiel, das auf jedem anderen falsch wäre.
+    /// The memory explanation uses this Mac’s current reading.
     let sample: MemorySample
     let back: () -> Void
+
+    private var memorySummary: String {
+        guard sample.vmAvailable else {
+            return "The current memory reading is unavailable. Headroom shows a dash until it has a reading."
+        }
+        return "Your Mac is using **\(ByteFormat.string(sample.used))** of \(ByteFormat.string(sample.total)) " +
+            "(\(Int(sample.usedPercent.rounded()))%). Headroom shows **\(Int(sample.pressurePercent.rounded()))% pressure**."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -16,34 +23,31 @@ struct ExplanationView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Topic(
+                            title: "How do I compare a spike across charts?",
+                            text: """
+                            Hover to preview a reading. **Click the spike** or choose **Hold latest**, then switch tabs to compare the same moment. Recording continues. Opening Battery ends the comparison because it uses a separate timeline.
+
+                            Program lists show the closest available recording. A gap means there was no reading at that time.
+                            """
+                        )
+                        HistoryShortcuts()
+                    }
+
                     Topic(
-                        title: "Why is pressure so much lower than memory used?",
+                        title: "Why can memory use be high while pressure is low?",
                         text: """
-                        These are two different quantities, and they almost always sit \
-                        far apart.
+                        \(memorySummary)
 
-                        **Used** is everything currently in use — right now \
-                        \(Int(sample.usedPercent.rounded())) %, \(ByteFormat.string(sample.used)) of \
-                        \(ByteFormat.string(sample.total)). **Pressure** is at \
-                        \(Int(sample.pressurePercent.rounded())) %.
-
-                        **Pressure** is only the part the system can no longer take \
-                        back: wired memory that cannot be paged out, plus compressed \
-                        memory. Everything else — cached files, anything still \
-                        compressible — is occupied but available again the instant a \
-                        program needs it.
-
-                        That is why the indicator can stay green with most of the \
-                        memory in use. It is not a fault but the normal state: macOS \
-                        deliberately keeps memory full, because unused memory is wasted \
-                        memory. Activity Monitor behaves exactly the same way.
+                        **Used** includes app memory that macOS can compress when it needs space. Headroom calculates **pressure** from wired and compressed memory as a share of installed RAM. The two percentages measure different things.
                         """
                     )
 
                     Topic(
                         title: "What do the three dots mean?",
                         text: """
-                        **RAM** shows wired and compressed memory as a share of installed RAM. System warnings and active swap can raise the colour to amber or red. A hollow centre means active swap.
+                        **RAM** reflects memory pressure. System warnings and active swap can turn the dot amber or red. A hollow centre means active swap.
 
                         **CPU** and **GPU** show their own smoothed utilisation. Each dot goes from cyan through green and yellow to red. A grey GPU dot means the reading is unavailable. Click a dot to open its tab.
                         """
@@ -111,7 +115,7 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "What do the colours mean?",
+                        title: "What do the RAM chart colours mean?",
                         text: """
                         The colour is not computed here. It comes straight from the \
                         kernel — the very value macOS itself uses to decide whether it \
@@ -177,7 +181,7 @@ struct ExplanationView: View {
                     )
 
                     Topic(
-                        title: "What colours CPU and GPU?",
+                        title: "What sets the CPU and GPU chart colours?",
                         text: """
                         The thermal state of the machine — the system's own judgement, \
                         not a threshold invented here. Amber means the Mac is getting \
@@ -186,24 +190,42 @@ struct ExplanationView: View {
                         thermal state is shown separately in the temperature view.
                         """
                     )
-
-                    Topic(
-                        title: "Going back in time",
-                        text: """
-                        Point at the chart and the list below shows the state at that \
-                        moment, reordered by what each program used then — including \
-                        programs that have since quit, marked accordingly. Click to hold \
-                        the moment so you can move the pointer down to the list; click \
-                        again to return to live.
-                        """
-                    )
                 }
+                .padding(.trailing, 10)
                 .padding(.bottom, 8)
             }
-            .scrollIndicators(.never)
+            .scrollIndicators(.visible)
+            .scrollIndicatorsFlash(onAppear: true)
         }
         .padding(18)
         .frame(width: 384, height: FloatingWindow.clampedSecondaryHeight(preferred: 600))
+    }
+}
+
+/// Pair each shortcut with its action so VoiceOver reads them together.
+private struct HistoryShortcuts: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            shortcut("⌘L", "Command L", "Hold the preview or latest sample")
+            shortcut("←   →", "Left and right arrow keys", "Step through held readings")
+            shortcut("⌘1–⌘7", "Command 1 to Command 7", "Select a tab from left to right")
+            shortcut("Esc", "Escape", "Return to Live")
+        }
+    }
+
+    private func shortcut(_ keys: String, _ spoken: String, _ action: String) -> some View {
+        HStack(spacing: 10) {
+            Text(keys)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Nebula.ink)
+                .frame(width: 56, height: 20)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+            Text(action)
+                .font(.system(size: 12))
+                .foregroundStyle(Nebula.body)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(spoken), \(action)")
     }
 }
 

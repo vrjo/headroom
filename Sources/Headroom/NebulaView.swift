@@ -16,7 +16,6 @@ struct NebulaSurface: View {
     /// Titelleiste.
     var floating = false
     let explain: () -> Void
-    @State private var batteryHoverIndex: Int?
 
     var body: some View {
         content
@@ -111,24 +110,19 @@ struct NebulaSurface: View {
             }
             .padding(.bottom, 12)
 
-            Header(model: model, chargeLimit: model.chargeLimit, batteryHoverIndex: $batteryHoverIndex)
+            Header(model: model, chargeLimit: model.chargeLimit)
 
             // Alle drei Ansichten teilen sich Abschnittskopf und Regionshöhe —
             // deshalb behält das Fenster beim Umschalten exakt seine Größe.
-            SectionHeader(
-                title: sectionTitle,
-                subtitle: sectionCount,
-                expanded: $model.programsExpanded
-            )
+            HStack(spacing: 10) {
+                SectionHeader(title: sectionTitle, subtitle: sectionCount, expanded: $model.programsExpanded)
+                if model.metric != .battery {
+                    InspectionControls(model: model)
+                }
+            }
             .padding(.top, 10)
             if model.programsExpanded {
-                ProgramList(
-                    model: model,
-                    returnToLive: {
-                        batteryHoverIndex = nil
-                        model.releaseTimeline()
-                    }
-                ).padding(.top, 6)
+                ProgramList(model: model).padding(.top, 6)
             }
 
             Footer(model: model, explain: explain).padding(.top, 16)
@@ -153,6 +147,7 @@ private struct MetricSwitcher: View {
         HStack(spacing: 1) {
             ForEach(model.metricOrder) { metric in
                 let selected = model.metric == metric
+                let shortcut = model.metricOrder.firstIndex(of: metric).map { " (⌘\($0 + 1))" } ?? ""
                 Button {
                     if !selected { model.metric = metric }
                 } label: {
@@ -167,7 +162,7 @@ private struct MetricSwitcher: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .help("Show \(metric.label)")
+                .help("Show \(metric.label)\(shortcut)")
             }
         }
         .padding(2)
@@ -258,22 +253,27 @@ private struct Aurora: View {
 private struct Header: View {
     @ObservedObject var model: MonitorModel
     @ObservedObject var chargeLimit: ChargeLimitController
-    @Binding var batteryHoverIndex: Int?
+    @State private var batteryInspection: Inspection<Date> = .live
 
-    /// Welcher Punkt gerade gilt: festgehalten oder überfahren.
+    private var inspection: Inspection<Date> {
+        model.metric == .battery ? batteryInspection : model.chartInspection
+    }
+
     private var index: Int? {
-        model.metric == .battery ? batteryHoverIndex : model.inspectedSampleIndex
+        guard case .historical(let time, _) = inspection else { return nil }
+        if model.metric == .battery {
+            let points = model.chargeHistory.points
+            return ChartAxis.index(at: time, range: points.indices) { points[$0].date }
+        }
+        return model.inspectedSampleIndex
     }
 
     private var isUnobserved: Bool {
-        guard model.metric != .battery else { return false }
-        if case .unobserved = model.inspection { return true }
-        return false
+        !inspection.allowsQuit && index == nil
     }
 
     private var inspectedDate: Date? {
-        guard model.metric != .battery else { return nil }
-        switch model.inspection {
+        switch inspection {
         case .live: return nil
         case .historical(let time, _), .unobserved(let time): return time
         }
@@ -298,11 +298,13 @@ private struct Header: View {
                 case .fans:
                     let reading: FanReading? = isUnobserved ? nil : (index == nil ? model.currentFanReading : shown.fanReading)
                     let count = model.currentFanReading?.expectedFanCount
-                    if count == 0 {
+                    if count == 0, inspection.allowsQuit {
                         value("—", "", "NO FANS", Nebula.body)
                     } else {
                         fanValue(reading?.first, "FAN 1", Nebula.pClusterCurve)
-                        if count != 1 { fanValue(reading?.second, "FAN 2", FanTrace.secondColor) }
+                        if count != 1 || reading?.second != nil {
+                            fanValue(reading?.second, "FAN 2", FanTrace.secondColor)
+                        }
                     }
                 case .ram:
                     if isUnobserved || !shown.vmAvailable {
@@ -351,28 +353,27 @@ private struct Header: View {
                         value(roundedValue(liveGPUTemperature), "°", "GPU", usedTone)
                     }
                 case .battery:
-                    let charge = selectedCharge?.p ?? model.battery.charge
+                    let charge = inspection.allowsQuit ? model.battery.charge : selectedCharge?.p
                     value(
                         charge.map { "\(Int($0.rounded()))" } ?? "—",
                         charge == nil ? "" : "%",
                         "CHARGE",
                         accent
                     )
-                    if let health = model.battery.health {
-                        value("\(Int(health.rounded()))", "%", "HEALTH", usedTone)
+                    if !isUnobserved, let health = model.battery.health {
+                        value("\(Int(health.rounded()))", "%", inspection.allowsQuit ? "HEALTH" : "LIVE HEALTH", usedTone)
                     }
                 }
 
                 Spacer(minLength: 0)
 
-                if model.metric == .fans {
+                if model.metric == .fans, !isUnobserved {
                     VStack(alignment: .trailing, spacing: 5) {
                         Image(systemName: "fanblades.fill")
                             .font(.system(size: 24))
                             .accessibilityLabel("Fans")
-                        if let time = inspectedDate {
-                            let stamp = time.formatted(date: .omitted, time: .standard)
-                            Text(model.pinned ? "Held · \(stamp)" : stamp)
+                        if let stamp = historyStamp {
+                            Text(stamp)
                                 .font(.system(size: 10).monospacedDigit())
                         }
                     }
@@ -384,6 +385,10 @@ private struct Header: View {
                         if isUnobserved || (model.metric == .ram && !shown.vmAvailable) {
                             Circle().fill(Nebula.mute).frame(width: 6, height: 6)
                             Text("No data")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Nebula.body)
+                        } else if model.metric == .battery, !inspection.allowsQuit {
+                            Text("Charge history")
                                 .font(.system(size: 13))
                                 .foregroundStyle(Nebula.body)
                         } else {
@@ -415,23 +420,24 @@ private struct Header: View {
             Group {
                 if model.metric == .fans {
                     FanTrace(points: model.fanHistory, historyPointInterval: model.historyPointInterval,
-                             marker: index, inspection: model.inspection, pinned: model.pinned,
-                             inspect: model.inspect, togglePin: model.togglePin,
+                             marker: index, inspection: inspection, pinned: model.pinned,
+                             inspect: { if model.metric == .fans { model.inspect($0) } },
+                             togglePin: { if model.metric == .fans { model.togglePin($0) } },
                              sensorAvailability: model.sensorAvailability)
                 } else if model.metric == .thermal {
                     ThermalTrace(model: model, marker: index)
                 } else {
-                    Trace(model: model, batteryHoverIndex: $batteryHoverIndex, marker: index)
+                    Trace(model: model, batteryInspection: $batteryInspection, marker: index)
                 }
             }
             .frame(height: 204)
-            .onChange(of: model.metric) { _, _ in batteryHoverIndex = nil }
-            .onChange(of: model.pinned) { _, pinned in if !pinned { batteryHoverIndex = nil } }
+            .onChange(of: model.metric) { _, _ in batteryInspection = .live }
+            .onChange(of: model.batteryHistorySpan) { _, _ in batteryInspection = .live }
             .overlay(alignment: .topLeading) {
                 if model.metric == .energy, model.history.contains(where: { $0.watts != nil }) {
                     scaleLabel(String(Int(model.chartTop)) + " W")
-                } else if model.metric == .ram, let stamp = historyStamp {
-                    scaleLabel(stamp).allowsHitTesting(false)
+                } else if model.metric == .ram, index != nil {
+                    scaleLabel(memoryUsage)
                 }
             }
         }
@@ -447,6 +453,7 @@ private struct Header: View {
             .padding(.vertical, 1)
             .background(Nebula.label, in: Capsule())
             .padding(.top, 2)
+            .allowsHitTesting(false)
     }
 
     private func fanValue(_ rpm: Int?, _ label: String, _ color: Color) -> some View {
@@ -523,25 +530,21 @@ private struct Header: View {
     /// Doubles as the time readout — no extra row appears and nothing shifts when the
     /// pointer moves across the chart.
     private var historyStamp: String? {
-        guard let hoveredTime = inspectedDate else { return nil }
-        let seconds = max(0, Int(Date().timeIntervalSince(hoveredTime).rounded()))
-        let stamp: String
-        if seconds < 5 { stamp = "now" }
-        else if seconds < 60 { stamp = "\(seconds) s ago" }
-        else { stamp = "\(seconds / 60):\(String(format: "%02d", seconds % 60)) min ago" }
-        return model.pinned ? "\(stamp) · held" : stamp
+        guard let time = inspectedDate else { return nil }
+        if model.metric == .battery { return ChartAxis.stamp(time) }
+        let stamp = ChartAxis.time(time)
+        return model.pinned ? "Held · \(stamp)" : stamp
+    }
+
+    private var memoryUsage: String {
+        "\(ByteFormat.string(shown.used)) of \(ByteFormat.string(shown.total))"
     }
 
     private var caption: String {
-        if let selectedCharge { return ChartAxis.stamp(selectedCharge.date) }
-        if isUnobserved, let time = inspectedDate {
-            return time.formatted(date: .omitted, time: .standard)
-        }
-        if model.metric != .ram, let stamp = historyStamp { return stamp }
+        if let stamp = historyStamp { return stamp }
         switch model.metric {
         case .ram:
-            guard shown.vmAvailable else { return "—" }
-            return "\(ByteFormat.string(shown.used)) of \(ByteFormat.string(shown.total))"
+            return shown.vmAvailable ? memoryUsage : "—"
         case .energy:
             // Ohne Akku gibt es kein „on battery“ — ein Mac mini läuft immer am Netz.
             guard model.battery.available else { return "mains power" }
@@ -576,7 +579,6 @@ private struct Header: View {
 private struct ThermalTrace: View {
     @ObservedObject var model: MonitorModel
     let marker: Int?
-    @State private var pointerInspection: Inspection<Date> = .live
 
     private static let gpu = Color(red: 0.73, green: 0.67, blue: 1)
 
@@ -589,6 +591,7 @@ private struct ThermalTrace: View {
 
     var body: some View {
         let points = model.history
+        let inspection = model.chartInspection
         let end = points.last?.time ?? model.sample.time
         let samples = ChartSamples(points.indices) { points[$0].cpuTemperature != nil || points[$0].gpuTemperature != nil }
         let status = samples.status(model.sensorAvailability, metric: .thermal) { i in
@@ -596,7 +599,7 @@ private struct ThermalTrace: View {
             let gpu = points[i].gpuTemperature.map { String(format: "GPU %.1f °C", $0) }
             return [cpu, gpu].compactMap { $0 }.joined(separator: " · ")
         }
-        let axis = samples.axis(endingAt: end, span: model.historySpan.seconds, date: { points[$0].time })
+        let axis = ChartAxis(endingAt: end, span: model.historySpan.seconds)
         let gap = max(8, 3 * model.historyPointInterval)
         let floor = model.traceFloor
         let top = model.traceTop
@@ -626,7 +629,7 @@ private struct ThermalTrace: View {
                         grid.addLine(to: CGPoint(x: size.width, y: y))
                         context.stroke(grid, with: .color(.white.opacity(fraction == 1 ? 0.10 : 0.05)), lineWidth: 0.5)
                     }
-                    guard samples.hasScale else { return }
+                    guard samples.hasScale || !inspection.allowsQuit else { return }
 
                     func x(_ index: Int) -> CGFloat {
                         axis.x(points[index].time, width: size.width)
@@ -697,7 +700,7 @@ private struct ThermalTrace: View {
                         }
                         finish()
                         if let i = samples.singleIndex ?? points.indices.last, let value = points[i][keyPath: key] {
-                            ChartAxis.dot(CGPoint(x: size.width, y: degreeY(value)), color: color, in: &context)
+                            ChartAxis.dot(CGPoint(x: x(i), y: degreeY(value)), color: color, in: &context)
                         }
                     }
                     draw(\.cpuTemperature, color: .white, fill: true)
@@ -769,7 +772,7 @@ private struct ThermalTrace: View {
                             )
                             context.draw(resolved[index], at: CGPoint(x: left, y: mark.label), anchor: .leading)
                         }
-                    } else if case .unobserved(let gapTime) = model.inspection,
+                    } else if case .unobserved(let gapTime) = inspection,
                               gapTime >= axis.first, gapTime <= axis.last {
                         let gx = axis.x(gapTime, width: size.width)
                         var guideline = Path()
@@ -779,35 +782,77 @@ private struct ThermalTrace: View {
                                        style: StrokeStyle(lineWidth: 0.7, dash: [3, 3]))
                     }
                 }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    let next: Inspection<Date>
-                    let width = geometry.size.width - 10
-                    if case .active(let location) = phase, let first = points.first,
-                       location.x >= axis.x(first.time, width: width) {
-                        let resolved = axis.inspection(location.x - 5, width: width, range: points.indices,
-                                                       gap: gap, date: { points[$0].time })
-                        switch resolved {
-                        case .live: next = .live
-                        case .unobserved(let target): next = .unobserved(target)
-                        case .historical(let time, _): next = .historical(time, time)
-                        }
-                    } else {
-                        next = .live
-                    }
-                    pointerInspection = next
-                    guard !model.pinned else { return }
-                    model.inspect(next)
-                }
-                .onTapGesture { model.togglePin(pointerInspection) }
-                .overlay { status.overlay }
+                .chartPointer(pinned: model.pinned, hit: { x in
+                    axis.inspection(x - 5, width: geometry.size.width - 10, range: points.indices, gap: gap,
+                                    restart: { points[$0].startsChartSegment }, date: { points[$0].time })
+                }, hover: { if model.metric == .thermal { model.inspect($0) } },
+                   tap: { if model.metric == .thermal { model.togglePin($0) } })
+                .overlay { if inspection.allowsQuit { status.overlay } }
             }
-            axis.labels.opacity(samples.hasScale ? 1 : 0).padding(.horizontal, 5)
+            axis.labels.opacity(samples.hasScale || model.pinned ? 1 : 0).padding(.horizontal, 5)
         }
     }
 }
 
 // MARK: - Sections
+
+/// Sits outside the scroll view and remains reachable with a collapsed list.
+private struct InspectionControls: View {
+    @ObservedObject var model: MonitorModel
+
+    var body: some View {
+        if model.pinned {
+            heldControls
+        } else {
+            Button { model.togglePin(at: model.history.indices.last) } label: {
+                Label("Hold latest", systemImage: "pause.fill")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Nebula.ink)
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(Color.white.opacity(0.08), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .disabled(model.history.isEmpty || model.confirmingQuitAll)
+            .accessibilityLabel("Hold latest sample")
+            .accessibilityHint("Compare this reading across tabs while recording continues")
+            .help("Hold the latest sample (⌘L). Recording continues.")
+        }
+    }
+
+    private var heldControls: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                stepButton(-1, title: "Previous sample", key: "Left Arrow", symbol: "chevron.left")
+                Rectangle().fill(Nebula.hair).frame(width: 1, height: 11)
+                stepButton(1, title: "Next sample", key: "Right Arrow", symbol: "chevron.right")
+            }
+            .background(Color.white.opacity(0.08), in: Capsule())
+            ReturnToLivePill(action: model.releaseTimeline)
+                .help("Return to Live (Esc)")
+                .accessibilityHint("Press Escape to return to live readings")
+        }
+        .fixedSize()
+    }
+
+    private func stepButton(_ offset: Int, title: String, key: String, symbol: String) -> some View {
+        let enabled = model.canStepInspection(by: offset)
+        return Button { model.stepInspection(by: offset) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(enabled ? Nebula.ink : Nebula.mute)
+                .frame(width: 26, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+        .accessibilityHint("Press \(key) to move to this sample")
+        .help("\(title) (\(key))")
+    }
+}
 
 private struct SectionHeader: View {
     let title: String
@@ -980,16 +1025,12 @@ private struct FanHistorySummary: View {
 
 private struct ProgramList: View {
     @ObservedObject var model: MonitorModel
-    let returnToLive: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 hintView
                 Spacer(minLength: 4)
-                if model.pinned {
-                    ReturnToLivePill(action: returnToLive)
-                }
             }
             .frame(height: 18)
 
@@ -1197,6 +1238,8 @@ private struct ProgramList: View {
             case .cpu: return "Read-only · Historical CPU activity"
             case .gpu: return "Read-only · Historical GPU activity"
             case .energy: return "Read-only · Historical Power activity"
+            case .thermal: return "Live readings below · Chart shows the selected time"
+            case .fans: return "Summary for the entire history window"
             default: break
             }
         }

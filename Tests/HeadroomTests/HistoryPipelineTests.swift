@@ -642,6 +642,208 @@ extension HistoryPipelineTests {
     }
 
     @MainActor
+    func testSystemHitKeepsTimeAcrossSensorGaps() throws {
+        try withIsolatedMonitor { model, _ in
+            let start = Date().addingTimeInterval(60)
+            func time(_ offset: Double) -> Date { start.addingTimeInterval(offset) }
+            for offset in [0, 4, 8, 12, 16, 20, 120, 124] {
+                var point = model.sample
+                point.time = time(Double(offset))
+                point.cpuPercent = offset == 124 ? 42 : Double(offset) / 2
+                point.chartGPUPercent = [0, 16].contains(offset) ? 0 : nil
+                point.fanBreakBefore = offset == 20
+                model.appendHistory(point)
+            }
+            let points = model.history
+            let axis = ChartAxis(endingAt: time(124), span: 124)
+            func hit(_ x: CGFloat) -> Inspection<Date> {
+                axis.inspection(x, width: 124, range: points.indices, gap: 15,
+                                restart: { points[$0].startsChartSegment },
+                                date: { points[$0].time }).resolve { $0 }
+            }
+            for (x, offset) in [(124.0, 124.0), (3, 4), (8, 8), (13, 12), (121, 120)] {
+                model.metric = .gpu
+                model.togglePin(hit(x))
+                let expected = time(offset)
+                guard case .unobserved(expected) = model.chartInspection else { return XCTFail() }
+                model.metric = .cpu
+                guard case .historical(expected, _) = model.chartInspection else {
+                    return XCTFail("Missing GPU reading hid the recorded CPU value at +\(offset)s")
+                }
+                let index = try XCTUnwrap(model.pinnedIndex)
+                XCTAssertEqual(model.history[index].cpuPercent, offset == 124 ? 42 : offset / 2)
+                XCTAssertFalse(model.allowsProcessActions)
+                model.metric = .gpu
+                guard case .unobserved(expected) = model.chartInspection else { return XCTFail() }
+                model.releaseTimeline()
+            }
+            model.togglePin(hit(16))
+            guard case .historical(time(16), _) = model.chartInspection else { return XCTFail() }
+            model.releaseTimeline()
+            for x: CGFloat in [18, 70] {
+                model.togglePin(hit(x))
+                for tab in [Metric.cpu, .ram, .gpu] {
+                    model.metric = tab
+                    guard case .unobserved(time(x)) = model.chartInspection else { return XCTFail() }
+                    XCTAssertNil(model.pinnedIndex)
+                    XCTAssertFalse(model.allowsProcessActions)
+                }
+                model.releaseTimeline()
+            }
+            model.togglePin(hit(124))
+            model.handleClockRollback(to: time(120))
+            model.appendHistory(try XCTUnwrap(points.last))
+            model.metric = .cpu
+            guard case .unobserved(time(124)) = model.chartInspection else { return XCTFail() }
+            XCTAssertNil(model.pinnedIndex)
+        }
+    }
+
+    @MainActor
+    func testHoldAcrossSystemTabsWithoutOpeningList() throws {
+        let model = try isolatedModel()
+        let original = (model.metric, model.programsExpanded)
+        let now = Date()
+        defer {
+            model.releaseTimeline()
+            model.handleClockRollback(to: now)
+            model.metric = original.0
+            model.programsExpanded = original.1
+        }
+        model.metric = .ram
+        model.programsExpanded = false
+        var sample = model.sample
+        let time = now.addingTimeInterval(60)
+        sample.time = time
+        sample.cpuPercent = nil
+        sample.chartGPUPercent = nil
+        sample.watts = nil
+        sample.cpuTemperature = nil
+        sample.gpuTemperature = nil
+        sample.fan1RPM = nil
+        sample.fan2RPM = nil
+        model.appendHistory(sample)
+        model.finishProcessScan([group()], at: time)
+        model.togglePin(at: model.history.count - 1)
+        XCTAssertFalse(model.programsExpanded)
+        for tab in [Metric.cpu, .gpu, .energy, .thermal, .fans, .ram] {
+            model.metric = tab
+            XCTAssertTrue(model.pinned)
+            XCTAssertFalse(model.allowsProcessActions)
+            XCTAssertEqual(model.pinnedIndex, model.history.count - 1)
+            XCTAssertFalse(model.programsExpanded)
+            if tab != .ram {
+                guard case .unobserved(time) = model.chartInspection else {
+                    return XCTFail("No sensor reading should be substituted on \(tab)")
+                }
+                XCTAssertNil(model.timeline)
+            }
+        }
+        guard case .historical(time, let timeline) = model.ramTimelineInspection else {
+            return XCTFail("Returning to RAM must rebind the held sample")
+        }
+        XCTAssertEqual(timeline.rows.first?.id, group().id)
+        model.metric = .battery
+        model.togglePin(.historical(time, time))
+        model.inspect(.unobserved(time))
+        XCTAssertFalse(model.pinned)
+        XCTAssertTrue(model.inspection.allowsQuit)
+        model.metric = .ram
+        model.inspect(.historical(time, time))
+        model.metric = .thermal
+        XCTAssertTrue(model.inspection.allowsQuit)
+        XCTAssertNil(model.timeline)
+    }
+
+    @MainActor
+    func testHeldGapSurvivesWindowHandoffUntilLastSurfaceCloses() throws {
+        try withIsolatedMonitor { model, _ in
+            model.popoverOpened()
+            let time = Date().addingTimeInterval(-30)
+            model.togglePin(.unobserved(time))
+            model.popoverOpened()
+            model.popoverClosed()
+            model.metric = .gpu
+            model.inspect(.live)
+            guard case .unobserved(time) = model.inspection else { return XCTFail() }
+            XCTAssertTrue(model.pinned)
+            XCTAssertFalse(model.allowsProcessActions)
+            model.popoverClosed()
+            XCTAssertFalse(model.pinned)
+            XCTAssertNil(model.timeline)
+            XCTAssertTrue(model.inspection.allowsQuit)
+            model.popoverOpened()
+            XCTAssertFalse(model.pinned)
+            XCTAssertTrue(model.allowsProcessActions)
+        }
+    }
+
+    @MainActor
+    func testStepFromGapInBothDirectionsAndRebindMissingReadings() throws {
+        let model = try isolatedModel()
+        let original = model.metric
+        let now = Date()
+        defer {
+            model.releaseTimeline()
+            model.handleClockRollback(to: now)
+            model.metric = original
+        }
+        model.metric = .ram
+        let earlier = now.addingTimeInterval(60)
+        let gap = now.addingTimeInterval(70)
+        let later = now.addingTimeInterval(170)
+        for (time, bytes) in [(earlier, UInt64(64 << 20)), (later, UInt64(128 << 20))] {
+            var sample = model.sample
+            sample.time = time
+            sample.cpuPercent = time == later ? nil : 42
+            sample.fanBreakBefore = time == later
+            model.appendHistory(sample)
+            model.finishProcessScan([group(userBytes: bytes)], at: time)
+        }
+        let last = model.history.count - 1
+        XCTAssertFalse(model.canStepInspection(by: -1))
+        model.stepInspection(by: 1)
+        XCTAssertTrue(model.inspection.allowsQuit)
+        model.togglePin(.unobserved(gap))
+        for tab in [Metric.cpu, .gpu, .energy, .thermal, .fans, .ram] {
+            model.metric = tab
+            guard case .unobserved(gap) = model.inspection else { return XCTFail() }
+            XCTAssertFalse(model.allowsProcessActions)
+            XCTAssertTrue(model.canStepInspection(by: -1))
+            XCTAssertTrue(model.canStepInspection(by: 1))
+            XCTAssertNil(model.timeline)
+            XCTAssertNil(model.pinnedIndex)
+        }
+        for offset in [0, -2, 2, Int.min, Int.max] {
+            XCTAssertFalse(model.canStepInspection(by: offset))
+            model.stepInspection(by: offset)
+            guard case .unobserved(gap) = model.inspection else { return XCTFail() }
+        }
+        model.stepInspection(by: -1)
+        XCTAssertEqual(model.pinnedIndex, last - 1)
+        XCTAssertEqual(model.timeline?.rows.first?.bytes, 64 << 20)
+        model.metric = .cpu
+        guard case .historical(earlier, _) = model.chartInspection else { return XCTFail() }
+        model.stepInspection(by: 1)
+        guard case .unobserved(later) = model.chartInspection else { return XCTFail() }
+        XCTAssertFalse(model.canStepInspection(by: 1))
+        model.stepInspection(by: 1)
+        XCTAssertEqual(model.pinnedIndex, last)
+        XCTAssertFalse(model.allowsProcessActions)
+        model.metric = .ram
+        XCTAssertEqual(model.timeline?.rows.first?.bytes, 128 << 20)
+        model.releaseTimeline()
+        model.togglePin(.unobserved(gap))
+        model.stepInspection(by: 1)
+        XCTAssertEqual(model.pinnedIndex, last)
+        model.releaseTimeline()
+        model.togglePin(at: 0)
+        XCTAssertFalse(model.canStepInspection(by: -1))
+        model.stepInspection(by: -1)
+        XCTAssertEqual(model.pinnedIndex, 0)
+    }
+
+    @MainActor
     func testPinSurvivesRotationEvictionGapAndRollbackReadOnly() throws {
         let model = try isolatedModel()
         let original = (model.metric, model.historySpan, model.programsExpanded)
@@ -683,7 +885,7 @@ extension HistoryPipelineTests {
         XCTAssertFalse(model.confirmingQuitAll)
         assertReadOnly()
         model.togglePin(at: model.history.count - 1)
-        XCTAssertTrue(model.programsExpanded)
+        XCTAssertEqual(model.programsExpanded, original.2)
         model.inspect(.live)
         XCTAssertEqual(model.history[try XCTUnwrap(model.pinnedIndex)].time, selected)
         for offset in 3...451 { _ = append(Double(offset)) }
@@ -693,6 +895,11 @@ extension HistoryPipelineTests {
         XCTAssertNil(model.pinnedIndex)
         XCTAssertNil(model.timeline)
         guard case .unobserved(selected) = model.inspection else { return XCTFail() }
+        assertReadOnly()
+        XCTAssertFalse(model.canStepInspection(by: -1))
+        XCTAssertTrue(model.canStepInspection(by: 1))
+        model.stepInspection(by: 1)
+        XCTAssertEqual(model.pinnedIndex, 0)
         assertReadOnly()
         model.releaseTimeline()
         let last = append(453)

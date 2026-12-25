@@ -9,7 +9,6 @@ struct FanTrace: View {
     let inspect: (Inspection<Date>) -> Void
     let togglePin: (Inspection<Date>) -> Void
     var sensorAvailability = SensorAvailabilityTracker()
-    @State private var pointerInspection: Inspection<Date> = .live
 
     static let secondColor = Color(red: 0.79, green: 0.68, blue: 1)
 
@@ -21,8 +20,7 @@ struct FanTrace: View {
         let status = samples.status(sensorAvailability, metric: .fans) { i in
             points[i].peak.map { "\($0) rpm" }
         }
-        let axis = samples.axis(endingAt: now, span: historyPointInterval * Double(MonitorModel.historyLength),
-                                date: { points[$0].time })
+        let axis = ChartAxis(endingAt: now, span: historyPointInterval * Double(MonitorModel.historyLength))
         let peak = points.compactMap(\.peak).max()
         let top = CGFloat(((peak ?? 0) / 1000 + 1) * 1000)
         let gap = Self.gap(for: historyPointInterval)
@@ -96,40 +94,14 @@ struct FanTrace: View {
                         if let marked { ChartAxis.dot(marked, color: .white, in: &context) }
                     }
                 }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    let next: Inspection<Date>
-                    if case .active(let location) = phase {
-                        let x = location.x - 34
-                        let width = geometry.size.width - 39
-                        let resolved = axis.inspection(x, width: width, range: points.indices, gap: gap,
-                                                       date: { points[$0].time })
-                        switch resolved {
-                        case .live:
-                            next = .live
-                        case .unobserved(let target):
-                            next = .unobserved(target)
-                        case .historical(let time, let i):
-                            let dx = x - axis.x(points[i].time, width: width)
-                            let right = dx < 0 ? i : i + 1
-                            if abs(dx) <= 4 || !points.indices.contains(right) || !points[right].breakBefore {
-                                next = .historical(time, time)
-                            } else {
-                                let target = axis.first.addingTimeInterval(axis.duration * x / max(width, 1))
-                                next = .unobserved(target)
-                            }
-                        }
-                    } else {
-                        next = .live
-                    }
-                    pointerInspection = next
-                    guard !pinned else { return }
-                    inspect(next)
-                }
-                .onTapGesture { togglePin(pointerInspection) }
-                .overlay { status.overlay }
+                .chartPointer(pinned: pinned, hit: { x in
+                    axis.inspection(x - 34, width: geometry.size.width - 39, range: points.indices, gap: gap,
+                                    restart: { points[$0].breakBefore },
+                                    date: { points[$0].time })
+                }, hover: inspect, tap: togglePin)
+                .overlay { if inspection.allowsQuit { status.overlay } }
             }
-            axis.labels.opacity(samples.hasScale ? 1 : 0).padding(.leading, 34).padding(.trailing, 5)
+            axis.labels.opacity(samples.hasScale || pinned ? 1 : 0).padding(.leading, 34).padding(.trailing, 5)
             LiveFanOrientation(model: .shared)
         }
     }

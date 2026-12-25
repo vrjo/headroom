@@ -101,10 +101,25 @@ slope exceeds 40 MB/h with r² above 0.5, over at least 15 minutes, at a size ab
 
 ### Time travel
 
-Hovering the chart maps the sample's timestamp to the nearest fine-tier snapshot and
-rebuilds the program list as it stood then, including programs that have since quit.
-If the nearest snapshot is more than 120 s away, nothing is shown — better empty than
-plausibly wrong.
+A hover previews a timestamp. A click resolves its own position on the chart,
+even if the pointer has never moved. A held selection keeps the timestamp when
+the history array rolls or the user changes system tabs. Entering Battery
+clears the selection because charge history has a separate time axis.
+
+The system charts share the last recorded time as their right edge. A missing
+sensor value affects only that chart. A recording gap or an expired selection
+stays unobserved, with no fallback to current readings. Stepping finds the
+strictly previous or next recorded timestamp and stops at the endpoints.
+
+RAM resolves the nearest eligible program snapshot within 120 seconds. CPU,
+GPU and Power use their own activity snapshots within 35 seconds. The recorders
+respect recording breaks. A historical list cannot act on a current process,
+even when the two have the same PID.
+
+Both window types route shortcuts through the key panel. ⌘L holds the preview
+or the latest sample and can release it again. The arrow keys step while held,
+and ⌘1 through ⌘7 follow the current tab order. Escape dismisses one layer
+at a time. Text editing and attached sheets keep their normal shortcuts.
 
 Step changes are attributed to a single program only when it moved at least 120 MB
 **and** accounts for at least 35 % of all movement in that step. Otherwise it was many

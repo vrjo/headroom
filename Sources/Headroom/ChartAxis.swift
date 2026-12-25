@@ -40,6 +40,7 @@ struct ChartAxis {
     }()
 
     static func stamp(_ date: Date) -> String { day.string(from: date) }
+    static func time(_ date: Date) -> String { precise.string(from: date) }
 
     var labels: some View {
         let format = duration < 300 ? Self.precise :
@@ -67,26 +68,46 @@ struct ChartAxis {
 }
 
 extension ChartAxis {
-    /// Resolve a pointer once against the plotted series. Preserve a miss as a
-    /// gap, so moving through a sleep interval never switches back to live.
+    /// The latest row defines the window even when a sensor last reported earlier.
+    init(endingAt end: Date, span: TimeInterval) {
+        self.init(first: end.addingTimeInterval(-span), last: end)
+    }
+
+    /// The pointer selects a recording time. Only a recording break is a
+    /// shared gap. MonitorModel.chartInspection handles individual sensors.
     func inspection(_ x: CGFloat?, width: CGFloat, range: Range<Int>, gap: TimeInterval,
+                    restart: (Int) -> Bool = { _ in false },
                     date: (Int) -> Date) -> Inspection<Int> {
         guard let x else { return .live }
-        guard width.isFinite, width > 0, x.isFinite, duration >= 0 else {
+        guard width.isFinite, width > 0, x.isFinite, duration.isFinite, duration >= 0 else {
             return .unobserved(first)
         }
-        let target = first.addingTimeInterval(duration * x / width)
-        guard (0...width).contains(x),
-              let i = nearest(x, width: width, range: range, gap: gap, date: date) else {
+        // The drawing insets never represent time outside the labeled window.
+        let position = min(width, max(0, x))
+        let target = first.addingTimeInterval(duration * position / width)
+        guard !range.isEmpty else { return .unobserved(target) }
+        let right = Self.lowerBound(target, range: range, date: date)
+        let left = right - 1
+        let index: Int
+        if right == range.lowerBound { index = right }
+        else if right == range.upperBound { index = left }
+        else {
+            index = target.timeIntervalSince(date(left)) < date(right).timeIntervalSince(target) ? left : right
+        }
+        let time = date(index)
+        guard time >= first, time <= last else { return .unobserved(target) }
+        // A dot can land between pixels. Restrict its hit area inside a
+        // narrow break so even a subpixel gap retains an unobserved center.
+        let distance = abs(self.x(time, width: width) - position)
+        if range.contains(left), range.contains(right) {
+            if Self.breaksLine(from: date(left), to: date(right), gap: gap, restart: restart(right)) {
+                let separation = self.x(date(right), width: width) - self.x(date(left), width: width)
+                if distance > min(0.5, separation / 4) { return .unobserved(target) }
+            }
+        } else if distance > 0.5 {
             return .unobserved(target)
         }
-        let time = date(i)
-        let distance = abs(time.timeIntervalSince(target))
-        guard time >= first, time <= last,
-              distance <= gap || distance * width <= duration * 4 else {
-            return .unobserved(target)
-        }
-        return .historical(time, i)
+        return .historical(time, index)
     }
 
     /// Rebind held timestamps to any sorted chart series without snapping to a neighbor.
@@ -169,16 +190,32 @@ struct ChartSamples {
         tracker.state(for: metric, sampleCount: singleIndex != nil ? 1 : hasScale ? 2 : 0,
                       currentValue: singleIndex.flatMap(format))
     }
-
-    func axis(endingAt end: Date, span: TimeInterval, date: (Int) -> Date) -> ChartAxis {
-        let last = singleIndex.map(date) ?? end
-        return ChartAxis(first: last.addingTimeInterval(-span), last: last)
-    }
 }
 
 extension ChartAxis {
     static func breaksLine(from previous: Date, to next: Date, gap: TimeInterval,
                            restart: Bool = false) -> Bool {
         restart || next.timeIntervalSince(previous) > gap
+    }
+}
+
+extension View {
+    /// Resolve clicks from their own local coordinates, even without a prior
+    /// hover or after an intervening sample moved the plot under the pointer.
+    func chartPointer(pinned: Bool, hit: @escaping (CGFloat) -> Inspection<Int>,
+                      hover: @escaping (Inspection<Date>) -> Void,
+                      tap: @escaping (Inspection<Date>) -> Void) -> some View {
+        contentShape(Rectangle())
+            .onContinuousHover { phase in
+                guard !pinned else { return }
+                if case .active(let location) = phase {
+                    hover(hit(location.x).resolve { $0 })
+                } else {
+                    hover(.live)
+                }
+            }
+            .onTapGesture(coordinateSpace: .local) { location in
+                tap(hit(location.x).resolve { $0 })
+            }
     }
 }

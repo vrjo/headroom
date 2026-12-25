@@ -4,18 +4,16 @@
 
 # Headroom
 
-**Native macOS menu bar system monitor for Apple Silicon: memory pressure, CPU, GPU, power, battery, thermals and fans.**
+**A native menu bar monitor for Apple silicon. Track memory pressure, CPU, GPU, power, battery, temperatures and fans.**
 
 [![Download](https://img.shields.io/github/v/release/vrjo/headroom?label=Download&style=for-the-badge&color=2ec27e)](../../releases/latest)
 [![Platform](https://img.shields.io/badge/macOS-14%2B-black?style=for-the-badge&logo=apple)](#requirements)
-[![App Size](https://img.shields.io/badge/App-7.6%20MB-blue?style=for-the-badge)](../../releases/latest)
-[![Memory](https://img.shields.io/badge/Footprint-~37%20MB-blue?style=for-the-badge)](#lightweight-by-design)
-[![Idle CPU](https://img.shields.io/badge/Idle%20CPU-0.2%25-blue?style=for-the-badge)](#lightweight-by-design)
+[![App Size](https://img.shields.io/badge/App-8.5%20MB-blue?style=for-the-badge)](../../releases/latest)
 [![License](https://img.shields.io/badge/License-MITNC--1.0-blue?style=for-the-badge)](LICENSE)
 
-Native Swift · Zero third-party dependencies · 0.2% idle CPU · Local-only history · Zero networking code
+Native Swift · No third-party dependencies · Local history · No network access
 
-[Overview](#overview) · [Lightweight by Design](#lightweight-by-design) · [Features](#features) · [Installation](#installation) · [Data Sources](#where-the-numbers-come-from) · [FAQ](#faq)
+[Overview](#overview) · [Lightweight by Design](#lightweight-by-design) · [Features](#features) · [Compare a spike](#time-scrubbing-across-history) · [Installation](#installation) · [Data Sources](#where-the-numbers-come-from) · [FAQ](#faq)
 
 <br>
 
@@ -27,7 +25,9 @@ Native Swift · Zero third-party dependencies · 0.2% idle CPU · Local-only his
 
 ## Overview
 
-Headroom reads macOS memory pressure (`kern.memorystatus_vm_pressure_level`), CPU load, rootless Apple Silicon GPU activity (`AGXDeviceUserClient`), SMC system and adapter wattage, battery history, chip temperatures and fan speeds directly from kernel and hardware interfaces. Multi-process apps are grouped by `.app` bundle and responsibility chain, and all metrics are recorded locally for time-scrubbing inspection and linear-regression memory leak detection.
+Headroom shows what your Mac is doing now and what happened when it slowed down. It reads macOS and hardware counters directly, groups related processes by app and keeps the history on your Mac.
+
+**New in [1.4.3](https://github.com/vrjo/headroom/releases/tag/v1.4.3)** · Click a CPU spike, then switch to RAM, GPU, Power, Temp or Fans. The selected time stays put while recording continues. Use **←** and **→** to see what happened just before and after the spike, then press **Esc** to return to live readings.
 
 ---
 
@@ -35,9 +35,9 @@ Headroom reads macOS memory pressure (`kern.memorystatus_vm_pressure_level`), CP
 
 Written in native Swift with zero third-party dependencies and no background monitoring daemon. When the window is closed, polling is limited to lightweight hardware counters and 30 s process scans.
 
-| Metric | Headroom (v1.4.2, measured) |
+| Metric | Measurement |
 |---|---|
-| App bundle size | **7.6 MB** (5.1 MB binary) |
+| App bundle size (1.4.3) | **8.5 MB** (5.8 MB executable) |
 | Memory footprint, idle (`phys_footprint`) | **~37 MB** |
 | CPU usage, window closed | **0.2%** |
 | Wakeups, window closed | **< 1 every 2 seconds** |
@@ -46,7 +46,7 @@ Written in native Swift with zero third-party dependencies and no background mon
 | Continuous background animation | **None** |
 | Network requests | **0** (no networking code) |
 
-*Memory footprint varies slightly with the number of running processes and which views have been opened.*
+*Idle memory, CPU and wakeups were measured with the window closed on version 1.4.2. These figures vary with hardware, running processes and previously opened views. The bundle size is for the 1.4.3 release, in decimal MB.*
 
 How Headroom stays light:
 
@@ -79,15 +79,18 @@ How Headroom stays light:
 ### Time Scrubbing Across History
 
 <p align="center">
-  <img src="assets/time-scrubbing.gif" width="340" alt="Headroom time scrubbing across RAM history with live app list reordering">
+  <img src="assets/time-scrubbing.gif" width="340" alt="RAM history with program rankings changing as the selected time moves">
   &nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="assets/screenshots/ram-history.png" width="340" alt="Headroom RAM view pinned to a historical critical pressure spike with Return to Live pill">
+  <img src="assets/screenshots/ram-history.png" width="340" alt="A held RAM reading with its historical program list and Return to Live button">
 </p>
 
-- **Scrub back in time across RAM, CPU, GPU and Power:** Hover over any chart and the program list below reorders itself to the exact state at that moment — including apps that have since exited, marked with a `quit` badge.
-- **Pin and compare:** Click any point on the graph to hold that timestamp and inspect the full memory breakdown (physical, used, app, cached files, wired, compressed, swap and swap rate). Click **Return to Live** when finished.
+*The images above show the earlier RAM view. In 1.4.3 the history controls sit beside the section heading and remain visible when the list is collapsed.*
+
+- **Find a spike.** Hover over a chart to preview a reading. Click a point to hold its time, or choose **Hold latest**. Recording continues while you look back.
+- **Compare the same moment.** Switch between RAM, CPU, GPU, Power, Temp and Fans. Use the arrows to step through individual samples. A missing sensor reading leaves a gap for that metric. Opening Battery ends the comparison because charge history has its own timeline.
+- **Check the programs.** RAM, CPU, GPU and Power show the closest available app recording. When no recording is close enough, Headroom shows a gap. The historical list is read-only. **Return to Live** stays visible even when the list is collapsed.
+- **Use the keyboard.** With the panel focused, **⌘L** holds the preview or latest sample and releases it on a second press. **←** and **→** move between samples. **⌘1** through **⌘7** select tabs in their current order. **Esc** returns to live readings.
 - **Honest chart states on fresh start:** All seven tabs share a fixed-height chart container with permanently reserved axes and gridlines. Fresh installs clearly show `Live · collecting first reading` and `Building history` with a live right-edge dot, never bridge restart or sleep gaps, hide numeric Y scales until a scale is known, and distinguish `Not available on this Mac` from `Sensor not responding`.
-- **Safe read-only inspection:** Historical rows omit quit buttons because past PIDs can be reused by other processes.
 
 ---
 
@@ -156,7 +159,7 @@ How Headroom stays light:
 - **Three independent load dots (RAM, CPU, GPU):** Grouped inside a single compact menu bar item alongside Power, Battery, Temperature and Fans. Each dot shifts smoothly from cyan to red with load; a hollow RAM dot indicates active swapping, and a muted grey GPU dot indicates unavailable driver readings.
 - **Vertical hover preview:** Hover over the menu bar dots and they detach smoothly from the menu bar onto aligned vertical 0–100% axes right underneath, carrying each dot's live color and highlighting the hovered metric with its label (`RAM`, `CPU`, `GPU`). Moving away retracts the dots back up into the menu bar; clicking any dot or axis opens the full view immediately. Toggle **Hover load preview** on or off in Settings and adjust the drop/retract speed from `Off` (instant) to `0.50 s` (default `0.10 s`), automatically honoring macOS **Reduce Motion** — with zero background process scans triggered by hovering.
 - **Optically balanced menu bar spacing:** Gaps are measured between visible edges rather than padded cells, and readouts size dynamically by digit class (`8W` / `88W` / `888W`, `8%` / `88%` / `100%`) with a 5-second shrink hold. Fine-tune Item spacing (default `10 pt`) and Dot spacing (default `2 pt`) in Settings.
-- **Synced menu bar and tab order:** Drag rows smoothly in **Settings -> Menu Bar** (with a static insertion line and arrow buttons) to reorder all 7 metrics. Default order is **Power, RAM, CPU, GPU, Battery, Temp, Fans**, synced across the menu bar, tabs, horizontal trackpad swipe and VoiceOver.
+- **Synced menu bar and tab order:** Drag rows smoothly in **Settings -> Menu Bar** (with a static insertion line and arrow buttons) to reorder all 7 metrics. Default order is **Power, RAM, CPU, GPU, Battery, Temp, Fans**, shared by the menu bar, tabs, horizontal trackpad swipes, **⌘1** through **⌘7** and VoiceOver.
 - **Zero data collection:** Headroom contains no networking code — not disabled, completely absent. Verify it yourself: `grep -r URLSession Sources/` returns nothing.
 
 ---
@@ -178,7 +181,7 @@ How Headroom stays light:
 
 ### Download
 
-1. Download the latest **[`Headroom.dmg`](../../releases/latest)**.
+1. Download **[Headroom-1.4.3.dmg](https://github.com/vrjo/headroom/releases/download/v1.4.3/Headroom-1.4.3.dmg)** for Apple silicon. The [release page](https://github.com/vrjo/headroom/releases/tag/v1.4.3) includes the SHA-256 checksum.
 2. Open the disk image and drag **Headroom** to **Applications**.
 3. Launch Headroom — the menu bar readouts and load dots appear immediately.
 
@@ -194,7 +197,7 @@ How Headroom stays light:
 > - **macOS 14 Sonoma:** Right-click **Headroom.app** -> **Open** -> **Open**.
 > - **If the `.dmg` itself will not open:** Remove the quarantine attribute first (only do this for files from a source you trust, such as this repository's Releases page):
 >   ```bash
->   xattr -d com.apple.quarantine ~/Downloads/Headroom-<version>.dmg
+>   xattr -d com.apple.quarantine ~/Downloads/Headroom-1.4.3.dmg
 >   ```
 >
 > You only need to do this once.
@@ -223,7 +226,7 @@ git clone https://github.com/vrjo/headroom.git
 cd headroom
 ./build.sh      # builds Headroom.app
 ./package.sh    # builds dist/Headroom-<version>.dmg (reads VERSION)
-TEST_HOME=$(mktemp -d) && HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" HEADROOM_SNAPSHOTS="$TEST_HOME/shots" swift test  # runs all 259 unit tests isolated
+./test.sh       # runs unit and rendering tests in separate temporary homes
 ```
 
 ### Requirements
@@ -249,6 +252,20 @@ macOS 14 (Sonoma) or later · Apple Silicon (`arm64` only).
 ---
 
 ## FAQ
+
+<details>
+<summary><b>Why does one chart show “No data” while another has a reading?</b></summary><br>
+
+A sensor can miss one reading while the others keep reporting. Headroom keeps the selected time so you can switch charts and see the values that were recorded. A pause in recording, such as a period of sleep, leaves a gap across the system charts. Use the arrows to move to a recorded sample.
+
+The program list uses a nearby recording when one is available. RAM looks within two minutes. CPU, GPU and Power look within 35 seconds. If no suitable recording exists, the list stays empty. Headroom never substitutes the current program list for a missing historical one.
+</details>
+
+<details>
+<summary><b>Can I inspect a reading without using the mouse?</b></summary><br>
+
+With the Headroom panel focused, press **⌘L** to hold the current preview or the latest sample. Use **←** and **→** to step, **⌘1** through **⌘7** to change tabs in your chosen order, and **Esc** to resume live readings. Battery has a separate timeline and ends the comparison. The **?** button opens the shortcut guide.
+</details>
 
 <details>
 <summary><b>Why is memory pressure so much lower than memory used?</b></summary><br>
@@ -291,7 +308,7 @@ Helpers are grouped before applying the 0.01 W display threshold. **Other** hold
 
 Everything lives on your Mac inside `~/Library/Application Support/Headroom/`:
 
-- `pressure.json` — system curves (memory, processor, graphics, power, battery and temperature per sample);
+- `pressure.json` — system curves including memory, CPU, GPU, power, battery, temperatures and fan speeds when available;
 - `history.json`, `timeline.json` and `activity.json` — per-program history keyed by bundle identifier or process name and display name, bounded to your chosen history window (15 minutes to 4 hours);
 - `battery.json` — bounded long-range battery charge log (up to 14 days / 4,096 observations);
 - `menubar.log` — short diagnostic log of menu bar items.
@@ -303,7 +320,7 @@ No document names, no window titles, no network access. Delete the folder at any
 
 ## Contributing
 
-Issues and pull requests are welcome. The codebase is pure dependency-free Swift with 259 unit tests and thorough comments — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process grouping, the leak radar and time scrubbing work under the hood.
+Issues and pull requests are welcome. Headroom uses dependency-free Swift. Run `./test.sh` before submitting changes. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how process grouping, the leak radar and time scrubbing work.
 
 ## License
 
