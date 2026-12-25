@@ -139,11 +139,8 @@ struct FanOrientationCurve: View {
     }
 
     var modeLabel: String {
-        switch reading.autoMode {
-        case true: return "Apple Auto"
-        case false: return "Auto off"
-        case nil: return "Mode unknown"
-        }
+        guard let automatic = reading.autoMode else { return "Mode unknown" }
+        return automatic ? "Apple Auto" : "Auto off"
     }
 
     private var speedLabel: String {
